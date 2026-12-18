@@ -18,10 +18,14 @@ class TestLanes(unittest.TestCase):
         ci = self.root / "ios/ci"
         ci.mkdir(parents=True)
         shutil.copy2(CI / "test.sh", ci)
+        shutil.copy2(CI / "smoke-tests.txt", ci)
+        shutil.copy2(CI / "full-test-evidence.py", ci)
         self.trace = self.root / "args"
         self.output = self.root / "outputs"
+        self.unit = "Test Case '-[MilesWriteTests.AssistantTests testOne]' passed (0.006 seconds)."
+        self.ui = "Test Case '-[MilesWriteUITests.HomeTests testOpen]' passed (48.705 seconds)."
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
-                        GITHUB_OUTPUT=str(self.output), TRACE=str(self.trace),
+                        GITHUB_OUTPUT=str(self.output), TRACE=str(self.trace), TEST_LOG=f"{self.unit}\n{self.ui}",
                         GITHUB_REPOSITORY="test/app", COMMIT="a" * 40)
         self.stub("git", '''printf '%s\\n' "$COMMIT"''')
         self.stub("xcrun", '''case "$1 $2" in
@@ -31,6 +35,7 @@ class TestLanes(unittest.TestCase):
 esac''')
         self.stub("xcodebuild", '''printf '%s\\n' "$@" > "$TRACE"
 echo "build evidence"
+printf '%s\\n' "$TEST_LOG"
 exit "${BUILD_EXIT:-0}"''')
 
     def stub(self, name, shell):
@@ -65,6 +70,19 @@ exit "${BUILD_EXIT:-0}"''')
         self.assertEqual(run.returncode, 65)
         out = self.output.read_text().splitlines()[-1].removeprefix("dir=")
         self.assertIn("build evidence", (self.root / out / "xcodebuild.log").read_text())
+
+    def test_full_evidence_requires_observed_passes_from_both_targets(self):
+        for log in [self.unit, self.ui, self.unit + "\n" + self.ui.replace(" passed ", " skipped "),
+                    self.unit + "\ninfo: " + self.ui, self.unit + "\n" + self.unit]:
+            with self.subTest(log=log):
+                self.assertNotEqual(self.lane("full", TEST_LOG=log).returncode, 0)
+        run = self.lane("full", TEST_LOG="\n".join([self.unit, self.ui, self.unit]))
+        self.assertEqual(run.returncode, 0, run.stdout)
+        out = self.output.read_text().splitlines()[-1].removeprefix("dir=")
+        proof = json.loads((self.root / out / "full-test-evidence.json").read_text())
+        self.assertEqual(proof["commit"], self.env["COMMIT"])
+        self.assertEqual(proof["distinctPassedXCTestCasesObserved"], {"MilesWriteTests": 1, "MilesWriteUITests": 1})
+        self.assertEqual(proof["xcresult"]["failedTests"], 0)
 
     def test_live_ocr_not_part_of_the_release_gate(self):
         test = "testLivePaddleModelsAndVerifiedCacheReuse"

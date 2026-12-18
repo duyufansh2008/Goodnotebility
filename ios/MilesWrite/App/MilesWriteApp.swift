@@ -50,6 +50,7 @@ struct MilesWriteApp: App {
         WindowGroup {
             SingleEditor {
                 mainDesk
+                    .modifier(ShelfNavigationHost(workspace: library.workspace, generation: account.generation, locked: account.workspaceLocked))
             }
         }
         WindowGroup("PDF 参考窗口", id: "pdf-reference", for: UUID.self) { ticket in
@@ -72,18 +73,39 @@ struct MilesWriteApp: App {
             .onAppear { NotebookShortcutAccess.shared.bind(library: library, account: account) }
 
             .environmentObject(iCloudBackup)
-            .onChange(of: scenePhase, initial: true) { _, phase in iCloudBackup.scene(phase) }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                iCloudBackup.scene(phase)
+                if phase == .background { NotebookWindowWorkset.shared.reset() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                NotebookWindowWorkset.shared.reset()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                NotebookWindowWorkset.shared.reset()
+            }
             .onChange(of: library.books, initial: true) { old, next in
                 iCloudBackup.bind(library, account: account)
-                if old != next { iCloudBackup.saved() }
+                if old != next {
+                    NotebookWindowWorkset.shared.prune(next)
+                    iCloudBackup.saved()
+                }
             }
-            .onChange(of: account.generation) { _, _ in iCloudBackup.bind(library, account: account) }
-            .onChange(of: account.workspaceLocked) { _, _ in iCloudBackup.bind(library, account: account) }
+            .onChange(of: account.generation) { _, _ in
+                NotebookWindowWorkset.shared.reset()
+                NotebookChangeSet.Ledger.shared.reset()
+                iCloudBackup.bind(library, account: account)
+            }
+            .onChange(of: account.workspaceLocked) { _, _ in
+                NotebookWindowWorkset.shared.reset()
+                NotebookChangeSet.Ledger.shared.reset()
+                iCloudBackup.bind(library, account: account)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged).receive(on: RunLoop.main)) { _ in
                 iCloudBackup.didChangeAppleAccount()
             }
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
             .onChange(of: library.workspace) { _, workspace in
+                NotebookWindowWorkset.shared.reset()
                 if StudyAccess.shared.ready { StudyAccess.shared.updateRequestWorkspace(workspace) }
                 iCloudBackup.bind(library, account: account)
                 OfflineMaintenance.cancel()
@@ -196,7 +218,7 @@ struct DeskCanvas: UIViewControllerRepresentable {
 
 enum DeskPanel: String, Identifiable {
     case pages, importFile, backupFolder, restoreBackup, restoreLegacyBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
-    case previewBackup
+    case previewBackup, driveV2Backup
     var id: String { rawValue }
 }
 
@@ -276,6 +298,12 @@ struct WritingDesk: View {
     @State var sheetInPlace: BoardBlock?
     @State var graphLaunch: GraphLaunch?
 
+    // No reference command on phones or in scenes that cannot open another window.
+    private var readerReference: ((BoardBlock) -> Void)? {
+        guard multipleWindows, UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+        return { item in openReference(item) }
+    }
+
     private func openReference(_ item: BoardBlock) {
         guard !account.workspaceLocked, library.current.id == book.id, item.kind == .pdf else { return }
         let ticket = ReferenceWindow.offer(item, book: book.id, workspace: library.workspace, generation: account.generation)
@@ -293,12 +321,15 @@ struct WritingDesk: View {
         self._showLibrary = showLibrary
         self._studyReturn = studyReturn
         let identity = library.canvasID, workspace = library.workspace
-        _board = StateObject(wrappedValue: CanvasController(store: book.store) { [weak library, weak account] in
-            guard let library, let account, !account.workspaceLocked, library.workspaceIsReadable,
-                  library.workspace == workspace, library.canvasID == identity,
-                  library.current.id == book.id, library.current.directory == book.directory else { return nil }
-            return account.generation
-        })
+        _board = StateObject(wrappedValue: CanvasController(
+            store: book.store,
+            offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account),
+            openingOwnerGeneration: { [weak library, weak account] in
+                guard let library, let account, !account.workspaceLocked, library.workspaceIsReadable,
+                      library.workspace == workspace, library.canvasID == identity,
+                      library.current.id == book.id, library.current.directory == book.directory else { return nil }
+                return account.generation
+            }))
     }
 
     var editorBusy: Bool {
@@ -317,7 +348,7 @@ struct WritingDesk: View {
         else { Color.clear.ignoresSafeArea().statusBarHidden(true) }
     }
 
-    var body: some View {
+    private var deskWithOverlays: some View {
         systemActions(mountedContent, busy: editorBusy)
             .onChange(of: wantsDesk, initial: true) { _, wantsDesk in
                 if wantsDesk { mountedDesk = true }
@@ -366,6 +397,10 @@ struct WritingDesk: View {
                     LocalRecoveryButton(account: account, library: library).padding()
                 }
             }
+    }
+
+    private var deskWithSheets: some View {
+        deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.generation) { _, _ in
                 board.cancelOpeningWindow()
@@ -416,7 +451,7 @@ struct WritingDesk: View {
                 if library.current.id == book.id { board.finishReading(pending) }
             }) {
                 DocumentReader(block: $pending, book: book, drawing: PKDrawing(),
-                               reference: multipleWindows && UIDevice.current.userInterfaceIdiom == .pad ? openReference : nil,
+                               reference: readerReference,
                                commitMarkup: { saved in
                     guard library.current.id == book.id, !account.workspaceLocked else { return }
                     board.endReading(saved)
@@ -438,6 +473,14 @@ struct WritingDesk: View {
                     else { openingFile = url }
                 }
             }
+    }
+
+    private var issuePresented: Binding<Bool> {
+        Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })
+    }
+
+    private var deskWithDialogs: some View {
+        deskWithSheets
             .confirmationDialog("讲义要怎样放进笔记？", isPresented: Binding(
                 get: { importedPDFChoice != nil && !importPickerDismissing }, set: { if !$0 && !importPickerDismissing { importedPDFChoice = nil } }
             ), titleVisibility: .visible, presenting: importedPDFChoice) { file in
@@ -461,9 +504,13 @@ struct WritingDesk: View {
             } message: {
                 Text("画板名称最多 100 个字符")
             }
-            .alert("未能完成操作", isPresented: Binding(get: { board.issue != nil }, set: { if !$0 { board.issue = nil } })) {
+            .alert("未能完成操作", isPresented: issuePresented) {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
+    }
+
+    var body: some View {
+        deskWithDialogs
             .onChange(of: phase) { _, next in
                 if next == .active {
                     OfflineMaintenance.cancel(); board.synchronizeAppearance()
@@ -486,22 +533,7 @@ struct WritingDesk: View {
                 }
             }
             .task(id: indexRevision, priority: .utility) {
-                guard indexRevision > 0, !account.workspaceLocked, book.id == library.current.id else { return }
-                let workspace = library.workspace, accountGeneration = account.generation
-                let ticket = await BoardSearchIndex.shared.workspaceEpoch
-                do {
-                    try await Task.sleep(for: .seconds(InkOptions.interval))
-                    guard !account.workspaceLocked, workspace == library.workspace,
-                          accountGeneration == account.generation, book.id == library.current.id else { return }
-                    if phase == .active && spotlightTitles && !account.workspaceLocked {
-                        NotificationCenter.default.post(name: .studyContentChanged, object: book.id)
-                    }
-                    guard phase == .active && (localOCR || imageOCR) && !lowPower && !account.workspaceLocked else { return }
-                    let scope = library.workspace
-                    let intake = QuestionIntake.enabled(scope) ? (scope: scope, since: board.recognizesQuestionsSince) : nil
-                    await BoardSearchIndex.shared.warm(book, intake: intake, changes: board.durableChanges,
-                                                       workspaceTicket: ticket)
-                } catch {}
+                await refreshSavedNotebookIndex()
             }
             .onChange(of: book.name) { _, _ in bindSync() }
             .onChange(of: staged?.id) { _, _ in placementPoint = nil }
@@ -524,6 +556,25 @@ struct WritingDesk: View {
             .onChange(of: board.canLeaveAfterLoad && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
                 if opened { finishOpen() }
             }
+    }
+
+    private func refreshSavedNotebookIndex() async {
+        guard indexRevision > 0, !account.workspaceLocked, book.id == library.current.id else { return }
+        let workspace = library.workspace
+        let accountGeneration = account.generation
+        let index = BoardSearchIndex.shared
+        let ticket = await index.workspaceEpoch
+        do { try await Task.sleep(for: .seconds(InkOptions.interval)) } catch { return }
+        guard !account.workspaceLocked, workspace == library.workspace else { return }
+        guard accountGeneration == account.generation, book.id == library.current.id else { return }
+        if phase == .active && spotlightTitles && !account.workspaceLocked {
+            NotificationCenter.default.post(name: .studyContentChanged, object: book.id)
+        }
+        guard phase == .active, localOCR || imageOCR, !lowPower, !account.workspaceLocked else { return }
+        let scope = library.workspace
+        let intake: (scope: String, since: Date)? = QuestionIntake.enabled(scope)
+            ? (scope: scope, since: board.recognizesQuestionsSince) : nil
+        await index.warm(book, intake: intake, changes: board.durableChanges, workspaceTicket: ticket)
     }
 
     private func finishOpen() {

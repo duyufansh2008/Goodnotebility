@@ -4,9 +4,16 @@ cd "$(dirname "$0")/.."
 
 # No implicit branch-dependent test selection when reproducing a run locally.
 suite=${1:-full}
-case "$suite" in smoke|full|preview|ocr) ;; *) echo "Usage: $0 [smoke|full|preview|ocr]" >&2; exit 2;; esac
+case "$suite" in changed|smoke|full|preview|ocr) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr]" >&2; exit 2;; esac
 mkdir -p build
 out=$(mktemp -d build/Tests.XXXXXXXX)
+# "changed" is fail-closed: missing/unrecognized provenance or paths use
+# the ordinary full suite, including all of its normal verification steps.
+if [[ "$suite" == changed ]]; then
+  python3 ci/pr_tests.py > "$out/pr-suites.txt"
+  if grep -qx full "$out/pr-suites.txt"; then suite=full; fi
+  echo "PR test selection:"; cat "$out/pr-suites.txt"
+fi
 bundle="$out/Test.xcresult"
 printf 'XCTest %s: %s\n' "$suite" "$out"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'dir=ios/%s\n' "$out" >> "$GITHUB_OUTPUT"; fi
@@ -21,21 +28,24 @@ checks=()
 count=0
 live_ocr=MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse
 case "$suite" in
-smoke)
+smoke|changed)
   # Release-critical and offline: real persistence, readable recovery, touch
   # fidelity, sync conflict, local privacy, and portable notes.
-  methods=(
-    BoardTests/testFirstOpenThenSaveAndReopen
-    BoardTests/testMissingPrimaryIsNotAnEmptyNotebookAndRecoveryPreservesPDFAndInk
-    BoardTests/testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes
-    InkModelTests/testLiftPreservesPreviewFootprintAndTiltAfterReload
-    CloudTests/testSimultaneousEditRequiresBoundExplicitDecision
-    SearchTests/testWarmIndexRespectsRecordingAndArchivePrivacy
-    TutorContextTests/testOverwriteRequiresSeparateConsent
-    InteropTests/testChunkedArchiveRoundTripAndMalformedInput
-  )
+  methods=()
+  while IFS= read -r method; do methods+=("$method"); done < ci/smoke-tests.txt
+  [[ ${#methods[@]} -gt 0 ]] || { echo 'Empty smoke selection' >&2; exit 1; }
   count=${#methods[@]}
-  for method in "${methods[@]}"; do checks+=("-only-testing:MilesWriteTests/$method"); done
+  for method in "${methods[@]}"; do
+    # A whole-suite selector already includes any core methods in that suite.
+    if [[ "$suite" != changed ]] || ! grep -Fqx "MilesWriteTests/${method%/*}" "$out/pr-suites.txt"; then
+      checks+=("-only-testing:MilesWriteTests/$method")
+    fi
+  done
+  if [[ "$suite" == changed ]]; then
+    while IFS= read -r group; do checks+=("-only-testing:$group"); done < "$out/pr-suites.txt"
+    checks+=("-skip-testing:$live_ocr")
+    count=0  # Whole suites vary in size. Verify actual core and suite passes below.
+  fi
   ;;
 ocr)
   checks=("-only-testing:$live_ocr")
@@ -58,6 +68,12 @@ jq -e --argjson count "$count" '
   .result == "Passed" and .failedTests == 0 and (.passedTests | type == "number")
   and .passedTests > 0 and ($count == 0 or .passedTests == $count)
 ' "$out/summary.json" >/dev/null || { cat "$out/summary.json" >&2; exit 1; }
+
+if [[ "$suite" == changed ]]; then
+  python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"
+elif [[ "$suite" == full ]]; then
+  python3 ci/full-test-evidence.py "$out"
+fi
 
 if [[ "$suite" == preview ]]; then
   xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/Previews"

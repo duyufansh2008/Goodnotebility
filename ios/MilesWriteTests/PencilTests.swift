@@ -1,4 +1,6 @@
 import Combine
+import Observation
+import os
 import PencilKit
 import UIKit
 import XCTest
@@ -21,6 +23,73 @@ final class PencilTests: XCTestCase {
         }
         return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: date),
                         transform: .identity, mask: nil, randomSeed: seed)
+    }
+
+    @MainActor
+    func testInkControlEdgesDoNotBroadcastToTheDesk() {
+        let c = CanvasController(store: BoardStore(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
+        let busyChanges = OSAllocatedUnfairLock(initialState: 0)
+        let shapeChanges = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = c.inkControls.busy } onChange: { busyChanges.withLock { $0 += 1 } }
+        withObservationTracking { _ = c.inkControls.offersShape } onChange: { shapeChanges.withLock { $0 += 1 } }
+
+        var deskChanges = 0
+        let subscription = c.objectWillChange.sink { _ in deskChanges += 1 }
+        defer { subscription.cancel() }
+
+        c.inkSelection = nil
+        c.inkSelection = nil
+        c.inkControls.updateShape(false)
+        c.canvasViewDidBeginUsingTool(c.canvas)
+        XCTAssertTrue(c.inkControls.busy)
+        XCTAssertEqual(busyChanges.withLock { $0 }, 1)
+        XCTAssertEqual(shapeChanges.withLock { $0 }, 0)
+        XCTAssertEqual(deskChanges, 0)
+
+        c.inkControls.updateShape(true)
+        XCTAssertEqual(shapeChanges.withLock { $0 }, 1)
+        XCTAssertEqual(deskChanges, 0)
+        c.inkSelection = PKDrawing()
+        c.inkSelection = nil
+        c.inkSelection = nil
+        XCTAssertEqual(deskChanges, 2, "Notify once for selection and once for dismissal, never for an already-empty lasso.")
+    }
+
+    @MainActor
+    func testHistoryButtonsObserveUndoAndRedoIndependently() {
+        let ink = CanvasInkControlState()
+        let undoChanges = OSAllocatedUnfairLock(initialState: 0)
+        let redoChanges = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = ink.canUndo } onChange: { undoChanges.withLock { $0 += 1 } }
+        withObservationTracking { _ = ink.canRedo } onChange: { redoChanges.withLock { $0 += 1 } }
+
+        ink.updateHistory(undo: false, redo: false)
+        ink.updateHistory(undo: true, redo: false)
+        XCTAssertEqual(undoChanges.withLock { $0 }, 1)
+        XCTAssertEqual(redoChanges.withLock { $0 }, 0)
+        ink.updateHistory(undo: true, redo: true)
+        XCTAssertEqual(redoChanges.withLock { $0 }, 1)
+    }
+
+    @MainActor
+    func testBackupAvailabilityTracksOnlyActualRecordingLockChanges() {
+        let c = CanvasController(store: BoardStore(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
+        var edges = [Bool]()
+        let subscription = c.voice.lockChanges.sink { edges.append($0) }
+        defer { subscription.cancel() }
+
+        XCTAssertFalse(c.inkControls.recordingLocked)
+        c.voice.caption = "Partial"
+        c.voice.preparing = true
+        XCTAssertTrue(c.inkControls.recordingLocked)
+        c.voice.busy = "Transcribing"
+        c.voice.preparing = false
+        c.voice.busy = "More work"
+        XCTAssertTrue(c.inkControls.recordingLocked)
+        c.voice.caption = "Final"
+        c.voice.busy = ""
+        XCTAssertFalse(c.inkControls.recordingLocked)
+        XCTAssertEqual(edges, [false, true, false])
     }
 
     func testCorrectionIdentityTracksPartialErasureButNotPageTranslation() {
@@ -157,7 +226,7 @@ extension PencilTests {
         c.paper = .dark
         let ink = PKInk(.pen, color: .black)
         let source = (0..<260).map { n in
-            mark(CGPoint(x: 1000 + n * 30, y: 200), ink,
+            mark(CGPoint(x: 1000 + n * 30, y: 200), n == 0 ? PKInk(.pen, color: .red) : ink,
                  date: Date(timeIntervalSinceReferenceDate: Double(n)), seed: UInt32(n))
         }
         let selectedSeed: UInt32 = 123
@@ -165,6 +234,7 @@ extension PencilTests {
         var initial = source
         initial[slot].transform = CGAffineTransform(translationX: -1070 - CGFloat(slot * 30), y: -300)
         c.replaceInk(PKDrawing(strokes: initial))
+        c.go(to: CGPoint(x: 100, y: 0), animated: false)
         let polygon = [CGPoint(x: -80, y: -110), CGPoint(x: -50, y: -110),
                        CGPoint(x: -50, y: -90), CGPoint(x: -80, y: -90)].map {
             InkSample(point: $0, time: 0, force: 1, altitude: 1, azimuth: 0, roll: 0)
@@ -174,9 +244,34 @@ extension PencilTests {
         XCTAssertEqual(found.randomSeed, selectedSeed)
         XCTAssertEqual(found.ink.color.inkHex, "#000000")
         XCTAssertLessThan(found.renderBounds.maxX, 0)
-        let original = c.drawing
+        let original = c.drawing.strokes
+        let display = c.canvas.drawing.strokes
+        XCTAssertTrue(c.visible.intersects(found.renderBounds), "Capture the selected ink, not an empty viewport.")
+        XCTAssertEqual(original[slot].ink.color.inkHex, "#000000")
+        XCTAssertEqual(display[slot].ink.color.inkHex.lowercased(), "#ffffff")
+        XCTAssertEqual(display.first?.ink.color.inkHex.lowercased(), "#ff0000")
         _ = c.snapshot()
-        XCTAssertEqual(c.drawing, original) // screenshot must never mutate the live dark-paper palette
+
+        // The canonical getter creates a new PKDrawing wrapper each time.
+        // Compare the ordered native stroke content in both coordinate spaces.
+        func assertSameInk(_ before: [PKStroke], _ after: [PKStroke]) {
+            XCTAssertEqual(before.count, after.count)
+            for (old, new) in zip(before, after) {
+                XCTAssertEqual(new.randomSeed, old.randomSeed)
+                XCTAssertEqual(new.ink.inkType, old.ink.inkType)
+                XCTAssertEqual(new.ink.color.inkHex, old.ink.color.inkHex)
+                XCTAssertEqual(new.ink.color.cgColor.alpha, old.ink.color.cgColor.alpha, accuracy: 0.0001)
+                XCTAssertEqual(new.transform, old.transform)
+                XCTAssertEqual(new.renderBounds, old.renderBounds)
+                XCTAssertEqual(new.maskedPathRanges, old.maskedPathRanges)
+                XCTAssertEqual(new.path.creationDate, old.path.creationDate)
+                XCTAssertEqual(new.path.map(\.location), old.path.map(\.location))
+                XCTAssertEqual(new.path.map(\.timeOffset), old.path.map(\.timeOffset))
+                XCTAssertEqual(new.path.map(\.size), old.path.map(\.size))
+            }
+        }
+        assertSameInk(original, c.drawing.strokes)
+        assertSameInk(display, c.canvas.drawing.strokes)
 
         // The number of strokes and their dates stay unchanged; only the
         // native placement changes. Don't rely on a save/delegate callback.
@@ -187,6 +282,103 @@ extension PencilTests {
         c.canvas.drawing = live
         c.selectInk(polygon)
         XCTAssertNil(c.inkSelection)
+    }
+
+    // Timestamp/seed collisions intentionally span disjoint regions. Only
+    // writer-certified native slots are identities; dates just resolve the
+    // legacy persisted group relation.
+    func testEditedPackedIndexMatchesNativeSlotOrderAndGroupExpansion() {
+        let ink = PKInk(.pen, color: .black)
+        let sharedDate = Date(timeIntervalSinceReferenceDate: 1)
+        let original = (0..<300).map { i in
+            mark(CGPoint(x: i * 20, y: 0), ink,
+                 date: (i == 5 || i == 295) ? sharedDate : Date(timeIntervalSinceReferenceDate: Double(i + 10)))
+        }
+        let groups = [original[5].groupKey: "group"]
+        var live = PKDrawing(strokes: original)
+        let index = CanvasInkSpatialIndex(live, groups: groups)
+        let removed = IndexSet([2, 4, 61, 130])
+        var next = PKDrawing(strokes: original.enumerated().compactMap { removed.contains($0.offset) ? nil : $0.element })
+        XCTAssertTrue(index.advance(from: live, to: next, edit: .remove(removed), groups: groups))
+        live = next
+        var copy = live.strokes
+        copy[3].transform = CGAffineTransform(translationX: 500, y: 900)
+        next = PKDrawing(strokes: copy)
+        XCTAssertTrue(index.advance(from: live, to: next, edit: .replace(IndexSet(integer: 3)), groups: groups))
+        live = next
+        copy.append(mark(CGPoint(x: 18, y: 900), ink, date: sharedDate))
+        next = PKDrawing(strokes: copy)
+        XCTAssertTrue(index.advance(from: live, to: next, edit: .append(1), groups: groups))
+        for rect in [CGRect(x: 0, y: -3, width: 200, height: 10),
+                     CGRect(x: -20, y: 800, width: 650, height: 250),
+                     CGRect(x: -100, y: -100, width: 10000, height: 1200)] {
+            XCTAssertEqual(index.candidates(in: rect), copy.indices.filter { copy[$0].renderBounds.intersects(rect) })
+        }
+        var expanded = IndexSet()
+        index.addMembers(of: ["group"], to: &expanded)
+        XCTAssertEqual(expanded, IndexSet(copy.indices.filter { copy[$0].groupKey == original[5].groupKey }))
+        // Same native count is not evidence that an external replacement was ours.
+        var unrelated = next
+        unrelated.strokes[0] = mark(CGPoint(x: -100, y: 0), ink)
+        XCTAssertFalse(index.advance(from: unrelated, to: next, edit: .replace(IndexSet(integer: 0)), groups: groups))
+    }
+
+    func testRejectedInkOverlayBudgetLeavesCurrentSnapshotUsable() {
+        let ink = PKInk(.pen, color: .black)
+        let source = (0..<300).map { mark(CGPoint(x: $0 * 20, y: 0), ink) }
+        let live = PKDrawing(strokes: source)
+        let index = CanvasInkSpatialIndex(live, groups: [:])
+        var copy = source
+        let warm = IndexSet(integersIn: 0..<127)
+        for slot in warm { copy[slot].transform = CGAffineTransform(translationX: 0, y: 700) }
+        let patch = PKDrawing(strokes: copy)
+        XCTAssertTrue(index.advance(from: live, to: patch, edit: .replace(warm), groups: [:]))
+        for slot in 127..<129 { copy[slot].transform = CGAffineTransform(translationX: 0, y: 700) }
+        XCTAssertFalse(index.advance(from: patch, to: PKDrawing(strokes: copy),
+                                     edit: .replace(IndexSet(integersIn: 127..<129)), groups: [:]))
+        XCTAssertEqual(index.source, patch)
+        for rect in [CGRect(x: 0, y: 690, width: 5000, height: 30),
+                     CGRect(x: 2500, y: -10, width: 150, height: 30)] {
+            XCTAssertEqual(index.candidates(in: rect), patch.strokes.indices.filter {
+                patch.strokes[$0].renderBounds.intersects(rect)
+            })
+        }
+    }
+
+    @MainActor
+    func testWarmLassoGroupFollowsMoveUndoRedoAndKeepsDrawOrder() {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        let ink = PKInk(.pen, color: .black)
+        let original = (0..<300).map { slot in
+            let point = slot == 4 ? CGPoint(x: 90, y: 160) :
+                slot == 271 ? CGPoint(x: 890, y: 160) :
+                CGPoint(x: 100 + slot * 13, y: 850)
+            return mark(point, ink, date: Date(timeIntervalSinceReferenceDate: Double(slot + 1)),
+                        seed: UInt32(slot))
+        }
+        c.replaceInk(PKDrawing(strokes: original))
+        lassoRectangle(c, CGRect(x: 70, y: 145, width: 860, height: 30))
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+        c.groupInk(true)
+        c.undoManager?.removeAllActions()
+        let old = CGRect(x: 75, y: 145, width: 35, height: 30)
+        let moved = old.offsetBy(dx: 25, dy: 170)
+        lassoRectangle(c, old)
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+        c.transformSelection(by: CGAffineTransform(translationX: 25, y: 170))
+        XCTAssertEqual(c.drawing.strokes.map(\.randomSeed), original.map(\.randomSeed))
+        lassoRectangle(c, old)
+        XCTAssertNil(c.inkSelection)
+        lassoRectangle(c, moved)
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+        c.undo()
+        lassoRectangle(c, old)
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
+        c.redo()
+        lassoRectangle(c, moved)
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
     }
 
     func testPackedSpatialIndexMatchesLinearScanIncludingOversizedBounds() {
@@ -208,6 +400,120 @@ extension PencilTests {
 }
 
 extension PencilTests {
+    // Feed the production UIKit action with deterministic finger positions, not
+    // directly into beginBoardZoom (which would bypass object hit testing).
+    @MainActor
+    private final class FixturePinch: UIPinchGestureRecognizer {
+        weak var surface: UIView?
+        var center = CGPoint.zero
+        var phase: UIGestureRecognizer.State = .possible
+        override var state: UIGestureRecognizer.State {
+            get { phase }
+            set { phase = newValue }
+        }
+        override var numberOfTouches: Int { phase == .ended ? 0 : 2 }
+        override func location(in view: UIView?) -> CGPoint {
+            surface?.convert(center, to: view) ?? .zero
+        }
+        override func location(ofTouch i: Int, in view: UIView?) -> CGPoint {
+            let p = CGPoint(x: center.x + (i == 0 ? -18 : 18), y: center.y)
+            return surface?.convert(p, to: view) ?? .zero
+        }
+    }
+
+    @MainActor
+    private func fixtureImage() -> Data {
+        let size = CGSize(width: 8, height: 8)
+        return UIGraphicsImageRenderer(size: size).pngData {
+            $0.cgContext.setFillColor(UIColor.blue.cgColor)
+            $0.cgContext.fill(CGRect(origin: .zero, size: size))
+        }
+    }
+
+    @MainActor
+    private final class CancelledRotation: UIRotationGestureRecognizer {
+        override var state: UIGestureRecognizer.State {
+            get { .cancelled }
+            set {}
+        }
+    }
+
+    @MainActor
+    func testPinchOverImageNavigatesWithoutEditingOrSelecting() throws {
+        for paged in [false, true] {
+            let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let path = root.appending(path: "pinch.mwpk")
+            let store = BoardStore(url: path)
+            let frame = CGRect(x: 220, y: 280, width: 300, height: 220)
+            let item = BoardBlock(kind: .image, frame: frame, data: fixtureImage())
+            _ = try store.save(Board(center: CGPoint(x: frame.midX, y: frame.midY),
+                                     blocks: [item], pages: paged ? NotePages() : nil))
+            let c = makeBoard(path)
+            let gesture = FixturePinch()
+            gesture.surface = c.view
+            for (tool, selection, factor): (Instrument, String?, CGFloat) in [
+                (.pen, nil, 1.5), (.move, nil, 0.85), (.pen, item.id, 1.2)
+            ] {
+                c.instrument = tool
+                c.selected = selection
+                let before = c.canvas.zoomScale
+                gesture.center = c.canvas.convert(
+                    CGPoint(x: (frame.midX + c.inkOrigin.x) * before,
+                            y: (frame.midY + c.inkOrigin.y) * before), to: c.view)
+                gesture.phase = .began
+                c.magnify(gesture)
+                gesture.scale = factor
+                gesture.phase = .changed
+                c.magnify(gesture)
+                gesture.phase = .ended
+                c.magnify(gesture)
+                XCTAssertEqual(c.canvas.zoomScale, before * factor, accuracy: 0.001)
+                XCTAssertEqual(c.selected, selection)
+                XCTAssertEqual(c.blocks, [item])
+                XCTAssertFalse(c.undoManager?.canUndo ?? false)
+                XCTAssertTrue(c.canvas.panGestureRecognizer.isEnabled)
+            }
+            c.save()
+            XCTAssertEqual(try store.load().blocks, [item])
+        }
+    }
+
+    @MainActor
+    func testPinchOnSelectedImageResizesOnlyImageAndUndoesOnce() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appending(path: "selected.mwpk")
+        let c = makeBoard(path)
+        c.apply(BoardBlock(kind: .image, data: fixtureImage()))
+        let item = try XCTUnwrap(c.activeBlock)
+        c.undoManager?.removeAllActions()
+        let zoom = c.canvas.zoomScale
+        let offset = c.canvas.contentOffset
+        let gesture = FixturePinch()
+        gesture.surface = c.view
+        gesture.center = c.canvas.convert(
+            CGPoint(x: (item.frame.midX + c.inkOrigin.x) * zoom,
+                    y: (item.frame.midY + c.inkOrigin.y) * zoom), to: c.view)
+        gesture.phase = .began
+        c.magnify(gesture)
+        gesture.scale = 1.5
+        gesture.phase = .changed
+        c.magnify(gesture)
+        c.turnObject(CancelledRotation()) // A secondary recognizer cannot discard the primary edit.
+        gesture.phase = .ended
+        c.magnify(gesture)
+        XCTAssertEqual(c.canvas.zoomScale, zoom)
+        XCTAssertEqual(c.canvas.contentOffset, offset)
+        XCTAssertEqual(c.activeBlock?.id, item.id)
+        let resized = try XCTUnwrap(c.activeBlock)
+        XCTAssertEqual(resized.frame.width, item.frame.width * 1.5, accuracy: 0.001)
+        XCTAssertEqual(resized.frame.height, item.frame.height * 1.5, accuracy: 0.001)
+        c.undo()
+        XCTAssertEqual(c.blocks, [item])
+        XCTAssertFalse(c.undoManager?.canUndo ?? false)
+    }
+
     @MainActor
     func testPinchKeepsLastTwoTouchViewportOnLift() {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -707,7 +1013,10 @@ extension PencilTests {
             let copy = try GraphProposal.read(GraphTutor.context(source), base: source).0
             XCTAssertEqual(copy.layers, source.layers)
         }
-        XCTAssertLessThan(try XCTUnwrap(TutorCompletion.prompts["graph"]).utf16.count, 1490)
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            let graphPrompt = try TutorPrompts.text("native.graph", language: language)
+            XCTAssertLessThan(graphPrompt.utf16.count, 1490, "Graph prompt in \(language)")
+        }
         let half = GraphLayer(kind: .formula, text: "x^2+y^2=9", lower: 0, upper: 3)
         let circle = try XCTUnwrap(GraphFunction(half, source))
         let view = GraphViewport(source, CGSize(width: 640, height: 480))

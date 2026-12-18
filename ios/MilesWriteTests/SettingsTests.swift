@@ -3,6 +3,45 @@ import SwiftUI
 @testable import MilesWrite
 
 final class SettingsTests: XCTestCase {
+    @MainActor
+    func testShelfReturnUsesNotebookIdentityAndNeverCrossesWorkspaceOrLock() {
+        let place = ShelfNavigation()
+        let guest = ShelfNavigation.Scope(workspace: "local", generation: 1)
+        let other = ShelfNavigation.Scope(workspace: "account", generation: 2)
+        let first = UUID(), saved = UUID()
+        let visible: Set<UUID> = [first, saved]
+        place.select("Science", in: guest)
+        place.scrolled(to: saved, first: first, visible: visible, filter: "Science", in: guest, epoch: place.epoch)
+        place.scrolled(to: nil, first: first, visible: visible, filter: "Science", in: guest, epoch: place.epoch)
+        XCTAssertEqual(place.filter(in: guest), "Science")
+        XCTAssertEqual(place.anchor(in: guest, visible: visible), saved)
+        XCTAssertNil(place.anchor(in: guest, visible: [first])) // archived/moved while closed
+        XCTAssertNil(place.filter(in: other))
+        XCTAssertNil(place.anchor(in: nil, visible: visible))
+        let scienceEpoch = place.epoch
+        place.select("", in: guest) // Unfiled is distinct from All.
+        XCTAssertEqual(place.filter(in: guest), "")
+        place.select("Science", in: guest)
+        place.scrolled(to: saved, first: first, visible: visible, filter: "Science", in: guest, epoch: scienceEpoch)
+        XCTAssertNil(place.anchor(in: guest, visible: visible)) // old layout after A → B → A
+        place.select("", in: guest)
+        place.scrolled(to: saved, first: first, visible: visible, filter: "Science", in: guest, epoch: place.epoch)
+        XCTAssertNil(place.anchor(in: guest, visible: visible))
+        place.scrolled(to: saved, first: first, visible: visible, filter: "", in: guest, epoch: place.epoch)
+        place.scrolled(to: first, first: first, visible: visible, filter: "", in: guest, epoch: place.epoch)
+        XCTAssertNil(place.anchor(in: guest, visible: visible)) // preserve header at top
+        let staleEpoch = place.epoch
+        place.transition(to: nil)
+        place.transition(to: guest)
+        place.scrolled(to: saved, first: first, visible: visible, filter: nil, in: guest, epoch: staleEpoch)
+        XCTAssertNil(place.anchor(in: guest, visible: visible))
+        XCTAssertNil(place.filter(in: guest))
+        place.select("Science", in: guest)
+        place.transition(to: other)
+        XCTAssertNil(place.filter(in: guest))
+        XCTAssertNil(place.filter(in: other))
+    }
+
     func testLegacyPapersAndAllPatternToneCombinations() throws {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
@@ -23,6 +62,17 @@ final class SettingsTests: XCTestCase {
 
     @MainActor
     func testPagedDotsMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
+        try assertPagedPatternMatchesOriginalPixels(.dots)
+    }
+
+    @MainActor
+    func testPagedLinesAndGridMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
+        try assertPagedPatternMatchesOriginalPixels(.lines)
+        try assertPagedPatternMatchesOriginalPixels(.grid)
+    }
+
+    @MainActor
+    private func assertPagedPatternMatchesOriginalPixels(_ pattern: Paper.Pattern) throws {
         // A fixed device-pixel window keeps even the 8× zoom case small.
         func pixels(_ draw: (CGContext) -> Void) throws -> Data {
             let width = 320, height = 320
@@ -45,13 +95,13 @@ final class SettingsTests: XCTestCase {
         for (origin, zoom, displayScale, style, tone) in cases {
             let rect = CGRect(origin: origin, size: CGSize(width: NotePages.size.width * zoom,
                                                            height: NotePages.size.height * zoom))
-            let paper = Paper(pattern: .dots, tone: tone)
+            let paper = Paper(pattern: pattern, tone: tone)
             let traits = UITraitCollection(userInterfaceStyle: style)
             let actual = try pixels { g in
                 g.scaleBy(x: displayScale, y: displayScale)
                 NotePages.paint(paper, in: rect, context: g, traits: traits)
             }
-            // Independent reference: the previous renderer appended each ellipse directly.
+            // Independent reference: append each mark to the transformed context directly.
             let expected = try pixels { g in
                 g.scaleBy(x: displayScale, y: displayScale)
                 g.setFillColor(paper.background.resolvedColor(with: traits).cgColor)
@@ -60,15 +110,31 @@ final class SettingsTests: XCTestCase {
                 g.translateBy(x: rect.minX, y: rect.minY)
                 let scale = rect.width / NotePages.size.width
                 g.scaleBy(x: scale, y: scale)
-                g.setFillColor(paper.marks.resolvedColor(with: traits).cgColor)
-                for y in stride(from: CGFloat(24), to: NotePages.size.height, by: 24) {
-                    for x in stride(from: CGFloat(24), to: NotePages.size.width, by: 24) {
-                        g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+                if pattern == .dots {
+                    g.setFillColor(paper.marks.resolvedColor(with: traits).cgColor)
+                    for y in stride(from: CGFloat(24), to: NotePages.size.height, by: 24) {
+                        for x in stride(from: CGFloat(24), to: NotePages.size.width, by: 24) {
+                            g.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
+                        }
                     }
+                    g.fillPath()
+                } else {
+                    g.setStrokeColor(paper.marks.resolvedColor(with: traits).cgColor)
+                    g.setLineWidth(0.85)
+                    for y in stride(from: CGFloat(24), to: NotePages.size.height, by: 24) {
+                        g.move(to: CGPoint(x: 0, y: y))
+                        g.addLine(to: CGPoint(x: NotePages.size.width, y: y))
+                    }
+                    if pattern == .grid {
+                        for x in stride(from: CGFloat(24), to: NotePages.size.width, by: 24) {
+                            g.move(to: CGPoint(x: x, y: 0))
+                            g.addLine(to: CGPoint(x: x, y: NotePages.size.height))
+                        }
+                    }
+                    g.strokePath()
                 }
-                g.fillPath()
             }
-            XCTAssertEqual(actual, expected, "zoom=\(zoom), scale=\(displayScale), tone=\(tone)")
+            XCTAssertEqual(actual, expected, "pattern=\(pattern), zoom=\(zoom), scale=\(displayScale), tone=\(tone)")
         }
     }
 
@@ -426,6 +492,29 @@ extension SettingsTests {
         }
     }
 
+    func testTutorialBookmarkResumesWithoutChangingTheFirstOffer() throws {
+        let suite = "TutorialBookmarkTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), .write)
+        defaults.set(TutorialLaunch.State.seen.rawValue, forKey: TutorialLaunch.key)
+        for chapter in TutorialChapter.allCases {
+            TutorialBookmark.save(chapter, defaults: defaults)
+            XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), chapter)
+            XCTAssertEqual(TutorialBookmark.start(firstVisit: true, defaults: defaults), .write)
+        }
+        // Merely visiting the last lesson is not the same as tapping Done.
+        XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), .keep)
+        TutorialBookmark.clear(defaults: defaults)
+        XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), .write)
+        XCTAssertNil(defaults.object(forKey: TutorialBookmark.key))
+        XCTAssertEqual(defaults.string(forKey: TutorialLaunch.key), TutorialLaunch.State.seen.rawValue)
+
+        defaults.set(999, forKey: TutorialBookmark.key)
+        XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), .write)
+    }
+
     func testNotebookPDFScopeNeverGuessesFromViewport() throws {
         let selectedPDF = BoardBlock(kind: .pdf, title: "Handout")
         let selectedImage = BoardBlock(kind: .image, title: "Photo")
@@ -557,9 +646,9 @@ extension SettingsTests {
     func testTutorLocalizedActionsAndConfirmation() throws {
         let controls = ["画板预览", "将修改红框内的原稿", "确认修改原稿？", "确认修改", "取消",
                         "应用到画板", "应用到这一步", "上一步", "下一步", "放弃", "定位", "朗读这一步",
-                        "助教模式", "助教偏好", "撤销助教操作", "加宽助教", "收起助教", "恢复宽度",
+                        "助教偏好", "撤销助教操作", "加宽助教", "收起助教", "恢复宽度",
                         "本机语音输入", "数学与经济学作图", "AI 整理草图"]
-        let keys = controls + TutorIntent.modes + TutorStep.Action.allCases.map(\.titleKey)
+        let keys = controls + TutorStep.Action.allCases.map(\.titleKey)
         for code in ["en", "zh-Hant"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource:code,ofType:"lproj"))
             let locale = try XCTUnwrap(Bundle(path:path))

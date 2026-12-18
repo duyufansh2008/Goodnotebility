@@ -194,6 +194,7 @@ iOS 26 及以上可从普通图片的更多菜单进入「图片批注」。第�
 
 ```sh
 ios/ci/test.sh smoke   # 8 个防止丢数据、隐私泄露或格式不兼容的 XCTest
+ios/ci/test.sh changed # 同仓 PR，无法验证 diff 时回退全量
 ios/ci/test.sh full    # 离线全量，含 UI 行为断言
 ios/ci/test.sh preview # 离线全量加展示附件
 ios/ci/test.sh ocr     # 可联网、有意验证真实 OCR 模型或下载时单独运行
@@ -210,9 +211,9 @@ shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
 
 设备包使用 CocoaPods。运行 `ios/ci/package.sh` 时，在临时工程中为 GoogleSignIn 10.1.0 与 MLKitDigitalInkRecognition 8.0.0 解析同一套依赖，保留原工程的 SwiftPM 配置。直接打开原工程不含 Digital Ink，便于在没有对应 SDK 架构的环境中开发。
 
-- 同仓 PR 验证合并快照上的冒烟测试和设备编译；不让 fork PR 使用专用 Xcode runner。main 的 iOS 变更运行完整离线 XCTest；真实 OCR 下载不作为分支及标签门槛。feature/write-ios 和 release/ios-* 分支运行全套测试并保留正式预览。分支推送的未签名 IPA 与校验文件保留 14 天。
+- 同仓 PR 验证合并快照上的八项核心用例与按 diff 选择的专项 XCTest，并检查设备编译；不让 fork PR 使用专用 Xcode runner。main 的 iOS 变更运行完整离线 XCTest；真实 OCR 下载不作为分支及标签门槛。feature/write-ios 和 release/ios-* 分支运行全套测试并保留正式预览。常规 PR 和分支推送只构建并检查未签名的设备 App、Widget 和内嵌资源，不会压缩或上传 IPA，也不会发布版本。
 - 推送 ios-v* 标签将构建设备包并发布 IPA 和 SHA-256 校验文件。ios-v1.0.0 等纯数字版本为 GitHub 正式版，带后缀的标签为预发布版。只复用本工作流在 main 的成功 push 中对同一 commit 实际跑过的全套 XCTest；找不到证明（包括 API 不可用）就直接测试标签。发布同时要求当前标签的设备包通过。
-- 工作流进入默认分支后，可从 Actions 手动运行。默认不签名。若在 main 勾选 sign，工作流会自动签名并仅上传 Ad Hoc 构建产物，供描述文件中登记的设备使用。签名失败会终止任务。
+- 工作流进入默认分支后，可从 Actions 手动运行。默认仅验证。若确实需要未签名安装包，在目标分支勾选 `unsigned_ipa`；若需要 Ad Hoc，只能在 main 勾选 `sign`。两项互斥。两种手动操作都只保存本次 IPA 和 SHA-256 校验文件 14 天，不创建 Release。签名失败会终止任务。
 
 ### 可选的 Ad Hoc 签名
 

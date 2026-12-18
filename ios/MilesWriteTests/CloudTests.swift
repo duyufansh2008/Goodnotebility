@@ -4,13 +4,18 @@ import XCTest
 @testable import MilesWrite
 
 final class CloudTests: XCTestCase {
+    // Only a Bool crosses back to the main actor, not XCTestCase or XCTWaiter.Result.
+    private static func didFulfill(_ signal: XCTestExpectation) async -> Bool {
+        await XCTWaiter.fulfillment(of: [signal], timeout: 2) == .completed
+    }
+
     @MainActor
     func testCancelledBrowserWaitClosesOnlyThatSessionAndIgnoresItsLateReply() async throws {
         let first = CloudBrowserAuthorization()
         let obsolete = URL(fileURLWithPath: "/obsolete")
         var stops = 0
-        let waiting = expectation(description: "browser started")
-        let cancelled = expectation(description: "caller resumed on cancellation")
+        let waiting = XCTestExpectation(description: "browser started")
+        let cancelled = XCTestExpectation(description: "caller resumed on cancellation")
         let worker = Task { @MainActor in
             defer { cancelled.fulfill() }
             do {
@@ -21,9 +26,11 @@ final class CloudTests: XCTestCase {
                 XCTFail("Cancelled authorization must not return a URL")
             } catch is CancellationError {} catch { XCTFail("Unexpected failure: \(error)") }
         }
-        await fulfillment(of: [waiting], timeout: 2)
+        let waitingInTime = await Self.didFulfill(waiting)
+        XCTAssertTrue(waitingInTime)
         worker.cancel()
-        await fulfillment(of: [cancelled], timeout: 2)
+        let cancelledInTime = await Self.didFulfill(cancelled)
+        XCTAssertTrue(cancelledInTime)
         XCTAssertEqual(stops, 1)
         first.cancel()
         XCTAssertEqual(stops, 1)
@@ -413,71 +420,65 @@ extension CloudTests {
     }
 }
 
+// Both URLProtocol fixtures are driven synchronously by URL loading on arbitrary threads.
+// The reference is shareable, but the value is only accessible inside this one lock.
+// The type constraints keep each stored value, capture and returned snapshot Sendable.
+final class LockedDriveFixtureState<State: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: State
+
+    init(_ value: State) { self.value = value }
+
+    func withLock<Result: Sendable>(_ operation: @Sendable (inout State) -> Result) -> Result {
+        lock.withLock { operation(&value) }
+    }
+}
+
 // No OAuth request or Google API call leaves this test's ephemeral session.
 // Every URL, including unexpected ones, is intercepted and fails closed.
 private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
-    private static let lock = NSLock()
-    private static var payload: Data?
-    private static var recoveryBatches: [String: Data] = [:]
-    private static var offline = false
-    private static var attempts = 0
+    private struct Configuration: Sendable {
+        var payload: Data?
+        var offline = false
+        var hold: String?
+        var tokenStatus = 200
+        var partial = false
+        var listedChecksum: String?
+        var recoveryBatches: [String: Data] = [:]
+    }
 
-    private static var hold: String?
-    private static var tokenStatus = 200
-    private static var stopped = 0
-    private static var waiting = 0
-    private static var uploadMethods: [String] = []
-    private static var mediaCount = 0
-    private static var listedChecksum: String?
-    private static var partial = false
+    private struct State: Sendable {
+        var config = Configuration()
+        var attempts = 0, stopped = 0, waiting = 0, mediaCount = 0
+        var uploadMethods: [String] = []
+    }
+
+    private static let fixture = LockedDriveFixtureState(State())
 
     static func update(_ data: Data?, offline: Bool, hold: String? = nil, tokenStatus: Int = 200, partial: Bool = false, checksum: String? = nil) {
-        lock.lock()
-        defer { lock.unlock() }
-        Self.offline = offline
-        Self.hold = hold
-        Self.tokenStatus = tokenStatus
-        Self.partial = partial
-        Self.listedChecksum = checksum
-        Self.mediaCount = 0
-        stopped = 0
-        waiting = 0
-        uploadMethods = []
-        payload = data
-        recoveryBatches = [:]
-        attempts = 0
+        let config = Configuration(payload: data, offline: offline, hold: hold, tokenStatus: tokenStatus,
+                                   partial: partial, listedChecksum: checksum)
+        fixture.withLock { $0 = State(config: config) }
     }
 
     static func configureRecovery(_ batches: [Data]) {
-        lock.lock()
-        defer { lock.unlock() }
-        recoveryBatches = Dictionary(uniqueKeysWithValues: batches.enumerated().map { ("recovery-\($0.offset)", $0.element) })
+        fixture.withLock {
+            $0.config.recoveryBatches = Dictionary(uniqueKeysWithValues: batches.enumerated().map { ("recovery-\($0.offset)", $0.element) })
+        }
     }
 
-    static var mediaReads: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return mediaCount
-    }
-
-    static var reads: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return attempts
+    static var mediaReads: Int { fixture.withLock { $0.mediaCount } }
+    static var reads: Int { fixture.withLock { $0.attempts } }
+    static var transfers: (held: Int, cancelled: Int, methods: [String]) {
+        fixture.withLock { ($0.waiting, $0.stopped, $0.uploadMethods) }
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    static var transfers: (held: Int, cancelled: Int, methods: [String]) {
-        lock.lock()
-        defer { lock.unlock() }
-        return (waiting, stopped, uploadMethods)
-    }
 
     override func stopLoading() {
-        Self.lock.lock()
-        defer { Self.lock.unlock() }
-        if request.url?.path == Self.hold { Self.stopped += 1 }
+        guard let path = request.url?.path else { return }
+        Self.fixture.withLock { if path == $0.config.hold { $0.stopped += 1 } }
     }
 
     override func startLoading() {
@@ -485,22 +486,15 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
-        Self.lock.lock()
-        let data = Self.payload
-        let fail = Self.offline
-        let status = Self.tokenStatus
-        let partial = Self.partial
-        let recovery = Self.recoveryBatches
-        let checksum = Self.listedChecksum
-        if url.path == "/drive/v3/files/mock" { Self.mediaCount += 1 }
-        if url.path == "/drive/v3/changes" { Self.attempts += 1 }
-        if url.path == "/upload/drive/v3/files" {
-            Self.uploadMethods.append(request.value(forHTTPHeaderField: "Content-Range") ?? url.query ?? "")
+        let range = request.value(forHTTPHeaderField: "Content-Range")
+        let config = Self.fixture.withLock { state in
+            if url.path == "/drive/v3/files/mock" { state.mediaCount += 1 }
+            if url.path == "/drive/v3/changes" { state.attempts += 1 }
+            if url.path == "/upload/drive/v3/files" { state.uploadMethods.append(range ?? url.query ?? "") }
+            if url.path == state.config.hold { state.waiting += 1 }
+            return state.config
         }
-        let hold = url.path == Self.hold
-        if hold { Self.waiting += 1 }
-        Self.lock.unlock()
-        if hold { return } // A connection which never delivers its response.
+        if url.path == config.hold { return } // A connection which never delivers its response.
         var responseCode = 200
         let fixture = "drive-unittest"
         var headers = ["Content-Type": "application/json"]
@@ -515,29 +509,29 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
                 client?.urlProtocol(self, didFailWithError: URLError(.userAuthenticationRequired))
                 return
             }
-            responseCode = status
+            responseCode = config.tokenStatus
             json = ["subject": fixture, "token": "mock", "expires": 4_000_000_000_000]
         case "/drive/v3/changes/startPageToken":
             json = ["startPageToken": "initial"]
         case "/drive/v3/changes":
-            if fail {
+            if config.offline {
                 client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
                 return
             }
             var list: [[String: Any]] = []
-            if let data {
+            if let data = config.payload {
                 var file = ["name": "miles-write-v1-mock.json", "id": "mock", "size": String(data.count)]
-                file["sha256Checksum"] = checksum
+                file["sha256Checksum"] = config.listedChecksum
                 list.append(["file": file])
             }
             json = ["newStartPageToken": "incremental", "changes": list]
         case "/drive/v3/files":
-            json = ["files": recovery.map { id, bytes in
+            json = ["files": config.recoveryBatches.map { id, bytes in
                 ["id": id, "name": "miles-write-v1-\(id).json", "size": String(bytes.count)]
             }]
         case "/drive/v3/files/mock":
             json = [:]
-        case _ where recovery[url.lastPathComponent] != nil:
+        case _ where config.recoveryBatches[url.lastPathComponent] != nil:
             json = [:]
         case "/upload/drive/v3/files":
             if request.value(forHTTPHeaderField: "Content-Range")?.hasPrefix("bytes */") == true {
@@ -551,7 +545,7 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
                 }
                 if end + 1 < size {
                     responseCode = 308
-                    headers["Range"] = "bytes=0-\(partial ? end - 1 : end)"
+                    headers["Range"] = "bytes=0-\(config.partial ? end - 1 : end)"
                 }
             } else if url.query?.contains("uploadType=multipart") == true {
                 let type = request.value(forHTTPHeaderField: "Content-Type") ?? ""
@@ -569,8 +563,8 @@ private final class DriveSessionStub: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
-        let body = recovery[url.lastPathComponent] ??
-            (url.path == "/drive/v3/files/mock" ? data : (try? JSONSerialization.data(withJSONObject: json)))
+        let body = config.recoveryBatches[url.lastPathComponent] ??
+            (url.path == "/drive/v3/files/mock" ? config.payload : (try? JSONSerialization.data(withJSONObject: json)))
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body ?? Data())
         client?.urlProtocolDidFinishLoading(self)
@@ -610,7 +604,12 @@ extension CloudTests {
         let original = library.current
         defer { UserDefaults.standard.removeObject(forKey: "Drive.bidirectional." + original.id.uuidString) }
         try original.store.save(scene)
-        account.configureSync(id: original.id, title: original.name, library: library, save: { true }, mayReload: { true }) {
+        var canvasAllowsReload = true
+        var reloadChecks = 0
+        account.configureSync(id: original.id, title: original.name, library: library, save: { true }, mayReload: {
+            reloadChecks += 1
+            return canvasAllowsReload
+        }) {
             try WebBoard.export(scene, visible: .zero)
         }
 
@@ -632,13 +631,23 @@ extension CloudTests {
         try await eventually { DriveSessionStub.reads > 0 && !account.syncing }
         // An unsaved edit was made while the request was offline.
         scene.blocks[0].text = "offline"
+        account.editingSuspended = true
         account.accountPanelVisible = true
         DriveSessionStub.update(incoming, offline: false)
-        try await eventually { DriveSessionStub.reads > 0 && !account.syncing }
+        try await eventually { account.backupMessage == String(localized: "有远端更改，结束编辑后合并") }
+        let readsWhileBlocked = DriveSessionStub.reads
+        let checksWhileBlocked = reloadChecks
         XCTAssertEqual(try stored().cursor, "initial")
         XCTAssertEqual(try original.store.load().blocks.first?.text, "old")
+        canvasAllowsReload = false
         account.accountPanelVisible = false
-        try await eventually { DriveSessionStub.reads >= 2 && !account.syncing }
+        account.editingSuspended = false
+        // Closing the last known blocker must re-check the native canvas. It
+        // can later become ready without any CloudAccount property changing.
+        try await eventually { reloadChecks > checksWhileBlocked }
+        XCTAssertEqual(DriveSessionStub.reads, readsWhileBlocked)
+        canvasAllowsReload = true
+        try await eventually { DriveSessionStub.reads > readsWhileBlocked && !account.syncing }
         XCTAssertEqual(try stored().cursor, "initial")
         XCTAssertEqual(try original.store.load().blocks.first?.text, "old")
         XCTAssertTrue(try library.revisions().isEmpty)
@@ -1069,6 +1078,74 @@ extension CloudTests {
 }
 
 extension CloudTests {
+    @MainActor
+    func testDriveWorkerReusesOnlyExportedViewportSuffixAndSameTitle() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let book = Notebook(id: UUID(), name: "Notebook", filename: "test.mwpk", directory: folder)
+        let store = book.store, worker = DriveSnapshotWorker(), session = UUID()
+        let ledger = NotebookChangeSet.Ledger.shared
+        defer { ledger.publish([], at: store.url) }
+        let checkpoint = try store.save(Board(blocks: [BoardBlock(kind: .text, text: "Original")]))
+        let version = try BoardFileVersion(book)
+        let converted = try await worker.export(book, version: version)
+        XCTAssertNotNil(converted)
+        let moved = CGPoint(x: 220, y: 360)
+        try store.saveSuffix([], zoom: 2, center: moved, base: checkpoint, expected: version.journalFiles)
+        let viewport = try BoardFileVersion(book)
+        func publish(_ scope: NotebookChangeSet.Scope) {
+            let event = NotebookChangeSet(notebookID: book.id, url: store.url, session: session,
+                sequence: 1, previousCheckpoint: checkpoint, contentRevision: 0,
+                commit: .init(before: version.journalFiles, after: viewport.journalFiles,
+                              checkpoint: checkpoint, scope: scope, center: moved))
+            ledger.publish([event], at: store.url)
+        }
+        let missed = try await worker.hasSameDriveRecords(book, previouslyExported: version, current: viewport)
+        XCTAssertFalse(missed)
+        publish(.viewport)
+        let carried = try await worker.hasSameDriveRecords(book, previouslyExported: version, current: viewport)
+        let notExported = try await worker.hasSameDriveRecords(book, previouslyExported: nil, current: viewport)
+        XCTAssertTrue(carried)
+        XCTAssertFalse(notExported)
+        var renamed = book
+        renamed.name = "Changed title"
+        let renamedVersion = try BoardFileVersion(renamed)
+        let renamedCarried = try await worker.hasSameDriveRecords(renamed, previouslyExported: version, current: renamedVersion)
+        XCTAssertFalse(renamedCarried)
+        publish(.all)
+        let dirty = try await worker.hasSameDriveRecords(book, previouslyExported: version, current: viewport)
+        XCTAssertFalse(dirty)
+    }
+
+    func testDriveRecordProjectionIgnoresCameraButNotContentInBothEnvelopes() throws {
+        let scene = Board(blocks: [BoardBlock(kind: .text, text: "Original")])
+        for segmented in [false, true] {
+            func encode(_ scene: Board, visible: CGRect) throws -> Data {
+                try WebBoard.encode(scene, visible: visible, forceVersion5: segmented) { _ in nil }
+            }
+            let initial = try encode(scene, visible: .zero)
+            var receipt = CloudCheckpoint()
+            XCTAssertFalse(try CloudArchive.delta(title: "Same", board: initial, checkpoint: &receipt).isEmpty)
+            receipt.pending.removeAll() // remote acknowledgement in this fixture
+            let clock = receipt.clock, hashes = receipt.hashes, versions = receipt.versions
+            var moved = scene
+            moved.center = CGPoint(x: 4000, y: 5800)
+            moved.zoom = 2
+            let panned = try encode(moved, visible: CGRect(x: 1000, y: 2200, width: 200, height: 300))
+            XCTAssertNotEqual(initial, panned)
+            XCTAssertTrue(try CloudArchive.delta(title: "Same", board: panned, checkpoint: &receipt).isEmpty)
+            XCTAssertEqual(receipt.clock, clock)
+            XCTAssertEqual(receipt.hashes, hashes)
+            XCTAssertEqual(receipt.versions, versions)
+            XCTAssertTrue(receipt.pending.isEmpty)
+            var retry = receipt
+            retry.pending.insert("")
+            XCTAssertFalse(try CloudArchive.delta(title: "Same", board: panned, checkpoint: &retry).isEmpty)
+            moved.blocks[0].text = "Real edit"
+            XCTAssertFalse(try CloudArchive.delta(title: "Same", board: encode(moved, visible: .zero), checkpoint: &receipt).isEmpty)
+        }
+    }
+
     @MainActor
     func testSnapshotPrefersSegmentsOnlyForMultipleBatches() throws {
         let block = BoardBlock(kind: .text, text: "a")

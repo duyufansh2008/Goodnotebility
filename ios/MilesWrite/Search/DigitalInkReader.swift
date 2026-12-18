@@ -74,9 +74,11 @@ enum DigitalInkReader {
         let context = DigitalInkRecognitionContext(preContext: "", writingArea: area)
         guard context.preContext != nil else { return [] }
         try SearchModel.checkPower()
+        // Keep the SDK recognizer alive until this request returns without sending
+        // it to the SDK's completion queue. Only the continuation crosses over.
+        defer { withExtendedLifetime(reader) {} }
         let results: [String] = try await withCheckedThrowingContinuation { continuation in
-            reader.recognize(ink: MLKitDigitalInkRecognition.Ink(strokes: segments), context: context) { [reader] result, error in
-                _ = reader
+            reader.recognize(ink: MLKitDigitalInkRecognition.Ink(strokes: segments), context: context) { result, error in
                 if let error { continuation.resume(throwing: error); return }
                 continuation.resume(returning: result?.candidates.prefix(3).map { $0.text } ?? [])
             }

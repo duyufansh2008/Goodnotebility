@@ -1,6 +1,312 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "更早的备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Older Backups"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更早的備份"
+          }
+        }
+      }
+    },
+    "Google Drive 备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive Backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive 備份"
+          }
+        }
+      }
+    },
+    "备份当前笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back Up This Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份目前筆記"
+          }
+        }
+      }
+    },
+    "Google Drive 会在此账号保留私密的可编辑副本，可包含附件和录音，上限 16 MB。现有同步设置不会改变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive keeps a private, editable copy in this account. Backups can include attachments and recordings and are limited to 16 MB. Existing sync settings don’t change."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive 會在此帳號保留私密的可編輯副本，可包含附件和錄音，上限 16 MB。現有同步設定不會改變。"
+          }
+        }
+      }
+    },
+    "还没有 Drive V2 备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Drive V2 backups yet."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未有 Drive V2 備份。"
+          }
+        }
+      }
+    },
+    "笔记备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notebook backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記備份"
+          }
+        }
+      }
+    },
+    "恢复为新副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore as a new copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原為新副本"
+          }
+        }
+      }
+    },
+    "最近的 Drive V2 备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent Drive V2 Backups"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近的 Drive V2 備份"
+          }
+        }
+      }
+    },
+    "刷新 Drive 备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新整理 Drive 備份"
+          }
+        }
+      }
+    },
+    "要将此笔记备份到 Google Drive 吗？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back up this notebook to Google Drive?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要將這本筆記備份至 Google Drive 嗎？"
+          }
+        }
+      }
+    },
+    "确认备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back Up"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認備份"
+          }
+        }
+      }
+    },
+    "已在 Google Drive 核验备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup verified on Google Drive."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 Google Drive 驗證備份。"
+          }
+        }
+      }
+    },
+    "会将当前笔记和附件发送到你连接的 Google Drive 账号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This sends the current notebook and its attachments to the Google Drive account you connected."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "會將目前筆記和附件傳送至你連結的 Google Drive 帳號。"
+          }
+        }
+      }
+    },
+    "不支持这个 Google Drive 备份格式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Google Drive backup format isn't supported."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支援這個 Google Drive 備份格式。"
+          }
+        }
+      }
+    },
+    "无法核验 Google Drive 备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Google Drive backup couldn’t be verified."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法驗證 Google Drive 備份。"
+          }
+        }
+      }
+    },
+    "另一台设备更新了此备份。请刷新后重试，原笔记已保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another device changed this backup. Refresh and retry. Your note was kept."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一部裝置更新了此備份。請重新整理後重試，原筆記已保留。"
+          }
+        }
+      }
+    },
+    "暂时无法连接 Google Drive，请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive isn’t available right now. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法連線至 Google Drive，請稍後再試。"
+          }
+        }
+      }
+    },
+    "此备份超过 16 MB。请改用「文件」保存可编辑备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This backup exceeds 16 MB. Save an editable backup to Files instead."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此備份超過 16 MB。請改用「檔案」儲存可編輯備份。"
+          }
+        }
+      }
+    },
     "图形公式": {
       "extractionState": "manual",
       "localizations": {
@@ -10660,19 +10966,19 @@
         }
       }
     },
-    "助教按需查阅画板文件与录音转写。点左上角查看提问范围。": {
+    "直接提问即可。想查看这次提问会用到哪些资料，可打开「更多助教操作」里的「本次提问资料」。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The tutor can read board files and transcripts as needed. Tap the top left to review what is shared."
+            "value": "Just ask a question. To review what the tutor can use, open More tutor actions and choose What This Question Shares."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "助教按需查閱畫板文件與錄音轉寫。點左上角查看提問範圍。"
+            "value": "直接提問即可。想查看這次提問會用到哪些資料，可打開「更多助教操作」裡的「本次提問資料」。"
           }
         }
       }
@@ -20973,6 +21279,40 @@
         }
       }
     },
+    "局部擦除后的残留笔迹无法转换为 PDF 线条，请保留 .mwpk 原生备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Partially erased strokes can’t be exported as PDF lines. Keep a .mwpk backup to preserve them."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "局部擦除後的剩餘筆跡無法轉成 PDF 線條，請保留 .mwpk 原生備份。"
+          }
+        }
+      }
+    },
+    "此 PDF 不允许复制内容。原件仍可阅读，但不能提取或发送页面。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This PDF does not allow copying. You can still read the original, but you can’t extract or send its pages."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 PDF 不允許複製內容。你仍可閱讀原檔，但無法擷取或傳送頁面。"
+          }
+        }
+      }
+    },
     "文件损坏、加密或格式不匹配。": {
       "extractionState": "manual",
       "localizations": {
@@ -29283,6 +29623,465 @@
           "stringUnit": {
             "state": "translated",
             "value": "目前模型未能完成講解。只列出公開摘錄。"
+          }
+        }
+      }
+    },
+    "先保存模型设置，再开启网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save the model settings before enabling web search."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先儲存模型設定，再開啟網頁搜尋。"
+          }
+        }
+      }
+    },
+    "未能验证搜索，开关仍关闭。请检查网络、密钥或额度后重试。普通问答不受影响。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search could not be verified and remains off. Check the connection, API key or quota and try again. You can still chat."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能驗證搜尋，開關仍關閉。請檢查網絡、密鑰或額度後重試。一般問答不受影響。"
+          }
+        }
+      }
+    },
+    "这次没有可核实的网页来源，不能确认实时信息。普通问答仍可使用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No verifiable web sources were available for this question. Live information could not be confirmed. You can still ask other questions."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次沒有可核實的網頁來源，不能確認即時資訊。一般問答仍可使用。"
+          }
+        }
+      }
+    },
+    "本次没有网页来源。请回答无需联网的部分，并明确说明不能核实实时信息；不要猜测或编造引用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No web sources are available for this turn. Answer the parts that do not require the web. Clearly state that live facts could not be verified. Do not guess or invent citations."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次沒有網頁來源。請回答無需聯網的部分，並明確說明不能核實即時資訊；不要猜測或編造引用。"
+          }
+        }
+      }
+    },
+    "本次不搜索网页，实时信息无法核实。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No web search for this question; live information cannot be verified."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次不搜尋網頁，即時資訊無法核實。"
+          }
+        }
+      }
+    },
+    "搜索验证未获授权。请检查密钥或模型权限后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The provider did not authorize the search check. Check your API key or model permissions and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋驗證未獲授權。請檢查密鑰或模型權限後重試。"
+          }
+        }
+      }
+    },
+    "搜索服务当前限流或额度不足，未开启。请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search remains off: the service reported a rate or quota limit. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋服務目前限流或額度不足，未開啟。請稍後重試。"
+          }
+        }
+      }
+    },
+    "这次没有发送联网查询。可以直接普通提问；若要搜索，请在设置中开启并验证网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No web query was sent. You can ask an ordinary question, or enable and verify web search in Settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次沒有傳送聯網查詢。可以直接一般提問；若要搜尋，請在設定中開啟並驗證網頁搜尋。"
+          }
+        }
+      }
+    },
+    "已确认能够搜索网页。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search verified."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已確認能夠搜尋網頁。"
+          }
+        }
+      }
+    },
+    "此模型接口明确不支持兼容网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This endpoint explicitly does not support compatible web search."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此模型介面明確不支援相容的網頁搜尋。"
+          }
+        }
+      }
+    },
+    "正在验证网页搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying web search"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在驗證網頁搜尋"
+          }
+        }
+      }
+    },
+    "按需查找公开资料": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search public sources when useful"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按需查找公開資料"
+          }
+        }
+      }
+    },
+    "默认从问题中提取公开主题，交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily）。不会附带画面、附件或历史。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By default, send only a public topic to miles.bar and its search service (Wikipedia or Tavily), without canvas content, attachments, or history."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設只從問題提取公開主題，交給 miles.bar 及其搜尋服務（Wikipedia 或 Tavily）。不附帶畫面、附件或紀錄。"
+          }
+        }
+      }
+    },
+    "默认只把公开主题交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily），不附带画面、附件或历史。关闭后不做网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By default, only public topics go to miles.bar and its search service (Wikipedia or Tavily), without canvas content, attachments, or history. Switch off to stop web searches."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設只把公開主題交給 miles.bar 及其搜尋服務（Wikipedia 或 Tavily），不附帶畫面、附件或紀錄。關閉後不做網頁搜尋。"
+          }
+        }
+      }
+    },
+    "首次验证只向此接口发送固定公开测试，可能产生费用。验证成功后，默认只用提取出的公开主题搜索，不附带画面、附件或历史。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verification uses a fixed public question and may incur charges. Once verified, this endpoint can search public topics without canvas content, attachments, or history."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次驗證只向此介面發送固定公開測試，可能產生費用。驗證成功後，預設只用提取的公開主題搜尋，不附帶畫面、附件或紀錄。"
+          }
+        }
+      }
+    },
+    "允许搜索服务使用本次问题原文": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow search services to use my exact question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許搜尋服務使用本次問題原文"
+          }
+        }
+      }
+    },
+    "开启后，你输入的问题可能原样发给上述服务；不会附带笔记或附件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on, your typed question may be sent verbatim to the listed service. Notes and attachments are not included."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟後，你輸入的問題可能原樣傳送給上述服務；不附帶筆記或附件。"
+          }
+        }
+      }
+    },
+    "这次没有发送。请检查搜索开关；若需用问题原文搜索，请在 AI 模型设置中允许。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was sent. Check that search is on; to search using your exact wording, enable it in AI Model settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次沒有傳送。請檢查搜尋開關；若需要使用問題原文搜尋，請在 AI 模型設定中允許。"
+          }
+        }
+      }
+    },
+    "首次搜索先用固定公开问题检查接口；不会用你的问题做测试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before the first search, the endpoint is checked using a fixed public question, not yours."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首次搜尋先用固定公開問題檢查介面，不會用你的問題做測試。"
+          }
+        }
+      }
+    },
+    "此接口不支持网页搜索。这次没有发送问题，也没有改用其他服务。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This endpoint does not support web search. Your question was not sent to it or to another service."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此介面不支援網頁搜尋。這次沒有傳送問題，也沒有改用其他服務。"
+          }
+        }
+      }
+    },
+    "当前搜索只提供百科资料，无法核实实时天气。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The available source is encyclopedic and cannot verify a live weather forecast."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前的搜尋只提供百科資料，無法核實即時天氣。"
+          }
+        }
+      }
+    },
+    "公开检索词：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public search terms: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開搜尋詞：%@"
+          }
+        }
+      }
+    },
+    "仅搜索可识别的公开主题，不发送问题原文。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search only recognized public topics, not your original question."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只搜尋可識別的公開主題，不會傳送問題原文。"
+          }
+        }
+      }
+    },
+    "只使用本次问题原文搜索，不附带画面、附件或历史。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search with this question only, without canvas content, attachments, or history."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只使用本次問題原文搜尋，不附帶畫面、附件或紀錄。"
+          }
+        }
+      }
+    },
+    "此接口不支持网页搜索；不会转用其他服务。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This endpoint does not support web search. No other service will be used."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此介面不支援網頁搜尋，不會改用其他服務。"
+          }
+        }
+      }
+    },
+    "当前未启用网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search is not enabled."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前未啟用網頁搜尋。"
+          }
+        }
+      }
+    },
+    "已找到公开资料。未发送给在线模型整理，以下是原文摘录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Found public sources. They were not sent to an online model for summarization; excerpts appear below."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已找到公開資料。未傳送給網上模型整理，以下是原文摘錄。"
           }
         }
       }

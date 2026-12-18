@@ -206,7 +206,8 @@ struct DocumentReader: View {
     }
 
     private var rail: some View {
-        HStack(spacing: 12) {
+        let bookmarked = block.bookmarks?.contains(block.page) == true
+        return HStack(spacing: 12) {
             if let previousPage, (0..<count).contains(previousPage) {
                 Button {
                     block.page = previousPage
@@ -219,16 +220,20 @@ struct DocumentReader: View {
                 var bookmarks = block.bookmarks ?? []
                 if !bookmarks.insert(block.page).inserted { bookmarks.remove(block.page) }
                 block.bookmarks = bookmarks.isEmpty ? nil : bookmarks
-            } label: { Label("书签", systemImage: block.bookmarks?.contains(block.page) == true ? "bookmark.fill" : "bookmark") }
+            } label: { Label("书签", systemImage: bookmarked ? "bookmark.fill" : "bookmark") }
+            .accessibilityValue(Text("第 \(block.page + 1) 页"))
+            .accessibilityAddTraits(bookmarked ? .isSelected : [])
             Button { block.page = max(0, visiblePages.lowerBound - (paired ? 2 : 1)) } label: { Label("上一页", systemImage: "chevron.left") }
                 .disabled(visiblePages.lowerBound == 0)
             Slider(value: Binding(get: { Double(block.page) }, set: { block.page = Int($0) }),
                    in: 0...Double(count - 1), step: 1)
                 .accessibilityLabel("页码")
+                .accessibilityValue(Text("第 \(block.page + 1) 页，共 \(count) 页"))
             Group {
                 if visiblePages.count == 2 { Text("\(visiblePages.lowerBound + 1)–\(visiblePages.upperBound) / \(count)") }
                 else { Text("\(block.page + 1) / \(count)") }
             }.monospacedDigit().font(.footnote)
+                .accessibilityHidden(visiblePages.count == 1)
             Button { block.page = min(count - 1, visiblePages.upperBound) } label: { Label("下一页", systemImage: "chevron.right") }
                 .disabled(visiblePages.upperBound >= count)
         }
@@ -485,9 +490,11 @@ private struct PDFReader: UIViewRepresentable {
     let position: ReaderPosition
     let mark: ReaderMark?
 
+    @MainActor
     final class Coordinator: NSObject, PDFPageOverlayViewProvider {
         let selection: Binding<Int>
-        let ink: [Int: Data]
+        nonisolated let ink: [Int: Data]
+        private weak var observedView: PDFView?
         var updating = false
         private var mark: ReaderMark?
         private var overlays: [Int: (image: WeakImage, size: CGSize)] = [:]
@@ -532,21 +539,58 @@ private struct PDFReader: UIViewRepresentable {
             selection = page
             self.ink = ink
         }
-        func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> UIView? {
-            guard let document = view.document, let data = ink[document.index(for: page)],
-                  let drawing = try? PKDrawing(data: data) else { return nil }
+        // PDFView asks for an overlay synchronously during UIKit layout. Its
+        // Objective-C protocol is not actor-annotated. If called off-main there
+        // is no safe synchronous UIView result; a valid layout call stays inline.
+        nonisolated func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> UIView? {
+            guard Thread.isMainThread, let document = page.document else { return nil }
+            let index = document.index(for: page)
+            guard index != NSNotFound, let bytes = ink[index] else { return nil }
+            let documentID = ObjectIdentifier(document)
             let size = Documents.pageSize(page)
+            return MainActor.assumeIsolated {
+                guard let current = view.document, ObjectIdentifier(current) == documentID else { return nil }
+                return makeOverlay(bytes, at: index, size: size)
+            }
+        }
+
+        private func makeOverlay(_ bytes: Data, at index: Int, size: CGSize) -> UIView? {
+            guard let drawing = try? PKDrawing(data: bytes) else { return nil }
             let density = min(3, 2048 / max(1, size.width, size.height))
             let image = drawing.image(from: CGRect(origin: .zero, size: size), scale: density)
             let overlay = UIImageView(image: image)
             overlay.isUserInteractionEnabled = false
-            let index = document.index(for: page)
             overlays[index] = (WeakImage(overlay), size)
             highlight(overlay, at: index, size: size)
             return overlay
         }
-        @objc func changed(_ notification: Notification) {
-            guard !updating, let view = notification.object as? PDFView,
+
+        func observePages(in view: PDFView) {
+            observedView = view
+            NotificationCenter.default.addObserver(self, selector: #selector(changed(_:)),
+                                                   name: .PDFViewPageChanged, object: view)
+        }
+
+        func stopObservingPages() {
+            let view = observedView
+            observedView = nil
+            NotificationCenter.default.removeObserver(self, name: .PDFViewPageChanged, object: view)
+        }
+
+        @objc nonisolated func changed(_ notification: Notification) {
+            guard let sender = notification.object as? PDFView else { return }
+            let source = ObjectIdentifier(sender)
+            // NotificationCenter runs selectors on the posting thread. Preserve
+            // inline suppression for notifications posted by updateUIView.
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { updateSelection(from: source) }
+            } else {
+                Task { @MainActor [weak self] in self?.updateSelection(from: source) }
+            }
+        }
+
+        private func updateSelection(from source: ObjectIdentifier) {
+            guard !updating, let view = observedView, ObjectIdentifier(view) == source,
                   let page = view.currentPage, let document = view.document else { return }
             let index = document.index(for: page)
             guard index != NSNotFound, selection.wrappedValue != index else { return }
@@ -572,8 +616,7 @@ private struct PDFReader: UIViewRepresentable {
                 view.addGestureRecognizer(swipe)
             }
         }
-        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.changed(_:)),
-                                               name: .PDFViewPageChanged, object: view)
+        context.coordinator.observePages(in: view)
         return view
     }
     func updateUIView(_ view: PDFView, context: Context) {
@@ -586,7 +629,7 @@ private struct PDFReader: UIViewRepresentable {
         if let target = document.page(at: start), target !== view.currentPage { view.go(to: target) }
     }
     static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
-        NotificationCenter.default.removeObserver(coordinator)
+        coordinator.stopObservingPages()
     }
 }
 

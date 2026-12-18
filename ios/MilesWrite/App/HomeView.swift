@@ -1,5 +1,6 @@
 import SwiftUI
 import PencilKit
+import Observation
 
 extension WritingDesk {
     var webHome: some View {
@@ -558,6 +559,80 @@ private struct HomeDemoCanvas: UIViewRepresentable {
     }
 }
 
+// Ephemeral and owned by one editor scene, not by a particular canvas or notebook.
+// The desk observes neither the selected category nor scrolling in its body.
+@MainActor @Observable
+final class ShelfNavigation {
+    struct Scope: Equatable {
+        let workspace: String
+        let generation: UInt64
+    }
+
+    private var owner: Scope?
+    private var category: String?
+    private var notebook: UUID?
+    private(set) var epoch: UInt64 = 0
+
+    func transition(to scope: Scope?) {
+        guard owner != scope else { return }
+        category = nil
+        notebook = nil
+        epoch &+= 1
+        owner = scope
+    }
+
+    func filter(in scope: Scope?) -> String? {
+        guard scope != nil, owner == scope else { return nil }
+        return category
+    }
+
+    func select(_ value: String?, in scope: Scope?) {
+        guard let scope else { return }
+        transition(to: scope)
+        guard category != value else { return }
+        epoch &+= 1
+        category = value
+        notebook = nil
+    }
+
+    func anchor(in scope: Scope?, visible ids: Set<UUID>) -> UUID? {
+        guard scope != nil, owner == scope, let notebook, ids.contains(notebook) else { return nil }
+        return notebook
+    }
+
+    func scrolled(to id: UUID?, first: UUID?, visible ids: Set<UUID>, filter: String?, in scope: Scope?, epoch: UInt64) {
+        // A nil callback while a grid is being removed is not a user navigation.
+        guard epoch == self.epoch, let scope, let id, ids.contains(id),
+              self.filter(in: scope) == filter else { return }
+        transition(to: scope)
+        // The top includes the existing heading/actions, not just the first tile.
+        let next = id == first ? nil : id
+        if notebook != next { notebook = next }
+    }
+}
+
+struct ShelfNavigationHost: ViewModifier {
+    let workspace: String
+    let generation: UInt64
+    let locked: Bool
+    @State private var navigation = ShelfNavigation()
+
+    init(workspace: String, generation: UInt64, locked: Bool) {
+        self.workspace = workspace
+        self.generation = generation
+        self.locked = locked
+    }
+
+    func body(content: Content) -> some View {
+        let scope = locked ? nil : ShelfNavigation.Scope(workspace: workspace, generation: generation)
+        content.environment(navigation)
+            .onChange(of: scope, initial: true) { _, next in navigation.transition(to: next) }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                navigation.transition(to: nil)
+            }
+    }
+}
+
 private struct PersonalShelf: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
@@ -571,7 +646,14 @@ private struct PersonalShelf: View {
     let settings: (Bool) -> Void
     let search: () -> Void
     let questions: () -> Void
-    @State private var filter: String?
+    @Environment(ShelfNavigation.self) private var navigation
+    private var navigationScope: ShelfNavigation.Scope? {
+        account.workspaceLocked ? nil : .init(workspace: library.workspace, generation: account.generation)
+    }
+    private var filter: String? {
+        get { navigation.filter(in: navigationScope) }
+        nonmutating set { navigation.select(newValue, in: navigationScope) }
+    }
     @State private var removing: Notebook?
     @State private var renaming: Notebook?
     @State private var proposedName = ""
@@ -590,48 +672,48 @@ private struct PersonalShelf: View {
         Color(UIColor(inkHex: scheme == .dark ? dark : light))
     }
 
-    private let palettes = [
-        ["#547ec0", "#36599c"], ["#569587", "#346d64"], ["#cf7352", "#a3432c"],
-        ["#8b79b0", "#63528c"], ["#bc8b45", "#82582b"], ["#5c8194", "#365260"]
-    ]
-
     var body: some View {
         GeometryReader { frame in
-            let compact = frame.size.width <= 570
+            let width = frame.size.width
             let categories = library.categories
-            ScrollView {
-                VStack(spacing: 0) {
-                    header(compact: compact)
-                    shelfHeading(compact: compact)
-                        .padding(.top, compact ? 24 : min(64, max(32, frame.size.height * 0.06)))
-                        .padding(.bottom, 16)
-                    Button(action: questions) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "book.pages").foregroundStyle(accent)
-                            Text("题目本").font(.headline)
-                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(muted)
-                        }.frame(minHeight: 44).contentShape(Rectangle())
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 12)
-                        .accessibilityIdentifier("library-questions")
-                    if !categories.isEmpty {
-                        filters(categories).padding(.bottom, 20)
-                    }
-                    shelf(categories: categories, compact: compact, singleColumn: frame.size.width < 320 || typeSize.isAccessibilitySize)
+            let selected = filter
+            let visible = library.books.filter { !$0.archived && (selected == nil || selected == ($0.category ?? "")) }
+            let ids = Set(visible.map(\.id))
+            // Long labels and narrow iPad windows use the same single-pane
+            // navigation as iPhone. Selection is shared across both layouts.
+            let showsSidebar = width >= 800 && !typeSize.isAccessibilitySize
+            HStack(spacing: 0) {
+                if showsSidebar {
+                    sidebar(categories)
+                        .frame(width: min(270, max(216, width * 0.26)))
+                    Divider()
                 }
-                .padding(.horizontal, compact ? 18 : 30)
-                .padding(.top, 26)
-                .padding(.bottom, 60)
-                .frame(maxWidth: 1080)
-                .frame(maxWidth: .infinity)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if !showsSidebar { header(compact: width <= 570) }
+                        shelfHeading(compact: width <= 570)
+                        if !showsSidebar {
+                            questionButton
+                            if !categories.isEmpty { filters(categories) }
+                        }
+                        shelf(visible: visible, categories: categories, compact: width <= 570,
+                              singleColumn: width < 320 || typeSize.isAccessibilitySize)
+                    }
+                    .padding(.horizontal, width <= 570 ? 16 : 24)
+                    .padding(.top, width <= 570 ? 12 : 20)
+                    .padding(.bottom, 48)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollPosition(id: scrollTarget(ids: ids, first: visible.first?.id), anchor: .top)
             }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(adaptive("#172437", "#edf3ff"))
-        .background(adaptive("#f6f7fa", "#1c2128").ignoresSafeArea())
+        .foregroundStyle(.primary)
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .task(id: library.workspace) {
             localNotesAvailable = account.inAccountWorkspace && (try? library.guestCandidates().isEmpty) == false
         }
-        .onChange(of: library.books) { _, books in
+        .onChange(of: library.books, initial: true) { _, books in
             if let filter, library.categories.isEmpty || !books.contains(where: { !$0.archived && ($0.category ?? "") == filter }) {
                 self.filter = nil
             }
@@ -674,7 +756,7 @@ private struct PersonalShelf: View {
             : AnyLayout(HStackLayout(spacing: 12))
         return VStack(alignment: .leading, spacing: 6) {
             layout {
-                Text(copy.boards)
+                Text(verbatim: shelfTitle)
                     .font(compact ? .title.bold() : .largeTitle.bold())
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
@@ -690,10 +772,11 @@ private struct PersonalShelf: View {
                     Menu {
                         Button("新建无限白板", systemImage: "rectangle.on.easel") {
                             do { try createWhiteboard() } catch { failure = error.localizedDescription }
-                        }
+                        }.accessibilityIdentifier("library-create-whiteboard")
                     } label: {
                         Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44).deskMaterial()
                     }.accessibilityLabel("更多新建选项")
+                     .accessibilityIdentifier("library-create-more")
                 }
             }
             Button { settings(true) } label: {
@@ -718,6 +801,58 @@ private struct PersonalShelf: View {
                  .accessibilityHint("切换到本机笔记，不会上传")
             }
         }
+    }
+
+    private var shelfTitle: String {
+        guard let filter else { return copy.boards }
+        return filter.isEmpty ? String(localized: "未分类") : filter
+    }
+
+    private var questionButton: some View {
+        Button(action: questions) { Label("题目本", systemImage: "book.pages").frame(minHeight: 44) }
+            .font(.headline)
+            .accessibilityIdentifier("library-questions")
+    }
+
+    private func sidebar(_ categories: [String]) -> some View {
+        let books = library.books.filter { !$0.archived }
+        let counts = Dictionary(grouping: books, by: { $0.category ?? "" }).mapValues { $0.count }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                brandButton(compact: true)
+                HStack(spacing: 8) { navigationButtons(compact: false) }
+                questionButton
+                Divider().padding(.vertical, 4)
+                Text("画板分类").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                sidebarRow(nil, title: String(localized: "全部"), count: books.count)
+                ForEach(categories, id: \.self) { category in
+                    sidebarRow(category, title: category, count: counts[category] ?? 0)
+                }
+                if !categories.isEmpty, let count = counts[""] {
+                    sidebarRow("", title: String(localized: "未分类"), count: count)
+                }
+            }
+            .padding(14)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+    }
+
+    private func sidebarRow(_ value: String?, title: String, count: Int) -> some View {
+        Button { filter = value } label: {
+            HStack(spacing: 8) {
+                Image(systemName: value == nil ? "square.grid.2x2" : "folder")
+                    .foregroundStyle(accent).accessibilityHidden(true)
+                Text(verbatim: title).lineLimit(2)
+                Spacer(minLength: 4)
+                Text(count, format: .number).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).frame(minHeight: 44)
+            .background(filter == value ? accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(filter == value ? .isSelected : [])
     }
 
     private func filters(_ categories: [String]) -> some View {
@@ -802,45 +937,28 @@ private struct PersonalShelf: View {
 
     private func header(compact: Bool) -> some View {
         HStack(spacing: 10) {
-            Button(action: intro) { HomeBrand(personal: true, compact: compact).frame(minHeight: 44) }
-                .accessibilityIdentifier("library-intro").accessibilityLabel(copy.introMenu)
+            brandButton(compact: compact)
             Spacer()
-            Button(action: search) {
-                HStack(spacing: 7) {
-                    DeskIcon("search", size: 21)
-                    if !compact && !typeSize.isAccessibilitySize { Text("搜索").font(.subheadline.weight(.medium)) }
-                }.padding(.horizontal, compact ? 0 : 17)
-                    .frame(minWidth: 44, minHeight: 44).deskMaterial()
-            }.accessibilityLabel("搜索").accessibilityIdentifier("library-search")
-            Button { settings(false) } label: {
-                DeskIcon("settings", size: 21).frame(width: 44, height: 44).deskMaterial()
-            }.accessibilityLabel("设置").accessibilityIdentifier("library-settings")
+            navigationButtons(compact: compact)
         }
     }
 
-    // Opening a board moves it to the head of Library.books. Respect default
-    // board numbers and distribute the rest by UUID, independent of recency.
-    private var folios: [UUID: Int] {
-        var assigned: [UUID: Int] = [:]
-        var used = Set<Int>()
-        let books = library.books.sorted { $0.id.uuidString < $1.id.uuidString }
-        if let first = books.first(where: { $0.filename == "Notebook.mwpk" }) {
-            assigned[first.id] = 0
-            used.insert(0)
-        }
-        let prefix = String(localized: "画板") + " "
-        for book in books where assigned[book.id] == nil && book.name.hasPrefix(prefix) {
-            if let n = Int(book.name.dropFirst(prefix.count)), n > 0, n <= books.count, used.insert(n - 1).inserted {
-                assigned[book.id] = n - 1
-            }
-        }
-        var next = 0
-        for book in books where assigned[book.id] == nil {
-            while used.contains(next) { next += 1 }
-            assigned[book.id] = next
-            next += 1
-        }
-        return assigned
+    private func brandButton(compact: Bool) -> some View {
+        Button(action: intro) { HomeBrand(personal: true, compact: compact).frame(minHeight: 44) }
+            .accessibilityIdentifier("library-intro").accessibilityLabel(copy.introMenu)
+    }
+
+    @ViewBuilder private func navigationButtons(compact: Bool) -> some View {
+        Button(action: search) {
+            HStack(spacing: 7) {
+                DeskIcon("search", size: 21)
+                if !compact && !typeSize.isAccessibilitySize { Text("搜索").font(.subheadline.weight(.medium)) }
+            }.padding(.horizontal, compact ? 0 : 17)
+                .frame(minWidth: 44, minHeight: 44).deskMaterial()
+        }.accessibilityLabel("搜索").accessibilityIdentifier("library-search")
+        Button { settings(false) } label: {
+            DeskIcon("settings", size: 21).frame(width: 44, height: 44).deskMaterial()
+        }.accessibilityLabel("设置").accessibilityIdentifier("library-settings")
     }
 
     private struct PreviewScope: Hashable {
@@ -850,150 +968,91 @@ private struct PersonalShelf: View {
         let enabled: Bool
     }
 
-    private func shelf(categories: [String], compact: Bool, singleColumn: Bool) -> some View {
-        let numbers = folios
+    // Capture the slice for this layout. Old callbacks cannot record a position
+    // into another category/account, or resurrect it after the device locks.
+    private func scrollTarget(ids: Set<UUID>, first: UUID?) -> Binding<UUID?> {
+        let scope = navigationScope
+        let category = filter
+        let epoch = navigation.epoch
+        return Binding {
+            guard scope == navigationScope, epoch == navigation.epoch else { return nil }
+            return navigation.anchor(in: scope, visible: ids)
+        } set: { id in
+            guard scope == navigationScope, shelfPhase == .active,
+                  UIApplication.shared.isProtectedDataAvailable else { return }
+            navigation.scrolled(to: id, first: first, visible: ids, filter: category, in: scope, epoch: epoch)
+        }
+    }
+
+    private func shelf(visible: [Notebook], categories: [String], compact: Bool, singleColumn: Bool) -> some View {
         let columns = singleColumn ? [GridItem(.flexible())] : compact
             ? [GridItem(.flexible(), spacing: 16), GridItem(.flexible())]
-            : [GridItem(.adaptive(minimum: 204), spacing: 26)]
-        let visible = library.books.filter { !$0.archived && (filter == nil || filter == ($0.category ?? "")) }
+            : [GridItem(.adaptive(minimum: 192), spacing: 18)]
         let scope = PreviewScope(workspace: library.workspace, directory: library.current.directory,
                                  generation: account.generation, enabled: !account.workspaceLocked && shelfPhase == .active)
         return ShelfPreviewGrid(directory: scope.enabled ? scope.directory : nil) { worker, revision in
-            LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 22 : 32) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 14 : 20) {
                 ForEach(visible) { item in
-                    shelfItem(item, position: numbers[item.id] ?? 0, compact: compact, categories: categories,
+                    shelfItem(item, categories: categories,
                               worker: worker, revision: revision, scope: scope)
                 }
             }
+            .scrollTargetLayout()
         }.id(scope)
     }
 
-    private func shelfItem(_ item: Notebook, position: Int, compact: Bool, categories: [String],
-                           worker: ShelfThumbnailWorker, revision: UInt, scope: PreviewScope) -> some View {
+    private func shelfItem(_ item: Notebook, categories: [String], worker: ShelfThumbnailWorker,
+                           revision: UInt, scope: PreviewScope) -> some View {
         let current = item.id == library.current.id
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return ZStack(alignment: .bottomTrailing) {
             Button {
                 do { try open(item) } catch { failure = error.localizedDescription }
             } label: {
-                VStack(alignment: .leading, spacing: 12) {
-                    HomeCover(colors: palettes[position % palettes.count], index: position, compact: compact)
-                        .aspectRatio(1.46, contentMode: .fit)
+                VStack(alignment: .leading, spacing: 0) {
+                    Rectangle()
+                        .fill(Color(uiColor: .tertiarySystemGroupedBackground))
+                        .aspectRatio(1.05, contentMode: .fit)
+                        .overlay {
+                            Image(systemName: "doc")
+                                .font(.largeTitle.weight(.light)).foregroundStyle(.tertiary)
+                        }
                         .overlay {
                             if scope.enabled {
                                 ShelfThumbnailTile(book: item, dark: scheme == .dark, worker: worker, revision: revision) {
                                     !account.workspaceLocked && account.generation == scope.generation &&
                                     library.workspace == scope.workspace && library.current.directory == item.directory &&
                                     library.books.contains { $0.id == item.id && !$0.archived }
-                                }
-                                .id(scheme == .dark)
-                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                }.id(scheme == .dark)
                             }
                         }
+                        .clipped()
                         .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: item.name).font(.body.weight(.medium))
+                    Divider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: item.name).font(.headline)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                             .fixedSize(horizontal: false, vertical: true)
                         if current || item.category != nil {
                             HStack(spacing: 5) {
                                 if current { Image(systemName: "bookmark.fill").foregroundStyle(accent) }
                                 Text(verbatim: item.category ?? String(localized: "当前画板")).lineLimit(1)
-                            }.font(.caption).foregroundStyle(muted)
+                            }.font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    .padding(.leading, 2).padding(.trailing, 44)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }.multilineTextAlignment(.leading).contentShape(Rectangle())
+                    .padding(.leading, 12).padding(.trailing, 48).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                }
+                .multilineTextAlignment(.leading).contentShape(Rectangle())
             }
             .accessibilityLabel(Text(verbatim: item.name))
             .accessibilityValue(Text(verbatim: item.category ?? ""))
             .accessibilityAddTraits(current ? .isSelected : [])
             .accessibilityIdentifier("library-board-\(item.id)")
-            categoryMenu(item, categories: categories)
+            categoryMenu(item, categories: categories).padding(4)
         }
-    }
-}
-
-private struct HomeCover: View {
-    let colors: [String]
-    let index: Int
-    let compact: Bool
-
-    var body: some View {
-        GeometryReader { frame in
-            let w = frame.size.width
-            let h = frame.size.height
-            let edge = Color(UIColor(inkHex: colors[1]))
-            let shape = UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6,
-                                               bottomTrailingRadius: 13, topTrailingRadius: 13)
-            ZStack(alignment: .topLeading) {
-                shape.fill(edge).offset(y: 5)
-                shape.fill(Color(UIColor(inkHex: "#bac2ce"))).offset(y: 3)
-                shape.fill(.white).offset(y: 2)
-                ZStack(alignment: .topLeading) {
-                    LinearGradient(colors: [Color(UIColor(inkHex: colors[0])), edge],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    LinearGradient(stops: [
-                        .init(color: .black.opacity(0.13), location: 0),
-                        .init(color: .white.opacity(0.13), location: 0.018),
-                        .init(color: .clear, location: 0.04),
-                        .init(color: .black.opacity(0.13), location: 0.06),
-                        .init(color: .white.opacity(0.13), location: 0.066),
-                        .init(color: .clear, location: 0.08)
-                    ], startPoint: .leading, endPoint: .trailing)
-                    pattern.applying(CGAffineTransform(scaleX: w / 260, y: h / 154))
-                        .stroke(.white.opacity(0.37), lineWidth: 1.4 * w / 260)
-                    Text(String(format: "%02d", index + 1)).font(.custom("Georgia-Italic", size: compact ? 20 : 26))
-                        .foregroundStyle(.white).padding(.leading, w * 0.13).padding(.top, h * 0.12)
-                    Rectangle().fill(edge).frame(width: w * 0.04)
-                        .overlay(LinearGradient(stops: [
-                            .init(color: .black.opacity(0.2), location: 0),
-                            .init(color: .white.opacity(0.067), location: 0.2),
-                            .init(color: .black.opacity(0.067), location: 0.85),
-                            .init(color: .black.opacity(0.267), location: 1)
-                        ], startPoint: .leading, endPoint: .trailing))
-                        .shadow(color: .black.opacity(0.18), radius: 2, x: 1)
-                        .offset(x: w * 0.87)
-                }.clipShape(shape)
-            }
-            .shadow(color: Color(UIColor(inkHex: "#162e4c")).opacity(0.18), radius: 8, y: 6)
-        }
-    }
-
-    // Library.svelte's six cover designs, expressed in their 260 × 154 viewBox.
-    private var pattern: Path {
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
-        var path = Path()
-        switch index % 6 {
-        case 0:
-            for dy: CGFloat in [0, 5] {
-                path.move(to: pt(-8, 96 + dy))
-                path.addQuadCurve(to: pt(89, 70 + dy), control: pt(30, 26 + dy))
-                path.addQuadCurve(to: pt(191, 65 + dy), control: pt(148, 114 + dy))
-                path.addQuadCurve(to: pt(310, 38 + dy), control: pt(234, 16 + dy))
-            }
-        case 1:
-            path.move(to: pt(22, 160))
-            path.addCurve(to: pt(135, 89), control1: pt(116, -20), control2: pt(235, 42))
-            path.addCurve(to: pt(261, 37), control1: pt(35, 136), control2: pt(113, -9))
-        case 2:
-            path.addLines([pt(-7, 128), pt(64, 52), pt(101, 88), pt(145, 31), pt(233, 122), pt(277, 45)])
-            path.move(to: pt(23, 130))
-            path.addLines([pt(23, 130), pt(70, 77), pt(105, 110), pt(162, 58), pt(225, 129)])
-        case 3:
-            path.move(to: pt(10, 156))
-            path.addQuadCurve(to: pt(196, 62), control: pt(199, -36))
-            path.addCurve(to: pt(226, 33), control1: pt(192, 165), control2: pt(18, 54))
-        case 4:
-            path.move(to: pt(24, 142))
-            path.addQuadCurve(to: pt(114, 64), control: pt(144, 10))
-            path.addQuadCurve(to: pt(179, 62), control: pt(84, 118))
-            path.addQuadCurve(to: pt(251, 36), control: pt(274, 6))
-        default:
-            path.move(to: pt(-7, 96))
-            path.addCurve(to: pt(117, 65), control1: pt(68, 109), control2: pt(74, 1))
-            path.addCurve(to: pt(231, 29), control1: pt(160, 129), control2: pt(141, 168))
-        }
-        return path
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5).allowsHitTesting(false) }
     }
 }

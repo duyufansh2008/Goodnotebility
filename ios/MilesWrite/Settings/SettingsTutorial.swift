@@ -25,7 +25,8 @@ enum TutorialLaunch {
 }
 
 enum TutorialChapter: Int, CaseIterable, Identifiable {
-    case write, markup, revisit, find, keep
+    // These IDs are also stored locally as lesson bookmarks; never repurpose an ID.
+    case write = 0, markup = 1, revisit = 2, find = 3, keep = 4
     var id: Int { rawValue }
 
     var title: String {
@@ -66,6 +67,28 @@ enum TutorialChapter: Int, CaseIterable, Identifiable {
     }
 }
 
+/// Local help progress only: no account, notebook, or permission state is recorded.
+enum TutorialBookmark {
+    static let key = "nativeTutorial.bookmark.v1"
+
+    static func start(firstVisit: Bool, defaults: UserDefaults) -> TutorialChapter {
+        guard !firstVisit, let id = defaults.object(forKey: key) as? Int else { return .write }
+        return TutorialChapter(rawValue: id) ?? .write
+    }
+
+    static func save(_ chapter: TutorialChapter, defaults: UserDefaults) {
+        if chapter == .write {
+            clear(defaults: defaults)
+        } else {
+            defaults.set(chapter.rawValue, forKey: key)
+        }
+    }
+
+    static func clear(defaults: UserDefaults) {
+        defaults.removeObject(forKey: key)
+    }
+}
+
 struct TutorialPrivacyNotice: View {
     var acknowledge: (() -> Void)?
     var body: some View {
@@ -91,13 +114,18 @@ struct TutorialPrivacyNotice: View {
 
 /// Shared by the first visit and Settings → About. All examples are synthetic.
 struct SettingsTutorial: View {
-    var firstVisit = false
+    let firstVisit: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scene
     @AppStorage("lowPower") private var lowPower = false
-    @State private var current = TutorialChapter.write
+    @State private var current: TutorialChapter
     @AccessibilityFocusState private var focusedTitle: TutorialChapter?
+
+    init(firstVisit: Bool = false) {
+        self.firstVisit = firstVisit
+        _current = State(initialValue: TutorialBookmark.start(firstVisit: firstVisit, defaults: .standard))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -137,9 +165,13 @@ struct SettingsTutorial: View {
                 Button { advance(-1) } label: {
                     Image(systemName: "chevron.backward").frame(minWidth: 44, minHeight: 44)
                 }.accessibilityLabel(settingText("上一步")).disabled(current == .write)
+                    .accessibilityIdentifier("tutorial-previous")
                 Spacer()
                 Button {
-                    if current == .keep { dismiss() } else { advance(1) }
+                    if current == .keep {
+                        TutorialBookmark.clear(defaults: .standard)
+                        dismiss()
+                    } else { advance(1) }
                 } label: {
                     Text(settingText(current == .keep ? (firstVisit ? "去我的画板" : "完成") : "下一步"))
                         .font(.headline).frame(minHeight: 36).padding(.horizontal, 10)
@@ -148,7 +180,10 @@ struct SettingsTutorial: View {
             }.padding(.horizontal).padding(.vertical, 5)
         }
         .frame(maxWidth: 680).frame(maxWidth: .infinity)
-        .onChange(of: current) { _, chapter in focusedTitle = chapter }
+        .onChange(of: current) { _, chapter in
+            TutorialBookmark.save(chapter, defaults: .standard)
+            focusedTitle = chapter
+        }
     }
 
     private func advance(_ delta: Int) {
@@ -193,8 +228,10 @@ private struct TutorialIllustration: View {
 // each stroke finishes before the result appears. The static frame tells the same story.
 private struct TutorialDrawing: View, Animatable {
     let chapter: TutorialChapter
-    var progress: CGFloat
-    var animatableData: CGFloat { get { progress } set { progress = newValue } }
+    // SwiftUI may read or update the interpolation value outside the main actor.
+    // The witness touches only this scalar on the current copy, not View state.
+    nonisolated var progress: CGFloat
+    nonisolated var animatableData: CGFloat { get { progress } set { progress = newValue } }
     private let ink = Color(red: 0.11, green: 0.26, blue: 0.53)
     private let accent = Color(red: 0.24, green: 0.69, blue: 0.55)
 

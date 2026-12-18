@@ -21,6 +21,7 @@ enum TutorRelayWeb {
         let content: Data
     }
 
+    static let searchGrantChanged = Notification.Name("bar.miles.write.tutor.searchGrantChanged")
     static let changed = Notification.Name("bar.miles.write.tutor.relayWebChanged")
     static let sample = "Search the public web for the latest announcement from the Hong Kong Observatory. Return its title and cite the official source."
     private static let diagnosticInstructions = """
@@ -33,7 +34,7 @@ enum TutorRelayWeb {
     static let unavailable = TutorError("无法核对网页来源，请稍后重试。未改用其他搜索服务。")
     static let appleChanged = Notification.Name("bar.miles.write.tutor.appleWebChanged")
     static func appleEnabled(_ scope: String, defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: "tutor.appleWeb.v1." + scope)
+        (defaults.object(forKey: "tutor.appleWeb.v1." + scope) as? Bool) ?? false
     }
     static func appleRevision(_ scope: String, defaults: UserDefaults = .standard) -> String? {
         defaults.string(forKey: "tutor.appleWeb.v1." + scope + ".revision")
@@ -140,6 +141,13 @@ enum TutorRelayWeb {
 
     typealias Exchange = (URLRequest) async throws -> HTTPReply
 
+    enum ProbeFailure: Error { case credentials, limited
+        static func check(_ status: Int) throws {
+            if status == 401 || status == 403 { throw Self.credentials }
+            if status == 429 { throw Self.limited }
+        }
+    }
+
     static func verify(_ profile: TutorProfile, validate: TutorWeb.DispatchCheck? = nil,
                        exchange: Exchange? = nil) async throws -> Verification {
         let send: Exchange = exchange ?? {
@@ -152,6 +160,7 @@ enum TutorRelayWeb {
         let reply = try await send(request)
         try await validate?()
         try Task.checkCancellation()
+        try ProbeFailure.check(reply.status)
         if reply.status == 200 {
             _ = try parse(reply.content, forced: true)
             return .responses
@@ -164,12 +173,24 @@ enum TutorRelayWeb {
         let alternate = try await send(fallback)
         try await validate?()
         try Task.checkCancellation()
+        try ProbeFailure.check(alternate.status)
         if alternate.status == 200 {
             _ = try parse(alternate.content, forced: true)
             return .preview
         }
         if refusesTool(alternate) { return .unsupported }
         throw unavailable
+    }
+
+    /// Only a Settings gesture can install a verified method. Sending a turn must never trigger a probe.
+    static func recordingVerification(_ result: Verification, for profile: TutorProfile) -> TutorProfile {
+        var updated = profile
+        updated.searchAccess = .init(enabled: result.method != nil, verification: result, revision: UUID())
+        return updated
+    }
+
+    static func ready(_ profile: TutorProfile) -> Bool {
+        profile.searchAccess?.enabled == true && profile.searchAccess?.verification.method != nil
     }
 
     static func answer(_ profile: TutorProfile, question: String, forced: Bool,

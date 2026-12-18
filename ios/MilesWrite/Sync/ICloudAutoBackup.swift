@@ -45,14 +45,25 @@ enum ICloudBackupPass {
 
     /// One pass over app-owned durable files, never the live drawing. It commits
     /// receipts only from confirmed writes and only while the original scope is current.
-    static func run(books: [Notebook], owner: ICloudBackupOwner, scope: String,
+    static func run(library: Library, owner: ICloudBackupOwner, scope: String,
                     backend: any ICloudBackupBackend, preferences: ICloudBackupPreferences,
                     now: Date = .now, minimumInterval: TimeInterval = 300,
                     verify: () throws -> Void, progress: (Date) -> Void = { _ in }) async throws -> Result {
         var outcome = Result()
-        for book in books where !book.archived {
+        // Snapshot the iteration order, not eligibility. A notebook can be archived,
+        // renamed or removed while the snapshot worker or CloudKit is suspended.
+        let candidates = library.books
+        for (position, candidate) in candidates.enumerated() {
+            @MainActor func activeBook() -> Notebook? {
+                let live = library.books
+                let row = live.indices.contains(position) && live[position].id == candidate.id
+                    ? live[position] : live.first { $0.id == candidate.id }
+                guard let row, !row.archived, row.store.url == candidate.store.url else { return nil }
+                return row
+            }
             try Task.checkCancellation()
             try verify()
+            guard let book = activeBook() else { continue }
             let stamp: ICloudBackupSnapshot.Stamp
             do {
                 guard let saved = try ICloudBackupSnapshot.stamp(book) else { continue }
@@ -75,9 +86,13 @@ enum ICloudBackupPass {
             catch ICloudBackupFailure.tooLarge { outcome.oversized += 1; continue }
             catch { outcome.unreadable += 1; continue }
             try verify()
+            guard let beforeSend = activeBook() else { continue }
+            guard String(beforeSend.name.prefix(100)) == stamp.title else { outcome.retry(in: 15); continue }
             let date = try await backend.upload(snapshot, owner: owner, scope: scope)
             try Task.checkCancellation()
             try verify()
+            guard let afterReply = activeBook() else { continue }
+            guard String(afterReply.name.prefix(100)) == stamp.title else { outcome.retry(in: 15); continue }
             try preferences.confirm(stamp, date: date, owner: owner, scope: scope, book: book.id)
             outcome.confirm(date)
             progress(date)
@@ -217,6 +232,27 @@ final class ICloudAutoBackup: ObservableObject {
         }
     }
 
+    enum LocalReceipt: Equatable {
+        case confirmed(Date), unconfirmed, unavailable
+    }
+
+    // The settings panel observes existing backup publications. This token also
+    // changes for a second save while the same upload is still in progress.
+    var receiptRevision: UUID { revision }
+
+    /// Compare only local file metadata with the persisted, scoped CloudKit receipt.
+    /// A workspace-wide success date (or an empty upload queue) is not proof for a book.
+    func localReceipt(for book: Notebook) -> LocalReceipt {
+        guard enabled, let context, current == context, let owner, accountFailure == nil,
+              preferences.consent(context.scope) == owner.fingerprint,
+              let library, library.workspaceIsReadable, library.current == book,
+              !book.archived, library.books.contains(book),
+              let stamp = try? ICloudBackupSnapshot.stamp(book) else { return .unavailable }
+        guard let receipt = preferences.receipt(owner, scope: context.scope, book: book.id),
+              receipt.stamp == stamp else { return .unconfirmed }
+        return .confirmed(receipt.date)
+    }
+
     func retry() {
         if enabled {
             // CloudKit Retry-After applies even to manual retries.
@@ -269,7 +305,7 @@ final class ICloudAutoBackup: ObservableObject {
     private func start() {
         guard job == nil, enabled, let backend, let context,
               current == context, let library, phase == .active || lease != .invalid else { return }
-        let tag = identityVersion, sourceRevision = revision, books = library.books
+        let tag = identityVersion, sourceRevision = revision
         job = Task {
             working = true
             dirtySince = nil
@@ -294,7 +330,7 @@ final class ICloudAutoBackup: ObservableObject {
                 accept(found, context)
                 guard enabled else { return }
                 uploadFailure = nil
-                let result = try await ICloudBackupPass.run(books: books, owner: found, scope: context.scope,
+                let result = try await ICloudBackupPass.run(library: library, owner: found, scope: context.scope,
                        backend: backend, preferences: preferences, verify: {
                     try self.check(context, tag)
                     guard self.enabled, self.owner == found,

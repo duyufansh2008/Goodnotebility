@@ -88,6 +88,19 @@ enum OnDeviceTutor {
         return answer
     }
 
+    static func askScoped(_ input: String, validate: @escaping TutorWeb.DispatchCheck) async throws -> String {
+        try await ask(input, generate: { question in
+            try await generate(question, instructions: TutorPrompts.joined(["appleText", "language"]), validate: validate)
+        })
+    }
+
+    static func webAnswerScoped(query: String, evidence: String,
+                                validate: @escaping TutorWeb.DispatchCheck) async throws -> String {
+        try await webAnswer(query: query, evidence: evidence, completion: { prompt, instructions in
+            try await generate(prompt, instructions: instructions, validate: validate)
+        })
+    }
+
     // Use this offline summarizer when the user explicitly selected public lookup.
     static func webAnswer(query: String, evidence: String, available: () -> Status = status,
                           completion: (String, String) async throws -> String = generate) async throws -> String {
@@ -102,16 +115,23 @@ enum OnDeviceTutor {
     }
 
     static func withPublicSearch(_ question: String, request: URLRequest, session: URLSession,
+                                 onLookup: @escaping @MainActor @Sendable (Bool) -> Void,
                                  validate: @escaping TutorWeb.DispatchCheck) async throws -> (String, TutorWeb.Result?) {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             try await validate()
             let state = status()
             guard state == .ready else { throw state }
-            let attempt = ApplePublicLookup {
-                try await validate()
+            let attempt = ApplePublicLookup { @MainActor in
+                try validate()
+                // Only the tool's actual invocation changes the progress row. Never surface its arguments.
+                onLookup(true)
+                defer {
+                    // A cancelled or superseded turn must not repaint a newer turn's status.
+                    if (try? validate()) != nil { onLookup(false) }
+                }
                 let result = try await TutorWeb.lookup(request, session: session, validate: validate)
-                try await validate()
+                try validate()
                 return result
             }
             let instructions = try TutorPrompts.joined(["appleSearch", "language"])
@@ -134,17 +154,21 @@ enum OnDeviceTutor {
                 throw Status.unavailable
             }
             try await validate()
-            let found = await attempt.result
-            let searched = await attempt.used
-            if searched, found?.sources.isEmpty != false {
-                return (String(localized: "未能查到可核对的公开资料。未转用其他服务。"), nil)
-            }
-            let answer = response.tutorTrim.tutorLimit(6000)
-            guard !answer.isEmpty else { throw Status.unavailable }
-            return (answer, found)
+            return try groundedReply(response, evidence: await attempt.result)
         }
         #endif
         throw Status.requiresSystem
+    }
+
+    /// Only used for source-dependent turns. If the model skips its tool, its prose is not
+    /// evidence of live weather or a current deadline.
+    static func groundedReply(_ response: String, evidence: TutorWeb.Result?) throws -> (String, TutorWeb.Result?) {
+        guard let evidence, !evidence.sources.isEmpty else {
+            return (String(localized: "未能查到可核对的公开资料。未转用其他服务。"), nil)
+        }
+        let answer = response.tutorTrim.tutorLimit(6000)
+        guard !answer.isEmpty else { throw Status.unavailable }
+        return (answer, evidence)
     }
 
     private static func respond(_ question: String) async throws -> String {
@@ -152,17 +176,29 @@ enum OnDeviceTutor {
     }
 
     private static func generate(_ question: String, instructions: String) async throws -> String {
+        try await generate(question, instructions: instructions, validate: {})
+    }
+
+    private static func generate(_ question: String, instructions: String,
+                                 validate: @escaping TutorWeb.DispatchCheck) async throws -> String {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
-            let model = SystemLanguageModel.default
-            let session = LanguageModelSession(model: model, instructions: instructions)
-            do {
-                return try await session.respond(to: question, options: GenerationOptions(maximumResponseTokens: 512)).content
-            } catch {
+            // Never hold the slot during a public lookup or share a session.
+            return try await LocalInferenceGate.run(.interactive) {
+                try await validate()
                 try Task.checkCancellation()
-                let state = status()
-                if state != .ready { throw state }
-                throw TutorError("本机模型未能完成回答，请修改或缩短问题。未发送到云端。")
+                let current = status()
+                guard current == .ready else { throw current }
+                let model = SystemLanguageModel.default
+                let session = LanguageModelSession(model: model, instructions: instructions)
+                do {
+                    return try await session.respond(to: question, options: GenerationOptions(maximumResponseTokens: 512)).content
+                } catch {
+                    try Task.checkCancellation()
+                    let state = status()
+                    if state != .ready { throw state }
+                    throw TutorError("本机模型未能完成回答，请修改或缩短问题。未发送到云端。")
+                }
             }
         }
         #endif

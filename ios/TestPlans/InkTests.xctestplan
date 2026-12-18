@@ -1,0 +1,27 @@
+{
+  "configurations": [
+    {
+      "id": "07C801D9-FC33-4862-84D2-DA2E56FCC0A8",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:MilesWrite.xcodeproj",
+        "identifier": "AD749641845AD9281327D8F7",
+        "name": "MilesWriteTests"
+      },
+      "parallelizable": false,
+      "selectedTests": [
+        "InkModelTests/testLiftPreservesPreviewFootprintAndTiltAfterReload()",
+        "InkModelTests/testRenderedLiftDoesNotSpillOutsideBrushAtElbow()",
+        "PencilTests",
+        "WebInkTests"
+      ]
+    }
+  ],
+  "version": 1
+}

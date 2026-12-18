@@ -139,6 +139,12 @@ import CoreGraphics
     }
 
     static func main() throws {
+        precondition(TutorIntent("今天几号？香港什么天气？", continuing: false).permitsPublicOnlyRoute)
+        for (text, continuing) in [("画出 y=x 的图像", false), ("只给提示：香港什么天气？", false),
+                                   ("quiz me about the latest JUPAS deadline", false),
+                                   ("把曲线平移到右边", true), ("在原文圈出最新截止日期", false)] {
+            precondition(!TutorIntent(text, continuing: continuing).permitsPublicOnlyRoute, text)
+        }
         for text in ["画供需曲线","按草稿画一个椭圆","plot y=x²","帮我把手绘的线拉直","draw a circle"] {
             precondition(TutorIntent(text,continuing:false).route == .graph)
         }
@@ -150,6 +156,33 @@ import CoreGraphics
         }
         precondition(TutorIntent("右移两个单位",continuing:true).route == .graph)
         precondition(TutorIntent("解释画布里的供需曲线",continuing:false).route == .auto)
+        for q in ["只給提示，怎麼畫圓？", "Only give me hints on how to draw it.", "Hints only, please."] {
+            let hint = TutorIntent(q, continuing: true)
+            precondition(hint.style == .hint && hint.route == .explain && !hint.interactive)
+        }
+        let stepped = TutorIntent("请为这题逐步板书", continuing: false)
+        precondition(stepped.style == .boardSteps && stepped.route == .plan)
+        let later = TutorIntent("帮我复习这章", continuing: false)
+        precondition(later.style == .revision && later.interactive && later.route == .auto)
+        precondition(TutorIntent("No hints, please. Plot y=x.", continuing: false).route == .graph)
+        precondition(TutorIntent("Please grade my solution", continuing: false).style == .grade)
+        precondition(TutorIntent("详细讲解这个概念", continuing: false).style == .detailed)
+        precondition(TutorIntent("What is a quiz?", continuing: false).style == .automatic)
+        for q in ["不要引导我思考，直接画出 y=x 的图像", "別引導我思考，直接畫出 y=x", "Don't ask me a guiding question; plot y=x."] {
+            let explicit = TutorIntent(q, continuing: false)
+            precondition(explicit.style == .automatic && explicit.route == .graph)
+        }
+        for q in ["不要逐步板书，直接告诉我答案", "請勿逐步板書，告訴我答案", "Skip the step-by-step on the board; tell me the result."] {
+            let explicit = TutorIntent(q, continuing: false)
+            precondition(explicit.style == .automatic && explicit.route == .auto)
+        }
+        precondition(!TutorIntent("Don't quiz me.", continuing: false).interactive)
+        precondition(TutorIntent("不要只给提示，给我画图", continuing: false).route == .graph)
+        precondition(TutorIntent.Route.auto.permits("plot_graph") && TutorIntent.Route.auto.permits("canvas_plan"))
+        for route in [TutorIntent.Route.explain, .plan, .graph] {
+            precondition(route.permits("inspect") && !route.permits("edit"))
+        }
+        precondition(!TutorIntent.Route.explain.permits("canvas_plan") && !TutorIntent.Route.explain.permits("sheet"))
         var step = TutorStep(action:.highlight,target:"pdf:12:4",box:[125,250,500,250])
         precondition(step.valid && step.rect(in:CGRect(x:1,y:2,width:800,height:200)) == CGRect(x:101,y:52,width:400,height:50))
         step.box = [881,0,120,30]

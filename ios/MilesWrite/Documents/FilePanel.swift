@@ -221,14 +221,21 @@ extension WritingDesk {
             Divider()
             Button(fileLabel("备份到文件夹（含 iCloud Drive）"), systemImage: "folder.badge.plus") {
                 beginFileBackup(.backupFolder)
-            }.disabled(!board.ready || board.inkBusy || board.voice.locked)
+            }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
+            if CloudAccount.cloudAccountsEnabled && account.drive && account.inAccountWorkspace && !account.isAdmin && !account.usesApple {
+                Button("Google Drive 备份", systemImage: "icloud.and.arrow.up") {
+                    beginFileBackup(.driveV2Backup)
+                }
+                .modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
+                .accessibilityIdentifier("file-drive-v2-backup")
+            }
             Button(fileLabel("预览备份（不导入）"), systemImage: "eye") {
                 filesOpen = false
                 panel = .previewBackup
             }.accessibilityIdentifier("file-preview-backup")
             Button(fileLabel("从备份恢复为副本"), systemImage: "doc.on.doc") {
                 beginFileBackup(.restoreBackup)
-            }.disabled(!board.ready || board.inkBusy || board.voice.locked)
+            }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
             Button("分享当前画面（图片）", systemImage: "photo") {
                 filesOpen = false
                 share("png") {
@@ -250,7 +257,7 @@ extension WritingDesk {
             }
             Button("导入旧版 .mileswrite 备份", systemImage: "clock.arrow.circlepath") {
                 beginFileBackup(.restoreLegacyBackup)
-            }.disabled(!board.ready || board.inkBusy || board.voice.locked)
+            }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
         } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
@@ -390,5 +397,17 @@ private struct AttachmentDropTarget: ViewModifier {
                 loading?.cancel()
                 loading = nil
             }
+    }
+}
+
+
+// These controls react to contact/settling edges without invalidating the
+// entire writing desk. The action itself still checks the live controller.
+private struct BackupAvailability: ViewModifier {
+    let ink: CanvasInkControlState
+    let notReady: Bool
+
+    func body(content: Content) -> some View {
+        content.disabled(notReady || ink.busy || ink.recordingLocked)
     }
 }

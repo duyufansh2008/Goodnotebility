@@ -1,0 +1,47 @@
+{
+  "configurations": [
+    {
+      "id": "C3BE1638-764D-4010-BB27-AD7EC8432904",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:MilesWrite.xcodeproj",
+        "identifier": "AD749641845AD9281327D8F7",
+        "name": "MilesWriteTests"
+      },
+      "parallelizable": false,
+      "skippedTests": [
+        "AssistantTests",
+        "BoardTests",
+        "CloudTests",
+        "DriveV2ReplayTests",
+        "ICloudAutoBackupTests",
+        "InkModelTests/testHoverCursorCapsLeadAndRejectsTurns()",
+        "InkModelTests/testIncrementalCorrectionDedupAndContactWinding()",
+        "InkModelTests/testLiftPreservesPreviewFootprintAndTiltAfterReload()",
+        "InkModelTests/testRenderedLiftDoesNotSpillOutsideBrushAtElbow()",
+        "InkModelTests/testWebReferenceCommittedInk()",
+        "InkModelTests/testWebShapesAndWindingCue()",
+        "JournalTests",
+        "NotebookMirrorTests",
+        "PencilTests",
+        "SearchTests/testLivePaddleModelsAndVerifiedCacheReuse()",
+        "TutorContextTests",
+        "TutorPracticeTests",
+        "TutorSourcesTests",
+        "TutorStudioTests/testBoundedReviewSourcesAndPagePlacement()",
+        "TutorStudioTests/testGraphPreservesFunctionAndRegeneratesGeometry()",
+        "TutorStudioTests/testHandoutSectionsBecomeIndependentEditableObjects()",
+        "TutorStudioTests/testNumberedHighlightsAndUnicodeLimits()",
+        "TutorStudioTests/testRecordingCheckpointsAreProviderAndAccountScoped()",
+        "WebInkTests"
+      ]
+    }
+  ],
+  "version": 1
+}

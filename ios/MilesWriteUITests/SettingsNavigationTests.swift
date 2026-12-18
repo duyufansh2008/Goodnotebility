@@ -20,10 +20,14 @@ final class SettingsNavigationTests: XCTestCase {
             attachPreview(app, name)
         }
 
-        button("tool-text").tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+        let tool = button("tool-text")
+        tool.tap()
+        XCTAssertTrue(tool.wait(for: \.isSelected, toEqual: true, timeout: 6))
+        let paper = app.descendants(matching: .any)["writing-surface"].firstMatch
+        XCTAssertTrue(paper.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
-        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
         XCTAssertFalse(app.buttons["text-done"].exists)
         XCTAssertFalse(app.buttons["text-cancel"].exists)
         editor.typeText("Miles")
@@ -55,8 +59,19 @@ final class SettingsNavigationTests: XCTestCase {
         let tutorial = button("settings-tutorial")
         if !tutorial.isHittable { app.swipeUp() }
         tutorial.tap()
+        let previous = button("tutorial-previous")
+        // A different test or a previous run may have left a lesson open.
+        for _ in 0..<4 where previous.isEnabled { previous.tap() }
+        XCTAssertTrue(app.staticTexts["把第一笔写在纸上"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
         button("tutorial-next").tap()
+        let markupTitle = app.staticTexts["直接写在讲义上"].firstMatch
+        XCTAssertTrue(markupTitle.wait(for: \.isHittable, toEqual: true, timeout: 8))
         capture("Tutorial")
+        button("tutorial-close").tap()
+        XCTAssertTrue(tutorial.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        tutorial.tap()
+        XCTAssertTrue(markupTitle.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        button("tutorial-previous").tap()
         button("tutorial-close").tap()
         let journal = button("settings-journal")
         if !journal.isHittable { app.swipeUp() }
@@ -120,8 +135,27 @@ extension SettingsNavigationTests {
             button("tool-search").tap()
             let close = button("chat-close")
             XCTAssertTrue(close.isHittable)
+            XCTAssertFalse(app.buttons["助教模式"].exists)
+            if round == 0 {
+                button("chat-more").tap()
+                // The native iPad menu exposes this row by its localized
+                // label, not the SwiftUI identifier attached to the action.
+                let preferences = button("助教偏好")
+                XCTAssertTrue(preferences.isHittable)
+                preferences.tap()
+                let sheet = app.navigationBars["助教偏好"]
+                XCTAssertTrue(sheet.waitForExistence(timeout: 6))
+                button("取消").tap()
+                XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
+            }
             if round == 1 {
-                button("chat-capture").tap()
+                XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.exists)
+                for manual in ["数学与经济学作图", "AI 整理草图", "AI 模型", "搜索画板", "chat-capture"] {
+                    XCTAssertFalse(app.buttons[manual].firstMatch.exists, "Unexpected front-row control: \(manual)")
+                }
+                button("chat-more").tap()
+                XCTAssertTrue(button("搜索画板").exists)
+                button("本次提问资料").tap()
                 XCTAssertTrue(app.images["chat-review-image"].firstMatch.waitForExistence(timeout: 8))
                 button("chat-review-done").tap()
             }

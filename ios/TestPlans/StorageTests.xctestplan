@@ -1,0 +1,29 @@
+{
+  "configurations": [
+    {
+      "id": "E0654D9F-D457-4E6C-BE23-171AD2F29E40",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:MilesWrite.xcodeproj",
+        "identifier": "AD749641845AD9281327D8F7",
+        "name": "MilesWriteTests"
+      },
+      "parallelizable": false,
+      "selectedTests": [
+        "BoardTests",
+        "CloudTests",
+        "DriveV2ReplayTests",
+        "ICloudAutoBackupTests",
+        "JournalTests",
+        "NotebookMirrorTests"
+      ]
+    }
+  ],
+  "version": 1
+}

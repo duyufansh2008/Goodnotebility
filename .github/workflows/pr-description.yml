@@ -1,0 +1,66 @@
+name: 核对合并请求说明
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: 要重新检查的合并请求编号
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+# 同一请求串行读取最新说明，避免较早的检查覆盖编辑后的结果。
+concurrency:
+  group: pr-description-${{ github.event.pull_request.number || inputs.number }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: 核对六项说明
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: 读取最新说明并标记待检查的提交
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number || inputs.number }}
+        run: |
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/pr.json"
+          sha=$(jq -er '.head.sha' "$RUNNER_TEMP/pr.json")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" --silent \
+            -f context='简体中文说明检查' -f state=pending -f description='正在核对标题和六项说明'
+      # 只运行默认分支的脚本。外部提交的标题和正文始终作为数据读取。
+      - name: 读取主分支检查工具
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci
+      - name: 检查标题和正文
+        run: python3 tools/ci/check_pr.py --json "$RUNNER_TEMP/pr.json"
+      - name: 将结果写入对应提交
+        if: always() && steps.pr.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.pr.outputs.sha }}
+          RESULT: ${{ job.status }}
+        run: |
+          if [[ "$RESULT" == success ]]; then
+            state=success
+            message='标题和六项说明符合格式'
+          else
+            state=failure
+            message='检查未通过，请查看详情并按模板修正'
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f context='简体中文说明检查' -f state="$state" -f description="$message" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

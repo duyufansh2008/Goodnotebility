@@ -1,3 +1,6 @@
+import Combine
+import Observation
+import os
 import XCTest
 import PencilKit
 import UIKit
@@ -73,7 +76,7 @@ final class BoardTests: XCTestCase {
         root["futureNotebookMetadata"] = opaque
         let bytes = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
         try bytes.write(to: target.url, options: .atomic)
-        PagedOpening.remember(store: target, checkpoint: id)
+        PagedOpening.remember(store: target, checkpoint: id, files: try target.journalFiles())
         let files = try target.journalFiles()
         let ticket = try XCTUnwrap(PagedOpening.ticket(store: target, files: files))
         let selected = try PagedOpening.read(store: target, ticket: ticket, files: files)
@@ -93,7 +96,7 @@ final class BoardTests: XCTestCase {
         let damaged = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
         try damaged.write(to: target.url, options: .atomic)
         XCTAssertThrowsError(try PagedOpening.read(store: target, ticket: ticket, files: files))
-        PagedOpening.remember(store: target, checkpoint: id)
+        PagedOpening.remember(store: target, checkpoint: id, files: try target.journalFiles())
         let changed = try target.journalFiles()
         let current = try XCTUnwrap(PagedOpening.ticket(store: target, files: changed))
         XCTAssertThrowsError(try PagedOpening.read(store: target, ticket: current, files: changed))
@@ -474,6 +477,110 @@ final class BoardTests: XCTestCase {
         XCTAssertNil(tooLarge)
     }
 
+    @MainActor
+    func testLegacyRecoveryPairStillRestoresAsACopy() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let checkpoint = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix(sample().strokes, zoom: 2, center: .zero, base: checkpoint)
+        let legacy = book.store.previousURL
+        try FileManager.default.copyItem(at: book.store.url, to: legacy)
+        try FileManager.default.copyItem(at: book.store.url.appendingPathExtension("ink"),
+                                         to: legacy.appendingPathExtension("ink"))
+        try library.recoverPrevious(book)
+        XCTAssertNotEqual(book.id, library.current.id)
+        XCTAssertEqual(try library.current.store.load().drawing.strokes.count, 2)
+    }
+
+    @MainActor
+    func testUnpublishedRecoverySlotCannotReplaceCompletePriorRevision() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let original = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix(sample().strokes, zoom: 2, center: .zero, base: original)
+        try book.store.save(Board(zoom: 3))
+        let marker = book.store.previousURL.appendingPathExtension("slot")
+        let published = try XCTUnwrap(Data(contentsOf: marker).first)
+        XCTAssertEqual(published & 2, 2) // The published recovery generation requires its ink journal.
+        let inactive = book.store.previousURL.appendingPathExtension((published & 1) == 0 ? "1" : "0")
+        // Process killed after staging a base but before linking its tail and swapping the pointer.
+        try FileManager.default.linkItem(at: book.store.url, to: inactive)
+        XCTAssertEqual(try book.store.load().zoom, 3)
+        // Even a fully prepared predecessor and manifest must not supersede
+        // the old recovery pair when the corresponding live write never commits.
+        try Data([((published & 1) == 0 ? 1 : 0)]).write(to: marker.appendingPathExtension("stage"), options: .atomic)
+        try library.recoverPrevious(book)
+        let copy = try library.current.store.load()
+        XCTAssertEqual(copy.zoom, 2)
+        XCTAssertEqual(copy.drawing.strokes.count, 2)
+        XCTAssertEqual(try book.store.load().zoom, 3)
+    }
+
+    @MainActor
+    func testPublishedRecoveryWithMissingRequiredInkFailsClosed() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let id = try book.store.save(Board(drawing: sample()))
+        try book.store.saveSuffix(sample().strokes, zoom: 2, center: .zero, base: id)
+        try book.store.save(Board(zoom: 4))
+        let bits = try XCTUnwrap(Data(contentsOf: book.store.previousURL.appendingPathExtension("slot")).first)
+        let active = book.store.previousURL.appendingPathExtension(String(bits & 1))
+        try FileManager.default.removeItem(at: active.appendingPathExtension("ink"))
+        XCTAssertThrowsError(try library.recoverPrevious(book))
+        XCTAssertEqual(library.current.id, book.id)
+        XCTAssertEqual(try book.store.load().zoom, 4)
+    }
+
+    @MainActor
+    func testLateDriveInstallCannotAcknowledgeOrOverwriteAChangedJournal() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        try library.activate(subject: "revision-fixture")
+        let book = library.current
+        let (base, before) = try book.store.saveRevision(Board(drawing: sample()))
+        let local = try book.store.saveSuffix(sample().strokes, zoom: 3, center: .zero, base: base, expected: before)
+        let canvasBefore = library.canvasID
+        XCTAssertThrowsError(try library.installSync(Board(zoom: 5), title: "Stale", expected: book,
+                                                     reason: "merge", replacing: before)) {
+            XCTAssertTrue($0 is BoardStore.SaveConflict)
+        }
+        XCTAssertEqual(library.canvasID, canvasBefore)
+        XCTAssertEqual(library.current.name, book.name)
+        XCTAssertEqual(try book.store.journalFiles(), local)
+        XCTAssertEqual(try book.store.load().drawing.strokes.count, 2)
+        XCTAssertTrue(try library.revisions().isEmpty)
+    }
+
+    func testLateSaveReceiptNeverAdoptsAnotherWritersCheckpoint() throws {
+        let old = try store.saveRevision(Board(zoom: 2))
+        let next = try store.saveRevision(Board(zoom: 3), expected: old.files)
+        XCTAssertNotEqual(old.files, next.files)
+        XCTAssertThrowsError(try store.saveRevision(Board(zoom: 4), expected: old.files)) {
+            XCTAssertTrue($0 is BoardStore.SaveConflict)
+        }
+        XCTAssertEqual(try store.journalFiles(), next.files)
+        XCTAssertEqual(try store.load().zoom, 3)
+    }
+
+    func testTwoWritersFromOneObservedRevisionHaveOnlyOneWinner() async throws {
+        let destination = try XCTUnwrap(store)
+        let observed = try destination.saveRevision(Board()).files
+        let winners = try await withThrowingTaskGroup(of: CGFloat?.self) { group in
+            for zoom in [CGFloat(2), CGFloat(3)] {
+                group.addTask {
+                    do {
+                        _ = try destination.saveRevision(Board(zoom: zoom), expected: observed)
+                        return zoom
+                    } catch is BoardStore.SaveConflict { return nil }
+                }
+            }
+            var accepted: [CGFloat] = []
+            for try await result in group { if let result { accepted.append(result) } }
+            return accepted
+        }
+        XCTAssertEqual(winners.count, 1)
+        XCTAssertEqual(try destination.load().zoom, try XCTUnwrap(winners.first))
+    }
+
     func testFirstOpenThenSaveAndReopen() throws {
         XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
         try store.save(Board(drawing: sample(), zoom: 2, center: CGPoint(x: 2048, y: 2000)))
@@ -728,7 +835,7 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
-    func testCanvasTypingCanScrollOriginalMarkdownSourceWithoutChangingBlock() throws {
+    func testCanvasTypingCanScrollOriginalMarkdownSourceWithoutChangingBlock() async throws {
         let raw = "[Open](https://example.com/" + String(repeating: "long-path/", count: 80) + ")"
         let block = BoardBlock(kind: .text, frame: CGRect(x: 4040, y: 3980, width: 120, height: 35), text: raw)
         try store.save(Board(blocks: [block]))
@@ -743,10 +850,30 @@ final class BoardTests: XCTestCase {
         board.beginCanvasText(block, existing: true)
         let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
         XCTAssertEqual(input.text, raw)
+        XCTAssertTrue(input.isEditable)
+        XCTAssertTrue(input.isFirstResponder)
         XCTAssertTrue(input.isScrollEnabled)
-        input.selectedRange = NSRange(location: raw.utf16.count, length: 0)
-        input.scrollRangeToVisible(input.selectedRange)
-        XCTAssertGreaterThan(input.contentOffset.y, 0)
+
+        func selectCaret(at location: Int) async throws -> CGFloat {
+            let selection = NSRange(location: location, length: 0)
+            input.selectedRange = selection
+            // Programmatic selection doesn't have to call the delegate on
+            // every UIKit version. Deliver it and drain the queued app reveal.
+            input.delegate?.textViewDidChangeSelection?(input)
+            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { next.resume() }
+            }
+            XCTAssertEqual(input.selectedRange, selection)
+            let range = try XCTUnwrap(input.selectedTextRange)
+            let caret = input.caretRect(for: range.end)
+            XCTAssertFalse(caret.isEmpty)
+            XCTAssertTrue(input.bounds.insetBy(dx: -1, dy: -1).contains(CGPoint(x: caret.midX, y: caret.midY)))
+            return input.contentOffset.y
+        }
+        let start = try await selectCaret(at: 0)
+        let end = try await selectCaret(at: raw.utf16.count)
+        XCTAssertGreaterThan(end, start, "The original source must scroll inside the editor, not only pan the canvas.")
+        XCTAssertTrue(input.isFirstResponder)
         board.finishCanvasText()
         board.save()
         XCTAssertEqual(try store.load().blocks, [block])
@@ -1145,6 +1272,56 @@ extension BoardTests {
 
 extension BoardTests {
     @MainActor
+    func testRecordingClockRetainsExactSamplesWithoutNotifyingUnrelatedReaders() {
+        let clock = RecordingClock()
+        let displayed = OSAllocatedUnfairLock(initialState: 0)
+        let precise = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = clock.displayed } onChange: { displayed.withLock { $0 += 1 } }
+        withObservationTracking { _ = clock.precise } onChange: { precise.withLock { $0 += 1 } }
+
+        clock.update(0.125, capturing: true)
+        XCTAssertEqual(clock.precise, 0.125)
+        XCTAssertEqual(clock.displayed, 0.125)
+        XCTAssertEqual(displayed.withLock { $0 }, 0)
+        clock.update(0.201, capturing: true)
+        XCTAssertEqual(displayed.withLock { $0 }, 1)
+        XCTAssertEqual(precise.withLock { $0 }, 0)
+
+        withObservationTracking { _ = clock.displayed } onChange: { displayed.withLock { $0 += 1 } }
+        clock.update(0.205, capturing: false)
+        XCTAssertEqual(displayed.withLock { $0 }, 2)
+        XCTAssertEqual(clock.displayed, 0.205)
+    }
+
+    @MainActor
+    func testSeekingOnlyNotifiesTheSelectedCardsClockReaders() {
+        let voice = RecordingSession()
+        var audio = Recording()
+        audio.clips = [.init(duration: 10, audio: Data())]
+        let card = BoardBlock(kind: .recording, recording: audio)
+        let other = BoardBlock(kind: .recording, recording: audio)
+        voice.open(card)
+        let active = OSAllocatedUnfairLock(initialState: 0)
+        let idle = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking {
+            _ = voice.itemID == card.id ? voice.displayElapsed : 0
+        } onChange: { active.withLock { $0 += 1 } }
+        withObservationTracking {
+            _ = voice.itemID == other.id ? voice.displayElapsed : 0
+        } onChange: { idle.withLock { $0 += 1 } }
+        var broadcasts = 0
+        let token = voice.objectWillChange.sink { _ in broadcasts += 1 }
+        defer { token.cancel() }
+
+        voice.open(card, at: 0.125)
+        XCTAssertEqual(voice.elapsed, 0.125)
+        XCTAssertEqual(voice.displayElapsed, 0.125)
+        XCTAssertEqual(active.withLock { $0 }, 1)
+        XCTAssertEqual(idle.withLock { $0 }, 0)
+        XCTAssertEqual(broadcasts, 0)
+    }
+
+    @MainActor
     func testRecordingReviewPreservesPositionAndBlocksSwitchWhileTranscribing() {
         let voice = RecordingSession()
         var audio = Recording()
@@ -1363,6 +1540,27 @@ extension BoardTests {
     }
 
     @MainActor
+    func testPendingAutosaveAndSynchronousSaveCannotAdoptAnExternalCheckpoint() throws {
+        try store.save(Board())
+        let controller = openBoard()
+        if !controller.ready { controller.restore() }
+        let local = BoardBlock(kind: .text, text: "uncommitted local edit")
+        controller.apply(local)
+        let external = BoardBlock(kind: .text, text: "external replacement")
+        try store.save(Board(blocks: [external]))
+        let externalFiles = try store.journalFiles()
+
+        // Queue the stale autosave, then force a synchronous save before its
+        // main-queue completion can run. Neither may adopt the external ticket.
+        controller.saveForInactivity()
+        controller.save()
+        XCTAssertEqual(controller.status, .failed)
+        XCTAssertEqual(try store.journalFiles(), externalFiles)
+        XCTAssertEqual(try store.load().blocks.map(\.text), [external.text])
+        XCTAssertEqual(controller.allBlocks.map(\.text), [local.text])
+    }
+
+    @MainActor
     func testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes() async throws {
         let rect = CGRect(x: 0, y: 0, width: 240, height: 300)
         let pdf = UIGraphicsPDFRenderer(bounds: rect).pdfData { $0.beginPage() }
@@ -1486,6 +1684,51 @@ extension BoardTests {
         XCTAssertEqual(loaded.drawing.strokes.count, 3)
         let changed = loaded.drawing.strokes[1]
         XCTAssertEqual(try XCTUnwrap(changed.path.first).location.applying(changed.transform).x, 4105, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testViewportReusesExactCommittedInkAndRejectsStaleArchive() throws {
+        let base = try store.save(Board())
+        var brush = InkModel(zoom: 1, size: 4, angle: 0, instrument: .pen)
+        brush.update([InkSample(point: .zero, time: 0, force: 0.5, altitude: .pi / 2, azimuth: 0, roll: 0)],
+                     ending: true)
+        let solid = try XCTUnwrap(brush.stroke(color: .blue))
+        XCTAssertTrue(solid.hasMilesFootprint)
+        let suffix = BoardStore.InkSuffix(sample().strokes + [solid])
+        let first = try store.saveInkSuffix(suffix, zoom: 1, center: .zero, base: base,
+                                            expected: store.journalFiles())
+        let journal = store.url.appendingPathExtension("ink")
+        func envelope() throws -> [String: Any] {
+            let raw = try Data(contentsOf: journal)
+            let header = Data(base.uuidString.utf8)
+            XCTAssertTrue(raw.starts(with: header))
+            let plist = try PropertyListSerialization.propertyList(from: Data(raw.dropFirst(header.count)),
+                                                                    options: [], format: nil)
+            return try XCTUnwrap(plist as? [String: Any])
+        }
+        let before = try envelope()
+        let center = CGPoint(x: 75, y: 132)
+        let moved = try store.saveInkSuffix(first.suffix, zoom: 2, center: center, base: base, expected: first.files)
+        let after = try envelope()
+        XCTAssertEqual(try XCTUnwrap(before["strokes"] as? Data), try XCTUnwrap(after["strokes"] as? Data))
+        XCTAssertEqual(before["solidIndices"] as? [Int], [1])
+        XCTAssertEqual(after["solidIndices"] as? [Int], [1])
+        let board = try store.load()
+        XCTAssertEqual(board.center, center)
+        XCTAssertEqual(board.zoom, 2)
+        XCTAssertEqual(board.drawing.strokes.count, suffix.strokes.count)
+        // Neither the old receipt nor pairing an old ticket with a newer receipt may overwrite the new journal.
+        for receipt in [first.files, moved.files] {
+            XCTAssertThrowsError(try store.saveInkSuffix(first.suffix, zoom: 3, center: .zero, base: base,
+                                                         expected: receipt)) { XCTAssertTrue($0 is BoardStore.SaveConflict) }
+        }
+        XCTAssertThrowsError(try store.saveInkSuffix(moved.suffix, zoom: 3, center: .zero, base: UUID(),
+                                                     expected: moved.files))
+        var otherBook = try XCTUnwrap(store)
+        otherBook.bookID = UUID()
+        XCTAssertThrowsError(try otherBook.saveInkSuffix(moved.suffix, zoom: 3, center: .zero, base: base,
+                                                         expected: moved.files))
+        XCTAssertEqual(try store.journalFiles(), moved.files)
     }
 
     func testJournalLimitIncludesExistingTailAndRejectsOldTicket() throws {

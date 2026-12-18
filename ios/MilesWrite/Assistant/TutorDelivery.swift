@@ -6,7 +6,7 @@ struct TutorLookupIntent: Equatable {
         case apple(consent: String?)
         case managed
         case unavailable
-        case relay(profile: UUID, protocolVersion: TutorRelayWeb.Method, consent: UUID?)
+        case relay(profile: UUID, protocolVersion: TutorRelayWeb.Method?, consent: UUID?)
     }
     let query: String
     let forced: Bool

@@ -112,7 +112,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     @Published private(set) var notability = false
     @Published private(set) var drive = false
     @Published private(set) var isAdmin = false
-    @Published private(set) var working = false
+    @Published private(set) var working = false {
+        didSet { if oldValue && !working { wakeReloadIfUnblocked() } }
+    }
     @Published var message = ""
     @Published private(set) var progress = ""
     @Published private(set) var canCancel = false
@@ -569,10 +571,37 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         } else { _ = try await request("session", method: "DELETE") }
     }
 
-    var editingSuspended = false
+    var editingSuspended = false {
+        didSet { if oldValue && !editingSuspended { wakeReloadIfUnblocked() } }
+    }
     // The shelf presents AccountPanel independently of WritingDesk.panel.
     // Refreshing the controller while it is visible would drop its dialogs.
-    var accountPanelVisible = false
+    var accountPanelVisible = false {
+        didSet { if oldValue && !accountPanelVisible { wakeReloadIfUnblocked() } }
+    }
+
+    // These blockers have MainActor setters. Native canvas gestures exposed only
+    // through Source.mayReload still use the existing bounded retry interval.
+    private var reloadBlocked: Bool { editingSuspended || accountPanelVisible || working }
+    private var reloadWaiters = [UUID: AsyncStream<Void>.Continuation]()
+
+    private func wakeReloadIfUnblocked() {
+        guard !reloadWaiters.isEmpty, !reloadBlocked else { return }
+        for wake in reloadWaiters.values { wake.finish() }
+    }
+
+    private func waitForReloadSignal() async throws {
+        try Task.checkCancellation()
+        // No suspension between the predicate and registration. A release before
+        // the iterator starts is recorded by finish(), and cancellation wakes it.
+        guard reloadBlocked else { return }
+        let id = UUID()
+        let (stream, wake) = AsyncStream<Void>.makeStream()
+        reloadWaiters[id] = wake
+        defer { reloadWaiters[id] = nil }
+        for await _ in stream {}
+        try Task.checkCancellation()
+    }
 
     private struct Source {
         let id: UUID
@@ -977,7 +1006,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             let snapshot = try WebBoard.export(original, visible: .zero)
             let merge = try CloudMerge(pull: changes, base: checkpoint, title: book.name, snapshot: snapshot)
             let (board, title, next) = try merge.apply(to: original, choice: nil)
-            try library.installSync(board, title: title, expected: book, reason: "merge", active: false)
+            try library.installSync(board, title: title, expected: book, reason: "merge", active: false,
+                                    replacing: .init(base: local.base, suffix: local.suffix))
             try write(next, url: url)
             return
         }
@@ -985,13 +1015,22 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         let needsExport = checkpoint.exportedVersion != local || !checkpoint.pending.isEmpty
         var packs: [Data] = []
         if needsExport {
-            guard let snapshot = try await snapshots.export(book, version: local) else { return }
+            let sameRecords = oldCursor != nil && checkpoint.clock > 0 &&
+                checkpoint.hashes[""] != nil && checkpoint.pending.isEmpty
+                ? try await snapshots.hasSameDriveRecords(book, previouslyExported: checkpoint.exportedVersion, current: local)
+                : false
             guard available() else { return }
-            if !exists, book.waitingForName == true {
-                let original = try book.store.load()
-                if original.drawing.strokes.isEmpty && original.blocks.isEmpty { return }
+            if !sameRecords {
+                guard let snapshot = try await snapshots.export(book, version: local) else { return }
+                guard available() else { return }
+                if !exists, book.waitingForName == true {
+                    let original = try book.store.load()
+                    if original.drawing.strokes.isEmpty && original.blocks.isEmpty { return }
+                }
+                (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
             }
-            (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
+            // This is a local inspection marker, not a new clock or receipt.
+            // The existing empty pending set and a fresh pull are required.
             checkpoint.exportedVersion = local
         }
         guard available(), try BoardFileVersion(book) == local else { return }
@@ -1341,13 +1380,14 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         return
                     }
                     if !changes.received.isEmpty {
-                        if self.editingSuspended || self.accountPanelVisible || !source.mayReload() || self.working {
+                        if self.reloadBlocked || !source.mayReload() {
                             // Never retain a stale snapshot across a drag, pencil
                             // gesture, open editor, account switch or modal.
                             self.syncing = false
                             self.backupMessage = String(localized: "有远端更改，结束编辑后合并")
-                            while self.editingSuspended || self.accountPanelVisible || self.working || !source.mayReload() {
-                                try await Task.sleep(for: self.retryInterval)
+                            while self.reloadBlocked || !source.mayReload() {
+                                if self.reloadBlocked { try await self.waitForReloadSignal() }
+                                else { try await Task.sleep(for: self.retryInterval) }
                                 try Task.checkCancellation()
                                 if self.checkpointURL != url { return }
                             }
@@ -1373,13 +1413,20 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         }
                         let version = try BoardFileVersion(book)
                         if checkpoint.exportedVersion != version || !checkpoint.pending.isEmpty {
-                            guard let snapshot = try await self.snapshots.export(book, visible: visible, version: version) else {
-                                self.dirty = true
-                                self.syncing = false
-                                delay = 2
-                                continue
+                            let sameRecords = previousCursor != nil && checkpoint.clock > 0 &&
+                                checkpoint.hashes[""] != nil && checkpoint.pending.isEmpty
+                                ? try await self.snapshots.hasSameDriveRecords(book,
+                                    previouslyExported: checkpoint.exportedVersion, current: version)
+                                : false
+                            if !sameRecords {
+                                guard let snapshot = try await self.snapshots.export(book, visible: visible, version: version) else {
+                                    self.dirty = true
+                                    self.syncing = false
+                                    delay = 2
+                                    continue
+                                }
+                                (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
                             }
-                            (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
                             checkpoint.exportedVersion = version
                         }
                     } else {
@@ -1458,6 +1505,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             throw CloudFailure.conflict
         }
         let snapshot = try source.export()
+        let files = try library.current.store.journalFiles()
         let original = try library.current.store.load()
         let merge = try CloudMerge(pull: changes, base: checkpoint, title: source.title, snapshot: snapshot)
         // Compare item hashes, not the viewport. A pending save, failed write
@@ -1481,7 +1529,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
         let (scene, title, next) = try merge.apply(to: original, choice: choice)
         try library.installSync(scene, title: title, expected: library.current,
-                                reason: merge.conflicts.isEmpty ? "merge" : "conflict")
+                                reason: merge.conflicts.isEmpty ? "merge" : "conflict", replacing: files)
         // The new controller reloads the installed native snapshot before
         // re-binding sync. A checkpoint failure replays the old cursor safely.
         try persist(next, url: url)

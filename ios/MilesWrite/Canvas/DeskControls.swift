@@ -194,15 +194,7 @@ extension WritingDesk {
             if board.palette || filesOpen {
                 Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             }
-            if board.shapeProposal != nil {
-                Button(action: board.applyShape) {
-                    Label("停笔整形", systemImage: "wand.and.stars")
-                        .padding(.horizontal, 14).frame(minHeight: 44)
-                }
-                .buttonStyle(.plain).deskGlass(radius: 22)
-                .position(x: size.width / 2, y: max(64, size.height - 120))
-                .accessibilityIdentifier("apply-ink-shape")
-            }
+            ShapeOfferControl(state: board.inkControls, size: size, apply: board.applyShape)
             noteControls(layout)
             navigationControls(layout)
             toolPanels(layout)
@@ -515,9 +507,9 @@ extension WritingDesk {
     private func history(compact: Bool) -> some View {
         HStack(spacing: 0) {
             Button { board.undo() } label: { DeskIcon("undo", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .disabled(!board.canUndo).accessibilityLabel("撤销").accessibilityIdentifier("undo-action")
+                .modifier(InkHistoryAvailability(ink: board.inkControls, action: .undo)).accessibilityLabel("撤销").accessibilityIdentifier("undo-action")
             Button { board.redo() } label: { DeskIcon("redo", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .disabled(!board.canRedo).accessibilityLabel("重做").accessibilityIdentifier("redo-action")
+                .modifier(InkHistoryAvailability(ink: board.inkControls, action: .redo)).accessibilityLabel("重做").accessibilityIdentifier("redo-action")
             if !compact { centerInkButton }
         }.padding(2).contentShape(Capsule()).deskMaterial()
     }
@@ -527,7 +519,7 @@ extension WritingDesk {
             VStack {
                 Text(LocalizedStringKey(board.status.rawValue))
                 Button("重新读取") { board.restore() }.buttonStyle(.borderedProminent)
-                if FileManager.default.fileExists(atPath: book.store.previousURL.path) {
+                if book.store.hasPrevious {
                     Button("恢复上次保存的副本") { perform { try library.recoverPrevious(book) } }
                 }
             }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
@@ -779,11 +771,13 @@ extension WritingDesk {
                         y: min(size.height - 110, max(110, point.y - board.canvas.bounds.minY)))
         let items: [Instrument] = [.pen, .marker, .eraser, .lasso, .move, .text]
         return ZStack {
-            Button { board.pencilMenu = nil } label: { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
+            Button { board.pencilMenu = nil } label: { Color.clear.contentShape(Rectangle()) }
+                .accessibilityHidden(true)
             ZStack {
                 Circle().fill(.clear).frame(width: 202, height: 202).deskMaterial()
                 ForEach(Array(items.enumerated()), id: \.element) { i, tool in
                     let angle = CGFloat(i) * .pi / 3 - .pi / 2
+                    let selected = tool == board.instrument
                     Button {
                         board.pencilMenu = nil
                         if tool == board.instrument { board.palette = tool != .move && tool != .lasso }
@@ -791,14 +785,34 @@ extension WritingDesk {
                         board.cursor.confirmShape(at: point)
                     } label: {
                         DeskIcon(tool.web).frame(width: 50, height: 50)
-                            .background(board.instrument == tool ? Color.accentColor.opacity(0.22) : .clear, in: Circle())
+                            .background(selected ? Color.accentColor.opacity(0.22) : .clear, in: Circle())
+                            .overlay(alignment: .topTrailing) {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .background(Color(uiColor: .systemBackground), in: Circle())
+                                        .accessibilityHidden(true)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .contentShape(Rectangle())
                     }.accessibilityLabel(Text(LocalizedStringKey(tool.rawValue)))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                         .offset(x: 69 * cos(angle), y: 69 * sin(angle))
                 }
                 Button { board.undo(); board.pencilMenu = nil } label: { icon("arrow.uturn.backward") }
-                    .accessibilityLabel("撤销").disabled(!board.canUndo)
+                    .accessibilityLabel("撤销").modifier(InkHistoryAvailability(ink: board.inkControls, action: .undo))
+                Button { board.pencilMenu = nil } label: { icon("xmark").deskMaterial() }
+                    .accessibilityLabel("关闭").accessibilityIdentifier("pencil-wheel-close")
+                    .keyboardShortcut(.cancelAction)
+                    // Keep the 44pt target outside the tool slots, within the 110pt edge clearance.
+                    .offset(x: 84, y: 84)
             }.buttonStyle(.plain).position(p)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { board.pencilMenu = nil }
     }
 
     private func placement(_ item: BoardBlock, size: CGSize) -> some View {
@@ -820,11 +834,13 @@ extension WritingDesk {
                     .keyboardShortcut(key(tool), modifiers: [])
             }
             Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
-            Button("取消选择") {
-                if staged != nil { staged = nil }
-                else if filesOpen || board.palette { closePopups() }
-                else { board.selected = nil; board.instrument = .pen }
-            }.keyboardShortcut(.escape, modifiers: [])
+            if board.pencilMenu == nil {
+                Button("取消选择") {
+                    if staged != nil { staged = nil }
+                    else if filesOpen || board.palette { closePopups() }
+                    else { board.selected = nil; board.instrument = .pen }
+                }.keyboardShortcut(.escape, modifiers: [])
+            }
             if board.instrument == .move {
                 Button("上一个对象") { selectNeighbor(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
                 Button("下一个对象") { selectNeighbor(1) }.keyboardShortcut(.rightArrow, modifiers: [])
@@ -941,5 +957,39 @@ private struct CanvasFrameBadge: View {
 
     var body: some View {
         Text("画面 \(meter.fps) FPS · \(zoom)%")
+    }
+}
+
+// The rest of the desk does not read this signal. The action fetches the
+// controller's current proposal at tap time, never the previous drawing.
+private struct ShapeOfferControl: View {
+    let state: CanvasInkControlState
+    let size: CGSize
+    let apply: () -> Void
+
+    var body: some View {
+        if state.offersShape {
+            Button(action: apply) {
+                Label("停笔整形", systemImage: "wand.and.stars")
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+            }
+            .buttonStyle(.plain).deskGlass(radius: 22)
+            .position(x: size.width / 2, y: max(64, size.height - 120))
+            .accessibilityIdentifier("apply-ink-shape")
+        }
+    }
+}
+
+
+// Evaluate Observation inside the leaf modifier, not inside the surrounding
+// GeometryReader or toolbar builder. Each button follows only its own edge.
+struct InkHistoryAvailability: ViewModifier {
+    enum Action { case undo, redo }
+
+    let ink: CanvasInkControlState
+    let action: Action
+
+    func body(content: Content) -> some View {
+        content.disabled(!(action == .undo ? ink.canUndo : ink.canRedo))
     }
 }

@@ -3,13 +3,6 @@ import CryptoKit
 import Security
 import PDFKit
 
-typealias TutorJSON = [String: Any]
-
-struct TutorError: LocalizedError {
-    let errorDescription: String?
-    init(_ message: String = "助教返回的内容无法使用，请重试") { errorDescription = NSLocalizedString(message, comment: "") }
-}
-
 extension String {
     func tutorLimit(_ limit: Int) -> String {
         guard utf16.count > limit else { return self }
@@ -27,7 +20,9 @@ extension String {
 
 // ChatKit forwards complete messages as well as streamed deltas. Append each item only once.
 struct TutorStream {
-    private var streamed = Set<String>()
+    private var openItems = Set<String>()
+    private var finishedItems = Set<String>()
+    private var answerUTF16Count = 0
     private var completed = false
     private var buffer = ""
     var requestBytes = 0
@@ -40,6 +35,7 @@ struct TutorStream {
         guard text.utf16.count <= 64_000, !text.tutorTrim.isEmpty || proposal != nil else { throw TutorError() }
         var stream = TutorStream()
         stream.answer = text
+        stream.answerUTF16Count = text.utf16.count
         stream.proposal = proposal
         stream.completed = true
         return stream
@@ -54,21 +50,23 @@ struct TutorStream {
         defer { buffer = "" }
         guard let event = try JSONSerialization.jsonObject(with: Data(buffer.utf8)) as? TutorJSON,
               let type = event["type"] as? String else { throw TutorError() }
-        let old = answer.count
+        var fragment = ""
         switch type {
         case "error": throw TutorError((event["message"] as? String)?.tutorLimit(200) ?? "回答已中断")
         case "thread.item.updated":
             if let update = event["update"] as? TutorJSON,
                update["type"] as? String == "assistant_message.content_part.text_delta",
                let delta = update["delta"] as? String, let id = event["item_id"] as? String {
-                streamed.insert(id)
-                answer += delta
+                guard !finishedItems.contains(id), !delta.isEmpty else { return nil }
+                openItems.insert(id)
+                fragment = delta
             }
         case "thread.item.done":
             if let item = event["item"] as? TutorJSON, item["type"] as? String == "assistant_message",
                let id = item["id"] as? String {
-                if streamed.insert(id).inserted, let parts = item["content"] as? [TutorJSON] {
-                    answer += parts.compactMap { $0["text"] as? String }.joined()
+                guard finishedItems.insert(id).inserted else { return nil }
+                if openItems.remove(id) == nil, let parts = item["content"] as? [TutorJSON] {
+                    fragment = parts.compactMap { $0["text"] as? String }.joined()
                 }
                 completed = true
             }
@@ -79,13 +77,18 @@ struct TutorStream {
             }
         default: break
         }
-        guard answer.utf16.count <= 64_000 else { throw TutorError() }
-        return old == answer.count ? nil : answer
+        guard !fragment.isEmpty else { return nil }
+        // Counts of UTF-16 units are additive even when a delta extends the last grapheme.
+        let units = fragment.utf16.count
+        guard units <= 64_000 - answerUTF16Count else { throw TutorError() }
+        answerUTF16Count += units
+        answer += fragment
+        return answer
     }
 
     mutating func finish() throws {
         _ = try feed("")
-        guard completed || proposal != nil else { throw TutorError("连接已中断，请重试") }
+        guard openItems.isEmpty, completed || proposal != nil else { throw TutorError("连接已中断，请重试") }
     }
 }
 
@@ -260,6 +263,7 @@ final class TutorPermissions {
         let receiver: String
         let epoch: String?
         let recipientRevision: String?
+        let originalAuthorized: Bool
     }
 
     // The settings below only identify data processors; they are not credentials or notes.
@@ -296,16 +300,29 @@ final class TutorPermissions {
         let saved = defaults.dictionary(forKey: webKey(scope, receiver)) as? [String: String]
         if let saved {
             guard saved["allowed"] == "1", saved["epoch"] == (epoch ?? ""), let revision = saved["revision"] else { return nil }
-            return .init(scope: scope, receiver: receiver, epoch: epoch, recipientRevision: revision)
+            return .init(scope: scope, receiver: receiver, epoch: epoch, recipientRevision: revision,
+                         originalAuthorized: saved["original"] != "0")
         }
         guard existingConsent, epoch == nil else { return nil }
-        return .init(scope: scope, receiver: receiver, epoch: nil, recipientRevision: nil)
+        return .init(scope: scope, receiver: receiver, epoch: nil, recipientRevision: nil, originalAuthorized: false)
     }
 
-    func setWeb(_ allowed: Bool, scope: String, receiver: String) {
-        defaults.set(["allowed": allowed ? "1" : "0", "epoch": epoch(scope) ?? "", "revision": UUID().uuidString],
+    /// The switch represents a successful capability check, not a legacy default or raw-text permission.
+    func confirmedWeb(scope: String, receiver: String) -> WebPermit? {
+        guard let record = defaults.dictionary(forKey: webKey(scope, receiver)) as? [String: String],
+              record["verified"] == "1" else { return nil }
+        return webPermit(scope: scope, receiver: receiver, existingConsent: false)
+    }
+
+    func webRevision(scope: String, receiver: String) -> String? {
+        (defaults.dictionary(forKey: webKey(scope, receiver)) as? [String: String])?["revision"]
+    }
+
+    func setWeb(_ allowed: Bool, scope: String, receiver: String, originalAuthorized: Bool = false, afterVerification: Bool = false) {
+        let verified = allowed && (afterVerification || confirmedWeb(scope: scope, receiver: receiver) != nil)
+        defaults.set(["verified": verified ? "1" : "0", "allowed": allowed ? "1" : "0", "original": originalAuthorized ? "1" : "0", "epoch": epoch(scope) ?? "", "revision": UUID().uuidString],
                      forKey: webKey(scope, receiver))
-        if !allowed { NotificationCenter.default.post(name: Self.revoked, object: scope) }
+        NotificationCenter.default.post(name: TutorRelayWeb.searchGrantChanged, object: scope)
     }
 
     func checkWeb(_ permit: WebPermit) throws {
@@ -560,7 +577,7 @@ enum Tutor {
             guard let line = String(data: bytes, encoding: .utf8) else { throw TutorError() }
             bytes.removeAll(keepingCapacity: true)
             if let text = try stream.feed(line), Date() >= next {
-                await update(text)
+                update(text)
                 next = Date().addingTimeInterval(0.045)
             }
         }
@@ -652,6 +669,7 @@ struct TutorRoute {
     let scope: String
     let personal: TutorProfile?
     var providerID: String { personal?.id.uuidString ?? "managed-admin-v1" }
+    var disclosureReceiver: String { personal?.base.absoluteString ?? "managed:miles.bar:to-tokens:v1" }
 
     @MainActor init(account: CloudAccount) throws {
         guard !account.workspaceLocked else { throw CloudFailure.identity }
@@ -680,7 +698,7 @@ struct TutorRoute {
 
     @MainActor func approve(_ body: TutorJSON, naming: Bool, account: CloudAccount) async throws -> @MainActor () throws -> Void {
         let data = TutorDisclosure.content(body, naming: naming)
-        let receiver = personal?.base.absoluteString ?? "managed:miles.bar:to-tokens:v1"
+        let receiver = disclosureReceiver
         let label = personal?.base.absoluteString ?? "miles.bar → To-Tokens"
         let permissions = TutorPermissions.shared, epoch = TutorPermissions.shared.epoch(scope)
         let validate: @MainActor () throws -> Void = {
@@ -713,7 +731,12 @@ struct TutorRoute {
     @MainActor func check(_ account: CloudAccount) throws {
         try Task.checkCancellation()
         guard isCurrent(account) else { throw CloudFailure.identity }
-        if let personal, try TutorVault.read(scope) != personal { throw CloudFailure.identity }
+        if let personal {
+            guard var current = try TutorVault.read(scope) else { throw CloudFailure.identity }
+            // Search-only grants have independent per-request validation. They do not revoke ordinary chat.
+            current.searchAccess = personal.searchAccess
+            guard current == personal else { throw CloudFailure.identity }
+        }
     }
 }
 
@@ -865,6 +888,14 @@ enum TutorProvider {
 extension TutorProvider {
     static func payload(_ profile: TutorProfile, naming: Bool, body: TutorJSON) throws -> TutorJSON {
         let language = body["language"] as? String
+        if !naming, body["offlineSourceFallback"] as? Bool == true, let query = body["question"] as? String {
+            // Construct from an allowlist, not from the normal composer. No tools, history or private attachments.
+            let messages: [TutorJSON] = [
+                ["role": "system", "content": String(localized: "本次没有网页来源。请回答无需联网的部分，并明确说明不能核实实时信息；不要猜测或编造引用。")],
+                ["role": "user", "content": query.tutorLimit(2000)]
+            ]
+            return ["model": profile.assistant, "stream": true, "messages": messages]
+        }
         let answerFromReads = !naming && body["answerFromReads"] as? Bool == true
         let instructions: String
         var keys: [String] = []
@@ -1041,7 +1072,7 @@ extension TutorProvider {
         }
         result.requestBytes = sentBytes
         result.requestCount = attempts
-        if !result.answer.isEmpty { await update(result.answer) }
+        if !result.answer.isEmpty { update(result.answer) }
         return result
     }
 }

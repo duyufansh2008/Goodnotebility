@@ -575,7 +575,7 @@ extension WritingDesk {
     }
 
     func beginFileBackup(_ picker: DeskPanel) {
-        guard (picker == .backupFolder || picker == .restoreBackup || picker == .restoreLegacyBackup),
+        guard (picker == .backupFolder || picker == .restoreBackup || picker == .restoreLegacyBackup || picker == .driveV2Backup),
               !busy, board.ready,
               !board.inkBusy, !board.voice.locked, !account.workspaceLocked, library.current.id == book.id else { return }
         filesOpen = false
@@ -588,7 +588,7 @@ extension WritingDesk {
         backupTicket = nil
         backupPickerID = nil
         backupJob?.cancel()
-        if panel == .backupFolder || panel == .restoreBackup || panel == .restoreLegacyBackup { panel = nil }
+        if panel == .backupFolder || panel == .restoreBackup || panel == .restoreLegacyBackup || panel == .driveV2Backup { panel = nil }
     }
 
     private func finishBackupPicker(_ pickerID: UUID?) -> NotebookBackupTicket? {
@@ -639,6 +639,52 @@ extension WritingDesk {
         }
     }
 
+
+    private func requireDriveV2(_ ticket: NotebookBackupTicket) throws {
+        try Task.checkCancellation()
+        guard panel == .driveV2Backup, ticket == backupContext, book.id == ticket.book,
+              CloudAccount.cloudAccountsEnabled, account.drive, account.inAccountWorkspace,
+              !account.workspaceLocked, !account.usesApple, !account.isAdmin,
+              board.ready, !board.inkBusy, !board.voice.locked else { throw CloudFailure.identity }
+    }
+
+    func driveV2Entries(_ ticket: NotebookBackupTicket, after: String?) async throws -> DriveV2Staging.EntryPage {
+        try requireDriveV2(ticket)
+        let drive = try await account.driveClient(interactive: false)
+        try requireDriveV2(ticket)
+        let entries = try await DriveV2Staging(drive: drive).entries(after: after)
+        try requireDriveV2(ticket)
+        return entries
+    }
+
+    func createDriveV2Backup(_ ticket: NotebookBackupTicket) async throws {
+        try requireDriveV2(ticket)
+        guard !busy, saveCurrent() else { throw DocumentError.invalid }
+        let title = book.name
+        let snapshot = board.scene
+        let bytes = try await NotebookBackup.background {
+            try NotebookBackup.archive(snapshot, limit: DriveV2Lab.maxSize)
+        }
+        try requireDriveV2(ticket)
+        let drive = try await account.driveClient(interactive: false)
+        try requireDriveV2(ticket)
+        _ = try await DriveV2Staging(drive: drive).backup(bytes, book: ticket.book, title: title,
+                                                        privateRoot: DriveV2Staging.userState)
+        try requireDriveV2(ticket)
+    }
+
+    func restoreDriveV2Backup(_ entry: DriveV2Staging.Entry, ticket: NotebookBackupTicket) async throws {
+        try requireDriveV2(ticket)
+        let drive = try await account.driveClient(interactive: false)
+        try requireDriveV2(ticket)
+        let bytes = try await DriveV2Staging(drive: drive).restore(entry)
+        let copy = try await NotebookBackup.background { try BoardStore.readBackup(bytes) }
+        try requireDriveV2(ticket)
+        guard !busy else { throw DocumentError.invalid }
+        // Use the existing safe operation that creates a new notebook with a different ID.
+        try create(copy, entry.title.isEmpty ? String(localized: "笔记备份") : entry.title)
+        cancelFileBackup()
+    }
 
     private func shareFile(_ ext: String, write: (URL) throws -> Void) throws {
         let name = book.name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")

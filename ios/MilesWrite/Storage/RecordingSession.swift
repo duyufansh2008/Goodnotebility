@@ -1,4 +1,6 @@
 import SwiftUI
+import Combine
+import Observation
 import AVFoundation
 import PencilKit
 
@@ -77,6 +79,40 @@ struct RecordingWorkSlot: Sendable {
     mutating func invalidate() { current = nil }
 }
 
+/// Foundation permits synchronous observer removal from any thread. The
+/// opaque token is never exposed or examined; its sole owner removes it once.
+private final class RecordingInterruptionObservation: @unchecked Sendable {
+    private let center: NotificationCenter
+    private let token: NSObjectProtocol
+
+    init(center: NotificationCenter = .default, name: Notification.Name,
+         receive: @escaping @Sendable (Notification) -> Void) {
+        self.center = center
+        token = center.addObserver(forName: name, object: nil, queue: .main, using: receive)
+    }
+
+    deinit { center.removeObserver(token) }
+}
+
+/// Keep every reported audio time for bookmarks and ink. Only views that render the
+/// playhead or waveform subscribe to its display cadence.
+@MainActor @Observable
+final class RecordingClock {
+    @ObservationIgnored private(set) var precise = 0.0
+    private var displayRevision = 0
+
+    var displayed: Double {
+        _ = displayRevision
+        return precise
+    }
+
+    func update(_ seconds: Double, capturing: Bool) {
+        let refresh = !capturing || Int(seconds * 5) != Int(precise * 5)
+        precise = seconds
+        if refresh { displayRevision &+= 1 }
+    }
+}
+
 @MainActor
 final class RecordingSession: ObservableObject {
     weak var board: CanvasController?
@@ -86,13 +122,12 @@ final class RecordingSession: ObservableObject {
     }
     @Published var paused = false
     @Published var playing = false
-    // Preserve every meter timestamp for marks and stroke anchors. Refresh
-    // the live wave at most five times per second, independent of input rate.
-    private(set) var elapsed = 0.0 {
-        willSet {
-            if !capturing || Int(newValue * 5) != Int(elapsed * 5) { objectWillChange.send() }
-        }
+    private let clock = RecordingClock()
+    private(set) var elapsed: Double {
+        get { clock.precise }
+        set { clock.update(newValue, capturing: capturing) }
     }
+    var displayElapsed: Double { clock.displayed }
     private var peaks = [UInt8]()
     var livePeaks: [UInt8] { Array(peaks.suffix(240)) }
     @Published var marks = [Double]()
@@ -162,7 +197,8 @@ final class RecordingSession: ObservableObject {
         let firstClip: Int
         let previousPartial: Bool
     }
-    private var interruption: NSObjectProtocol?
+    private var interruption: RecordingInterruptionObservation?
+    private var interruptionWork = RecordingWorkSlot()
     var item: BoardBlock? { board?.blocks.first { $0.id == itemID } }
     var note: Recording? { item?.recording }
     func isCapturing(_ id: String) -> Bool { capturing && id == (appendID ?? targetID) }
@@ -179,25 +215,46 @@ final class RecordingSession: ObservableObject {
         board.go(to: CGPoint(x: block.frame.midX, y: block.frame.midY))
     }
     @Published var dictating = false
-    var locked: Bool { dictating || capturing || preparing || !busy.isEmpty }
+    var locked: Bool { Self.isLocked(dictating: dictating, capturing: capturing, preparing: preparing, busy: busy) }
+
+    // Publish only changes to the actual lock. The recording clock, caption
+    // updates, and repeated work labels must not invalidate canvas menus.
+    var lockChanges: AnyPublisher<Bool, Never> {
+        $dictating.combineLatest($capturing, $preparing, $busy)
+            .map { state in
+                Self.isLocked(dictating: state.0, capturing: state.1, preparing: state.2, busy: state.3)
+            }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    private nonisolated static func isLocked(dictating: Bool, capturing: Bool, preparing: Bool, busy: String) -> Bool {
+        dictating || capturing || preparing || !busy.isEmpty
+    }
     var live: Bool { UserDefaults.standard.bool(forKey: "recording.live") }
     var language: Locale { Locale(identifier: UserDefaults.standard.string(forKey: "recording.language") ?? "zh-CN") }
-    var currentRow: Recording.Cue? { note?.transcript.last { $0.time <= elapsed } }
+    var currentRow: Recording.Cue? {
+        let position = displayElapsed
+        return note?.transcript.last { $0.time <= position }
+    }
 
     func connect(_ owner: CanvasController, store: BoardStore) {
         board = owner
         LocalWorkScheduler.shared.register(self)
         anchor = store.url.appendingPathExtension("voice")
         transcriptionURL = store.url.appendingPathExtension("audio").appending(path: "transcription.plist")
-        interruption = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
-            object: nil, queue: .main) { [weak self] event in
-                guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
-                Task { @MainActor in self?.interrupt() }
+        let ticket = interruptionWork.begin()
+        interruption = RecordingInterruptionObservation(name: AVAudioSession.interruptionNotification) { [weak self] event in
+            guard (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue else { return }
+            Task { @MainActor in
+                guard let self, self.interruptionWork.owns(ticket) else { return }
+                self.interrupt()
             }
+        }
     }
 
     deinit {
-        if let interruption { NotificationCenter.default.removeObserver(interruption) }
+        interruption = nil
         timer?.cancel(); speech?.cancel(); download?.cancel()
         audio?.stop()
     }

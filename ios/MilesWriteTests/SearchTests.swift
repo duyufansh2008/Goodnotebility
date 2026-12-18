@@ -36,7 +36,7 @@ final class SearchTests: XCTestCase {
                                                                      objects: Set(dirty.map(\.id))))
             return NotebookChangeSet(notebookID: book.id, url: book.store.url, session: session, sequence: seq,
                 previousCheckpoint: prior, contentRevision: seq,
-                commit: .init(before: old, after: files, checkpoint: checkpoint, scope: .textObjects(region)))
+                commit: .init(before: old, after: files, checkpoint: checkpoint, scope: .textObjects(region), center: .zero))
         }
         first.text = "newfirst"
         let a = try write([first, kept, removed], dirty: [first], seq: 1)
@@ -60,6 +60,39 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(external, [replacement.id]); XCTAssertTrue(stale.isEmpty)
     }
 
+    func testConsumersProveTheirOwnProjectionAgainstTheActualFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let book = Notebook(id: UUID(), name: "A", filename: "A.mwpk", directory: folder)
+        let store = book.store, session = UUID(), ledger = NotebookChangeSet.Ledger()
+        let checkpoint = try store.save(Board())
+        let first = try store.journalFiles()
+        try store.saveSuffix([], zoom: 1, center: .zero, base: checkpoint, expected: first)
+        let second = try store.journalFiles()
+        let region = try XCTUnwrap(NotebookChangeSet.Region.make(
+            [CGRect(x: 300, y: 300, width: 12, height: 14)], pages: nil))
+        let cover = CGRect(x: 0, y: 0, width: 100, height: 80)
+        let event = NotebookChangeSet(notebookID: book.id, url: store.url, session: session, sequence: 1,
+            previousCheckpoint: checkpoint, contentRevision: 1,
+            commit: .init(before: first, after: second, checkpoint: checkpoint, scope: .viewport, center: .zero))
+        ledger.publish([event], at: store.url)
+        XCTAssertTrue(ledger.unchanged(.pagedCover(cover), book: book, from: first, through: second))
+        XCTAssertTrue(ledger.unchanged(.strokeAndObjectCounts, book: book, from: first, through: second))
+        XCTAssertEqual(NotebookChangeSet.coverage([event], book: book, from: first, through: second)?.center, .zero)
+        XCTAssertTrue(ledger.unchanged(.driveRecords, book: book, from: first, through: second))
+        XCTAssertFalse(NotebookChangeSet.preserves(.driveRecords, across: .appendedInk(region)))
+        XCTAssertTrue(NotebookChangeSet.preserves(.pagedCover(cover), across: .appendedInk(region)))
+        XCTAssertFalse(NotebookChangeSet.preserves(.pagedCover(region.bounds), across: .appendedInk(region)))
+        XCTAssertFalse(NotebookChangeSet.preserves(.strokeAndObjectCounts, across: .appendedInk(region)))
+        XCTAssertFalse(NotebookChangeSet.preserves(.recordingPresence, across: .all))
+        XCTAssertTrue(ledger.unchanged(.recordingPresence, book: book, from: first, through: second))
+        _ = try store.save(Board(), expected: second)
+        let replacement = try store.journalFiles()
+        XCTAssertFalse(ledger.unchanged(.pagedCover(cover), book: book, from: first, through: replacement))
+        ledger.reset()
+        XCTAssertFalse(ledger.unchanged(.recordingPresence, book: book, from: first, through: second))
+    }
+
     func testUnchangedBodyCanAdvanceOnlyTheIndexedVersion() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -67,8 +100,8 @@ final class SearchTests: XCTestCase {
         let row = BoardSearchIndex.Entry(text: "unchanged", label: "text", point: .zero)
         try store.commit("local", revision: "one", center: .zero, keep: [], changes: ["part": [row]])
         let moved = CGPoint(x: 12, y: 78)
-        XCTAssertFalse(try store.advanceBody("local", from: "wrong", to: "two", center: moved))
-        XCTAssertTrue(try store.advanceBody("local", from: "one", to: "two", center: moved))
+        XCTAssertFalse(try store.advanceProjection("local", from: "wrong", to: "two", center: moved))
+        XCTAssertTrue(try store.advanceProjection("local", from: "one", to: "two", center: moved))
         XCTAssertEqual(try store.center("local", revision: "two"), moved)
         XCTAssertEqual(try store.payload("local", fingerprint: "part"), [row])
         XCTAssertThrowsError(try store.commit("local", revision: "stale", center: .zero, keep: [],
@@ -170,13 +203,13 @@ final class SearchTests: XCTestCase {
         let worker = BoardSearchIndex()
         let foreground = try BoardSearchIndex.entries(Board(blocks: [block]))
         let recorder = PDFCheckpointRecorder()
-        let background = try await worker.backgroundPDFEntries(block) { await recorder.record() }
+        let background = try await worker.backgroundPDFEntries(block, checkpoint: { @Sendable in await recorder.record() })
         XCTAssertEqual(background, foreground)
         XCTAssertEqual(background.last?.page, 18)
         let checks = await recorder.count
         XCTAssertGreaterThanOrEqual(checks, 2)
         do {
-            _ = try await worker.backgroundPDFEntries(block) { throw CancellationError() }
+            _ = try await worker.backgroundPDFEntries(block, checkpoint: { @Sendable in throw CancellationError() })
             XCTFail("An interrupted slice must not return a partial index")
         } catch is CancellationError {}
     }
@@ -270,6 +303,33 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(SearchModel.passes(enabled: false, paused: true), [false])
         XCTAssertEqual(SearchModel.passes(enabled: true, paused: true), [false])
         XCTAssertEqual(SearchModel.passes(enabled: true, paused: false), [false, true])
+    }
+
+    func testFinishedDownloadHandsOffOnlyToItsLiveConsumer() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let input = folder.appending(path: "download"), target = folder.appending(path: "staging")
+        let bytes = Data([1, 2, 3])
+        let (stream, continuation) = AsyncThrowingStream<Void, Error>.makeStream()
+        try bytes.write(to: input)
+        try SearchAsset.stageDownload(input, at: target, continuation: continuation)
+        continuation.finish()
+        var signals = 0
+        for try await _ in stream { signals += 1 }
+        XCTAssertEqual(signals, 1)
+        XCTAssertEqual(try Data(contentsOf: target), bytes)
+        try FileManager.default.removeItem(at: target)
+
+        // Cancel the consumer before a system delegate returns its temp file.
+        let (retiring, late) = AsyncThrowingStream<Void, Error>.makeStream()
+        let consumer = Task { for try await _ in retiring {} }
+        consumer.cancel()
+        _ = await consumer.result
+        try bytes.write(to: input)
+        try SearchAsset.stageDownload(input, at: target, continuation: late)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: input.path))
     }
 
     func testTransferRateFollowsReceivedBytesAndStopsWhenStalled() throws {
@@ -519,6 +579,30 @@ extension SearchTests {
         XCTAssertFalse(scope.includes(hidden, currentID: nil))
         XCTAssertFalse(BoardSearchScope.all.includes(hidden, currentID: nil))
         XCTAssertFalse(BoardSearchScope.page.includes(econ, currentID: other.id))
+    }
+
+    func testRelatedVectorsCanSurviveEditsButNotInputOrPermissionChanges() {
+        typealias Scope = SemanticSearch.NotebookScope
+        func scope(_ rows: String, _ book: String = "space:A:text", _ config: String = "en",
+                   audio: Bool = false, formulas: Bool = false) -> Scope {
+            Scope(indexKey: book, rowID: rows, configuration: config, recordings: audio, formulas: formulas)
+        }
+        func key(_ s: Scope, _ text: String, language: String = "en", revision: Int = 1, dimension: Int = 8) -> Data {
+            SemanticSearch.vectorKey(scope: s.vectors, language: language, revision: revision, dimension: dimension, text: text)
+        }
+        let old = scope("r1"), fresh = scope("r2")
+        XCTAssertNotEqual(old.corpus, fresh.corpus)
+        XCTAssertEqual(key(old, "unchanged"), key(fresh, "unchanged"))
+        XCTAssertNotEqual(key(old, "é"), key(fresh, "e\u{301}"))
+        XCTAssertNotEqual(key(old, "unchanged"), key(fresh, "changed"))
+        for other in [scope("r2", "space:B:text"), scope("r2", "other:A:text"), scope("r2", "space:A:ink"),
+                      scope("r2", "space:A:text", "zh"), scope("r2", audio: true), scope("r2", formulas: true)] {
+            XCTAssertNotEqual(key(old, "same"), key(other, "same"))
+        }
+        XCTAssertNotEqual(key(old, "same"), key(old, "same", language: "zh"))
+        XCTAssertNotEqual(key(old, "same"), key(old, "same", revision: 2))
+        XCTAssertNotEqual(key(old, "same"), key(old, "same", dimension: 16))
+        XCTAssertNotEqual(scope("r", "a:b", "c").vectors, scope("r", "a", "b:c").vectors)
     }
 
     func testRelatedIndexIsPartitionedAndReusable() async throws {

@@ -87,9 +87,9 @@ final class SearchStore {
         return point
     }
 
-    /// Verified body-unchanged suffix: advance the search location and the
+    /// Verified unchanged projection: advance the search location and the
     /// version atomically, without touching any indexed content or grams.
-    func advanceBody(_ key: String, from: String, to: String, center: CGPoint) throws -> Bool {
+    func advanceProjection(_ key: String, from: String, to: String, center: CGPoint) throws -> Bool {
         try Task.checkCancellation()
         try run("UPDATE books SET revision=?,x=?,y=? WHERE k=? AND revision=?",
                 [to, String(Double(center.x)), String(Double(center.y)), key, from])

@@ -2,7 +2,76 @@ import XCTest
 import Foundation
 @testable import MilesWrite
 
+private actor RelayRequestLedger {
+    private(set) var requests = [URLRequest]()
+
+    func record(_ request: URLRequest) { requests.append(request) }
+}
+
 final class NativeServicesTests: XCTestCase {
+
+    @MainActor
+    func testNotebookWindowSharingRequiresSameRouteAndExactSavedPair() throws {
+        let id = UUID()
+        func route(_ scope: String) throws -> NotebookReferenceRoute {
+            let data = try JSONEncoder().encode(["notebook": id.uuidString, "scope": scope])
+            return try JSONDecoder().decode(NotebookReferenceRoute.self, from: data)
+        }
+        let location = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: location) }
+        try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
+        let store = BoardStore(url: location.appendingPathComponent("a.mwpk"), bookID: id)
+        let saved = Board(blocks: [BoardBlock(kind: .text, text: "first")])
+        _ = try store.save(saved)
+        let files = try store.journalFiles()
+        let key = try NotebookWindowWorkset.Key(route: route("session-a"), url: store.url, files: files)
+        let cache = NotebookWindowWorkset()
+        cache.offer(saved, key: key)
+        XCTAssertEqual(cache.saved(key)?.blocks.first?.text, "first")
+        XCTAssertNil(cache.saved(.init(route: try route("session-b"), url: store.url, files: files)))
+        try Data("different suffix".utf8).write(to: store.url.appendingPathExtension("ink"), options: .atomic)
+        XCTAssertNil(cache.saved(.init(route: key.route, url: store.url, files: try store.journalFiles())))
+        var edited = saved
+        edited.blocks[0].text = "not committed"
+        XCTAssertEqual(cache.saved(key)?.blocks.first?.text, "first")
+        cache.dropSeed(at: store.url)
+        XCTAssertNil(cache.saved(key))
+        cache.offer(edited, key: key)
+        let epoch = cache.epoch
+        cache.reset()
+        XCTAssertNotEqual(epoch, cache.epoch)
+        XCTAssertNil(cache.saved(key))
+        XCTAssertFalse(NotebookWindowWorkset.eligible(Board(blocks: [BoardBlock(kind: .recording)]), files: files))
+    }
+
+    @MainActor
+    func testNotebookWindowConcurrentReadersShareOneCancelableLease() async throws {
+        let id = UUID()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = Library(root: directory)
+        let account = CloudAccount()
+        let route = NotebookReferenceRoute(id, library: library, account: account)
+        let key = NotebookWindowWorkset.Key(route: route, url: URL(fileURLWithPath: "/fixture/win.mwpk"),
+                                            files: .init(base: nil, suffix: nil))
+        let cache = NotebookWindowWorkset()
+        let original = cache.acquire(key) { (Board(), nil) }
+        let sibling = cache.acquire(key) { throw CocoaError(.fileReadCorruptFile) }
+        XCTAssertTrue(original.read === sibling.read)
+        cache.release(original)
+        XCTAssertFalse(sibling.read.task.isCancelled)
+        let result = try await sibling.read.task.value
+        XCTAssertNotNil(result.board)
+        cache.release(original) // Cancellation and deferred cleanup can both run.
+        XCTAssertFalse(sibling.read.task.isCancelled)
+        cache.release(sibling)
+        XCTAssertTrue(sibling.read.task.isCancelled)
+        let next = cache.acquire(key) { (Board(), nil) }
+        XCTAssertFalse(next.read === sibling.read)
+        cache.reset()
+        XCTAssertTrue(next.read.task.isCancelled)
+        cache.release(next)
+    }
 
     @MainActor
     func testWebRevocationIsDurableScopedAndCannotBeOverriddenByOldIntent() throws {
@@ -49,24 +118,30 @@ final class NativeServicesTests: XCTestCase {
         let receiver = TutorPermissions.relayWebReceiver(profile.base)
         let permit = try XCTUnwrap(p.webPermit(scope: "guest", receiver: receiver, existingConsent: true))
         let rejected = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
-        var requests = 0
+        let ledger = RelayRequestLedger()
         do {
-            _ = try await TutorRelayWeb.verify(profile, validate: { try p.checkWeb(permit) }) { _ in
-                requests += 1
+            _ = try await TutorRelayWeb.verify(profile, validate: { try p.checkWeb(permit) }, exchange: { @Sendable request in
+                await ledger.record(request)
                 await MainActor.run { p.revoke("guest") }
                 return .init(status: 400, content: rejected)
-            }
+            })
             XCTFail("Revocation must halt the compatibility probe")
-        } catch { XCTAssertEqual(requests, 1) }
+        } catch {
+            let requests = await ledger.requests
+            XCTAssertEqual(requests.count, 1)
+        }
 
         do {
             _ = try await TutorRelayWeb.answer(profile, question: "Public fixture", forced: true,
-                                               validate: { try p.checkWeb(permit) }) { _ in
-                requests += 1
+                                               validate: { try p.checkWeb(permit) }, exchange: { @Sendable request in
+                await ledger.record(request)
                 return .init(status: 200, content: Data())
-            }
+            })
             XCTFail("An explicit retry with revoked authorization must fail")
-        } catch { XCTAssertEqual(requests, 1) }
+        } catch {
+            let requests = await ledger.requests
+            XCTAssertEqual(requests.count, 1)
+        }
     }
 
 
@@ -198,11 +273,11 @@ final class NativeServicesTests: XCTestCase {
                                        key: "test-secret", assistant: "tutor-test", naming: "names-test")
         let reject = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
         var sent: [URLRequest] = []
-        let verification = try await TutorRelayWeb.verify(profile) { request in
+        let verification = try await TutorRelayWeb.verify(profile, exchange: { request in
             sent.append(request)
             return .init(status: sent.count == 1 ? 400 : 200,
                          content: sent.count == 1 ? reject : self.relayFixture(search: true, annotations: true))
-        }
+        })
         XCTAssertEqual(verification, .preview)
         XCTAssertEqual(sent.map { $0.url?.absoluteString ?? "" }, Array(repeating: "https://api.example.com:8443/custom/v1/responses", count: 2))
         let first = try relayRequestBody(sent[0]), second = try relayRequestBody(sent[1])
@@ -220,19 +295,19 @@ final class NativeServicesTests: XCTestCase {
         for status in [200, 302, 401, 403, 429, 503] {
             var count = 0
             do {
-                _ = try await TutorRelayWeb.verify(profile) { _ in
+                _ = try await TutorRelayWeb.verify(profile, exchange: { _ in
                     count += 1
                     return .init(status: status, content: self.relayFixture(search: false, annotations: true))
-                }
+                })
                 XCTFail("Expected a failed verification for \(status)")
             } catch { XCTAssertEqual(count, 1) }
         }
         var count = 0
         do {
-            _ = try await TutorRelayWeb.verify(profile) { _ in
+            _ = try await TutorRelayWeb.verify(profile, exchange: { _ in
                 count += 1
                 throw URLError(.timedOut)
-            }
+            })
             XCTFail("Expected timeout")
         } catch { XCTAssertEqual(count, 1) }
     }
@@ -242,22 +317,22 @@ final class NativeServicesTests: XCTestCase {
         for access in [TutorRelayWeb.Access(enabled: false, verification: .responses), .init(enabled: true, verification: .unverified)] {
             profile.searchAccess = access
             do {
-                _ = try await TutorRelayWeb.answer(profile, question: "Test", forced: false) { _ in
+                _ = try await TutorRelayWeb.answer(profile, question: "Test", forced: false, exchange: { _ in
                     XCTFail("Unverified or disabled preference sent a request")
                     return .init(status: 200, content: Data())
-                }
+                })
                 XCTFail("Expected route refusal")
             } catch {}
         }
         profile.searchAccess = .init(enabled: true, verification: .responses)
         for (question, searched) in [("今天香港天文台有哪些公告？", true), ("2 + 2 = ?", false)] {
-            let reply = try await TutorRelayWeb.answer(profile, question: question, forced: false) { request in
+            let reply = try await TutorRelayWeb.answer(profile, question: question, forced: false, exchange: { request in
                 let body = try self.relayRequestBody(request)
                 XCTAssertEqual(body["tool_choice"] as? String, "auto")
                 XCTAssertEqual(body["input"] as? String, question)
                 self.assertRelayOmitsPrivateFields(body)
                 return .init(status: 200, content: self.relayFixture(search: searched, annotations: searched))
-            }
+            })
             XCTAssertEqual(reply.evidence != nil, searched)
         }
     }
@@ -287,11 +362,12 @@ final class NativeServicesTests: XCTestCase {
 
     func testRelayCancellationDoesNotPublishSuccessOrTryAnotherProtocol() async throws {
         let profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
+        let response = relayFixture(search: true, annotations: true)
         let task = Task {
-            try await TutorRelayWeb.verify(profile) { _ in
+            try await TutorRelayWeb.verify(profile, exchange: { _ in
                 try await Task.sleep(for: .seconds(2))
-                return .init(status: 200, content: self.relayFixture(search: true, annotations: true))
-            }
+                return .init(status: 200, content: response)
+            })
         }
         task.cancel()
         do {
@@ -329,14 +405,155 @@ final class NativeServicesTests: XCTestCase {
         }
     }
 
-    func testAppleWebIsOffByDefaultAndIsolatedByScope() throws {
+    func testAppleWebDefaultsOffAndExplicitOptInIsScoped() throws {
         let suite = "Goodnotebility.AppleWeb.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
         TutorRelayWeb.setAppleEnabled(true, scope: "workspace1", defaults: defaults)
         XCTAssertTrue(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
+        TutorRelayWeb.setAppleEnabled(false, scope: "workspace1", defaults: defaults)
+        XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace1", defaults: defaults))
         XCTAssertFalse(TutorRelayWeb.appleEnabled("workspace2", defaults: defaults))
+    }
+
+    func testApplePublicTurnDiscardsUngroundedCurrentAnswer() throws {
+        for missing in [nil, TutorWeb.Result(scope: .web, sources: [])] {
+            let result = try OnDeviceTutor.groundedReply("Unverified forecast fixture", evidence: missing)
+            XCTAssertNil(result.1)
+            XCTAssertFalse(result.0.contains("forecast fixture"))
+        }
+        let row = TutorWeb.Source(title: "Public fixture", url: URL(string: "https://www.hko.gov.hk")!, excerpt: "Fixture")
+        let valid = TutorWeb.Result(scope: .web, sources: [row])
+        let grounded = try OnDeviceTutor.groundedReply("Grounded fixture", evidence: valid)
+        XCTAssertEqual(grounded.0, "Grounded fixture")
+        XCTAssertEqual(grounded.1, valid)
+    }
+
+    @MainActor
+    func testOnlySettingsVerifiesWithSyntheticInputAndSearchNeedsConfirmedMethod() async throws {
+        var profile = try TutorProfile(endpoint: "https://relay.example.com/v1", key: "test-secret", assistant: "demo", naming: "demo")
+        let draft = "今天几号？香港什么天气？ alice@example.invalid"
+        let query = try XCTUnwrap(TutorPublicTopic.query(draft, forced: false, originalAuthorized: false))
+        let ledger = RelayRequestLedger()
+        let fixture = relayFixture(search: true, annotations: true)
+        let exchange: @Sendable (URLRequest) async throws -> TutorRelayWeb.HTTPReply = { request in
+            await ledger.record(request)
+            return .init(status: 200, content: fixture)
+        }
+        func checkedInputs() async throws -> [String] {
+            let requests = await ledger.requests
+            return try requests.map { request in
+                let body = try relayRequestBody(request)
+                assertRelayOmitsPrivateFields(body)
+                return try XCTUnwrap(body["input"] as? String)
+            }
+        }
+        XCTAssertFalse(TutorRelayWeb.ready(profile))
+        do { _ = try await TutorRelayWeb.answer(profile, question: query, forced: true, validate: {}, exchange: exchange); XCTFail("Unverified send must not probe") }
+        catch {
+            let inputs = try await checkedInputs()
+            XCTAssertTrue(inputs.isEmpty)
+        }
+        let method = try await TutorRelayWeb.verify(profile, validate: {}, exchange: exchange)
+        let verified = TutorRelayWeb.recordingVerification(method, for: profile)
+        XCTAssertTrue(TutorRelayWeb.ready(verified))
+        XCTAssertFalse(TutorRelayWeb.ready(TutorRelayWeb.recordingVerification(.unsupported, for: profile)))
+        XCTAssertNil(profile.searchAccess)
+        XCTAssertEqual(verified.searchAccess?.verification, .responses)
+        XCTAssertTrue(verified.searchAccess?.enabled == true)
+        XCTAssertEqual(TutorRelayWeb.recordingVerification(.unsupported, for: profile).searchAccess?.verification, .unsupported)
+        let probeInputs = try await checkedInputs()
+        XCTAssertEqual(probeInputs, [TutorRelayWeb.sample])
+        let result = try await TutorRelayWeb.answer(verified, question: query, forced: true, validate: {}, exchange: exchange)
+        XCTAssertNotNil(result.evidence)
+        let answerInputs = try await checkedInputs()
+        XCTAssertEqual(answerInputs, [TutorRelayWeb.sample, "Hong Kong current date and weather forecast today"])
+        profile.searchAccess = .init(enabled: false, verification: .responses)
+        do { _ = try await TutorRelayWeb.answer(profile, question: query, forced: true, validate: {}, exchange: exchange); XCTFail("Off must stay off") }
+        catch {
+            let inputs = try await checkedInputs()
+            XCTAssertEqual(inputs.count, 2)
+        }
+    }
+
+    @MainActor
+    func testLegacyOrRevokedWebGrantsCannotEnableSearch() throws {
+        let suite = "TutorVerifiedWeb." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let p = TutorPermissions(defaults: defaults), receiver = "public-web:relay:https://relay.example/v1"
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: receiver))
+        p.setWeb(true, scope: "guest", receiver: receiver, originalAuthorized: true)
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: receiver))
+        p.setWeb(true, scope: "guest", receiver: receiver, afterVerification: true)
+        let granted = try XCTUnwrap(p.confirmedWeb(scope: "guest", receiver: receiver))
+        XCTAssertFalse(granted.originalAuthorized)
+        XCTAssertNil(p.confirmedWeb(scope: "other", receiver: receiver))
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: "other"))
+        p.setWeb(false, scope: "guest", receiver: receiver)
+        XCTAssertThrowsError(try p.checkWeb(granted))
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: receiver))
+        p.setWeb(true, scope: "guest", receiver: receiver, afterVerification: true)
+        p.revoke("guest")
+        XCTAssertNil(p.confirmedWeb(scope: "guest", receiver: receiver))
+    }
+
+    func testOrdinaryAnswerRemainsIndependentOfWebAndNarrowFallbackCannotAttachPrivateContent() throws {
+        XCTAssertEqual(TutorWeb.offlinePrompt("给我答案"), "给我答案")
+        XCTAssertNotEqual(TutorWeb.offlinePrompt("香港今天天气？"), "香港今天天气？")
+        var profile = try TutorProfile(endpoint: "https://relay.example/v1", key: "fixture", assistant: "selected", naming: "name")
+        profile.briefModel = "not-selected-for-fallback"
+        let body: TutorJSON = ["offlineSourceFallback":true, "question":"public fixture", "image":"PRIVATE_FIXTURE",
+                               "history":[["role":"user","content":"PRIVATE_FIXTURE"]], "pages":["PRIVATE_FIXTURE"]]
+        let payload = try TutorProvider.payload(profile, naming: false, body: body)
+        XCTAssertEqual(payload["model"] as? String, "selected")
+        XCTAssertNil(payload["tools"])
+        let turns = try XCTUnwrap(payload["messages"] as? [TutorJSON])
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertEqual(turns.last?["content"] as? String, "public fixture")
+        XCTAssertFalse(String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self).contains("PRIVATE_FIXTURE"))
+    }
+
+    @MainActor
+    func testAutomaticTopicsContainNoPrivateProseAndRawPermissionIsScoped() throws {
+        let suite = UUID().uuidString
+        let d = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { d.removePersistentDomain(forName: suite) }
+        let p = TutorPermissions(defaults: d), receiver = TutorPermissions.appleWebReceiver
+        let raw = "今天几号？香港什么天气？ 联系 alice@example.invalid"
+        let initial = try XCTUnwrap(p.webPermit(scope: "one", receiver: receiver, existingConsent: true))
+        XCTAssertFalse(initial.originalAuthorized)
+        let publicQuery = TutorPublicTopic.query(raw, forced: false, originalAuthorized: initial.originalAuthorized)
+        XCTAssertEqual(publicQuery, "Hong Kong current date and weather forecast today")
+        XCTAssertEqual(TutorPublicTopic.canonical("我在這份筆記寫了機密 A9。香港明日天氣如何？"), "Hong Kong weather forecast tomorrow")
+        XCTAssertEqual(TutorPublicTopic.canonical("What's the latest JUPAS deadline? My ID is 123456"), "JUPAS official deadlines")
+        XCTAssertNil(TutorPublicTopic.canonical("latest pineapple prices"))
+        for request in ["搜索网页：Stanford tuition", "搜尋網頁：Stanford tuition", "search the web for Stanford tuition"] {
+            XCTAssertEqual(TutorWeb.forcedQuery(request, button: false), request)
+            XCTAssertNil(TutorPublicTopic.query(request, forced: true, originalAuthorized: false))
+            XCTAssertEqual(TutorPublicTopic.query(request, forced: true, originalAuthorized: true), request)
+        }
+        for topic in ["HKDSE", "JUPAS", "Apple", "NASA", "James Webb Space Telescope",
+                      "International Space Station", "Olympic Games", "United Nations"] {
+            for suffix in ["official timetable", "official deadlines", "latest official announcements"] {
+                let query = topic + " " + suffix
+                XCTAssertEqual(TutorPublicTopic.canonical(query), query)
+            }
+        }
+        XCTAssertEqual(publicQuery.flatMap { TutorPublicTopic.canonical($0) }, publicQuery)
+        XCTAssertNil(TutorPublicTopic.query("不要联网，香港什么天气？", forced: false, originalAuthorized: true))
+        XCTAssertNil(TutorPublicTopic.query("My student number is PRIVATE-123", forced: true, originalAuthorized: false))
+        XCTAssertNil(TutorPublicTopic.query("what is 2 + 2?", forced: false, originalAuthorized: true))
+        p.setWeb(true, scope: "one", receiver: receiver, originalAuthorized: true)
+        let expanded = try XCTUnwrap(p.webPermit(scope: "one", receiver: receiver, existingConsent: false))
+        XCTAssertTrue(expanded.originalAuthorized)
+        XCTAssertEqual(TutorPublicTopic.query(raw, forced: false, originalAuthorized: expanded.originalAuthorized), raw)
+        XCTAssertFalse(try XCTUnwrap(p.webPermit(scope: "two", receiver: receiver, existingConsent: true)).originalAuthorized)
+        p.setWeb(true, scope: "one", receiver: receiver, originalAuthorized: false)
+        XCTAssertThrowsError(try p.checkWeb(expanded))
+        p.setWeb(false, scope: "one", receiver: receiver)
+        XCTAssertNil(p.webPermit(scope: "one", receiver: receiver, existingConsent: true))
     }
 
     private func relayRequestBody(_ req: URLRequest) throws -> TutorJSON {
@@ -534,5 +751,81 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertThrowsError(try NotebookBackup.read(corrupt))
         XCTAssertThrowsError(try NotebookBackup.read(old.store.url)) // refers to a private audio sidecar
         XCTAssertEqual(library.books.count, 2)
+    }
+}
+
+
+extension NativeServicesTests {
+    func testEmbeddingCacheKeyKeepsScopeRevisionAndOriginalUTF8Separate() {
+        func key(_ scope: String, _ revision: Int, _ text: String) -> Data {
+            SemanticSearch.vectorKey(scope: scope, language: "en", revision: revision, dimension: 8, text: text)
+        }
+        XCTAssertEqual(key("a", 1, "same"), key("a", 1, "same"))
+        XCTAssertNotEqual(key("a", 1, "same"), key("b", 1, "same"))
+        XCTAssertNotEqual(key("a", 1, "same"), key("a", 2, "same"))
+        XCTAssertNotEqual(key("a", 1, "é"), key("a", 1, "e\u{301}"))
+    }
+
+    func testInferenceCancellationCannotReleaseAnotherOwner() async throws {
+        let gate = LocalInferenceGate()
+        let (active, entered) = AsyncStream<Void>.makeStream()
+        let (hold, unlock) = AsyncStream<Void>.makeStream()
+        defer { unlock.finish() }
+        let owner = Task {
+            try await LocalInferenceGate.run(.background, gate: gate) {
+                entered.finish()
+                for await _ in hold {}
+                return 1
+            }
+        }
+        for await _ in active {}
+        let waiter = Task {
+            try await LocalInferenceGate.run(.interactive, gate: gate) {
+                XCTFail("Cancelled waiter must not enter")
+            }
+        }
+        waiter.cancel()
+        do { try await waiter.value; XCTFail("Expected cancellation") }
+        catch is CancellationError {}
+        unlock.finish()
+        let first = try await owner.value
+        let next = try await LocalInferenceGate.run(.interactive, gate: gate) { 2 }
+        XCTAssertEqual(first, 1)
+        XCTAssertEqual(next, 2)
+    }
+}
+
+extension NativeServicesTests {
+    @MainActor
+    func testRecordingSubtitleExportHandlesLegacyCueOrderWithoutEditingTranscript() async throws {
+        func exported(_ value: Recording, _ ext: String) async throws -> String {
+            let url = try await VoiceFiles.export(value, ext: ext)
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            return try String(contentsOf: url, encoding: .utf8)
+        }
+        let clip = Recording.Clip(duration: 10, audio: Data([0, 0, 0, 16] + Array("ftypM4A 0000".utf8)))
+        var note = Recording(clips: [clip])
+        note.transcript = [
+            .init(time: 4, text: "late"), .init(time: 1, text: "raw", edited: "edited"),
+            .init(time: 1, text: "same"), .init(time: 1.0004, text: "near"),
+            .init(time: 10, text: "at end")
+        ]
+        let original = note.transcript
+        XCTAssertTrue(note.valid)
+        let srt = try await exported(note, "srt")
+        XCTAssertEqual(srt, "1\n00:00:01,000 --> 00:00:04,000\nedited\nsame\nnear\n\n2\n00:00:04,000 --> 00:00:09,999\nlate\n\n3\n00:00:09,999 --> 00:00:10,000\nat end\n")
+        let txt = try await exported(note, "txt")
+        let md = try await exported(note, "md")
+        XCTAssertTrue(txt.hasPrefix("00:04  late\n00:01  edited"))
+        XCTAssertTrue(md.hasPrefix("**00:04**  late\n\n**00:01**  edited"))
+        XCTAssertEqual(note.transcript, original)
+
+        note.clips = [.init(duration: 0.0005, audio: clip.audio)]
+        note.transcript = [.init(time: 0, text: "start"), .init(time: 0.0005, text: "end")]
+        let short = try await exported(note, "srt")
+        XCTAssertEqual(short, "1\n00:00:00,000 --> 00:00:00,001\nstart\nend\n")
+        note.transcript = []
+        let empty = try await exported(note, "srt")
+        XCTAssertEqual(empty, "")
     }
 }

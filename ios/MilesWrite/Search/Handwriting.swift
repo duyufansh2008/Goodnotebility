@@ -192,8 +192,16 @@ extension BoardSearchIndex {
            let engine, engine.model.rawValue == mode, let image = InkOptions.bitmap(drawing) {
             // A cold indexed pass cannot commit a system-only fallback under a
             // Paddle fingerprint if its installed files have disappeared.
-            if index { try engine.restoreIfNeeded() }
-            if let value = try? engine.readLine(image) {
+            let ticket = workspaceEpoch
+            let value = try await LocalInferenceGate.recognition(index ? .background : .interactive) {
+                try SearchModel.checkPower()
+                guard self.workspaceEpoch == ticket, self.engine === engine, InkOptions.mode == mode else {
+                    throw CancellationError()
+                }
+                if index { try engine.restoreIfNeeded() }
+                return try? engine.readLine(image)
+            }
+            if let value {
                 add(value.text)
                 result.variants.append(contentsOf: value.alternatives)
             }
@@ -201,7 +209,7 @@ extension BoardSearchIndex {
         if (result.choices.isEmpty && (legacy || mode == "pencil" || mode == "google")) ||
             (mode == "vision" && (review || missing)) {
             try SearchModel.checkPower()
-            let words = try await recognizeInk(drawing, language: language)
+            let words = try await recognizeInk(drawing, language: language, interactive: !index)
             add(words.map(\.text).joined(separator: " "))
             result.variants.append(contentsOf: words.flatMap(\.alternatives))
         }

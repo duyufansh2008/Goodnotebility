@@ -1,3 +1,4 @@
+import os
 import PDFKit
 import PencilKit
 import SwiftUI
@@ -161,17 +162,39 @@ struct NotePages: Codable, Equatable {
         }
     }
 
-    // All notebook sheets share the same paper dimensions. Keep one vector path
+    // All notebook sheets share the same paper dimensions. Keep the dot path
     // in page coordinates, never a bitmap or a cache keyed by page/zoom/tone.
-    private static let dotPath: CGPath = {
+    // The editor, export, and background shelf renderers share it. CGPath is
+    // not Sendable in the SDK; borrow it only while appending to a local context.
+    private static let dotPath: OSAllocatedUnfairLock<CGPath> = {
         let path = CGMutablePath()
         for y in stride(from: CGFloat(24), to: size.height, by: 24) {
             for x in stride(from: CGFloat(24), to: size.width, by: 24) {
                 path.addEllipse(in: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
             }
         }
-        return path
+        return OSAllocatedUnfairLock(uncheckedState: path)
     }()
+
+    // A sheet's ruling is fixed in paper units, not screen pixels. Keep just
+    // two lazily initialized paths shared by all sheets, zooms and appearances.
+    private static let ruledPath = makeLinePath(grid: false)
+    private static let gridPath = makeLinePath(grid: true)
+
+    private static func makeLinePath(grid: Bool) -> OSAllocatedUnfairLock<CGPath> {
+        let path = CGMutablePath()
+        for y in stride(from: CGFloat(24), to: size.height, by: 24) {
+            path.move(to: CGPoint(x: 0, y: y))
+            path.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        if grid {
+            for x in stride(from: CGFloat(24), to: size.width, by: 24) {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+            }
+        }
+        return OSAllocatedUnfairLock(uncheckedState: path)
+    }
 
     static func paint(_ paper: Paper, in rect: CGRect, context g: CGContext, traits: UITraitCollection) {
         g.saveGState()
@@ -188,20 +211,12 @@ struct NotePages: Codable, Equatable {
         g.setStrokeColor(mark)
         g.setLineWidth(0.85)
         if paper.pattern == .dots {
-            g.addPath(dotPath)
+            dotPath.withLockUnchecked { g.addPath($0) }
             g.fillPath()
             return
         }
-        for y in stride(from: CGFloat(24), to: size.height, by: 24) {
-            g.move(to: CGPoint(x: 0, y: y))
-            g.addLine(to: CGPoint(x: size.width, y: y))
-        }
-        if paper.pattern == .grid {
-            for x in stride(from: CGFloat(24), to: size.width, by: 24) {
-                g.move(to: CGPoint(x: x, y: 0))
-                g.addLine(to: CGPoint(x: x, y: size.height))
-            }
-        }
+        let linePath = paper.pattern == .grid ? gridPath : ruledPath
+        linePath.withLockUnchecked { g.addPath($0) }
         g.strokePath()
     }
 }
@@ -308,16 +323,21 @@ struct NoteRenderer {
     // Both paths intentionally use the same UIKit renderer for visual fidelity.
     func writePDF(to url: URL) throws {
         try Task.checkCancellation()
-        try UIGraphicsPDFRenderer(bounds: Self.pdfBounds).writePDF(to: url) { drawPDF($0, cancellable: true) }
+        var invalidInk = false
+        try UIGraphicsPDFRenderer(bounds: Self.pdfBounds).writePDF(to: url) { context in
+            drawPDF(context, cancellable: true, onInvalidInk: { invalidInk = true })
+        }
         try Task.checkCancellation()
+        // The share caller owns a protected staging file and discards it on error.
+        if invalidInk { throw DocumentError.invalid }
     }
 
-    private func drawPDF(_ output: UIGraphicsPDFRendererContext, cancellable: Bool = false) {
+    private func drawPDF(_ output: UIGraphicsPDFRendererContext, cancellable: Bool = false, onInvalidInk: () -> Void = {}) {
         for i in pages.sheets.indices {
             if cancellable && Task.isCancelled { break }
             autoreleasepool {
                 output.beginPage()
-                draw(i, in: output.cgContext, width: Self.pdfBounds.width, raster: 2)
+                draw(i, in: output.cgContext, width: Self.pdfBounds.width, raster: 2, onInvalidInk: onInvalidInk)
             }
         }
     }
@@ -344,7 +364,8 @@ struct NoteRenderer {
     }
 
     fileprivate func draw(_ i: Int, in g: CGContext, width: CGFloat, raster: CGFloat, reading: Bool = false,
-                          traits: UITraitCollection = UITraitCollection(userInterfaceStyle: .light)) {
+                          traits: UITraitCollection = UITraitCollection(userInterfaceStyle: .light),
+                          onInvalidInk: () -> Void = {}) {
         let rect = pages.frame(i)
         g.saveGState()
         defer { g.restoreGState() }
@@ -365,25 +386,36 @@ struct NoteRenderer {
             if item.kind == .pdf, let pdf = try? Documents.document(item.data) {
                 for leaf in PDFPageStrip(item).visible(in: box) {
                     guard let page = pdf.page(at: leaf.index) else { continue }
-                    if reading, item.pageInk?[leaf.index] != nil {
-                        var single = item
-                        single.page = leaf.index
-                        single.mode = "single"
-                        let size = CGSize(width: min(1536, leaf.rect.width * raster),
-                                          height: min(1536, leaf.rect.height * raster))
-                        if let marked = Documents.preview(single, maxSize: size, cachedPDF: pdf) {
-                            marked.draw(in: leaf.rect)
-                            continue
-                        }
-                    }
                     let natural = Documents.pageSize(page)
                     g.saveGState()
                     g.clip(to: leaf.rect)
+                    // Annotated reference pages previously used Documents.preview,
+                    // which gives transparent PDF content a white reading surface.
+                    if reading, item.pageInk?[leaf.index] != nil {
+                        g.setFillColor(UIColor.white.cgColor)
+                        g.fill(leaf.rect)
+                    }
                     g.translateBy(x: leaf.rect.minX, y: leaf.rect.maxY)
                     g.scaleBy(x: leaf.rect.width / max(0.01, natural.width),
                               y: -leaf.rect.height / max(0.01, natural.height))
                     page.draw(with: .cropBox, to: g)
                     g.restoreGState()
+                    // The PDF page does not contain MilesWrite's stored PencilKit
+                    // layer. Draw the vector source first (its text stays searchable)
+                    // and composite only ink belonging to this visible attachment leaf.
+                    if let data = item.pageInk?[leaf.index] {
+                        guard let saved = try? PKDrawing(data: data) else { onInvalidInk(); continue }
+                        let local = saved.bounds.intersection(CGRect(origin: .zero, size: natural))
+                        if !local.isNull, !local.isEmpty, natural.width > 0, natural.height > 0 {
+                            let sx = leaf.rect.width / natural.width, sy = leaf.rect.height / natural.height
+                            let dest = CGRect(x: leaf.rect.minX + local.minX * sx, y: leaf.rect.minY + local.minY * sy,
+                                              width: local.width * sx, height: local.height * sy)
+                            let density = min(raster * max(sx, sy), 2048 / max(local.width, local.height))
+                            if density.isFinite, density > 0 {
+                                traits.performAsCurrent { saved.image(from: local, scale: density).draw(in: dest) }
+                            }
+                        }
+                    }
                 }
             } else if item.kind == .text || item.kind == .sheet {
                 let view = BlockContent(block: item).frame(width: box.width, height: box.height).environment(\.colorScheme, .light)
