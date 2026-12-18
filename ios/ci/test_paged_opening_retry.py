@@ -67,6 +67,7 @@ class OpeningRetry(unittest.TestCase):
         self.assertIn("error is BoardStore.SaveConflict ? .openingChanged : .unreadable", CANVAS)
         self.assertIn("if board.status == .unreadable, book.store.hasPrevious", CONTROLS)
         self.assertIn("if board.canHandleQueuedOpen { load(url) }", APP)
+        self.assertIn("ready || (!openingReadOnly && status == .unreadable)", CANVAS)
 
 
 if __name__ == "__main__":

@@ -172,10 +172,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var editedBlocks = Set<String>()
     var recognizesQuestionsSince = Date()
     var requiresReadRetry: Bool { status == .openingChanged || status == .unreadable }
-    var canLeaveAfterLoad: Bool { ready || requiresReadRetry }
+    var canLeaveAfterLoad: Bool { ready || (!openingReadOnly && requiresReadRetry) }
     // Navigating away is harmless when no edit was admitted. Importing a file
     // into a transiently unavailable board is not.
-    var canHandleQueuedOpen: Bool { ready || status == .unreadable }
+    var canHandleQueuedOpen: Bool { ready || (!openingReadOnly && status == .unreadable) }
     // Before the controller is mounted, no edit can be pending. During the
     // first layout we still require a successful (or explicitly failed) restore.
     var canLeaveWithoutLoading: Bool { !isViewLoaded && !restoring }
