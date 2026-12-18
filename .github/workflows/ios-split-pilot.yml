@@ -34,10 +34,14 @@ jobs:
   plan:
     needs: authorize
     if: needs.authorize.outputs.attempt == github.run_attempt
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      orders: ${{ steps.plan.outputs.orders }}
       attempt: ${{ steps.plan.outputs.attempt }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -45,9 +49,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python3 ios/ci/test_shards.py plan --mode full > "$RUNNER_TEMP/plan.json"
-          python3 ios/ci/split_pilot.py matrix "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"
+          python3 ios/ci/shard_schedule.py matrix >> "$GITHUB_OUTPUT"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   static:
@@ -67,6 +72,7 @@ jobs:
           node ios/ci/tutor.mjs --check
           python3 ios/ci/check-test-plans.py
           python3 ios/ci/test_split_pilot.py
+          python3 ios/ci/test_shard_schedule.py
 
   products:
     needs: authorize
@@ -79,6 +85,7 @@ jobs:
       id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.build.outputs.products_sha256 }}
       simulator: ${{ steps.build.outputs.simulator }}
+      profile: ${{ steps.build.outputs.profile }}
       attempt: ${{ steps.build.outputs.attempt }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -97,7 +104,9 @@ jobs:
           set -euo pipefail
           work=$(mktemp -d "$RUNNER_TEMP/split-build.XXXXXXXX")
           echo "work=$work" >> "$GITHUB_OUTPUT"
-          python3 ios/ci/split_pilot.py simulator >> "$GITHUB_OUTPUT"
+          spec=$(python3 ios/ci/split_pilot.py simulator)
+          echo "$spec" >> "$GITHUB_OUTPUT"
+          SIM_SPEC="${spec#simulator=}" python3 ios/ci/shard_schedule.py profile >> "$GITHUB_OUTPUT"
           python3 ios/ci/sim_products.py build --sha "$GITHUB_SHA" --artifact "$work/products"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Optionally save verified public package archive
@@ -113,13 +122,14 @@ jobs:
           retention-days: 1
 
   shard:
+    name: 'iPad ${{ matrix.id }} [t1:${{ needs.products.outputs.profile }}:${{ matrix.inventory }}]'
     needs: [plan, products]
     runs-on: xcode-27
     timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 2
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.orders)[needs.products.outputs.profile] || fromJSON(needs.plan.outputs.matrix) }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       SHARD: ${{ matrix.id }}
