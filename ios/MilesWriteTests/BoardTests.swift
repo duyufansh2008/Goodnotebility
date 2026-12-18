@@ -827,6 +827,49 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
+    func testCanvasTextFocusWaitsForTheViewUpdateAndCannotReopenAnEndedDraft() async throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        board.instrument = .text
+        let page = try XCTUnwrap(board.pages).frame(0)
+        let point = CGPoint(x: page.midX, y: page.midY)
+        func editor() throws -> UITextView {
+            try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+        }
+        func afterViewUpdate() async {
+            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { next.resume() }
+            }
+        }
+
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let opened = try editor()
+        XCTAssertFalse(opened.isFirstResponder)
+        await afterViewUpdate()
+        XCTAssertTrue(opened.isFirstResponder)
+        XCTAssertNotNil(opened.window)
+        board.finishCanvasText()
+
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let left = try editor()
+        board.instrument = .pen
+        await afterViewUpdate()
+        XCTAssertFalse(left.isFirstResponder)
+        XCTAssertNil(left.superview)
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertTrue(board.blocks.isEmpty)
+        XCTAssertFalse(board.undoManager?.canUndo ?? true)
+    }
+
+    @MainActor
     func testCanvasTypingCanScrollOriginalMarkdownSourceWithoutChangingBlock() async throws {
         let raw = "[Open](https://example.com/" + String(repeating: "long-path/", count: 80) + ")"
         let block = BoardBlock(kind: .text, frame: CGRect(x: 4040, y: 3980, width: 120, height: 35), text: raw)

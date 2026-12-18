@@ -1,48 +1,41 @@
-name: 'Isolated diagnostic only: native typing and PDF permissions'
+name: Isolated clean candidate Debug iPad QA
 on:
   push:
     branches: ['qa/full-sim-ad3314630']
 permissions:
   contents: read
 env:
-  GOODNOTEBILITY_SOURCE_SHA: 'c5483b8088e748a58ebb2a8db3bfedd7ec9dc29f'
-  TEST_SHA: 'c5483b8088e748a58ebb2a8db3bfedd7ec9dc29f'
+  GOODNOTEBILITY_SOURCE_SHA: 'b7f2b1c43a6f570e2c87cb62159b941ce6a93484'
+  TEST_SHA: 'b7f2b1c43a6f570e2c87cb62159b941ce6a93484'
   QA_BASE: 'ad331463006462d76ae97c83597a052c935e03f1'
-  QA_TREE: '4943252370576c5f0595781ca52de74258e1087a'
-  QA_STERILE_PRODUCT: 'a651ecd9c0856a1c709c8659df341158317c6083'
-  QA_STERILE_TREE: '46da10900635fa29c4172f68363b34310f96a8be'
-  QA_RUNTIME_DIFF_SHA256: 'be4bb0c0fa673a569eba2f377f3fc5d39bea80e91b43edabcdafed27bcfb93d3'
-  QA_OVERLAY_SHA256: '14e7da99c9ad10daa8a7f2adbe7bc055b5b8db92e9e3795db072ea2b3048700e'
+  QA_TREE: '7e8e3d655750dfa5f804458ca606f71096e58d0f'
   DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
   TEST_RUNNER_MILESWRITE_PREVIEWS: '0'
 jobs:
   authorize:
-    if: github.repository == 'duyufansh2008/Goodnotebility' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == '6b0f6a3c3b36bf1e0c17efcd5ac8ff285e3a9e5a'
+    if: github.repository == 'duyufansh2008/Goodnotebility' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == '3aa7f34399d3cb31e6d917d2720077889f914eee'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 3
           persist-credentials: false
       - name: Validate the isolated carrier, exact integrated tree and pinned PR membership
         shell: bash
         run: |
           set -euo pipefail
           [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/qa/full-sim-ad3314630 && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          [[ "$(git show -s --format=%P HEAD)" == "6b0f6a3c3b36bf1e0c17efcd5ac8ff285e3a9e5a $TEST_SHA" ]]
-          [[ "$(git show -s --format=%P "$TEST_SHA")" == "$QA_STERILE_PRODUCT" ]]
-          [[ "$(git show -s --format=%P "$QA_STERILE_PRODUCT")" == "$QA_BASE 1cd04712dba61546fc978aaac20e52685b7a9c3b fb06839219387ed360de7e9dba6783f35573a332 094ee0dde5f695ae5d9dec14c4642cc585da43fb 60542a5b7cbaf3ec00f20f19ae05b738b09fb815 38a4b6d7bc28c42cb0e3a6c5a26fa52638ee2865" ]]
-          [[ "$(git rev-parse "$QA_STERILE_PRODUCT^{tree}")" == "$QA_STERILE_TREE" ]]
-          [[ "$(git diff --no-ext-diff --binary --full-index "$QA_STERILE_PRODUCT" "$TEST_SHA" | sha256sum | cut -d" " -f1)" == "$QA_RUNTIME_DIFF_SHA256" ]]
-          [[ "$(git diff --name-only "$QA_STERILE_PRODUCT" "$TEST_SHA")" == $'ios/MilesWrite/App/MilesWriteApp.swift\nios/MilesWrite/Canvas/CanvasController.swift\nios/MilesWriteUITests/SettingsNavigationTests.swift' ]]
+          [[ "$(git show -s --format=%P HEAD)" == "3aa7f34399d3cb31e6d917d2720077889f914eee $TEST_SHA" ]]
+          [[ "$(git show -s --format=%P "$TEST_SHA")" == "$QA_BASE 1cd04712dba61546fc978aaac20e52685b7a9c3b fb06839219387ed360de7e9dba6783f35573a332 094ee0dde5f695ae5d9dec14c4642cc585da43fb 60542a5b7cbaf3ec00f20f19ae05b738b09fb815 38a4b6d7bc28c42cb0e3a6c5a26fa52638ee2865 c1ed7a4d5813eada799713ae9bdd2e04cd2f1e63" ]]
           [[ "$(git rev-parse "$TEST_SHA^{tree}")" == "$QA_TREE" ]]
           [[ "$(git ls-remote --exit-code origin refs/pull/252/head | cut -f1)" == "1cd04712dba61546fc978aaac20e52685b7a9c3b" ]]
           [[ "$(git ls-remote --exit-code origin refs/pull/253/head | cut -f1)" == "fb06839219387ed360de7e9dba6783f35573a332" ]]
           [[ "$(git ls-remote --exit-code origin refs/pull/254/head | cut -f1)" == "094ee0dde5f695ae5d9dec14c4642cc585da43fb" ]]
           [[ "$(git ls-remote --exit-code origin refs/pull/255/head | cut -f1)" == "60542a5b7cbaf3ec00f20f19ae05b738b09fb815" ]]
           [[ "$(git ls-remote --exit-code origin refs/pull/256/head | cut -f1)" == "38a4b6d7bc28c42cb0e3a6c5a26fa52638ee2865" ]]
+          [[ "$(git ls-remote --exit-code origin refs/pull/257/head | cut -f1)" == "c1ed7a4d5813eada799713ae9bdd2e04cd2f1e63" ]]
           [[ "$(git diff --name-status "$TEST_SHA" HEAD)" == $'A\t.github/workflows/qa-fullsim-once.yml' ]]
           [[ "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" == "$QA_BASE" ]]
           [[ "$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)" == "$GITHUB_SHA" ]]
@@ -55,6 +48,8 @@ jobs:
       digest: ${{ steps.compile.outputs.products_sha256 }}
       simulator: ${{ steps.compile.outputs.sim }}
       attempt: ${{ steps.compile.outputs.attempt }}
+      producer_run: ${{ steps.compile.outputs.producer_run }}
+      notice: ${{ steps.fixture.outcome }}
     steps:
       - name: Require a freshly provisioned GitHub-hosted Apple runner
         shell: bash
@@ -76,7 +71,7 @@ jobs:
           [[ -d "$private_tmp" && ! -L "$private_tmp" && "$(cd "$private_tmp" && pwd -P)" == "$private_tmp" ]]
           python3 -c 'import os,sys; x=sys.argv[1]; assert x==os.path.realpath(x) and x.startswith("/Users/runner/")' "$private_tmp"
           echo "TMPDIR=$private_tmp" >> "$GITHUB_ENV"
-      - name: Inventory and build one diagnostic Debug simulator package
+      - name: Inventory and build one Debug simulator package
         id: compile
         shell: bash
         run: |
@@ -98,6 +93,7 @@ jobs:
           print("sim="+json.dumps(spec,separators=(",",":")))
           PY
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "producer_run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
           python3 ios/ci/sim_products.py build --sha "$TEST_SHA" --artifact "$RUNNER_TEMP/qa-products"
       - id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -106,18 +102,27 @@ jobs:
           path: ${{ runner.temp }}/qa-products/products.tar
           if-no-files-found: error
           retention-days: 1
+      - name: Execute the shipped offline release comparison Swift fixture (not another app build)
+        id: fixture
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat ios/MilesWrite/Settings/ReleaseNotice.swift ios/ci/ReleaseNoticeChecks.swift | xcrun swift -swift-version 6 -strict-concurrency=complete -warnings-as-errors -
   test:
     name: "test (${{ matrix.group }})"
     needs: build
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix:
         include:
-          - {group: tap}
-          - {group: permissions}
+          - {group: canvas, s1: ink, s2: core}
+          - {group: files, s1: storage, s2: ''}
+          - {group: tutor, s1: assistant, s2: ui}
+          - {group: integration, s1: integration, s2: ''}
     env:
       GROUP: ${{ matrix.group }}
       SIM_SPEC: ${{ needs.build.outputs.simulator }}
@@ -150,77 +155,893 @@ jobs:
           [[ -d "$private_tmp" && ! -L "$private_tmp" && "$(cd "$private_tmp" && pwd -P)" == "$private_tmp" ]]
           python3 -c 'import os,sys; x=sys.argv[1]; assert x==os.path.realpath(x) and x.startswith("/Users/runner/")' "$private_tmp"
           echo "TMPDIR=$private_tmp" >> "$GITHUB_ENV"
-      - name: Run only the scoped diagnostic cases on this build
-        timeout-minutes: 42
+      - name: Prepare the checked, synthetic test dispatcher
+        id: prep
+        env:
+          WORK: ${{ runner.temp }}/qa-shard
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
+          mkdir "$WORK/receipts"
+          cat > "$WORK/run_qa_shard.py" <<'PY'
           import json, os, pathlib, subprocess, sys, uuid
-          repo=pathlib.Path.cwd()
+          base=pathlib.Path.cwd()
+          sys.path.insert(0,str(base/"ios"/"ci"))
+          import split_pilot as pilot
+          import test_shards as gate
+          work=pathlib.Path(os.environ["WORK"])
+          plan=gate.checkout_plan("full")
+          (work/"plan.json").write_text(json.dumps(plan))
+          groups={"canvas":["ink","core"],"files":["storage"],"tutor":["assistant","ui"],"integration":["integration"]}
+          assert sorted(sum(groups.values(),[]))==sorted(pilot.IDS)==sorted(plan["shards"])
+          selected=[os.environ["QA_SHARD"]]
+          assert selected[0] in groups[os.environ["GROUP"]]
           spec=json.loads(os.environ["SIM_SPEC"])
-          ds=subprocess.check_output(["xcrun","simctl","list","runtimes","--json"],text=True)
-          assert any(r["identifier"]==spec["runtime"] and r.get("isAvailable") and r["buildversion"]==spec["build"] for r in json.loads(ds)["runtimes"])
-          assert spec["type"].startswith("com.apple.CoreSimulator.SimDeviceType.iPad-")
-          choices={
-              "tap":["MilesWriteUITests/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard"],
-              "permissions":["MilesWriteTests/DocsTests/"+n for n in (
-                  "testCopyRestrictedPDFRemainsReadableButIsNotStagedForTutor",
-                  "testMultipageImportOnlyOffersPageInsertionWhenPermitted",
-                  "testAssemblyRestrictedPDFStillPermitsCopyingAndPreservesOriginal",
-                  "testReadableEncryptedPDFKeepsOriginalAndLockedPDFIsRejected",
-                  "testTextImportSizeErrorsPreserveGlobalLimitAndInputFiles"
-              )]
-          }
-          shard=os.environ["GROUP"]; cases=choices[shard]
-          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"qa-shard"
-          evidence=root/"evidence"; evidence.mkdir(mode=0o700)
-          raw=root/"Diagnostic.xcresult"
-          (evidence/"provenance.json").write_text(json.dumps(dict(group=shard, diagnostic_sha=os.environ["TEST_SHA"], diagnostic_tree=os.environ["QA_TREE"], clean_sha=os.environ["QA_STERILE_PRODUCT"], clean_tree=os.environ["QA_STERILE_TREE"], overlay_input_sha256=os.environ["QA_OVERLAY_SHA256"], overlay_runtime_sha256=os.environ["QA_RUNTIME_DIFF_SHA256"], artifact=os.environ["PRODUCT_ID"], digest=os.environ["PRODUCT_SHA256"], run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"], expected=cases, simulator=spec),indent=2))
-          name=f"Miles-Diagnostic-{shard}-{os.environ['GITHUB_RUN_ID']}-{uuid.uuid4().hex[:8]}"
-          dev=str(uuid.UUID(subprocess.check_output(["xcrun","simctl","create",name,spec["type"],spec["runtime"]],text=True).strip())).upper()
-          try:
-              with (evidence/"test.log").open("w") as log:
-                  args=[sys.executable,"ios/ci/sim_products.py","test","--sha",os.environ["TEST_SHA"],"--artifact",str(root/"products"),"--digest",os.environ["PRODUCT_SHA256"],"--device",dev,"--result",str(raw)]
-                  for case in cases: args.extend(["--only",case])
-                  with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace",bufsize=1) as p:
-                      for line in p.stdout:
-                          log.write(line)
-                          if line.startswith("Test Suite ") or line.startswith("Test Case ") and any(x in line for x in (" failed "," skipped "," passed ")) or any(x in line for x in ("QA_TEXT_TAP","Canvas text tap stages")):
-                              print(line.strip()[:900],flush=True)
-                      code=p.wait()
-              if raw.is_dir():
-                  for verb in ("summary","tests","activities"):
-                      with (evidence/(verb+".json")).open("w") as f:
-                          args=["xcrun","xcresulttool","get","test-results",verb,"--path",str(raw)]
-                          if verb=="activities":
-                              if shard!="tap": continue
-                              args += ["--test-id", "SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard()"]
-                          subprocess.run(args,stdout=f,check=verb!="activities")
-                  summary=json.loads((evidence/"summary.json").read_text())
-                  expected=(1 if shard=="tap" else 5)
-                  assert sum(summary[c] for c in ("passedTests","failedTests","skippedTests"))==expected
-                  tree=json.loads((evidence/"tests.json").read_text())
-                  def leaves(x):
-                      if x.get("nodeType")=="Test Case":return [x]
-                      return [n for c in x.get("children",[]) for n in leaves(c)]
-                  tests=[t for r in tree["testNodes"] for t in leaves(r)]
-                  ids=[t["nodeIdentifierURL"].replace("test://com.apple.xcode/","").split("/")[-3]+"/"+t["nodeIdentifier"].removesuffix("()") for t in tests]
-                  assert sorted(ids)==sorted(cases), (ids,cases)
-                  print("Diagnostic only",shard,list(zip(ids,[t["result"] for t in tests])),flush=True)
-              assert raw.is_dir() and code==0, "A selected diagnostic test did not pass or did not run"
-          finally:
-              subprocess.run(["xcrun","simctl","shutdown",dev],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-              subprocess.run(["xcrun","simctl","delete",dev],check=True)
+          def op(*args):return subprocess.check_output(list(args),text=True)
+          rts=json.loads(op("xcrun","simctl","list","runtimes","--json"))["runtimes"]
+          assert any(r["identifier"]==spec["runtime"] and r.get("isAvailable") and r.get("buildversion")==spec["build"] for r in rts)
+          types=json.loads(op("xcrun","simctl","list","devicetypes","--json"))["devicetypes"]
+          assert any(d["identifier"]==spec["type"] for d in types)
+          print("Verified synthetic iPad:",spec,flush=True)
+          bad=[]
+          for shard in selected:
+              loc=work/shard
+              loc.mkdir()
+              name=f"Miles-QA-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{shard}-{uuid.uuid4().hex[:8]}"
+              device=str(uuid.UUID(op("xcrun","simctl","create",name,spec["type"],spec["runtime"]).strip())).upper()
+              try:
+                  bundle=loc/"Test.xcresult"
+                  with (loc/"test.log").open("w") as log:
+                      with subprocess.Popen([sys.executable,"ios/ci/sim_products.py","test","--sha",os.environ["TEST_SHA"],"--artifact",str(work/"products"),"--digest",os.environ["PRODUCT_SHA256"],"--device",device,"--result",str(bundle),*pilot.helpers(plan,shard)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace",bufsize=1) as proc:
+
+                          for line in proc.stdout:
+
+                              log.write(line)
+
+                              if line.startswith("Test Suite ") or " error: -[" in line or line.startswith("Test Case ") and (" failed " in line or " skipped " in line):
+
+                                  print("XCTest",shard,"|",line.strip()[:420],flush=True)
+
+                          code=proc.wait()
+                  if bundle.is_dir():
+                      with (loc/"summary.json").open("w") as out: subprocess.run(["xcrun","xcresulttool","get","test-results","summary","--path",str(bundle)],stdout=out,check=True)
+                      with (loc/"tests.json").open("w") as out: subprocess.run(["xcrun","xcresulttool","get","test-results","tests","--path",str(bundle)],stdout=out,check=True)
+                  if code: raise RuntimeError(f"xcodebuild test-without-building exited {code}")
+                  with (loc/"test.log").open() as log:receipt=gate.receipt(plan,shard,log,json.loads((loc/"summary.json").read_text()))
+                  (work/"receipts"/(shard+".json")).write_text(json.dumps(receipt))
+                  print("Verified receipt",receipt,flush=True)
+              except Exception as ex:
+                  bad.append(shard)
+                  print("FAILED",shard,str(ex),file=sys.stderr,flush=True)
+                  if (loc/"test.log").exists(): subprocess.run(["tail","-n","60",str(loc/"test.log")])
+              finally:
+                  subprocess.run(["xcrun","simctl","shutdown",device],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                  subprocess.run(["xcrun","simctl","delete",device],check=True)
+          if bad: sys.exit("Failed shards: "+",".join(bad))
           PY
-      - name: Keep raw synthetic evidence and the two source identities
+      - name: XCTest ${{ matrix.s1 }} on the original candidate package
+        id: slot1
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && matrix.s1 != '' }}
+        timeout-minutes: 45
+        env:
+          WORK: ${{ runner.temp }}/qa-shard
+          QA_SHARD: ${{ matrix.s1 }}
+        shell: bash
+        run: python3 "$WORK/run_qa_shard.py"
+      - name: Upload ${{ matrix.s1 }} method evidence immediately
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && matrix.s1 != '' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: qa-shard-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.s1 }}
+          path: |
+            ${{ runner.temp }}/qa-shard/${{ matrix.s1 }}/tests.json
+            ${{ runner.temp }}/qa-shard/${{ matrix.s1 }}/summary.json
+            ${{ runner.temp }}/qa-shard/${{ matrix.s1 }}/test.log
+          retention-days: 1
+          if-no-files-found: warn
+      - name: XCTest ${{ matrix.s2 }} on the original candidate package
+        id: slot2
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && matrix.s2 != '' }}
+        timeout-minutes: 50
+        env:
+          WORK: ${{ runner.temp }}/qa-shard
+          QA_SHARD: ${{ matrix.s2 }}
+        shell: bash
+        run: python3 "$WORK/run_qa_shard.py"
+      - name: Upload ${{ matrix.s2 }} method evidence immediately
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' && matrix.s2 != '' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: qa-shard-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.s2 }}
+          path: |
+            ${{ runner.temp }}/qa-shard/${{ matrix.s2 }}/tests.json
+            ${{ runner.temp }}/qa-shard/${{ matrix.s2 }}/summary.json
+            ${{ runner.temp }}/qa-shard/${{ matrix.s2 }}/test.log
+          retention-days: 1
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: qa-receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/qa-shard/receipts/*.json
+          if-no-files-found: error
+          retention-days: 1
+  user_journeys:
+    name: Real synthetic user journeys on original candidate App
+    if: ${{ !cancelled() && needs.authorize.result == 'success' && needs.build.result == 'success' }}
+    needs: [authorize, build, test]
+    runs-on: xcode-27
+    timeout-minutes: 105
+    env:
+      PRODUCT_ID: ${{ needs.build.outputs.product }}
+      PRODUCT_SHA256: ${{ needs.build.outputs.digest }}
+      PRODUCT_PRODUCER_RUN: ${{ needs.build.outputs.producer_run }}
+      PRODUCT_PRODUCER_ATTEMPT: ${{ needs.build.outputs.attempt }}
+      SIM_SPEC: ${{ needs.build.outputs.simulator }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.TEST_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          artifact-ids: ${{ needs.build.outputs.product }}
+          path: ${{ runner.temp }}/verified-candidate-archive
+          merge-multiple: true
+      - name: Use a job-private canonical workspace for SwiftPM and XCTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(cd "$RUNNER_TEMP" && pwd -P)
+          [[ "$root" == /Users/runner/* && "$root" != *$'\n'* && "$root" != *$'\r'* ]]
+          umask 077
+          private_tmp=$(mktemp -d "$root/miles-qa.XXXXXXXX")
+          [[ -d "$private_tmp" && ! -L "$private_tmp" && "$(cd "$private_tmp" && pwd -P)" == "$private_tmp" ]]
+          python3 -c 'import os,sys; x=sys.argv[1]; assert x==os.path.realpath(x) and x.startswith("/Users/runner/")' "$private_tmp"
+          echo "TMPDIR=$private_tmp" >> "$GITHUB_ENV"
+      - name: Restrict scratch to the freshly provisioned runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -s)" == Darwin && "$PRODUCT_ID" =~ ^[0-9]+$ && "$PRODUCT_PRODUCER_RUN" == "$GITHUB_RUN_ID" && "$PRODUCT_PRODUCER_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]
+          mkdir -m 700 "$TMPDIR/qa-test-input"
+          echo "QA_TEST_INPUT_DIR=$TMPDIR/qa-test-input" >> "$GITHUB_ENV"
+          echo "EVIDENCE_DIR=$RUNNER_TEMP/qa-user-evidence" >> "$GITHUB_ENV"
+          echo "PRODUCT_TAR=$RUNNER_TEMP/verified-candidate-archive/products.tar" >> "$GITHUB_ENV"
+      - name: Prepare reviewed test-only source QA247FilesRoundTripTests.swift
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$QA_TEST_INPUT_DIR"
+          [[ ! -e 'QA247FilesRoundTripTests.swift' ]]
+          cat > 'QA247FilesRoundTripTests.swift' <<'QA_EOF'
+          // Supplemental UI harness; deliberately outside all production and stock test targets.
+          import Foundation
+          import XCTest
+          
+          final class FilesRoundTrip247Tests: XCTestCase {
+              enum Stop: Error, CustomStringConvertible {
+                  case setup(String), app(String)
+                  var description: String {
+                      switch self {
+                      case .setup(let s): return "[QA247 SETUP/SYSTEM UI: not a product failure] " + s
+                      case .app(let s): return "[QA247 PRODUCT CHECK: inspect xcresult] " + s
+                      }
+                  }
+              }
+          
+              @MainActor
+              func testRealLocalFilesPickerPagedAndWhiteboard() throws {
+                  continueAfterFailure = false
+                  let env = ProcessInfo.processInfo.environment
+                  #if targetEnvironment(simulator)
+                  guard let udid = env["QA247_DISPOSABLE_UDID"], UUID(uuidString: udid) != nil,
+                        env["SIMULATOR_UDID"]?.lowercased() == udid.lowercased() else {
+                      throw Stop.setup("Must supply the exact UUID of a newly created, signed-out, disposable iPad simulator.")
+                  }
+                  #else
+                  throw Stop.setup("Never run this test on a physical device.")
+                  #endif
+                  let app = XCUIApplication(bundleIdentifier: "bar.miles.MilesWrite")
+                  let language = env["QA247_LANGUAGE"] ?? "en"
+                  guard ["en", "zh-Hans", "zh-Hant"].contains(language) else { throw Stop.setup("Unsupported locale") }
+                  app.launchArguments = ["-AppleLanguages", "(\(language))", "-nativeTutorial.firstOffer", "seen",
+                                         "-nativePrivacyNoticeSeen", "YES"]
+                  app.launch()
+                  let stem = "QA247-" + String(UUID().uuidString.prefix(10))
+                  let fileName = String(stem) + ".pdf"
+                  let home = app.buttons["go-home"].firstMatch
+                  let fileTool = app.buttons["tool-file"].firstMatch
+                  let picker = app.buttons["file-import"].firstMatch
+                  let panel = app.descendants(matching: .any)["file-panel"].firstMatch
+                  let shelf = app.buttons["library-create"].firstMatch
+          
+                  func usable(_ e: XCUIElement, _ seconds: TimeInterval = 8) -> Bool {
+                      e.waitForExistence(timeout: seconds) && e.wait(for: \.isHittable, toEqual: true, timeout: seconds)
+                  }
+                  func tap(_ e: XCUIElement, _ context: String, system: Bool = false) throws {
+                      guard usable(e) else { throw system ? Stop.setup(context) : Stop.app(context) }
+                      e.tap()
+                  }
+                  func labeled(_ labels: [String], in scope: XCUIElement? = nil, any: Bool = false) -> XCUIElement {
+                      let predicate = NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
+                      let base = scope ?? app
+                      let query = any ? base.descendants(matching: .any) : base.buttons
+                      return query.matching(predicate).firstMatch
+                  }
+                  func ids() -> Set<String> {
+                      Set(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+                          .allElementsBoundByIndex.map(\.identifier))
+                  }
+                  func create(_ white: Bool = false) throws -> String {
+                      guard usable(shelf, 15) else { throw Stop.app("New notebook button not available") }
+                      let before = ids()
+                      if white {
+                          try tap(app.buttons["library-create-more"].firstMatch, "More create options")
+                          let options = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@",
+                                 "library-create-whiteboard", ["新建无限白板", "新增無限白板", "新建無限白板", "Create an infinite whiteboard"]))
+                          try tap(options.firstMatch, "Whiteboard option")
+                      } else { try tap(shelf, "Create paged notebook") }
+                      try tap(home, "Return to shelf after creating notebook")
+                      guard usable(shelf) else { throw Stop.app("No shelf after creation") }
+                      let added = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND NOT (identifier IN %@)", "library-board-", Array(before))).firstMatch
+                      guard added.waitForExistence(timeout: 6) else { throw Stop.setup("Could not isolate one new notebook ID") }
+                      let changes = ids().subtracting(before)
+                      guard changes.count == 1, let id = changes.first else { throw Stop.setup("Synthetic shelf ID delta is ambiguous") }
+                      try tap(app.buttons[id].firstMatch, "Open the exact newly created notebook")
+                      return id
+                  }
+                  func fullPDF(_ n: Int) -> XCUIElement {
+                      labeled(["分享整本 PDF · \(n) 页","分享整本 PDF · \(n) 頁","Share Full Notebook PDF · \(n) Pages"])
+                  }
+                  func filePanel() throws {
+                      if !panel.exists { try tap(fileTool, "Open the file panel") }
+                      guard usable(picker) else { throw Stop.app("File panel's import button is missing") }
+                  }
+                  func splitRows() throws {
+                      try filePanel()
+                      guard fullPDF(2).waitForExistence(timeout: 8) else { throw Stop.app("Expected two persisted sheets, excluding the virtual reserve") }
+                      for i in 1...2 {
+                          let named = panel.buttons.matching(NSPredicate(format: "label == %@", "\(fileName) · \(i)")).firstMatch
+                          guard named.waitForExistence(timeout: 6) else { throw Stop.app("Missing synthetic split page \(i)") }
+                      }
+                      try tap(fileTool, "Close file panel")
+                  }
+                  func wholeRow() throws {
+                      try filePanel()
+                      let row = panel.buttons.matching(NSPredicate(format: "label == %@", fileName)).firstMatch
+                      guard row.waitForExistence(timeout: 8) else { throw Stop.app("Whole synthetic PDF is missing from the whiteboard") }
+                      try tap(fileTool, "Close file panel")
+                  }
+                  func reopen(_ id: String) throws {
+                      try tap(home, "Save and return to shelf")
+                      guard usable(shelf) else { throw Stop.app("No shelf after save") }
+                      app.terminate()
+                      app.launch()
+                      try tap(app.buttons[id].firstMatch, "Reopen exactly the same notebook after relaunch")
+                  }
+          
+                  // Create the input through the product's exporter. The Files provider is real, not a mock.
+                  let source = try create()
+                  try tap(home, "Return for unique source naming")
+                  let suffix = String(source.dropFirst("library-board-".count))
+                  try tap(app.buttons["library-category-" + suffix].firstMatch, "Source's own menu")
+                  try tap(labeled(["Rename","重命名","重新命名"]), "Rename source")
+                  let field = app.alerts.textFields.firstMatch
+                  guard usable(field) else { throw Stop.app("Rename field") }
+                  field.tap()
+                  if let old = field.value as? String, !old.isEmpty {
+                      // The alert's text field usually selects the existing name; if not, use Select All.
+                      if let clear = field.buttons.allElementsBoundByIndex.first(where: { $0.isHittable }) { clear.tap() }
+                      else {
+                          field.press(forDuration: 1)
+                          let all = labeled(["Select All","全选","全選"], any: true)
+                          if usable(all, 1) { all.tap() } else { field.tap(withNumberOfTaps: 3, numberOfTouches: 1) }
+                      }
+                  }
+                  field.typeText(String(stem))
+                  guard field.value as? String == String(stem) else { throw Stop.setup("Could not enter the unique fixture name reliably") }
+                  try tap(labeled(["Save","保存","儲存"], in: app.alerts.firstMatch), "Commit source name")
+                  try tap(app.buttons[source].firstMatch, "Return to renamed synthetic source")
+                  try tap(app.buttons["note-page-count"].firstMatch, "Open page list")
+                  try tap(labeled(["Insert Blank Page","插入空白页","插入空白頁"]), "Add a second real sheet")
+                  // The "+" action may dismiss the sheet. Only tap Done if still in this navigation bar.
+                  let done = labeled(["Done","完成"], in: app.navigationBars.firstMatch)
+                  if done.exists && done.isHittable { done.tap() }
+                  try filePanel()
+                  try tap(fullPDF(2), "Two real sheets before fixture export")
+                  let enSave = ["Save to Files","存储到“文件”","存储到文件","儲存到「檔案」","儲存到「文件」","储存到“文件”"]
+                  let saveAction = labeled(enSave, any: true)
+                  if !usable(saveAction, 2) {
+                      // System share sheet can be initially collapsed; scroll only the public panel.
+                      let scroll = app.scrollViews.firstMatch
+                      if scroll.exists && scroll.isHittable { scroll.swipeUp() }
+                  }
+                  try tap(saveAction, "System share sheet has no accessible Save to Files action", system: true)
+                  let local = ["On My iPad","我的 iPad","在我的 iPad 上","在我的iPad上"]
+                  let navAtLocal = app.navigationBars.matching(NSPredicate(format: "identifier IN %@ OR label IN %@", local, local)).firstMatch
+                  func chooseLocal() throws {
+                      if navAtLocal.exists { return }
+                      let exactLocal = labeled(local, any: true)
+                      if !usable(exactLocal, 2) {
+                          let browse = labeled(["Browse","浏览","瀏覽","Locations","位置","Show Sidebar","显示边栏","顯示側邊欄"], any: true)
+                          if usable(browse, 2) { browse.tap() }
+                      }
+                      try tap(exactLocal, "Local On My iPad location is unavailable. Never use iCloud/third-party Files.", system: true)
+                      // Do not confirm Save if the content location has not been independently identified.
+                      let selected = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@ AND selected == YES", local)).firstMatch
+                      guard navAtLocal.waitForExistence(timeout: 3) || selected.waitForExistence(timeout: 2) else {
+                          throw Stop.setup("Cannot prove that Save destination is On My iPad; no file saved")
+                      }
+                  }
+                  try chooseLocal()
+                  let saveButton = labeled(["Save","存储","保存","儲存"])
+                  try tap(saveButton, "Local system save button", system: true)
+                  guard saveButton.waitForNonExistence(timeout: 8) else { throw Stop.setup("System did not confirm local save") }
+                  if !usable(home, 2) {
+                      let close = labeled(["Close","Done","关闭","關閉","完成"])
+                      try tap(close, "Cannot leave the system sharing sheet after saving", system: true)
+                  }
+                  try tap(home, "Return from source")
+          
+                  func pickFixture() throws {
+                      try filePanel()
+                      try tap(picker, "Launch real document picker")
+                      try chooseLocal()
+                      let exact = NSPredicate(format: "label IN %@ OR label BEGINSWITH %@", [String(stem),fileName], fileName + ",")
+                      // Some OS versions label a filename together with date and size.
+                      let cell = app.cells.matching(NSPredicate(format: "label IN %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
+                                         [String(stem),fileName], fileName + ",", String(stem) + ",")).firstMatch
+                      let entry = usable(cell, 3) ? cell : app.descendants(matching: .any).matching(exact).firstMatch
+                      try tap(entry, "Two-page synthetic file was not found under On My iPad", system: true)
+                      let open = labeled(["Open","打开","打開","開啟"])
+                      if usable(open, 1) { open.tap() }
+                  }
+                  let paged = try create()
+                  try pickFixture()
+                  try tap(labeled(["Insert 2 Pages into Notebook","把 2 页插入笔记","把 2 頁插入筆記"]), "Real picker returned, but the two-page insertion offer did not appear")
+                  try splitRows()
+                  try reopen(paged)
+                  try splitRows()
+                  try filePanel()
+                  try tap(picker, "Open picker for explicit cancel")
+                  try tap(labeled(["Cancel","取消"]), "Cancel real Files picker", system: true)
+                  try splitRows()  // Cancel cannot add or replace either persisted page.
+                  try tap(home, "Return to shelf from paged target")
+                  let white = try create(true)
+                  // One uninterrupted user sequence on this same whiteboard: write → pan → zoom → import.
+                  let pencil = app.buttons["tool-pencil"].firstMatch
+                  guard usable(pencil) else { throw Stop.app("Whiteboard has no Pencil tool") }
+                  if !pencil.isSelected { pencil.tap() }
+                  try tap(pencil, "Open the Pencil palette")
+                  let finger = app.switches["finger-input"].firstMatch
+                  guard usable(finger) else { throw Stop.app("Cannot enable simulated finger drawing") }
+                  if finger.value as? String == "1" { pencil.tap() }
+                  else { finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.50)).tap() }
+                  guard finger.waitForNonExistence(timeout: 5) else { throw Stop.app("Brush palette didn’t close") }
+                  let ink = app.descendants(matching: .any)["writing-surface"].firstMatch
+                  guard usable(ink) else { throw Stop.app("Whiteboard writing surface unavailable") }
+                  let inkFrom = ink.coordinate(withNormalizedOffset: .init(dx: 0.32, dy: 0.34))
+                  let inkTo = ink.coordinate(withNormalizedOffset: .init(dx: 0.47, dy: 0.49))
+                  inkFrom.press(forDuration: 0.10, thenDragTo: inkTo)
+                  let stroked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)
+                  guard XCTWaiter.wait(for: [stroked], timeout: 6) == .completed else { throw Stop.app("Synthetic finger stroke never landed") }
+                  try tap(app.buttons["tool-select"].firstMatch, "Switch to the move tool")
+                  let panFrom = ink.coordinate(withNormalizedOffset: .init(dx: 0.72, dy: 0.65))
+                  let panTo = ink.coordinate(withNormalizedOffset: .init(dx: 0.51, dy: 0.57))
+                  panFrom.press(forDuration: 0.12, thenDragTo: panTo)
+                  // The app has no camera-offset AX value. This guards against accidentally drawing
+                  // while in move mode; the independent canvas check proves geographic movement.
+                  guard (ink.value as? String) == "1" else { throw Stop.app("Panning added or lost handwriting") }
+                  let zoom = app.buttons["view-zoom"].firstMatch
+                  guard usable(zoom), let priorZoom = zoom.value as? String else { throw Stop.app("Canvas zoom indicator unavailable") }
+                  ink.pinch(withScale: 1.5, velocity: 1)
+                  let changedZoom = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", priorZoom), object: zoom)
+                  guard XCTWaiter.wait(for: [changedZoom], timeout: 5) == .completed,
+                        (ink.value as? String) == "1" else { throw Stop.app("Pinch did not zoom or changed handwriting") }
+                  try pickFixture()
+                  try tap(labeled(["Place here","放在这里","放在這裡"]), "Picker returned but whole PDF placement was unavailable")
+                  try wholeRow()
+                  try reopen(white)
+                  try wholeRow()
+                  // Abandon a second staged import by leaving the desk. Neither the next notebook
+                  // nor the original one may silently receive it on re-entry.
+                  try pickFixture()
+                  let place = labeled(["Place here","放在这里","放在這裡"])
+                  guard usable(place) else { throw Stop.app("No pending placement for abandonment check") }
+                  try tap(home, "Leave with a pending, uncommitted placement")
+                  let empty = try create()
+                  guard usable(home), !place.exists else { throw Stop.app("Pending placement escaped into the new notebook") }
+                  try filePanel()
+                  guard !panel.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", String(stem))).firstMatch.exists else {
+                      throw Stop.app("Committed an abandoned attachment into an unrelated notebook")
+                  }
+                  try tap(fileTool, "Close untouched target's panel")
+                  try reopen(empty)
+                  guard !place.exists else { throw Stop.app("Abandoned placement revived after relaunch") }
+                  try tap(home, "Return to original whiteboard")
+                  try tap(app.buttons[white].firstMatch, "Open the original whiteboard by its stable ID")
+                  try filePanel()
+                  let originalRows = panel.buttons.matching(NSPredicate(format: "label == %@", fileName))
+                  guard originalRows.count == 1 else { throw Stop.app("Expected only the original placed attachment, not the abandoned copy") }
+                  // The document row selects the actual canvas block via the real file panel.
+                  try tap(originalRows.firstMatch, "Select the whole imported PDF on the canvas")
+                  guard panel.waitForNonExistence(timeout: 5),
+                        usable(labeled(["Open or Edit","打开或编辑","打開或編輯"])) else {
+                      throw Stop.app("The file row did not select its object")
+                  }
+                  try tap(labeled(["More Actions","更多操作"]), "Selected PDF’s native contextual menu")
+                  try tap(labeled(["Remove","移除"]), "Remove exactly the selected PDF")
+                  func assertFileAbsent() throws {
+                      try filePanel()
+                      guard panel.buttons.matching(NSPredicate(format: "label == %@", fileName)).firstMatch
+                              .waitForNonExistence(timeout: 4) else { throw Stop.app("Removed PDF still appears in this notebook") }
+                      try tap(fileTool, "Close empty file panel")
+                      guard (ink.value as? String) == "1" else { throw Stop.app("Deleting an attachment changed unrelated native handwriting") }
+                  }
+                  try assertFileAbsent()
+                  try tap(app.buttons["undo-action"].firstMatch, "Undo attachment removal")
+                  try wholeRow()
+                  try tap(app.buttons["redo-action"].firstMatch, "Redo attachment removal")
+                  try assertFileAbsent()
+                  try reopen(white)
+                  try assertFileAbsent()
+          
+                  // Existing product state is now deleted from the note; reselect the
+                  // unchanged original from real local Files to verify it was not deleted.
+                  try pickFixture()
+                  guard usable(place) else { throw Stop.app("Original picked PDF no longer loads after removing canvas copy") }
+                  try tap(labeled(["Cancel","取消"]), "Abandon reimport of the untouched original")
+                  try assertFileAbsent()
+              }
+          }
+          
+          QA_EOF
+          [[ "$(shasum -a 256 'QA247FilesRoundTripTests.swift' | cut -d' ' -f1)" == 'c1093961925cfe72688ac754fddb8891b9da3a9bca626300c1a860717b255c3f' ]]
+      - name: Prepare reviewed test-only source OfflineTutorWorkflowTests.swift
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$QA_TEST_INPUT_DIR"
+          [[ ! -e 'OfflineTutorWorkflowTests.swift' ]]
+          cat > 'OfflineTutorWorkflowTests.swift' <<'QA_EOF'
+          import Foundation
+          import XCTest
+          
+          /// This target must run on a freshly created, job-owned iPad simulator with the
+          /// already-built Goodnotebility Debug app installed. No test data are imported.
+          final class OfflineTutorWorkflowTests: XCTestCase {
+              @MainActor
+              func testOfflineTutorExcerptCanBePlacedAndFoundAfterRelaunch() throws {
+                  continueAfterFailure = false
+                  #if targetEnvironment(simulator)
+                  XCTAssertEqual(ProcessInfo.processInfo.environment["MILES_QA_DISPOSABLE_SIMULATOR"], "1",
+                                 "The runner must opt in after creating a fresh, disposable simulator.")
+                  let app = XCUIApplication(bundleIdentifier: "bar.miles.MilesWrite")
+                  app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_HK",
+                                         "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+                  app.launch()
+          
+                  func tap(_ element: XCUIElement, _ context: String) {
+                      XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 20), context)
+                      element.tap()
+                  }
+          
+                  func notebookIDs() -> Set<String> {
+                      Set(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+                          .allElementsBoundByIndex.map(\.identifier))
+                  }
+          
+                  let create = app.buttons["library-create"].firstMatch
+                  XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 25))
+                  let initialIDs = notebookIDs()
+                  XCTAssertLessThanOrEqual(initialIDs.count, 1, "A disposable installation may only have its automatic starter note.")
+                  tap(create, "Create a new note in the guest shelf.")
+                  let canvas = app.descendants(matching: .any)["writing-surface"].firstMatch
+                  let home = app.buttons["go-home"].firstMatch
+                  XCTAssertTrue(canvas.waitForExistence(timeout: 20))
+                  tap(home, "Return to the shelf so we can capture the exact note identity.")
+                  XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 20))
+          
+                  let createdID = try XCTUnwrap(notebookIDs().subtracting(initialIDs).onlyElement,
+                                                "Exactly one new note should have been saved.")
+                  let notebook = app.buttons[createdID].firstMatch
+                  let title = notebook.label
+                  XCTAssertFalse(title.isEmpty)
+                  tap(notebook, "Open the newly created note by its stable accessibility ID.")
+          
+                  // Exercise the actual on-device excerpt tool, not a mocked model response
+                  // and not a text block injected directly into the canvas.
+                  tap(app.buttons["tool-search"].firstMatch, "Open the canvas tutor.")
+                  tap(app.buttons["chat-more"].firstMatch, "Open the tutor menu.")
+                  tap(app.buttons["本机学习"].firstMatch, "Enter on-device study without configuring a model.")
+                  let offlineSheet = app.navigationBars["本机学习"].firstMatch
+                  XCTAssertTrue(offlineSheet.waitForExistence(timeout: 12))
+                  let editor = app.textViews.firstMatch
+                  tap(editor, "Type in the offline study editor.")
+                  let token = "qatutor" + UUID().uuidString.prefix(8).lowercased()
+                  editor.typeText(token + " compares supply and demand.")
+                  let preview = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", token)).firstMatch
+                  XCTAssertTrue(preview.waitForExistence(timeout: 12), "The tool must render an excerpt before insertion.")
+                  let insert = app.buttons["加入画板"].firstMatch
+                  if !insert.isHittable { app.swipeUp() }
+                  tap(insert, "Explicitly confirm adding the excerpt to the notebook.")
+                  XCTAssertTrue(offlineSheet.waitForNonExistence(timeout: 12))
+                  tap(app.buttons["chat-close"].firstMatch, "Leave the tutor.")
+                  tap(home, "Close the notebook normally so the app saves the inserted block.")
+                  XCTAssertTrue(notebook.waitForExistence(timeout: 20))
+          
+                  XCUIDevice.shared.press(.home)
+                  app.terminate()
+                  app.launch()
+                  tap(notebook, "Reopen the exact saved notebook after a fresh process launch.")
+                  XCTAssertTrue(canvas.waitForExistence(timeout: 20))
+                  tap(app.buttons["tool-search"].firstMatch, "Open the canvas tutor again.")
+                  tap(app.buttons["chat-more"].firstMatch, "Open its tools again.")
+                  tap(app.buttons["搜索画板"].firstMatch, "Open local notebook search.")
+                  let searchView = app.navigationBars["搜索画板"].firstMatch
+                  XCTAssertTrue(searchView.waitForExistence(timeout: 12))
+                  let query = app.searchFields.firstMatch
+                  tap(query, "Search for the token that only the tool-produced block contains.")
+                  query.typeText(token)
+          
+                  // Assert on an actionable result row, never on the search field containing
+                  // the query. SwiftUI renders its note title and excerpt as a combined label.
+                  let row = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@",
+                                                               token, title)).firstMatch
+                  tap(row, "The local search result must contain both the persisted excerpt and the correct note title.")
+                  XCTAssertTrue(searchView.waitForNonExistence(timeout: 12), "Selecting the result must leave search.")
+                  XCTAssertTrue(canvas.waitForExistence(timeout: 15))
+                  #else
+                  XCTFail("This test may only be run in a disposable iPad simulator.")
+                  #endif
+              }
+          }
+          
+          private extension Set {
+              var onlyElement: Element? { count == 1 ? first : nil }
+          }
+          QA_EOF
+          [[ "$(shasum -a 256 'OfflineTutorWorkflowTests.swift' | cut -d' ' -f1)" == '4d4a78608e5ba0732362a907a53e381bb781109b3b2b53d83b150291c26b540f' ]]
+      - name: Prepare reviewed test-only source run_same_workflow_ui.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$QA_TEST_INPUT_DIR"
+          [[ ! -e 'run_same_workflow_ui.py' ]]
+          cat > 'run_same_workflow_ui.py' <<'QA_EOF'
+          """Same-workflow-only runner for synthetic independent XCTest journeys. Does NOT build, modify or
+          sign Goodnotebility. Requires trusted producer build job outputs and a signed-out GitHub-hosted Mac.
+          Inputs are explicitly joined by Actions needs.<build>.outputs from this same run+attempt.
+          """
+          import hashlib, json, os, pathlib, subprocess, sys, tempfile, uuid, re, plistlib
+          P=pathlib.Path
+          env=os.environ
+          def check(flag,msg):
+              if not flag: raise RuntimeError(msg)
+          def read(*cmd): return subprocess.check_output(cmd,text=True).strip()
+          def call(*cmd,**kw): return subprocess.run(cmd,check=True,**kw)
+          def checked_uuid(s): return str(uuid.UUID(s)).upper()
+          def signature(root):
+              h=hashlib.sha256()
+              for e in sorted(root.rglob("*")):
+                  name=e.relative_to(root).as_posix()
+                  if e.is_symlink(): kind,body="symlink",os.readlink(e)
+                  elif e.is_file(): kind,body="file",sp.digest(e)
+                  elif e.is_dir(): kind,body="dir",""
+                  else: raise RuntimeError("Unexpected product file type")
+                  h.update(json.dumps([name,kind,body],separators=(",",":")).encode()+b"\n")
+              return h.hexdigest()
+          def locate_app(device):
+              r=P(read("xcrun","simctl","get_app_container",device,"bar.miles.MilesWrite","app")).resolve()
+              check(r.is_dir() and r.name=="MilesWrite.app","Wrong installed bundle path")
+              return r
+          def walk(n):
+              if n.get("nodeType")=="Test Case":yield n
+              for c in n.get("children",[]):yield from walk(c)
+          def diag(log,msg): print(msg,flush=True);log.write(msg+"\n")
+          src=P(env["GITHUB_WORKSPACE"]).resolve(); assert src.is_dir()
+          sys.path.insert(0,str(src/"ios"/"ci"))
+          import sim_products as sp
+          check(env["RUNNER_ENVIRONMENT"]=="github-hosted" and env["GITHUB_REPOSITORY"]=="duyufansh2008/Goodnotebility","Untrusted platform")
+          check(env["PRODUCT_PRODUCER_RUN"]==env["GITHUB_RUN_ID"] and env["PRODUCT_PRODUCER_ATTEMPT"]==env["GITHUB_RUN_ATTEMPT"] and env["PRODUCT_ID"].isdecimal(),"Must use same-run/attempt trusted build job outputs")
+          identity=sp.fingerprint(env["TEST_SHA"])
+          check(identity["xcode"].splitlines()[0]=="Xcode 27.1" and read("git","rev-parse","HEAD^{tree}")==env["QA_TREE"],"Unexpected product identity")
+          tar=P(env["PRODUCT_TAR"]).resolve(); wanted=env["PRODUCT_SHA256"]
+          check(re.fullmatch("[0-9a-f]{64}",wanted) and tar.is_file() and not tar.is_symlink() and tar.stat().st_size<=sp.LIMIT and sp.digest(tar)==wanted,"Producer checksum mismatch")
+          spec=json.loads(env["SIM_SPEC"])
+          runtimes=json.loads(read("xcrun","simctl","list","runtimes","--json"))["runtimes"]
+          check(any(d.get("isAvailable") and d["identifier"]==spec["runtime"] and d["buildversion"]==spec["build"] for d in runtimes),"Untrusted simulator runtime")
+          check(spec["type"].startswith("com.apple.CoreSimulator.SimDeviceType.iPad-"),"Require iPad")
+          out=P(env["EVIDENCE_DIR"]);out.mkdir()
+          root=P(env["QA_TEST_INPUT_DIR"]).resolve(); generator=root/"make_ui_harness.py"
+          cases=[
+          ("file247","FilesRoundTrip247Tests/testRealLocalFilesPickerPagedAndWhiteboard"),
+          ("canvas_move","CanvasSupplementQA/testSelectMoveTextUndoDeleteAndRelaunch"),
+          ("canvas_pens","CanvasSupplementQA/testThreePensMarkerObjectEraserAndReopen"),
+          ("tutor","OfflineTutorWorkflowTests/testOfflineTutorExcerptCanBePlacedAndFoundAfterRelaunch")]
+          sources=[root/name for name in ("QA247FilesRoundTripTests.swift","CanvasSupplementQA.swift","OfflineTutorWorkflowTests.swift")]
+          check(all(x.is_file() and not x.is_symlink() for x in [generator,*sources]), "Expected reviewed test sources only")
+          with tempfile.TemporaryDirectory(prefix="miles-extra-",dir=env["TMPDIR"]) as d:
+              temp=P(d).resolve()
+              appdir=temp/"products";appdir.mkdir()
+              sp.unpack(tar,appdir)
+              stamp=json.loads((appdir/sp.META).read_text());pins=stamp.pop("pins")
+              check(stamp==identity and re.fullmatch("[0-9a-f]{64}",pins),"Contract mismatch")
+              if sp.LOCK.exists(): check(sp.pins(sp.LOCK)==pins,"Lock mismatch")
+              sp.validate_products(appdir,appdir/sp.RUN)
+              app=appdir/sp.PRODUCTS/"MilesWrite.app"
+              info=plistlib.loads((app/"Info.plist").read_bytes())
+              check(info["CFBundleIdentifier"]=="bar.miles.MilesWrite" and info["GoodnotebilitySourceRevision"]==env["TEST_SHA"],"Wrong simulator App")
+              sig=signature(app); print("Unmodified candidate application tree checksum",sig,flush=True)
+              (out/"provenance.json").write_text(json.dumps(dict(run=env["GITHUB_RUN_ID"],attempt=env["GITHUB_RUN_ATTEMPT"],product_id=env["PRODUCT_ID"],product_sha256=wanted,source=env["TEST_SHA"],tree=env["QA_TREE"],app_tree_sha256=sig,runtime=spec),indent=2))
+              qadir=temp/"independent"
+              call(sys.executable,str(generator),str(qadir),*[str(x) for x in sources])
+              project=qadir/"QAHarness.xcodeproj"; dd=temp/"independent-derived"
+              call("xcodebuild","build-for-testing","-project",str(project),"-scheme","QAHarness","-configuration","Debug","-destination","generic/platform=iOS Simulator","-derivedDataPath",str(dd),"ARCHS="+identity["arch"],cwd=qadir)
+              product=dd/"Build"/"Products";plans=list(product.glob("*.xctestrun"));check(len(plans)==1,"Unresolvable supplemental XCTest plan")
+              check(not list(dd.rglob("MilesWrite.app")) and not list(dd.rglob("MilesWrite.appex")),"Production app triggered independently")
+              results={}; reasons={}
+              for tag,case in cases:
+                  location=out/tag; location.mkdir()
+                  devname=f"QA-extra-{env['GITHUB_RUN_ID']}-{tag}-{uuid.uuid4().hex[:6]}"
+                  dev=checked_uuid(read("xcrun","simctl","create",devname,spec["type"],spec["runtime"]))
+                  try:
+                      call("xcrun","simctl","boot",dev);call("xcrun","simctl","bootstatus",dev,"-b",timeout=360)
+                      call("xcrun","simctl","install",dev,str(app));check(signature(locate_app(dev))==sig,"Installed App differs before exercise")
+                      result=temp/(tag+".xcresult")
+                      display="QAOutsideUI/"+case
+                      runenv={**env,"TEST_RUNNER_MILES_QA_DISPOSABLE_SIMULATOR":"1","TEST_RUNNER_QA247_DISPOSABLE_UDID":dev,"TEST_RUNNER_QA247_LANGUAGE":"en"}
+                      with (location/"test.log").open("w") as log:
+                          # Keep the full synthetic trace in evidence; progress stdout omits local paths/private IDs.
+                          proc=subprocess.run(["xcodebuild","test-without-building","-xctestrun",str(plans[0]),"-destination","platform=iOS Simulator,id="+dev,"-parallel-testing-enabled","NO","-only-testing:"+display,"-resultBundlePath",str(result)],stdout=log,stderr=subprocess.STDOUT,env=runenv,timeout=1000)
+                      check(signature(locate_app(dev))==sig,"Installed App differs after exercise")
+                      for op in ("summary","tests"):
+                          data=read("xcrun","xcresulttool","get","test-results",op,"--path",str(result))
+                          (location/(op+".json")).write_text(data)
+                      tree=json.loads((location/"tests.json").read_text())
+                      methods=[x for t in tree["testNodes"] for x in walk(t)]
+                      check(len(methods)==1 and methods[0]["nodeIdentifier"].removesuffix("()")==case, "Wrong or missing discovered test")
+                      status=methods[0]["result"]; results[display]=status
+                      check(status=="Passed" and proc.returncode==0,"Supplementary XCTest did not pass")
+                  except Exception as e:
+                      reasons["QAOutsideUI/"+case]=str(e)
+                      print("Not passed:",case,str(e),flush=True)
+                  finally:
+                      subprocess.run(["xcrun","simctl","shutdown",dev],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                      call("xcrun","simctl","delete",dev)
+              check(signature(app)==sig,"Unpacked App changed")
+              (out/"outcomes.json").write_text(json.dumps({"method_results":results,"not_passed":reasons},indent=2))
+              if reasons: sys.exit(1)
+          QA_EOF
+          [[ "$(shasum -a 256 'run_same_workflow_ui.py' | cut -d' ' -f1)" == '1d9ee2b0299b5436f42770190b570287272b94ee672e14f36911236a662c33d2' ]]
+      - name: Prepare reviewed test-only source make_ui_harness.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$QA_TEST_INPUT_DIR"
+          [[ ! -e 'make_ui_harness.py' ]]
+          cat > 'make_ui_harness.py' <<'QA_EOF'
+          """Generate a throwaway XCTest-only project. Stdlib only; never ingest or change the target app."""
+          import sys, os, pathlib, hashlib, json, re, xml.etree.ElementTree as E
+          P=pathlib.Path
+          assert len(sys.argv)>=3
+          root=P(sys.argv[1]); assert root.is_absolute() and not root.exists()
+          root.mkdir(mode=0o700)
+          project=root/"QAHarness.xcodeproj"
+          project.mkdir()
+          schemeDir=project/"xcshareddata/xcschemes"
+          schemeDir.mkdir(parents=True)
+          swift=[]
+          for z in map(P,sys.argv[2:]):
+              assert z.is_file() and not z.is_symlink() and z.suffix==".swift" and z.stat().st_size<150000 and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]+\.swift",z.name)
+              d=root/z.name; d.write_bytes(z.read_bytes()); swift.append(z.name)
+          assert len(set(swift))==len(swift)
+          # Unrelated, synthetic default host for Xcode's UI runner (not Goodnotebility).
+          (root/"FixtureHost.swift").write_text('import UIKit\n@main final class AppDelegate: UIResponder, UIApplicationDelegate { var window: UIWindow? }\n')
+          objects={}
+          def uid(name):return hashlib.sha256(name.encode()).hexdigest().upper()[:24]
+          def make(label,isa,**fields):
+              k=uid(label);assert k not in objects; objects[k]={"isa":isa,**fields};return k
+          def ref(n):return uid(n)
+          def fr(name,typ):return make("file:"+name,"PBXFileReference",lastKnownFileType=typ,path=name,sourceTree="<group>")
+          def cfg(prefix,settings):
+              ds=[]
+              for name in ["Debug","Release"]:ds.append(make(prefix+name,"XCBuildConfiguration",name=name,buildSettings={**settings,"SWIFT_ACTIVE_COMPILATION_CONDITIONS":"DEBUG" if name=="Debug" else ""}))
+              return make(prefix+"cfg","XCConfigurationList",buildConfigurations=ds,defaultConfigurationIsVisible="0",defaultConfigurationName="Debug")
+          def prod(name,ext,typ):return make(name+"product","PBXFileReference",explicitFileType=typ,includeInIndex="0",path=name+ext,sourceTree="BUILT_PRODUCTS_DIR")
+          def native(name,sources,product,protype,settings,dependencies):
+              files=[]
+              for f in sources:files.append(make(name+":"+f,"PBXBuildFile",fileRef=ref("file:"+f)))
+              sph=make(name+"sources","PBXSourcesBuildPhase",buildActionMask="2147483647",files=files,runOnlyForDeploymentPostprocessing="0")
+              fph=make(name+"frameworks","PBXFrameworksBuildPhase",buildActionMask="2147483647",files=[],runOnlyForDeploymentPostprocessing="0")
+              rph=make(name+"resources","PBXResourcesBuildPhase",buildActionMask="2147483647",files=[],runOnlyForDeploymentPostprocessing="0")
+              return make(name,"PBXNativeTarget",buildConfigurationList=cfg(name,{**settings,"PRODUCT_NAME":"$(TARGET_NAME)","GENERATE_INFOPLIST_FILE":"YES","SUPPORTED_PLATFORMS":"iphonesimulator","TARGETED_DEVICE_FAMILY":"2","IPHONEOS_DEPLOYMENT_TARGET":"17.0","SWIFT_VERSION":"5.0"}),buildPhases=[sph,fph,rph],buildRules=[],dependencies=dependencies,name=name,productName=name,productReference=product,productType=protype)
+          hostpr=prod("QAStub",".app","wrapper.application");uipr=prod("QAOutsideUI",".xctest","wrapper.cfbundle")
+          srcs=[fr(n,"sourcecode.swift") for n in ["FixtureHost.swift",*swift]]
+          pg=make("products","PBXGroup",children=[hostpr,uipr],name="Products",sourceTree="<group>")
+          g=make("group","PBXGroup",children=[*srcs,pg],sourceTree="<group>")
+          host=native("QAStub",["FixtureHost.swift"],hostpr,"com.apple.product-type.application",{"PRODUCT_BUNDLE_IDENTIFIER":"org.goodnotebility.qa.stub","CURRENT_PROJECT_VERSION":"1","MARKETING_VERSION":"1.0","INFOPLIST_KEY_UILaunchScreen_Generation":"YES"},[])
+          proxy=make("hostproxy","PBXContainerItemProxy",containerPortal=ref("project"),proxyType="1",remoteGlobalIDString=host,remoteInfo="QAStub")
+          dep=make("hostdep","PBXTargetDependency",target=host,targetProxy=proxy)
+          ui=native("QAOutsideUI",swift,uipr,"com.apple.product-type.bundle.ui-testing",{"PRODUCT_BUNDLE_IDENTIFIER":"org.goodnotebility.qa.outsideui","TEST_TARGET_NAME":"QAStub","LD_RUNPATH_SEARCH_PATHS":["$(inherited)","@executable_path/Frameworks","@loader_path/Frameworks"]},[dep])
+          projectID=make("project","PBXProject",attributes={"TargetAttributes":{ui:{"TestTargetID":host}}},buildConfigurationList=cfg("project",{"SDKROOT":"iphonesimulator","CLANG_ENABLE_MODULES":"YES"}),compatibilityVersion="Xcode 14.0",developmentRegion="en",hasScannedForEncodings="0",knownRegions=["en","Base"],mainGroup=g,productRefGroup=pg,projectDirPath="",projectRoot="",targets=[host,ui])
+          def p(x):
+              if isinstance(x,dict):return "{\n"+"".join(p(k)+" = "+p(v)+";\n" for k,v in x.items())+"}"
+              if isinstance(x,list):return "("+", ".join(map(p,x))+")"
+              return json.dumps(x,ensure_ascii=True)
+          (project/"project.pbxproj").write_text("// !$*UTF8*$!\n"+p(dict(archiveVersion="1",classes={},objectVersion="56",objects=objects,rootObject=projectID)))
+          sc=E.Element("Scheme",LastUpgradeVersion="2700",version="1.7")
+          ba=E.SubElement(sc,"BuildAction",parallelizeBuildables="YES",buildImplicitDependencies="YES")
+          entries=E.SubElement(ba,"BuildActionEntries")
+          def br(el,n,product): E.SubElement(el,"BuildableReference",BuildableIdentifier="primary",BlueprintIdentifier=ref(n),BuildableName=product,BlueprintName=n,ReferencedContainer="container:QAHarness.xcodeproj")
+          for n,product in [("QAStub","QAStub.app"),("QAOutsideUI","QAOutsideUI.xctest")]:
+              ent=E.SubElement(entries,"BuildActionEntry",buildForTesting="YES",buildForRunning="NO",buildForProfiling="NO",buildForArchiving="NO",buildForAnalyzing="NO");br(ent,n,product)
+          ta=E.SubElement(sc,"TestAction",buildConfiguration="Debug",selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB",selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB",shouldUseLaunchSchemeArgsEnv="YES")
+          tt=E.SubElement(E.SubElement(ta,"Testables"),"TestableReference",skipped="NO",parallelizable="NO");br(tt,"QAOutsideUI","QAOutsideUI.xctest")
+          E.ElementTree(sc).write(schemeDir/"QAHarness.xcscheme",encoding="utf-8",xml_declaration=True)
+          print(f"Test harness: {project}, production app stored separately, {len(swift)} test source(s)")
+          QA_EOF
+          [[ "$(shasum -a 256 'make_ui_harness.py' | cut -d' ' -f1)" == '196bd100625792a2cddb95f697173c37fc4abcc3e1ce7f689807bcfc16a31cf1' ]]
+      - name: Prepare reviewed test-only source CanvasSupplementQA.swift
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$QA_TEST_INPUT_DIR"
+          [[ ! -e 'CanvasSupplementQA.swift' ]]
+          cat > 'CanvasSupplementQA.swift' <<'QA_EOF'
+          #if DEBUG && targetEnvironment(simulator)
+          import XCTest
+          
+          // Standalone UI test target; no dependency on, or changes to, the app under test.
+          @MainActor final class CanvasSupplementQA: XCTestCase {
+              let app = XCUIApplication(bundleIdentifier: "bar.miles.MilesWrite")
+              private func requireButton(_ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+                  let e = app.buttons[id].firstMatch
+                  XCTAssertTrue(e.wait(for: \.isHittable, toEqual: true, timeout: 12), id + "\n" + app.debugDescription, file: file, line: line)
+                  return e
+              }
+              private var surface: XCUIElement { app.descendants(matching: .any)["writing-surface"].firstMatch }
+              private var editor: XCUIElement { app.textViews["canvas-editor"].firstMatch }
+              private var initialBookIDs = Set<String>()
+              private func newNote() {
+                  continueAfterFailure = false
+                  XCTAssertTrue((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").hasPrefix("QA-extra-"), "Only a newly created QA simulator")
+                  app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+                  app.launch()
+                  let create = requireButton("library-create")
+                  initialBookIDs = Set(app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "library-board-")).allElementsBoundByIndex.map(\.identifier))
+                  create.tap()
+                  XCTAssertTrue(surface.waitForExistence(timeout: 12))
+              }
+              private func restoreNote() {
+                  requireButton("go-home").tap()
+                  XCUIDevice.shared.press(.home); app.terminate(); app.launch()
+                  // Strict: expected to start on an empty, dedicated simulator with just this test note.
+                  let books = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "library-board-"))
+                  XCTAssertTrue(books.firstMatch.wait(for: \.isHittable, toEqual:true,timeout:12))
+                  let newBooks = books.allElementsBoundByIndex.filter { !initialBookIDs.contains($0.identifier) }
+                  XCTAssertEqual(newBooks.count,1,"Ambiguous fixture; do not open a different note")
+                  guard let ownBook = newBooks.first else { return }
+                  ownBook.tap()
+                  XCTAssertTrue(surface.waitForExistence(timeout: 12))
+              }
+              private func value(_ e: XCUIElement, _ v: String, file: StaticString = #filePath, line: UInt = #line) {
+                  let expectation = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",v),object:e)
+                  XCTAssertEqual(XCTWaiter.wait(for:[expectation],timeout:8),.completed,"Expected "+v,file:file,line:line)
+              }
+              private func point(_ x: CGFloat,_ y: CGFloat)->XCUICoordinate { surface.coordinate(withNormalizedOffset:CGVector(dx:x,dy:y)) }
+              func testSelectMoveTextUndoDeleteAndRelaunch() {
+                  newNote()
+                  let token = "canvasqa"+String(UUID().uuidString.prefix(6))
+                  // Positions are relative to the visible writing surface, away from the toolbar.
+                  let x: CGFloat=0.34, y: CGFloat=0.31, y2: CGFloat=0.46
+                  requireButton("tool-text").tap(); point(x,y).tap()
+                  XCTAssertTrue(editor.wait(for: \.isHittable, toEqual:true,timeout:8))
+                  editor.typeText(String(token)); value(editor,String(token))
+                  requireButton("tool-select").tap()
+                  XCTAssertTrue(editor.waitForNonExistence(timeout:8))
+                  point(x+0.02,y+0.01).tap()
+                  requireButton("打开或编辑").tap()
+                  XCTAssertTrue(editor.waitForExistence(timeout:8)); value(editor,String(token))
+                  requireButton("tool-select").tap()
+                  point(x+0.02,y+0.01).press(forDuration:0.15,thenDragTo:point(x+0.02,y2+0.01))
+                  point(0.80,0.73).tap()
+                  point(x+0.02,y+0.01).tap()
+                  XCTAssertFalse(app.buttons["打开或编辑"].firstMatch.exists, "Old location still selected the object")
+                  point(x+0.02,y2+0.01).tap()
+                  requireButton("打开或编辑").tap()
+                  XCTAssertTrue(editor.waitForExistence(timeout:8)); value(editor,String(token))
+                  requireButton("tool-select").tap()
+                  point(x+0.02,y2+0.01).tap(); requireButton("更多操作").tap(); requireButton("移除").tap()
+                  XCTAssertTrue(app.buttons["打开或编辑"].firstMatch.waitForNonExistence(timeout:8))
+                  requireButton("undo-action").tap(); point(x+0.02,y2+0.01).tap(); requireButton("打开或编辑").tap()
+                  XCTAssertTrue(editor.waitForExistence(timeout:8)); value(editor,String(token))
+                  requireButton("tool-select").tap(); restoreNote()
+                  requireButton("tool-text").tap(); point(x+0.02,y2+0.01).tap()
+                  XCTAssertTrue(editor.waitForExistence(timeout:8)); value(editor,String(token))
+              }
+              func testThreePensMarkerObjectEraserAndReopen() {
+                  newNote()
+                  let pen = requireButton("tool-pencil")
+                  if !pen.isSelected { pen.tap() }; pen.tap()
+                  let finger=app.switches["finger-input"].firstMatch
+                  XCTAssertTrue(finger.waitForExistence(timeout:8))
+                  if (finger.value as? String) != "1" { finger.coordinate(withNormalizedOffset:.init(dx:0.81,dy:0.5)).tap() }
+                  else { pen.tap() }
+                  XCTAssertTrue(finger.waitForNonExistence(timeout:6))
+                  let tools=["tool-fountain","tool-ballpoint","tool-pencil","tool-marker"]
+                  for (i,id) in tools.enumerated() {
+                      let b=requireButton(id); if !b.isSelected { b.tap() }
+                      XCTAssertTrue(b.isSelected)
+                      let y=0.27+CGFloat(i)*0.085
+                      point(0.37,y).press(forDuration:0.12,thenDragTo:point(0.56,y))
+                      value(surface,String(i+1))
+                  }
+                  let eraser=requireButton("tool-eraser"); eraser.tap(); XCTAssertTrue(eraser.isSelected)
+                  eraser.tap()
+                  let byStroke=app.switches["整笔擦除"].firstMatch
+                  XCTAssertTrue(byStroke.waitForExistence(timeout:8),"Whole-stroke eraser option unavailable")
+                  if byStroke.value as? String != "1" { byStroke.tap() }
+                  if byStroke.exists { eraser.tap() }
+                  XCTAssertTrue(byStroke.waitForNonExistence(timeout:6))
+                  let y=CGFloat(0.27+3*0.085)
+                  point(0.46,y-0.018).press(forDuration:0.12,thenDragTo:point(0.46,y+0.018))
+                  value(surface,"3")
+                  requireButton("undo-action").tap(); value(surface,"4")
+                  requireButton("redo-action").tap(); value(surface,"3")
+                  restoreNote(); value(surface,"3")
+              }
+          }
+          #endif
+          QA_EOF
+          [[ "$(shasum -a 256 'CanvasSupplementQA.swift' | cut -d' ' -f1)" == '0a74f209044f9b2e6d2d20b2458f1b368c6ab148eb7d93c89b7fa3d626136380' ]]
+      - name: Compile only independent XCTest runner and exercise four fresh iPads
+        shell: bash
+        run: python3 "$QA_TEST_INPUT_DIR/run_same_workflow_ui.py"
+      - name: Preserve supplemental result and exact presentation failures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: qa-diagnostic-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.group }}
-          path: |
-            ${{ runner.temp }}/qa-shard/evidence/*.json
-            ${{ runner.temp }}/qa-shard/evidence/test.log
-            ${{ runner.temp }}/qa-shard/Diagnostic.xcresult
+          name: qa-user-journeys-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qa-user-evidence
           retention-days: 1
           if-no-files-found: error
+  verdict:
+    if: always()
+    needs: [authorize, build, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Reject skipped, failed or cancelled jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'length == 3 and all(.[]; .result == "success") and .build.outputs.notice == "success"' <<< "$RESULTS"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.TEST_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: qa-receipts-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/receipts
+      - name: Verify all six receipts for exactly this SHA, run and attempt
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ios/ci/test_shards.py plan --mode full > "$RUNNER_TEMP/plan.json"
+          mkdir "$RUNNER_TEMP/verified"
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          r=pathlib.Path(os.environ['RUNNER_TEMP']); prefix=f"qa-receipts-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-"
+          g={"canvas":{"ink","core"},"files":{"storage"},"tutor":{"assistant","ui"},"integration":{"integration"}}
+          assert set(x.name for x in (r/"receipts").iterdir())=={prefix+k for k in g}
+          for k,v in g.items():
+              d=r/"receipts"/(prefix+k)
+              assert sorted(p.name for p in d.iterdir())==sorted(n+".json" for n in v)
+              for p in d.iterdir():
+                  assert not p.is_symlink() and p.is_file() and p.stat().st_size<100000
+                  shutil.copyfile(p,r/"verified"/p.name)
+          PY
+          python3 ios/ci/test_shards.py verify --plan "$RUNNER_TEMP/plan.json" --receipts "$RUNNER_TEMP/verified"
+          if [[ "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" != "$QA_BASE" ]]; then echo "main advanced; results apply to $TEST_SHA only" >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "Full offline XCTest evidence verified for $TEST_SHA. Simulator only; not release proof." >> "$GITHUB_STEP_SUMMARY"

@@ -531,27 +531,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 
-    #if DEBUG
-    private static let qaTextTapEnabled = ProcessInfo.processInfo.arguments.contains("--miles-qa-text-tap-probe")
-    private var qaTextTapStages: [String] = []
-    #endif
-
-    func recordQATextTap(_ stage: String) {
-        #if DEBUG
-        guard Self.qaTextTapEnabled, qaTextTapStages.count < 36,
-              qaTextTapStages.last != stage else { return }
-        qaTextTapStages.append(stage)
-        canvas.accessibilityValue = "QA Text Tap: " + qaTextTapStages.joined(separator: " > ")
-        #endif
-    }
-
-    private func updateCanvasStrokeAccessibilityValue(_ count: Int) {
-        #if DEBUG
-        guard !Self.qaTextTapEnabled || qaTextTapStages.isEmpty else { return }
-        #endif
-        canvas.accessibilityValue = String(count)
-    }
-
     override func loadView() {
         view = UIView()
         for part in [background, objects, canvas, inkSurface] {
@@ -694,7 +673,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         alignInkSurface()
         // An inline editor can already be active when this appearance finishes.
         // Leave its native text session in charge instead of stealing its responder.
-        if inlineText != nil { recordQATextTap("canvas-appeared") }
         if ready, inlineText == nil { canvas.becomeFirstResponder() }
     }
 
@@ -761,7 +739,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             blockIndex = nil
             blocks = board.blocks
             install(board.drawing)
-            updateCanvasStrokeAccessibilityValue(board.drawing.strokes.count)
+            canvas.accessibilityValue = String(board.drawing.strokes.count)
             if let pages {
                 pageViewport = canvas.bounds.size
                 canvas.showsVerticalScrollIndicator = true
@@ -833,10 +811,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let editing = instrument == .move || instrument == .text
         let canSelect = instrument != .text && (editing || !enabled || voice.itemID != nil || voice.capturing)
         let canType = instrument == .text
-        if typeTap.isEnabled != canType {
-            typeTap.isEnabled = canType
-            if canType { recordQATextTap("tool-enabled") }
-        }
+        if typeTap.isEnabled != canType { typeTap.isEnabled = canType }
         let canDrag = instrument == .move || !enabled
         if drag.isEnabled != canDrag { drag.isEnabled = canDrag }
         if pick.isEnabled != canSelect { pick.isEnabled = canSelect }
@@ -1413,7 +1388,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             strokeIndex = nil
             installNative(drawing)
         }
-        updateCanvasStrokeAccessibilityValue(drawing.strokes.count)
+        canvas.accessibilityValue = String(drawing.strokes.count)
     }
 
     /// Keep precisely the previously displayed native strokes for untouched
@@ -1572,7 +1547,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             for stroke in observedDrawing.strokes.dropFirst(priorCount) { voice.wrote(stroke) }
         }
         let count = observedDrawing.strokes.count
-        updateCanvasStrokeAccessibilityValue(count)
+        canvas.accessibilityValue = String(count)
         // PencilKit can change its drawing outside a regular pen/marker
         // transaction. Undo, erasing, corrections of existing paths and
         // programmatic edits belong on the full-checkpoint path.
@@ -1928,8 +1903,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === typeTap { recordQATextTap("tap-should-begin") }
-        if gestureRecognizer === pinch, instrument == .text { recordQATextTap("pinch-should-begin") }
         if (gestureRecognizer === pinch || gestureRecognizer === turn) && trace.pencilInContact { return false }
         if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
         if gestureRecognizer === drag {
@@ -1945,13 +1918,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             return gestureRecognizer === pinch // UIKit owns selection; two fingers may still zoom the paper.
         }
         if gestureRecognizer === typeTap {
-            guard instrument == .text, let hit = touch.view else {
-                recordQATextTap("refused-touch")
-                return false
-            }
-            let allowed = hit === canvas || hit.isDescendant(of: canvas)
-            recordQATextTap(allowed ? "accepted-touch" : "refused-target")
-            return allowed
+            guard instrument == .text, let hit = touch.view else { return false }
+            return hit === canvas || hit.isDescendant(of: canvas)
         }
         if gestureRecognizer === trace {
             if let hit = touch.view, questionButtons.values.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) { return false }
@@ -1984,7 +1952,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
-        if gesture === typeTap { recordQATextTap("tap-recognized") }
         finishCanvasText()
         let position = point(gesture)
         let touched = hit(position)
@@ -2015,7 +1982,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             } else { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
             return
         }
-        if gesture === typeTap { recordQATextTap("point-published"); textPoint = position; return }
+        if gesture === typeTap { textPoint = position; return }
         if gesture === pick, voice.tapInk(position) { return }
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
@@ -3028,15 +2995,14 @@ extension CanvasController {
         return blocks.first { $0.id == id }
     }
 
-    func beginCanvasText(at point: CGPoint) {
-        recordQATextTap("begin-at-point")
-        guard ready else { recordQATextTap("not-ready"); return }
+    func beginCanvasText(at point: CGPoint, afterViewUpdate: Bool = false) {
+        guard ready else { return }
         if let item = hit(point), item.kind == .text {
-            beginCanvasText(item, existing: true, caretAt: point)
+            beginCanvasText(item, existing: true, caretAt: point, afterViewUpdate: afterViewUpdate)
             return
         }
         let page = pages.map { $0.frame($0.index(point.y)) }
-        guard page?.contains(point) != false else { recordQATextTap("not-on-paper"); return }
+        guard page?.contains(point) != false else { return }
         guard blocks.count < 10_000 else { issue = String(localized: "页数或对象数量超过上限。"); return }
         let width = min(page?.width ?? 544, max(96, min(544, (page?.maxX ?? visible.maxX) - point.x)))
         let size = tools.textSize ?? 20
@@ -3047,14 +3013,13 @@ extension CanvasController {
             frame.origin.y = max(page.minY, min(frame.minY, page.maxY - height))
         }
         beginCanvasText(BoardBlock(kind: .text, title: "文字", frame: frame,
-                                   color: tools.textColor ?? "#282828", size: size), existing: false)
+                                   color: tools.textColor ?? "#282828", size: size), existing: false,
+                        afterViewUpdate: afterViewUpdate)
     }
 
-    func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil) {
-        guard ready, !inkBusy, requested.kind == .text else {
-            recordQATextTap(inkBusy ? "ink-busy" : "editor-entry-denied")
-            return
-        }
+    func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil,
+                         afterViewUpdate: Bool = false) {
+        guard ready, !inkBusy, requested.kind == .text else { return }
         if inlineText?.seed.id == requested.id { return }
         finishCanvasText()
         guard let block = existing ? blocks.first(where: { $0.id == requested.id }) : requested,
@@ -3100,7 +3065,6 @@ extension CanvasController {
         }
         s.rich.canvasEnd = { [weak self, weak s] in
             guard let self, let s, self.inlineText === s else { return }
-            self.recordQATextTap("delegate-end")
             self.finishCanvasText()
         }
         input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
@@ -3108,12 +3072,29 @@ extension CanvasController {
         typingOnCanvas = true
         view.addSubview(input)
         positionObjects()
-        guard input.becomeFirstResponder() else {
-            recordQATextTap("focus-denied")
-            finishCanvasText(cancel: true)
-            return
+        view.keyboardLayoutGuide.followsUndockedKeyboard = true
+        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
+            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        if afterViewUpdate {
+            // A SwiftUI tap arrives during an onChange update. Let that
+            // transaction attach the field before asking UIKit for focus.
+            DispatchQueue.main.async { [weak self, weak s, weak window = view.window] in
+                guard let self, let s, self.inlineText === s else { return }
+                guard let window, window.isKeyWindow, window.windowScene?.activationState == .foregroundActive,
+                      self.viewIfLoaded?.window === window, s.editor.window === window else {
+                    self.finishCanvasText(cancel: true)
+                    return
+                }
+                self.activateCanvasText(s, caretAt: point)
+            }
+        } else {
+            activateCanvasText(s, caretAt: point)
         }
-        recordQATextTap("focus-accepted")
+    }
+
+    private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
+        let input = s.editor
+        guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
         if let point {
             let boardPoint = CGPoint(x: point.x * canvas.zoomScale - worldOffset.x, y: point.y * canvas.zoomScale - worldOffset.y)
             if let caret = input.closestPosition(to: input.convert(boardPoint, from: view)) {
@@ -3121,9 +3102,6 @@ extension CanvasController {
             }
         }
         if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .layoutChanged, argument: input) }
-        view.keyboardLayoutGuide.followsUndockedKeyboard = true
-        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
-            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         revealCanvasCaret()
     }
 
@@ -3247,16 +3225,8 @@ extension CanvasController {
         if current != s.draft { applyCanvasTypingBlock(s.draft, session: s) }
     }
 
-    func finishCanvasText(cancel: Bool = false, qaSource: StaticString = #fileID, qaLine: UInt = #line) {
+    func finishCanvasText(cancel: Bool = false) {
         guard let s = inlineText else { return }
-        #if DEBUG
-        if Self.qaTextTapEnabled {
-            recordQATextTap("ending@\(qaSource):\(qaLine)" +
-                            "[editor=\(s.editor.isFirstResponder),canvas=\(canvas.isFirstResponder)," +
-                            "active=\(UIApplication.shared.applicationState == .active)]")
-        }
-        #endif
-        recordQATextTap(cancel ? "editor-cancelled" : "editor-ended")
         if !cancel {
             if s.editor.markedTextRange != nil { s.editor.unmarkText() }
             updateCanvasText(s)
@@ -3391,7 +3361,6 @@ extension CanvasController {
 
     @objc private func typingKeyboardChanged(_ note: Notification) {
         guard let s = inlineText, s.editor.isFirstResponder else { return }
-        recordQATextTap("keyboard-frame")
         queueCanvasCaretReveal(s)
     }
 

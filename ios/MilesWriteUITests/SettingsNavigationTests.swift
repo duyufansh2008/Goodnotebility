@@ -5,8 +5,7 @@ final class SettingsNavigationTests: XCTestCase {
     func testFilesTutorialAndJournalReturnToBoard() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES",
-                               "--miles-qa-text-tap-probe"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
@@ -28,10 +27,7 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertTrue(paper.wait(for: \.isHittable, toEqual: true, timeout: 6))
         paper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
-        let opened = editor.wait(for: \.isHittable, toEqual: true, timeout: 6)
-        let probe = paper.value as? String ?? "no QA accessibility trace"
-        XCTContext.runActivity(named: "Canvas text tap stages: " + probe) { _ in }
-        XCTAssertTrue(opened, probe + "\n" + app.debugDescription)
+        XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
         XCTAssertFalse(app.buttons["text-done"].exists)
         XCTAssertFalse(app.buttons["text-cancel"].exists)
         editor.typeText("Miles")
