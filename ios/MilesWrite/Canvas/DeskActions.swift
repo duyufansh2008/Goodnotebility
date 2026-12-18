@@ -427,36 +427,60 @@ extension WritingDesk {
     }
 
     func stageDocument(_ item: BoardBlock) throws {
-        guard item.kind == .pdf, board.pages != nil else { staged = item; return }
-        if Documents.pageCount(item) > 1 { importedPDFChoice = item }
-        else { try board.insertPages([NotePages.singleImportPage(item)]) }
+        guard item.kind == .pdf else { staged = item; return }
+        if board.pages != nil && Documents.pageCount(item) <= 1 {
+            try board.insertPages([NotePages.singleImportPage(item)])
+            return
+        }
+        pdfImportOffer = (item.id, DeskFileImportSelection(context: backupContext, canvas: library.canvasID))
+        if board.pages != nil { importedPDFChoice = item }
+        else { staged = item }
+    }
+
+    func clearPDFImportOffer(_ id: String) {
+        guard pdfImportOffer?.id == id else { return }
+        pdfImportOffer = nil
+        if importedPDFChoice?.id == id { importedPDFChoice = nil }
+        if staged?.id == id { staged = nil; placementPoint = nil }
+    }
+
+    private func currentPDFImportOffer(_ id: String) -> DeskFileImportSelection? {
+        guard let offer = pdfImportOffer, offer.id == id, isCurrentImportDestination(offer.selection) else { return nil }
+        guard offer.selection.context == backupContext else {
+            clearPDFImportOffer(id)
+            showFileImportRetry()
+            return nil
+        }
+        return offer.selection
+    }
+
+    func canPlaceImportedPDF(_ id: String) -> Bool {
+        currentPDFImportOffer(id) != nil
     }
 
     func placeWholeHandout(_ item: BoardBlock) {
-        guard library.current.id == book.id, !account.workspaceLocked, board.ready else { return }
+        guard board.ready, currentPDFImportOffer(item.id) != nil else { return }
         importedPDFChoice = nil
         placementPoint = nil
         staged = item
     }
 
     func insertHandoutPages(_ item: BoardBlock) {
-        guard !busy, library.current.id == book.id, !account.workspaceLocked else { return }
-        importedPDFChoice = nil
+        guard !busy, fileImportJob == nil, let selection = currentPDFImportOffer(item.id) else { return }
+        clearPDFImportOffer(item.id)
         busy = true
-        let generation = account.generation
-        Task {
-            defer { busy = false }
+        let task = Task {
+            defer { endFileImportJob(selection) }
             do {
-                let files = try await Task.detached(priority: .userInitiated) { try NotePages.splitPDF(item) }.value
-                guard !Task.isCancelled, library.current.id == book.id, !account.workspaceLocked,
-                      generation == account.generation else { return }
+                let files = try await NotebookBackup.background { try NotePages.splitPDF(item) }
+                guard canFinishFileImport(selection, context: selection.context) else { return }
+                guard board.canEditPages else { showFileImportRetry(); return }
                 try board.insertPages(files)
             } catch {
-                if library.current.id == book.id, generation == account.generation, !account.workspaceLocked {
-                    board.issue = error.localizedDescription
-                }
+                if canFinishFileImport(selection, context: selection.context) { board.issue = error.localizedDescription }
             }
         }
+        fileImportJob = (selection, task)
     }
 
     func importPhoto(_ item: PhotosPickerItem) {
@@ -482,16 +506,88 @@ extension WritingDesk {
         }
     }
 
-    func load(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false) {
+    func beginDeskFileImport() {
+        guard panel == nil, fileImportSelection == nil, fileImportJob == nil, !busy, !showLibrary,
+              library.current.id == book.id, library.current.directory == book.directory,
+              !account.workspaceLocked else { return }
+        filesOpen = false
+        fileImportSelection = DeskFileImportSelection(context: backupContext, canvas: library.canvasID)
+        panel = .importFile
+    }
+
+    func cancelDeskFileImport(keepingWorkspace: String? = nil) {
+        if let selection = fileImportSelection, Optional(selection.context.workspace) != keepingWorkspace {
+            fileImportSelection = nil
+            if panel == .importFile { panel = nil }
+            if let url = selection.url { discardPickedCopy(url) }
+        }
+        if let job = fileImportJob, Optional(job.selection.context.workspace) != keepingWorkspace {
+            fileImportJob = nil
+            job.task.cancel() // The reader, not this observer, removes its temporary file.
+        }
+        if let offer = pdfImportOffer, Optional(offer.selection.context.workspace) != keepingWorkspace {
+            clearPDFImportOffer(offer.id)
+        }
+    }
+
+    private func endFileImportJob(_ selection: DeskFileImportSelection?) {
+        if let selection, fileImportJob?.selection.id == selection.id { fileImportJob = nil }
+        busy = false
+    }
+
+    func finishDeskFileImport() {
+        guard let selection = fileImportSelection else { return }
+        fileImportSelection = nil
+        guard let url = selection.url else { return } // Cancellation is not an import error.
+        guard isCurrentImportDestination(selection) else {
+            discardPickedCopy(url)
+            return
+        }
+        guard !busy, fileImportJob == nil, selection.context == backupContext, url.isFileURL else {
+            discardPickedCopy(url)
+            showFileImportRetry()
+            return
+        }
+        load(url, importedCopy: true, picker: selection)
+    }
+
+    private func isCurrentImportDestination(_ picker: DeskFileImportSelection) -> Bool {
+        !showLibrary && !account.workspaceLocked && library.current.directory == book.directory &&
+            picker.ownsDestination(backupContext, canvas: library.canvasID)
+    }
+
+    private func canFinishFileImport(_ picker: DeskFileImportSelection?, context: NotebookBackupTicket) -> Bool {
+        guard !Task.isCancelled else { return false }
+        if let picker {
+            guard fileImportJob?.selection.id == picker.id, isCurrentImportDestination(picker) else { return false }
+            guard context == backupContext else {
+                showFileImportRetry()
+                return false
+            }
+            return true
+        }
+        return context == backupContext && !account.workspaceLocked
+    }
+
+    private func showFileImportRetry() {
+        board.issue = String(localized: "这次导入未完成。请在当前笔记重新选择文件。")
+    }
+
+    private func discardPickedCopy(_ url: URL) {
+        guard url.isFileURL,
+              url.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path + "/") else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    func load(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false,
+              picker: DeskFileImportSelection? = nil) {
         guard url.isFileURL, !busy, !account.workspaceLocked, library.current.id == book.id else { return }
         busy = true
         let context = backupContext
-        Task {
+        let task = Task {
             defer {
-                busy = false
-                if importedCopy && url.standardizedFileURL.path.hasPrefix(FileManager.default.temporaryDirectory.standardizedFileURL.path + "/") {
-                    try? FileManager.default.removeItem(at: url)
-                }
+                endFileImportJob(picker)
+                if importedCopy { discardPickedCopy(url) }
             }
             do {
                 let ext = url.pathExtension.lowercased()
@@ -513,7 +609,7 @@ extension WritingDesk {
                         try Task.checkCancellation()
                         return legacy ? try WebBoard.readLegacyBackup(data) : try BoardStore.readBackup(data)
                     }
-                    guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
+                    guard canFinishFileImport(picker, context: context) else { return }
                     if legacyBackupOnly && (!board.ready || board.inkBusy || board.voice.locked) { return }
                     let name = url.deletingPathExtension().lastPathComponent
                     if legacy {
@@ -524,15 +620,20 @@ extension WritingDesk {
                     }
                 } else {
                     let file = try await Documents.load(url, ownedTemporaryCopy: importedCopy)
-                    guard !Task.isCancelled, context == backupContext, !account.workspaceLocked else { return }
+                    guard canFinishFileImport(picker, context: context) else { return }
+                    if picker != nil {
+                        let insertsPage = file.kind == .pdf && board.pages != nil && Documents.pageCount(file) == 1
+                        guard board.ready, !insertsPage || board.canEditPages else { showFileImportRetry(); return }
+                    }
                     try stageDocument(file)
                 }
             } catch {
-                if context == backupContext, !account.workspaceLocked {
+                if canFinishFileImport(picker, context: context) {
                     board.issue = error.localizedDescription
                 }
             }
         }
+        if let picker { fileImportJob = (picker, task) }
     }
 
     func sharePDF() {
