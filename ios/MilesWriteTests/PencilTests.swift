@@ -1035,6 +1035,30 @@ extension PencilTests {
         XCTAssertEqual(try XCTUnwrap(block.mathGraph), proposal.graph)
     }
 
+    func testImplicitHyperbolaKeepsOrderedBoundariesWithAndWithoutFill() throws {
+        let graph = MathGraph()
+        let view = GraphViewport(graph, CGSize(width: 160, height: 128))
+        func paths(_ equation: String) throws -> (lines: [[GraphPoint]], fills: [[GraphPoint]]) {
+            let curve = try XCTUnwrap(GraphFunction(GraphLayer(kind: .formula, text: equation), graph))
+            var lines = [[GraphPoint]](), fills = [[GraphPoint]]()
+            curve.contours(view) { points, shaded in
+                if shaded { fills.append(points) } else { lines.append(points) }
+            }
+            return (lines, fills)
+        }
+        let line = try paths("x*y=1")
+        let shaded = try paths("x*y<=1")
+        XCTAssertFalse(line.lines.isEmpty)
+        XCTAssertTrue(line.fills.isEmpty)
+        XCTAssertEqual(line.lines, shaded.lines)
+        XCTAssertTrue(line.lines.allSatisfy { $0.count == 2 })
+        XCTAssertFalse(shaded.fills.isEmpty)
+        XCTAssertTrue(shaded.fills.allSatisfy { (3...4).contains($0.count) })
+        let pole = try paths("1/(x+y)=0")
+        XCTAssertTrue(pole.lines.isEmpty)
+        XCTAssertTrue(pole.fills.isEmpty)
+    }
+
     func testGraphTutorKeepsEntireCurvesAndRespectsImplicitDomains() throws {
         var source = MathGraph()
         for count in [30, 128] {

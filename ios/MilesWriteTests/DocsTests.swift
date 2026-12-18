@@ -204,6 +204,31 @@ final class DocsTests: XCTestCase {
         XCTAssertThrowsError(try Documents.delimited(Data(String(repeating: ",", count: 12).utf8), separator: ","))
     }
 
+    func testDeskFilePickerKeepsOnlyFirstCallbackFromCurrentPicker() {
+        let context = NotebookBackupTicket(book: UUID(), workspace: "guest", generation: 8)
+        var current = DeskFileImportSelection(context: context, canvas: "editor-1")
+        let expired = DeskFileImportSelection(context: context, canvas: "editor-1")
+        let file = URL(fileURLWithPath: "/tmp/lesson.pdf")
+        let id = current.id
+        XCTAssertFalse(current.receive(file, id: expired.id))
+        XCTAssertNil(current.url)
+        XCTAssertTrue(current.receive(file, id: id))
+        XCTAssertFalse(current.receive(nil, id: id))
+        XCTAssertEqual(current.url, file)
+        XCTAssertTrue(current.ownsDestination(context, canvas: "editor-1"))
+        XCTAssertFalse(current.ownsDestination(context, canvas: "reloaded-editor"))
+        XCTAssertFalse(current.ownsDestination(NotebookBackupTicket(book: context.book, workspace: "other", generation: 8),
+                                               canvas: "editor-1"))
+        XCTAssertFalse(current.ownsDestination(NotebookBackupTicket(book: UUID(), workspace: context.workspace, generation: 8),
+                                               canvas: "editor-1"))
+
+        var cancelled = DeskFileImportSelection(context: context, canvas: "editor-1")
+        let cancelledID = cancelled.id
+        XCTAssertTrue(cancelled.receive(nil, id: cancelledID))
+        XCTAssertFalse(cancelled.receive(file, id: cancelledID))
+        XCTAssertNil(cancelled.url)
+    }
+
     func testCoordinatedSnapshotIsIndependentAndCleanupCannotRemoveSource() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -1218,6 +1243,37 @@ extension DocsTests {
         XCTAssertTrue(Documents.needsPDFPageOCR(mixed))
         XCTAssertFalse(Documents.needsPDFPageOCR(try XCTUnwrap(pdf.page(at: 1))))
         XCTAssertTrue(Documents.needsPDFPageOCR(try XCTUnwrap(pdf.page(at: 2))))
+    }
+
+    @MainActor
+    func testMixedPDFOverlaysCheckBothAnchorsOnlyWhenTheirRulesDiffer() throws {
+        let rect = CGRect(x: 0, y: 0, width: 200, height: 160)
+        let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { $0.beginPage() }
+        let path = PKStrokePath(controlPoints: (0..<11).map { i in
+            PKStrokePoint(location: CGPoint(x: 20 + CGFloat(i) * 14, y: 64), timeOffset: Double(i) / 60,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }, creationDate: Date())
+        let stroke = PKStroke(ink: PKInk(.pen, color: .blue), path: path)
+        let drawing = PKDrawing(strokes: [stroke])
+        let start = try XCTUnwrap(stroke.path.first).location
+        let center = CGPoint(x: stroke.renderBounds.midX, y: stroke.renderBounds.midY)
+        XCTAssertGreaterThan(abs(start.x - center.x), 30)
+        for lowerUsesStart in [false, true] {
+            var lower = BoardBlock(kind: .pdf, frame: rect, data: data, mode: "single",
+                                   pdfSizes: lowerUsesStart ? [rect.size] : nil)
+            let alternate = lowerUsesStart ? center : start
+            let cover = CGRect(x: alternate.x - 8, y: alternate.y - 8, width: 16, height: 16)
+            let upper = BoardBlock(kind: .pdf, frame: cover, data: data, mode: "single",
+                                   pdfSizes: lowerUsesStart ? nil : [cover.size])
+            var miss = upper
+            miss.frame = cover.offsetBy(dx: 500, dy: 0)
+            XCTAssertEqual(Documents.focusInk(lower, in: drawing, above: [miss]), IndexSet(integer: 0))
+            var remaining = drawing
+            XCTAssertTrue(Documents.focusInk(lower, in: remaining, above: [miss, upper]).isEmpty)
+            XCTAssertFalse(try Documents.collectPageInk(&lower, drawing: &remaining, above: [miss, upper]))
+            XCTAssertEqual(remaining.strokes.map(\.renderBounds), [stroke.renderBounds])
+            XCTAssertEqual(try Documents.annotatedPDF(lower, drawing: drawing, above: [miss, upper]), data)
+        }
     }
 
     @MainActor
