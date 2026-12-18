@@ -79,10 +79,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let meter = FrameMonitor()
     let viewportChanges = PassthroughSubject<Void, Never>()
     private let background = PaperView()
-    @Published private(set) var pages: NotePages? { didSet { background.pages = pages } }
+    @Published private(set) var pages: NotePages? {
+        didSet {
+            appliedPageClip = nil
+            background.pages = pages
+        }
+    }
     @Published private(set) var currentPage = 0
     @Published var showPageTools = false
     private var pageViewport = CGSize.zero
+    // Pure geometry for the currently installed vector masks; no page content or bitmap.
+    private struct PageClip: Equatable {
+        let rows: ClosedRange<Int>
+        let zoom: CGFloat
+        let offset: CGPoint
+    }
+    private var appliedPageClip: PageClip?
     private let paperMask = CAShapeLayer()
     private let objectMask = CAShapeLayer()
     private var checkingBounds = false
@@ -2725,8 +2737,14 @@ extension CanvasController {
         let page = pages.index(visible.midY)
         if currentPage != page { currentPage = page }
         let z = canvas.zoomScale
+        let clip = PageClip(rows: pages.visible(visible), zoom: z, offset: offset)
+        // Layout, selection and scroll callbacks can repeat the exact same viewport.
+        // Always constrain scrolling and publish the current page before considering reuse.
+        if clip == appliedPageClip, canvas.layer.mask === paperMask, objects.layer.mask === objectMask,
+           paperMask.frame == canvas.bounds, objectMask.frame == objects.bounds,
+           paperMask.path != nil, objectMask.path != nil { return }
         let shape = CGMutablePath()
-        for i in pages.visible(visible) {
+        for i in clip.rows {
             shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: z, y: z)).offsetBy(dx: -x, dy: -y))
         }
         CATransaction.begin()
@@ -2738,6 +2756,7 @@ extension CanvasController {
         if canvas.layer.mask !== paperMask { canvas.layer.mask = paperMask }
         if objects.layer.mask !== objectMask { objects.layer.mask = objectMask }
         CATransaction.commit()
+        appliedPageClip = clip
     }
 
     func showPage(_ index: Int) {
