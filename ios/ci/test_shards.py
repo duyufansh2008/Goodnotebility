@@ -114,7 +114,8 @@ def structured_receipt(plan, shard, tree, summary):
                     "unexpected or non-passing xcresult case")
             identifier = node.get("nodeIdentifier")
             m = SELECTOR.fullmatch(identifier) if isinstance(identifier, str) else None
-            require(m and m[1] == suite.get("name") and m[2] + "()" == node.get("name"),
+            require(m and m[1] == suite.get("name") and m[2] + "()" == node.get("name")
+                    and node.get("nodeIdentifierURL") == f"test://com.apple.xcode/MilesWrite/{target}/{m[1]}/{m[2]}",
                     "wrong xcresult method identity")
             # A passed UI case may have an informational runtime warning. No
             # other child (including a retry or another result) is allowed.
@@ -136,8 +137,10 @@ def structured_receipt(plan, shard, tree, summary):
 
 def attest(plan, shard, observed, summary):
     expected = set(plan["shards"][shard]["expected"])
-    require(summary.get("result") == "Passed" and type(summary.get("passedTests")) is int
-            and summary["passedTests"] == len(expected)
+    require(summary.get("result") == "Passed" and type(summary.get("totalTestCount")) is int
+            and summary["totalTestCount"] == len(expected)
+            and type(summary.get("expectedFailures")) is int and summary["expectedFailures"] == 0
+            and type(summary.get("passedTests")) is int and summary["passedTests"] == len(expected)
             and type(summary.get("failedTests")) is int and summary["failedTests"] == 0
             and type(summary.get("skippedTests")) is int and summary["skippedTests"] == 0,
             f"{shard}: xcresult missing, failed, skipped or incorrect total")
