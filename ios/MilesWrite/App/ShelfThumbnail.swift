@@ -101,8 +101,17 @@ struct ShelfThumbnailTile: View {
     var body: some View {
         Color.clear.overlay {
             if let image {
-                Image(uiImage: image).resizable().interpolation(.medium).scaledToFit()
-                    .shadow(color: .black.opacity(0.17), radius: 2, y: 1)
+                // The page is the cover. Show its full width and, for a tall
+                // document, its heading rather than a tiny letterboxed page.
+                GeometryReader { bounds in
+                    let height = bounds.size.width * image.size.height / max(1, image.size.width)
+                    Image(uiImage: image).resizable().interpolation(.medium)
+                        .frame(width: bounds.size.width, height: height)
+                        .frame(width: bounds.size.width, height: bounds.size.height,
+                               alignment: height > bounds.size.height ? .top : .center)
+                        .background(Color(uiColor: .tertiarySystemGroupedBackground))
+                        .clipped()
+                }
             }
         }
         .allowsHitTesting(false)
