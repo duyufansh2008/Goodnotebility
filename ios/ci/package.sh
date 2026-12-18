@@ -2,11 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source_revision=$(bash ci/source-revision.sh)
-mode=${1:-unsigned}
+mode=${1:-verify}
 case "$mode" in
-  unsigned) ;;
+  verify|unsigned) ;;
   adhoc) source ci/sign.sh; require_signing_request ;;
-  *) echo "Expected unsigned or adhoc" >&2; exit 1 ;;
+  *) echo "Expected verify, unsigned or adhoc" >&2; exit 1 ;;
 esac
 mkdir -p build
 work=$(mktemp -d "$PWD/build/package.XXXXXXXX")
@@ -41,19 +41,24 @@ done
 build=(xcodebuild -workspace "$work/device/MilesWrite.xcworkspace" -scheme MilesWrite -configuration Release
        -destination 'generic/platform=iOS' -derivedDataPath "$work/DerivedData"
        CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" "GOODNOTEBILITY_SOURCE_SHA=$source_revision")
-if [[ $mode == unsigned ]]; then
+if [[ $mode != adhoc ]]; then
   "${build[@]}" build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
-  mkdir "$work/Payload"
-  # Both locations live in the same disposable directory; no second app copy.
-  mv "$work/DerivedData/Build/Products/Release-iphoneos/MilesWrite.app" "$work/Payload/MilesWrite.app"
-  (cd "$work" && /usr/bin/zip -qry package.ipa Payload)
+  app="$work/DerivedData/Build/Products/Release-iphoneos/MilesWrite.app"
+  if [[ $mode == unsigned ]]; then
+    mkdir "$work/Payload"
+    mv "$app" "$work/Payload/MilesWrite.app"
+    (cd "$work" && /usr/bin/zip -qry package.ipa Payload)
+  fi
 else
   export_signed_ipa
 fi
 
-# Check the actual payload. An arm64 simulator build is not a device build.
-unzip -q "$work/package.ipa" 'Payload/*' -d "$work/inspect"
-app="$work/inspect/Payload/MilesWrite.app"
+# On verify-only lanes inspect the actual device .app in DerivedData. For
+# artifacts inspect the unpacked deliverable, not its intermediate product.
+if [[ $mode != verify ]]; then
+  unzip -q "$work/package.ipa" 'Payload/*' -d "$work/inspect"
+  app="$work/inspect/Payload/MilesWrite.app"
+fi
 widget="$app/PlugIns/StudyWidget.appex"
 expect_plist() {
   local value
@@ -71,7 +76,7 @@ check_product() {
   expect_plist "$plist" DTPlatformName iphoneos
   expect_plist "$plist" CFBundleVersion "${GITHUB_RUN_NUMBER:-1}"
   xcrun lipo "$product/$executable" -verify_arch arm64
-  if [[ $mode == unsigned ]]; then
+  if [[ $mode != adhoc ]]; then
     [[ ! -e "$product/_CodeSignature" && ! -e "$product/embedded.mobileprovision" ]]
     if codesign -d "$product" 2>/dev/null; then echo "Unexpected signature in $executable" >&2; exit 1; fi
   else
@@ -90,6 +95,10 @@ cmp ../shared/tutor-prompts.json "$app/tutor-prompts.json"
 math="$app/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math"
 [[ -s "$math.otf" && $(plutil -extract version raw "$math.plist") == 1.3 ]]
 [[ -n "$(plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist")" ]]
+if [[ $mode == verify ]]; then
+  echo 'Verified unsigned device app and widget; no IPA created.'
+  exit 0
+fi
 # Calculate the matching digest before publishing either output.
 mv "$work/package.ipa" "$work/$artifact"
 (cd "$work" && shasum -a 256 "$artifact" > "$artifact.sha256")
