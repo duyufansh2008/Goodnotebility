@@ -1,0 +1,223 @@
+name: One-time Debug iPad QA
+on:
+  push:
+    branches: ['qa/full-sim-ad3314630']
+permissions:
+  contents: read
+env:
+  GOODNOTEBILITY_SOURCE_SHA: 'ad331463006462d76ae97c83597a052c935e03f1'
+  TEST_SHA: 'ad331463006462d76ae97c83597a052c935e03f1'
+  DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+  TEST_RUNNER_MILESWRITE_PREVIEWS: '0'
+jobs:
+  authorize:
+    if: github.repository == 'duyufansh2008/Goodnotebility' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Validate the one-file carrier and exact tested main
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/qa/full-sim-ad3314630 && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git show -s --format=%P HEAD)" == "$TEST_SHA" ]]
+          [[ "$(git diff --name-status "$TEST_SHA" HEAD)" == $'A\t.github/workflows/qa-fullsim-once.yml' ]]
+          [[ "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" == "$TEST_SHA" ]]
+          [[ "$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)" == "$GITHUB_SHA" ]]
+  build:
+    needs: authorize
+    runs-on: xcode-27
+    timeout-minutes: 55
+    outputs:
+      product: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.compile.outputs.products_sha256 }}
+      simulator: ${{ steps.compile.outputs.sim }}
+      attempt: ${{ steps.compile.outputs.attempt }}
+      notice: ${{ steps.fixture.outcome }}
+    steps:
+      - name: Require a freshly provisioned GitHub-hosted Apple runner
+        run: '[[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -s)" == Darwin && "$(xcodebuild -version | head -1)" == "Xcode 27.1" ]]'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.TEST_SHA }}
+          persist-credentials: false
+      - name: Inventory and build one Debug simulator package
+        id: compile
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$TEST_SHA" ]]
+          python3 ios/ci/check-test-plans.py
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, subprocess
+          def rows(*args):
+              return json.loads(subprocess.check_output(["xcrun","simctl","list",*args,"--json"]))
+          available=rows("devices","available")["devices"]
+          runtimes={k["identifier"]:k for k in rows("runtimes")["runtimes"] if k.get("isAvailable") and k["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")}
+          sdk=subprocess.check_output(["xcrun","--sdk","iphonesimulator","--show-sdk-version"],text=True).strip()
+          def nums(v):return tuple(map(int,v.split(".")))
+          candidates=[(rt["version"],key,rt["buildversion"],d["deviceTypeIdentifier"]) for key,rt in runtimes.items() for d in available.get(key,[]) if d.get("isAvailable") and d.get("deviceTypeIdentifier","").startswith("com.apple.CoreSimulator.SimDeviceType.iPad-") and nums(rt["version"])[0]==nums(sdk)[0]]
+          assert candidates,("no compatible installed iPad runtime",sdk)
+          ver,key,build,kind=max(candidates,key=lambda x:(nums(x[0])[:2]==nums(sdk)[:2],nums(x[0]),x[3]))
+          spec={"version":ver,"runtime":key,"build":build,"type":kind}
+          print("sim="+json.dumps(spec,separators=(",",":")))
+          PY
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          python3 ios/ci/sim_products.py build --sha "$TEST_SHA" --artifact "$RUNNER_TEMP/qa-products"
+      - id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: qa-debug-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qa-products/products.tar
+          if-no-files-found: error
+          retention-days: 1
+      - name: Execute the shipped offline release comparison Swift fixture (not another app build)
+        id: fixture
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat ios/MilesWrite/Settings/ReleaseNotice.swift ios/ci/ReleaseNoticeChecks.swift | xcrun swift -swift-version 6 -strict-concurrency=complete -warnings-as-errors -
+  test:
+    needs: build
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        group: [canvas, files, tutor, integration]
+    env:
+      GROUP: ${{ matrix.group }}
+      SIM_SPEC: ${{ needs.build.outputs.simulator }}
+      PRODUCT_SHA256: ${{ needs.build.outputs.digest }}
+      PRODUCT_ID: ${{ needs.build.outputs.product }}
+      PRODUCT_ATTEMPT: ${{ needs.build.outputs.attempt }}
+    steps:
+      - name: Verify Apple runner and single-build identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -s)" == Darwin && "$PRODUCT_ID" =~ ^[0-9]+$ && "$PRODUCT_SHA256" =~ ^[0-9a-f]{64}$ && "$PRODUCT_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.TEST_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          artifact-ids: ${{ needs.build.outputs.product }}
+          path: ${{ runner.temp }}/qa-shard/products
+          merge-multiple: true
+      - name: Run assigned canonical shards without rebuilding
+        env:
+          WORK: ${{ runner.temp }}/qa-shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$WORK/receipts"
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess, sys, uuid
+          base=pathlib.Path.cwd()
+          sys.path.insert(0,str(base/"ios"/"ci"))
+          import split_pilot as pilot
+          import test_shards as gate
+          work=pathlib.Path(os.environ["WORK"])
+          plan=gate.checkout_plan("full")
+          (work/"plan.json").write_text(json.dumps(plan))
+          groups={"canvas":["ink","core"],"files":["storage"],"tutor":["assistant","ui"],"integration":["integration"]}
+          assert sorted(sum(groups.values(),[]))==sorted(pilot.IDS)==sorted(plan["shards"])
+          selected=groups[os.environ["GROUP"]]
+          spec=json.loads(os.environ["SIM_SPEC"])
+          def op(*args):return subprocess.check_output(list(args),text=True)
+          rts=json.loads(op("xcrun","simctl","list","runtimes","--json"))["runtimes"]
+          assert any(r["identifier"]==spec["runtime"] and r.get("isAvailable") and r.get("buildversion")==spec["build"] for r in rts)
+          types=json.loads(op("xcrun","simctl","list","devicetypes","--json"))["devicetypes"]
+          assert any(d["identifier"]==spec["type"] for d in types)
+          print("Verified synthetic iPad:",spec,flush=True)
+          bad=[]
+          for shard in selected:
+              loc=work/shard
+              loc.mkdir()
+              name=f"Miles-QA-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{shard}-{uuid.uuid4().hex[:8]}"
+              device=str(uuid.UUID(op("xcrun","simctl","create",name,spec["type"],spec["runtime"]).strip())).upper()
+              try:
+                  bundle=loc/"Test.xcresult"
+                  with (loc/"test.log").open("w") as log:
+                      code=subprocess.run([sys.executable,"ios/ci/sim_products.py","test","--sha",os.environ["TEST_SHA"],"--artifact",str(work/"products"),"--digest",os.environ["PRODUCT_SHA256"],"--device",device,"--result",str(bundle),*pilot.helpers(plan,shard)],stdout=log,stderr=subprocess.STDOUT).returncode
+                  if bundle.is_dir():
+                      with (loc/"summary.json").open("w") as out: subprocess.run(["xcrun","xcresulttool","get","test-results","summary","--path",str(bundle)],stdout=out,check=True)
+                      with (loc/"tests.json").open("w") as out: subprocess.run(["xcrun","xcresulttool","get","test-results","tests","--path",str(bundle)],stdout=out,check=True)
+                  if code: raise RuntimeError(f"xcodebuild test-without-building exited {code}")
+                  with (loc/"test.log").open() as log:receipt=gate.receipt(plan,shard,log,json.loads((loc/"summary.json").read_text()))
+                  (work/"receipts"/(shard+".json")).write_text(json.dumps(receipt))
+                  print("Verified receipt",receipt,flush=True)
+              except Exception as ex:
+                  bad.append(shard)
+                  print("FAILED",shard,str(ex),file=sys.stderr,flush=True)
+                  if (loc/"test.log").exists(): subprocess.run(["tail","-n","60",str(loc/"test.log")])
+              finally:
+                  subprocess.run(["xcrun","simctl","shutdown",device],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                  subprocess.run(["xcrun","simctl","delete",device],check=True)
+          if bad: sys.exit("Failed shards: "+",".join(bad))
+          PY
+      - name: Save synthetic method-level results (not screenshots, notes or credentials)
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: qa-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/qa-shard/*/tests.json
+            ${{ runner.temp }}/qa-shard/*/summary.json
+            ${{ runner.temp }}/qa-shard/*/test.log
+          retention-days: 1
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: qa-receipts-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/qa-shard/receipts/*.json
+          if-no-files-found: error
+          retention-days: 1
+  verdict:
+    if: always()
+    needs: [authorize, build, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Reject skipped, failed or cancelled jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'length == 3 and all(.[]; .result == "success") and .build.outputs.notice == "success"' <<< "$RESULTS"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.TEST_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: qa-receipts-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/receipts
+      - name: Verify all six receipts for exactly this SHA, run and attempt
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ios/ci/test_shards.py plan --mode full > "$RUNNER_TEMP/plan.json"
+          mkdir "$RUNNER_TEMP/verified"
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          r=pathlib.Path(os.environ['RUNNER_TEMP']); prefix=f"qa-receipts-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-"
+          g={"canvas":{"ink","core"},"files":{"storage"},"tutor":{"assistant","ui"},"integration":{"integration"}}
+          assert set(x.name for x in (r/"receipts").iterdir())=={prefix+k for k in g}
+          for k,v in g.items():
+              d=r/"receipts"/(prefix+k)
+              assert sorted(p.name for p in d.iterdir())==sorted(n+".json" for n in v)
+              for p in d.iterdir():
+                  assert not p.is_symlink() and p.is_file() and p.stat().st_size<100000
+                  shutil.copyfile(p,r/"verified"/p.name)
+          PY
+          python3 ios/ci/test_shards.py verify --plan "$RUNNER_TEMP/plan.json" --receipts "$RUNNER_TEMP/verified"
+          if [[ "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" != "$TEST_SHA" ]]; then echo "main advanced; results apply to $TEST_SHA only" >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "Full offline XCTest evidence verified for $TEST_SHA. Simulator only; not release proof." >> "$GITHUB_STEP_SUMMARY"
