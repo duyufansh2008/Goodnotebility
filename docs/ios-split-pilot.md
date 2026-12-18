@@ -36,7 +36,9 @@ commit, including files a sparse glob might otherwise miss. On a missing,
 changed, or unrecognized input, the job obtains a **fresh full checkout** at
 that same commit in a separate directory. New code in a changed helper is not
 executed on an unverified sparse tree. Ordinary test inventory edits are data
-and are accepted only when the complete current tree is present.
+and are accepted only when the complete current tree is present. The planner's full
+mode imports the native ownership helper but does not load the Xcode project or
+invoke its property-list converter; the helper still has a reviewed blob ID.
 
 When the matrix planner changes, audit the matrix command and its transitive
 reads before updating the reviewed IDs/input directories in
