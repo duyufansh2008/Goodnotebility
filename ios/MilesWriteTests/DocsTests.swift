@@ -285,7 +285,10 @@ final class DocsTests: XCTestCase {
                         XCTFail("Oversized text was accepted")
                     } catch { XCTAssertEqual(error as? DocumentError, expected) }
                 }
-                XCTAssertEqual(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, count)
+                // URL may cache the first size across an in-place truncate.
+                // Ask the filesystem for the current size after both reads.
+                let attributes = try fm.attributesOfItem(atPath: url.path)
+                XCTAssertEqual((attributes[.size] as? NSNumber)?.intValue, count)
             }
         }
     }

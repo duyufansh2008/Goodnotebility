@@ -685,7 +685,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         super.viewDidAppear(animated)
         synchronizeAppearance()
         alignInkSurface()
-        if ready { canvas.becomeFirstResponder() }
+        // A text field can have accepted input before the appearance
+        // transition completes. Never take its selection back for PencilKit.
+        if ready, inlineText == nil { canvas.becomeFirstResponder() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -855,7 +857,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                     guard self.openingOwnerGeneration() == owner else { self.finishOpening(); return }
                     try self.installOpenedBoard(loaded, files: revision)
                     self.finishOpening()
-                    if self.viewIfLoaded?.window != nil { self.canvas.becomeFirstResponder() }
+                    if self.inlineText == nil, self.viewIfLoaded?.window != nil { self.canvas.becomeFirstResponder() }
                     return
                 } catch {
                     guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
@@ -920,7 +922,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let canSelect = instrument != .text && (editing || !enabled || voice.itemID != nil || voice.capturing)
         let canType = instrument == .text
         if typeTap.isEnabled != canType { typeTap.isEnabled = canType }
-        let canDrag = instrument == .move || !enabled
+        let canDrag = instrument == .move || (!enabled && !canType)
         if drag.isEnabled != canDrag { drag.isEnabled = canDrag }
         if pick.isEnabled != canSelect { pick.isEnabled = canSelect }
         let canOpen = instrument == .move || (!enabled && instrument != .text)
@@ -2007,7 +2009,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        g === trace || other === trace || g === pinch || other === pinch
+        // PencilKit installs its own tap recognizers on the scroll content.
+        // Let the text tool observe a single tap even if one of them wins.
+        if g === typeTap || other === typeTap {
+            let peer = g === typeTap ? other : g
+            if peer is UITapGestureRecognizer, let host = peer.view,
+               host === canvas || host.isDescendant(of: canvas) { return true }
+        }
+        return g === trace || other === trace || g === pinch || other === pinch
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -2026,8 +2035,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             return gestureRecognizer === pinch // UIKit owns selection; two fingers may still zoom the paper.
         }
         if gestureRecognizer === typeTap {
-            guard instrument == .text, let hit = touch.view else { return false }
-            return hit === canvas || hit.isDescendant(of: canvas)
+            guard ready, instrument == .text, let hit = touch.view else { return false }
+            // With native drawing disabled PencilKit may pass through an
+            // empty sheet to the controller. Never intercept editor controls.
+            return hit === view || hit === canvas || hit.isDescendant(of: canvas)
         }
         if gestureRecognizer === trace {
             if let hit = touch.view, questionButtons.values.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) { return false }
@@ -2090,7 +2101,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             } else { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
             return
         }
-        if gesture === typeTap { textPoint = position; return }
+        if gesture === typeTap {
+            guard ready, instrument == .text, !zoomingBoard, !canvas.isDragging else { return }
+            if store.practiceLayout { textPoint = position }
+            else { beginCanvasText(at: position) }
+            return
+        }
         if gesture === pick, voice.tapInk(position) { return }
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
@@ -2869,8 +2885,11 @@ extension CanvasController {
                     canvas.contentSize.width - canvas.bounds.width + inset.right)
         let y = max(-inset.top, min(canvas.contentOffset.y,
                                     canvas.contentSize.height - canvas.bounds.height + inset.bottom))
-        let offset = CGPoint(x: x, y: y)
-        if canvas.contentOffset != offset { canvas.contentOffset = offset }
+        let requested = CGPoint(x: x, y: y)
+        if canvas.contentOffset != requested { canvas.contentOffset = requested }
+        // UIScrollView can align fractional offsets to the screen pixel grid.
+        // Cache and draw both masks using the actual post-layout viewport.
+        let offset = canvas.contentOffset
         let page = pages.index(visible.midY)
         if currentPage != page { currentPage = page }
         let z = canvas.zoomScale
@@ -2882,7 +2901,8 @@ extension CanvasController {
            paperMask.path != nil, objectMask.path != nil { return }
         let shape = CGMutablePath()
         for i in clip.rows {
-            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: z, y: z)).offsetBy(dx: -x, dy: -y))
+            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: z, y: z))
+                .offsetBy(dx: -offset.x, dy: -offset.y))
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
