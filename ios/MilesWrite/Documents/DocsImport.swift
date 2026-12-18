@@ -30,6 +30,7 @@ enum DocumentError: String, CaseIterable, LocalizedError {
 struct CoordinatedImportSnapshot: Sendable {
     let file: URL
     private let directory: URL
+    let providerDeclaresPDF: Bool
 
     func discard() { try? FileManager.default.removeItem(at: directory) }
 
@@ -46,21 +47,26 @@ struct CoordinatedImportSnapshot: Sendable {
             .posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUnlessOpen
         ])
         let file = directory.appendingPathComponent(name, isDirectory: false)
-        let snapshot = Self(file: file, directory: directory)
         do {
             var error: NSError?
-            var result: Result<Void, Error>?
+            var result: Result<Bool, Error>?
             NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: selected, options: .withoutChanges,
                                                             error: &error) { currentURL in
-                result = Result { try stream(currentURL, into: file, limit: limit, oversized: oversized, textLimit: textLimit) }
+                result = Result {
+                    try stream(currentURL, into: file, limit: limit, oversized: oversized, textLimit: textLimit)
+                    // The private copy does not inherit the provider's type metadata.
+                    guard selected.pathExtension.isEmpty else { return false }
+                    let values = try? currentURL.resourceValues(forKeys: [.contentTypeKey])
+                    return values?.contentType?.conforms(to: .pdf) == true
+                }
             }
             if let error { throw error }
             guard let result else { throw DocumentError.invalid }
-            try result.get()
+            let providerDeclaresPDF = try result.get()
             try Task.checkCancellation()
-            return snapshot
+            return Self(file: file, directory: directory, providerDeclaresPDF: providerDeclaresPDF)
         } catch {
-            snapshot.discard()
+            try? fm.removeItem(at: directory)
             throw error
         }
     }
@@ -136,7 +142,8 @@ enum Documents {
         let ext = original.pathExtension.lowercased()
         let textLimit = ["txt", "md", "csv", "tsv"].contains(ext) ? maxTextBytes : nil
         let copy = try await NotebookBackup.background {
-            try importCopy(original, limit: maxBytes, ownedTemporaryCopy: ownedTemporaryCopy, textLimit: textLimit)
+            // Even picker-owned extensionless files need the provider type while coordinated.
+            try importCopy(original, limit: maxBytes, ownedTemporaryCopy: ownedTemporaryCopy && !ext.isEmpty, textLimit: textLimit)
         }
         defer { copy?.discard() }
         try Task.checkCancellation()
@@ -152,14 +159,13 @@ enum Documents {
         guard let data = try handle.read(upToCount: Int(size)), data.count == Int(size),
               try handle.read(upToCount: 1)?.isEmpty != false else { throw DocumentError.invalid }
         try Task.checkCancellation()
-        var block = BoardBlock(kind: .image, title: String(url.lastPathComponent.prefix(255)), data: data)
+        let title = String(url.lastPathComponent.prefix(255))
+        if let pdf = try importedPDF(named: title, ext: ext, providerDeclaresPDF: copy?.providerDeclaresPDF == true, data: data) {
+            return pdf
+        }
+        var block = BoardBlock(kind: .image, title: title, data: data)
         var dimensions = CGSize(width: 540, height: 740)
         switch ext {
-        case "pdf":
-            block.kind = .pdf
-            block.pdfSizes = try pageSizes(document(data))
-            block.updatePDFFrame()
-            return block
         case "txt", "md":
             block.kind = .text
             guard data.count <= maxTextBytes else { throw DocumentError.text }
@@ -232,6 +238,15 @@ enum Documents {
         let scale = min(1, 900 / dimensions.width, 1280 / dimensions.height)
         block.frame.size = CGSize(width: max(1, dimensions.width * scale), height: max(1, dimensions.height * scale))
         return block
+    }
+
+    /// Do not reinterpret mismatched extensions, generic data or a type claim without PDF bytes.
+    static func importedPDF(named title: String, ext: String, providerDeclaresPDF: Bool, data: Data) throws -> BoardBlock? {
+        guard ext == "pdf" || (ext.isEmpty && providerDeclaresPDF) else { return nil }
+        if ext.isEmpty && !DroppedAttachment.hasPDFHeader(data) { throw DocumentError.pdf }
+        var pdf = BoardBlock(kind: .pdf, title: title, data: data, pdfSizes: try pageSizes(document(data)))
+        pdf.updatePDFFrame()
+        return pdf
     }
 
     /// Quoted fields may contain line breaks, doubled quotes or the delimiter itself.
