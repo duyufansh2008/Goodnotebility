@@ -83,7 +83,9 @@ struct InkRecognition: View {
                                     do {
                                         try undo.save(book)
                                         self.undo = nil
-                                        Task { if InkOptions.enabled { await BoardSearchIndex.shared.warm(book) } }
+                                        Task(priority: LocalWorkScheduler.automaticIndexPriority()) {
+                                            if InkOptions.enabled { await BoardSearchIndex.shared.warm(book) }
+                                        }
                                         status = String(localized: "已撤销校对")
                                     } catch { status = error.localizedDescription }
                                 }
