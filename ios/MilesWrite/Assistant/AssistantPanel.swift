@@ -103,6 +103,7 @@ struct AssistantPanel: View {
     @State private var textOnly = false
     @State private var relayEnabled = false
     @State private var relayReady = false
+    @State private var relayUnsupported = false
     @State private var publicPreviewPermit: TutorPermissions.WebPermit?
     @State private var explicitWeb = false
     @State private var contextRequested = false
@@ -527,6 +528,7 @@ struct AssistantPanel: View {
         appleSelected = provider == .apple
         relayEnabled = false
         relayReady = false
+        relayUnsupported = false
         publicPreviewPermit = nil
         if appleSelected {
             if TutorRelayWeb.appleEnabled(providerScope) {
@@ -546,6 +548,7 @@ struct AssistantPanel: View {
             }
             relayEnabled = publicPreviewPermit != nil
             relayReady = relayEnabled && profile.searchAccess?.verification.method != nil
+            relayUnsupported = relayEnabled && profile.searchAccess?.verification == .unsupported
         } else { destination = "" }
     }
 
@@ -1068,14 +1071,29 @@ struct AssistantPanel: View {
                         .accessibilityLabel("移除附件")
                 }.disabled(request != nil)
             }
-            if !contextRequested && (explicitWeb || TutorWeb.command(message) != nil) {
-                HStack {
-                    Text(LocalizedStringKey(appleSelected ? "仅本次问题会用于公开搜索；Apple 模型在本机整理。" : "公开搜索仅发送本次问题，不附带资料。"))
+            if !contextRequested && (explicitWeb || TutorWeb.command(message) != nil || autoSearchPreview) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if relayUnsupported {
+                        Text("此接口不支持网页搜索；不会转用其他服务。")
+                    } else if let permit = publicPreviewPermit {
+                        let typed = TutorWeb.command(message) ?? message
+                        if !permit.originalAuthorized {
+                            if let words = TutorPublicTopic.canonical(typed), !TutorPublicTopic.forbidsSearch(typed.lowercased()) {
+                                Text("公开检索词：\(words)")
+                            } else {
+                                Text("仅搜索可识别的公开主题，不发送问题原文。")
+                            }
+                        } else {
+                            Text("只使用本次问题原文搜索，不附带画面、附件或历史。")
+                        }
+                        if relayEnabled && !relayReady {
+                            Text("首次搜索先用固定公开问题检查接口；不会用你的问题做测试。")
+                        }
+                    } else {
+                        Text("当前未启用网页搜索。")
+                    }
                     if explicitWeb { Button("取消") { explicitWeb = false } }
                 }.font(.caption).foregroundStyle(.secondary)
-            } else if autoSearchPreview && relayEnabled {
-                Text(LocalizedStringKey(relayReady ? "按需联网：只发送本次输入的文字，不附带画板或历史。" : "首次搜索先用固定公开问题检查接口；不会用你的问题做测试。"))
-                    .font(.caption).foregroundStyle(.secondary)
             }
             if dictation.active {
                 HStack {

@@ -438,6 +438,13 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertEqual(TutorPublicTopic.canonical("我在這份筆記寫了機密 A9。香港明日天氣如何？"), "Hong Kong weather forecast tomorrow")
         XCTAssertEqual(TutorPublicTopic.canonical("What's the latest JUPAS deadline? My ID is 123456"), "JUPAS official deadlines")
         XCTAssertNil(TutorPublicTopic.canonical("latest pineapple prices"))
+        for topic in ["HKDSE", "JUPAS", "Apple", "NASA", "James Webb Space Telescope",
+                      "International Space Station", "Olympic Games", "United Nations"] {
+            for suffix in ["official timetable", "official deadlines", "latest official announcements"] {
+                let query = topic + " " + suffix
+                XCTAssertEqual(TutorPublicTopic.canonical(query), query)
+            }
+        }
         XCTAssertEqual(publicQuery.flatMap { TutorPublicTopic.canonical($0) }, publicQuery)
         XCTAssertNil(TutorPublicTopic.query("不要联网，香港什么天气？", forced: false, originalAuthorized: true))
         XCTAssertNil(TutorPublicTopic.query("My student number is PRIVATE-123", forced: true, originalAuthorized: false))

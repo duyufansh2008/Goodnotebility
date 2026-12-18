@@ -29796,6 +29796,91 @@
           }
         }
       }
+    },
+    "公开检索词：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public search terms: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開搜尋詞：%@"
+          }
+        }
+      }
+    },
+    "仅搜索可识别的公开主题，不发送问题原文。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search only recognized public topics, not your original question."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只搜尋可識別的公開主題，不會傳送問題原文。"
+          }
+        }
+      }
+    },
+    "只使用本次问题原文搜索，不附带画面、附件或历史。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search with this question only, without canvas content, attachments, or history."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只使用本次問題原文搜尋，不附帶畫面、附件或紀錄。"
+          }
+        }
+      }
+    },
+    "此接口不支持网页搜索；不会转用其他服务。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This endpoint does not support web search. No other service will be used."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此介面不支援網頁搜尋，不會改用其他服務。"
+          }
+        }
+      }
+    },
+    "当前未启用网页搜索。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search is not enabled."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前未啟用網頁搜尋。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

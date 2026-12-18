@@ -34,11 +34,16 @@ enum TutorPublicTopic {
     // Canonical strings also round-trip through retry/revocation checks without accessing the composer.
     static func canonical(_ text: String) -> String? {
         let q = text.lowercased()
+        // Match ASCII names as whole words rather than substrings (“pineapple” is not “Apple”);
+        // normalize once per question, rather than compiling a regex for each candidate while typing.
+        func tokens(_ value: String) -> String {
+            let bytes = value.utf8.map { ((97...122).contains($0) || (48...57).contains($0)) ? $0 : 32 }
+            return String(decoding: bytes, as: UTF8.self).split(separator: " ").joined(separator: " ")
+        }
+        let latin = " " + tokens(q) + " "
         func has(_ words: [String]) -> Bool { words.contains { word in
-            guard word.unicodeScalars.allSatisfy({ $0.isASCII }) else { return q.contains(word) }
-            // Match public names as words (e.g. not “pineapple” / “Apple”).
-            let expression = "(?<![a-z0-9])" + NSRegularExpression.escapedPattern(for: word) + "(?![a-z0-9])"
-            return q.range(of: expression, options: .regularExpression) != nil
+            if word.unicodeScalars.allSatisfy({ $0.isASCII }) { return latin.contains(" " + tokens(word) + " ") }
+            return q.contains(word)
         } }
         let found = places.filter { has($0.1) }
         if has(["weather","forecast","天气","天氣","预报","預報","气温","氣溫","会下雨","會下雨"]), found.count == 1 {
@@ -53,7 +58,7 @@ enum TutorPublicTopic {
         let matched = topics.filter { has($0.1) }
         guard matched.count == 1, asksForSources(q) else { return nil }
         let kind: String
-        if has(["deadline","截止"]) { kind = "official deadlines" }
+        if has(["deadline","deadlines","截止"]) { kind = "official deadlines" }
         else if has(["timetable","schedule","时间表","時間表","日程"]) { kind = "official timetable" }
         else { kind = "latest official announcements" }
         return matched[0].0 + " " + kind
