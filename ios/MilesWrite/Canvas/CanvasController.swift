@@ -671,7 +671,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         super.viewDidAppear(animated)
         synchronizeAppearance()
         alignInkSurface()
-        if ready { canvas.becomeFirstResponder() }
+        // An inline editor can already be active when this appearance finishes.
+        // Leave its native text session in charge instead of stealing its responder.
+        if ready, inlineText == nil { canvas.becomeFirstResponder() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -2048,6 +2050,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
     }
 
+    /// For a new placement, membership (not the selected ID) acknowledges that the canvas accepted it.
+    /// A rejected edit must never consume the caller's ready-to-place preview.
+    func placeStagedBlock(_ block: BoardBlock, centerNew: Bool) -> Bool {
+        apply(block, centerNew: centerNew)
+        // New objects are normally appended. Keep the general membership check for other layouts.
+        guard blocks.last?.id == block.id || blocks.contains(where: { $0.id == block.id }) else {
+            if issue == nil {
+                issue = block.kind == .pdf
+                    ? String(localized: "PDF 还未放入笔记。请完成当前操作后再试。")
+                    : String(localized: "内容还未放入笔记。请完成当前操作后再试。")
+            }
+            return false
+        }
+        return true
+    }
+
     func apply(_ incoming: BoardBlock, centerNew: Bool = true) {
         if let focus, incoming.id != focus.id,
            focus.original.blocks.contains(where: { $0.id == incoming.id }) { return }
@@ -2759,12 +2777,13 @@ extension CanvasController {
                     canvas.contentSize.width - canvas.bounds.width + inset.right)
         let y = max(-inset.top, min(canvas.contentOffset.y,
                                     canvas.contentSize.height - canvas.bounds.height + inset.bottom))
-        let offset = CGPoint(x: x, y: y)
-        if canvas.contentOffset != offset { canvas.contentOffset = offset }
+        let requestedOffset = CGPoint(x: x, y: y)
+        if canvas.contentOffset != requestedOffset { canvas.contentOffset = requestedOffset }
         let page = pages.index(visible.midY)
         if currentPage != page { currentPage = page }
-        let z = canvas.zoomScale
-        let clip = PageClip(rows: pages.visible(visible), zoom: z, offset: offset)
+        // UIScrollView may align the requested offset to display pixels. Keep
+        // the cache and both masks in the same viewport as the visible paper.
+        let clip = PageClip(rows: pages.visible(visible), zoom: canvas.zoomScale, offset: canvas.contentOffset)
         // Layout, selection and scroll callbacks can repeat the exact same viewport.
         // Always constrain scrolling and publish the current page before considering reuse.
         if clip == appliedPageClip, canvas.layer.mask === paperMask, objects.layer.mask === objectMask,
@@ -2772,7 +2791,8 @@ extension CanvasController {
            paperMask.path != nil, objectMask.path != nil { return }
         let shape = CGMutablePath()
         for i in clip.rows {
-            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: z, y: z)).offsetBy(dx: -x, dy: -y))
+            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: clip.zoom, y: clip.zoom))
+                .offsetBy(dx: -clip.offset.x, dy: -clip.offset.y))
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -2975,10 +2995,10 @@ extension CanvasController {
         return blocks.first { $0.id == id }
     }
 
-    func beginCanvasText(at point: CGPoint) {
+    func beginCanvasText(at point: CGPoint, afterViewUpdate: Bool = false) {
         guard ready else { return }
         if let item = hit(point), item.kind == .text {
-            beginCanvasText(item, existing: true, caretAt: point)
+            beginCanvasText(item, existing: true, caretAt: point, afterViewUpdate: afterViewUpdate)
             return
         }
         let page = pages.map { $0.frame($0.index(point.y)) }
@@ -2993,10 +3013,12 @@ extension CanvasController {
             frame.origin.y = max(page.minY, min(frame.minY, page.maxY - height))
         }
         beginCanvasText(BoardBlock(kind: .text, title: "文字", frame: frame,
-                                   color: tools.textColor ?? "#282828", size: size), existing: false)
+                                   color: tools.textColor ?? "#282828", size: size), existing: false,
+                        afterViewUpdate: afterViewUpdate)
     }
 
-    func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil) {
+    func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil,
+                         afterViewUpdate: Bool = false) {
         guard ready, !inkBusy, requested.kind == .text else { return }
         if inlineText?.seed.id == requested.id { return }
         finishCanvasText()
@@ -3050,6 +3072,28 @@ extension CanvasController {
         typingOnCanvas = true
         view.addSubview(input)
         positionObjects()
+        view.keyboardLayoutGuide.followsUndockedKeyboard = true
+        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
+            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        if afterViewUpdate {
+            // A SwiftUI tap arrives during an onChange update. Let that
+            // transaction attach the field before asking UIKit for focus.
+            DispatchQueue.main.async { [weak self, weak s, weak window = view.window] in
+                guard let self, let s, self.inlineText === s else { return }
+                guard let window, window.isKeyWindow, window.windowScene?.activationState == .foregroundActive,
+                      self.viewIfLoaded?.window === window, s.editor.window === window else {
+                    self.finishCanvasText(cancel: true)
+                    return
+                }
+                self.activateCanvasText(s, caretAt: point)
+            }
+        } else {
+            activateCanvasText(s, caretAt: point)
+        }
+    }
+
+    private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
+        let input = s.editor
         guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
         if let point {
             let boardPoint = CGPoint(x: point.x * canvas.zoomScale - worldOffset.x, y: point.y * canvas.zoomScale - worldOffset.y)
@@ -3058,9 +3102,6 @@ extension CanvasController {
             }
         }
         if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .layoutChanged, argument: input) }
-        view.keyboardLayoutGuide.followsUndockedKeyboard = true
-        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
-            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         revealCanvasCaret()
     }
 
