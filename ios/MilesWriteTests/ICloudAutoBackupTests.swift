@@ -33,6 +33,39 @@ final class ICloudAutoBackupTests: XCTestCase {
     }
 
     @MainActor
+    func testPortableAttachmentBudgetCountsEveryPayloadAndPreservesTheCallersError() throws {
+        var block = BoardBlock(kind: .image, data: Data([1]))
+        block.thumbnail = Data([2])
+        block.milesPaper = Data([3])
+        block.webPages = [.init(width: 1, height: 1, image: Data([4]), png: true)]
+        block.pageInk = [0: Data([5])]
+        block.documentInk = [1: Data([6])]
+        var recording = Recording()
+        recording.clips = [.init(duration: 1, audio: Data([7]))]
+        let blocks = [block, BoardBlock(kind: .recording, recording: recording)]
+        // Budgeting is independent from document validity: each of the seven byte
+        // sources counts, across blocks; equality is allowed.
+        try NotebookBackup.checkAttachmentBudget(blocks, limit: 7, oversized: ICloudBackupFailure.tooLarge)
+        XCTAssertThrowsError(try NotebookBackup.checkAttachmentBudget(blocks, limit: 6, oversized: ICloudBackupFailure.tooLarge)) {
+            XCTAssertEqual($0 as? ICloudBackupFailure, .tooLarge)
+        }
+        XCTAssertThrowsError(try NotebookBackup.checkAttachmentBudget(blocks, limit: 6, oversized: DriveV2Staging.Failure.tooLarge)) {
+            guard case DriveV2Staging.Failure.tooLarge = $0 else { return XCTFail("Wrong Drive limit error") }
+        }
+    }
+
+    @MainActor
+    func testEncodedArchiveStillHonoursTheLimitWhenThereAreNoAttachments() {
+        XCTAssertThrowsError(try NotebookBackup.archive(Board(), limit: 1, oversized: DriveV2Staging.Failure.tooLarge)) {
+            guard case DriveV2Staging.Failure.tooLarge = $0 else { return XCTFail("Wrong Drive archive error") }
+        }
+        XCTAssertThrowsError(try NotebookBackup.archive(Board(), limit: 1)) {
+            XCTAssertEqual(($0 as NSError).domain, NSCocoaErrorDomain)
+            XCTAssertEqual(($0 as NSError).code, CocoaError.Code.fileReadTooLarge.rawValue)
+        }
+    }
+
+    @MainActor
     func testOnlyDurableArchivesAndServerAcknowledgementsCount() async throws {
         let suite = UUID().uuidString, root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
