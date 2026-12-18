@@ -426,6 +426,29 @@ extension SettingsTests {
         }
     }
 
+    func testTutorialBookmarkResumesWithoutChangingTheFirstOffer() throws {
+        let suite = "TutorialBookmarkTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), .write)
+        defaults.set(TutorialLaunch.State.seen.rawValue, forKey: TutorialLaunch.key)
+        for chapter in TutorialChapter.allCases {
+            TutorialBookmark.save(chapter, defaults: defaults)
+            XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), chapter)
+            XCTAssertEqual(TutorialBookmark.start(firstVisit: true, defaults: defaults), .write)
+        }
+        // Merely visiting the last lesson is not the same as tapping Done.
+        XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), .keep)
+        TutorialBookmark.clear(defaults: defaults)
+        XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), .write)
+        XCTAssertNil(defaults.object(forKey: TutorialBookmark.key))
+        XCTAssertEqual(defaults.string(forKey: TutorialLaunch.key), TutorialLaunch.State.seen.rawValue)
+
+        defaults.set(999, forKey: TutorialBookmark.key)
+        XCTAssertEqual(TutorialBookmark.start(firstVisit: false, defaults: defaults), .write)
+    }
+
     func testNotebookPDFScopeNeverGuessesFromViewport() throws {
         let selectedPDF = BoardBlock(kind: .pdf, title: "Handout")
         let selectedImage = BoardBlock(kind: .image, title: "Photo")
