@@ -807,10 +807,41 @@ actor DocumentRasterizer {
     }
 }
 
+/// Admission for replaceable quality refinements of one already-displayed tile.
+/// A late completion from an unmounted or replaced tile cannot drain a new generation.
+struct PDFTileRefinementSlot<Request> {
+    struct Work {
+        let ticket: UInt64
+        let request: Request
+    }
+    private var serial: UInt64 = 0
+    private var active: UInt64?
+    private var pending: Request?
+
+    mutating func offer(_ request: Request) -> Work? {
+        guard active == nil else { pending = request; return nil }
+        serial &+= 1
+        active = serial
+        return Work(ticket: serial, request: request)
+    }
+
+    mutating func finish(_ ticket: UInt64) -> Work? {
+        guard active == ticket else { return nil }
+        active = nil
+        guard let next = pending else { return nil }
+        pending = nil
+        return offer(next)
+    }
+
+    mutating func clear() { active = nil; pending = nil }
+}
+
 /// One image per page in or immediately adjacent to the viewport. A zoom tier
 /// change keeps the current image visible until the replacement is ready.
 @MainActor
 final class PDFPageTile: UIImageView {
+    private typealias Render = @MainActor () async -> Void
+    private var refinements = PDFTileRefinementSlot<Render>()
     private var task: Task<Void, Never>?
     private var tier: CGFloat = 0
     private var source: Data?
@@ -819,9 +850,18 @@ final class PDFPageTile: UIImageView {
     private var waitingForNeighbour = false
 
     func cancel() {
+        refinements.clear()
         task?.cancel()
         task = nil
         waitingForNeighbour = false
+    }
+
+    private func startRefinement(_ work: PDFTileRefinementSlot<Render>.Work) {
+        task = Task(priority: .userInitiated) { [weak self] in
+            if !Task.isCancelled { await work.request() }
+            guard let self, let next = self.refinements.finish(work.ticket) else { return }
+            self.startRefinement(next)
+        }
     }
 
     func render(_ file: BoardBlock, page: Int, edge: CGFloat, demanded: Bool) {
@@ -833,7 +873,11 @@ final class PDFPageTile: UIImageView {
         guard promoted || !sameSource || tier != next || ink != pageInk else { return }
         let refinementOnly = sameSource && image != nil && displayedInk == pageInk
         if !sameSource { image = nil; displayedInk = nil; source = file.data }
-        cancel()
+        // First pixels, changed content and neighbour promotions never queue
+        // behind an obsolete render. Only same-content quality changes coalesce.
+        let replaceable = demanded && refinementOnly && !promoted
+        if replaceable { task?.cancel() } else { cancel() }
+        let refineAfter = demanded && refinementOnly ? ContinuousClock.now + .milliseconds(100) : nil
         tier = next
         ink = pageInk
         waitingForNeighbour = !demanded
@@ -844,7 +888,7 @@ final class PDFPageTile: UIImageView {
         backgroundColor = .white
         isAccessibilityElement = true
         accessibilityLabel = file.title + " · " + String(page + 1)
-        task = Task(priority: demanded ? .userInitiated : .utility) { [weak self] in
+        let render: Render = { [weak self] in
             let scheduler = LocalWorkScheduler.shared
             var hasPermit = false
             defer { if hasPermit { scheduler.endNeighbourPDF() } }
@@ -854,10 +898,10 @@ final class PDFPageTile: UIImageView {
                     hasPermit = true
                     try Task.checkCancellation()
                     self?.waitingForNeighbour = false
-                } else if refinementOnly {
+                } else if let refineAfter {
                     // Keep the original visible while strokes are active. New
                     // visible content (including changed ink) must not wait.
-                    try await Task.sleep(for: .milliseconds(100))
+                    try await Task.sleep(until: refineAfter, clock: .continuous)
                     try await scheduler.checkpoint(.thumbnail)
                 }
                 try Task.checkCancellation()
@@ -878,6 +922,11 @@ final class PDFPageTile: UIImageView {
                 self?.image = raster
                 self?.displayedInk = pageInk
             } else { self?.tier = 0 }
+        }
+        if replaceable {
+            if let work = refinements.offer(render) { startRefinement(work) }
+        } else {
+            task = Task(priority: demanded ? .userInitiated : .utility) { await render() }
         }
     }
 }
