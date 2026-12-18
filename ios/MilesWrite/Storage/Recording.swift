@@ -144,6 +144,30 @@ private final class QueuedRecordingPCM: @unchecked Sendable {
     }
 }
 
+/// Capture-queue workspace, never a buffer pool for the microphone tap or speech stream.
+/// The converter fills to capacity, so a larger cached buffer is not interchangeable.
+final class RecordingOutputScratch {
+    static let retainedFrameLimit: AVAudioFrameCount = 8192 // 32 KiB of mono Float32 samples.
+    let format: AVAudioFormat
+    private var retained: AVAudioPCMBuffer?
+
+    init(format: AVAudioFormat) { self.format = format }
+
+    func prepare(capacity: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        if let retained, retained.frameCapacity == capacity {
+            retained.frameLength = 0
+            return retained
+        }
+        guard let fresh = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
+        fresh.frameLength = 0
+        // Unusual callback sizes still get exactly their original capacity, but aren't pinned.
+        if capacity <= Self.retainedFrameLimit { retained = fresh }
+        return fresh
+    }
+
+    func reset() { retained = nil }
+}
+
 /// The input tap only copies a buffer. Conversion, AAC and file I/O run on the
 /// serial capture queue. Recognition has a separate, bounded consumer.
 final class AudioCapture: @unchecked Sendable {
@@ -151,7 +175,7 @@ final class AudioCapture: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let queue = DispatchQueue(label: "bar.miles.record", qos: .userInitiated)
     private let pending = DispatchSemaphore(value: 40)
-    private let mono = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+    private let outputScratch = RecordingOutputScratch(format: AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!)
     private var converter: AVAudioConverter?
     private var file: AVAudioFile?
     private var frames = 0
@@ -184,7 +208,7 @@ final class AudioCapture: @unchecked Sendable {
         let node = engine.inputNode
         let format = node.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0, !format.isInterleaved, format.commonFormat == .pcmFormatFloat32,
-              let converter = AVAudioConverter(from: format, to: mono)
+              let converter = AVAudioConverter(from: format, to: outputScratch.format)
         else { throw RecordingError("麦克风暂不可用") }
         self.converter = converter
         node.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 10), format: format) { [weak self] buffer, _ in
@@ -214,7 +238,7 @@ final class AudioCapture: @unchecked Sendable {
     private func consume(_ input: AVAudioPCMBuffer) throws {
         guard !failed, let converter else { return }
         let capacity = AVAudioFrameCount(ceil(Double(input.frameLength) * Self.rate / input.format.sampleRate)) + 64
-        guard let output = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: capacity) else { throw CocoaError(.fileWriteUnknown) }
+        guard let output = outputScratch.prepare(capacity: capacity) else { throw CocoaError(.fileWriteUnknown) }
         var sent = false
         var error: NSError?
         let result = converter.convert(to: output, error: &error) { _, state in
@@ -259,7 +283,7 @@ final class AudioCapture: @unchecked Sendable {
     func stop() {
         if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
         engine.stop()
-        queue.sync { file = nil; speech?.finish(); speech = nil }
+        queue.sync { file = nil; speech?.finish(); speech = nil; outputScratch.reset() }
     }
 
     static func clips(in folder: URL) throws -> [Recording.Clip] {

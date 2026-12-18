@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import Observation
 import os
@@ -22,6 +23,36 @@ final class BoardTests: XCTestCase {
         let completed = slot.begin()
         XCTAssertTrue(slot.finish(completed))
         XCTAssertFalse(slot.owns(completed))
+    }
+
+    func testRecordingConverterScratchKeepsOnlyExactCapacityAndNeverSharesSpeechSamples() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1))
+        let scratch = RecordingOutputScratch(format: format)
+        let first = try XCTUnwrap(scratch.prepare(capacity: 1664))
+        first.frameLength = 2
+        let firstSamples = try XCTUnwrap(first.floatChannelData)[0]
+        firstSamples[0] = 0.25; firstSamples[1] = -0.5
+        let spoken = Array(UnsafeBufferPointer(start: firstSamples, count: Int(first.frameLength)))
+
+        let next = try XCTUnwrap(scratch.prepare(capacity: 1664))
+        XCTAssertTrue(first === next)
+        XCTAssertEqual(next.frameLength, 0)
+        next.frameLength = 1
+        let nextSamples = try XCTUnwrap(next.floatChannelData)[0]
+        nextSamples[0] = 0.75
+        XCTAssertEqual(spoken, [0.25, -0.5])
+
+        let small = try XCTUnwrap(scratch.prepare(capacity: 512))
+        XCTAssertFalse(small === next)
+        XCTAssertEqual(small.frameCapacity, 512)
+        let overLimit = RecordingOutputScratch.retainedFrameLimit + 1
+        let large = try XCTUnwrap(scratch.prepare(capacity: overLimit))
+        let anotherLarge = try XCTUnwrap(scratch.prepare(capacity: overLimit))
+        XCTAssertFalse(large === anotherLarge)
+        XCTAssertEqual(large.frameCapacity, overLimit)
+        XCTAssertTrue(try XCTUnwrap(scratch.prepare(capacity: 512)) === small)
+        scratch.reset()
+        XCTAssertFalse(try XCTUnwrap(scratch.prepare(capacity: 512)) === small)
     }
 
     func testCaptureLimitIsAppliedBeforeWritingTheLastBuffer() {
