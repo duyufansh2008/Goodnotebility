@@ -1,0 +1,151 @@
+"""Read-only merge batch planning; output is never test evidence or merge authority."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def need(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def oid(value):
+    need(isinstance(value, str) and re.fullmatch("[0-9a-f]{40}", value), "invalid Git id")
+    return value
+
+
+FIELDS = """
+number state isDraft baseRefName baseRefOid headRefOid isCrossRepository
+headRepository { nameWithOwner } author { login } mergeable reviewDecision
+potentialMergeCommit { oid tree { oid } parents(first:2) { totalCount nodes { oid } } }
+latestOpinionatedReviews(first:32,writersOnly:true) {
+  pageInfo { hasNextPage } nodes { id state author { __typename login } commit { oid } }
+}
+"""
+
+
+def snapshot(repo, numbers):
+    owner, name = repo.split("/")
+    fields = " ".join(f"p{n}:pullRequest(number:{n}) {{ {FIELDS} }}" for n in numbers)
+    query = ('query($owner:String!,$name:String!){repository(owner:$owner,name:$name){'
+             'nameWithOwner ref(qualifiedName:"refs/heads/main"){target{oid}} ' + fields + '}}')
+    data = json.loads(subprocess.check_output(
+        ["gh", "api", "--hostname", "github.com", "graphql", "-f", "query=" + query,
+         "-f", "owner=" + owner, "-f", "name=" + name], timeout=30))
+    need(not data.get("errors"), "incomplete GitHub response")
+    result = data["data"]["repository"]
+    need(result["nameWithOwner"] == repo, "repository changed")
+    base = oid(result["ref"]["target"]["oid"])
+    return base, [member(repo, base, n, result[f"p{n}"]) for n in numbers]
+
+
+def member(repo, base, n, pr):
+    need(pr and pr["number"] == n and pr["state"] == "OPEN" and pr["isDraft"] is False
+         and pr["isCrossRepository"] is False and pr["headRepository"]["nameWithOwner"] == repo
+         and pr["baseRefName"] == "main" and pr["baseRefOid"] == base, f"#{n}: ineligible PR/base")
+    head = oid(pr["headRefOid"])
+    merge = pr["potentialMergeCommit"]
+    need(pr["mergeable"] == "MERGEABLE" and merge and merge["parents"]["totalCount"] == 2 and
+         [p["oid"] for p in merge["parents"]["nodes"]] == [base, head], f"#{n}: stale/conflicting preview")
+    reviews = pr["latestOpinionatedReviews"]
+    need(pr["reviewDecision"] == "APPROVED" and reviews["pageInfo"]["hasNextPage"] is False
+         and all(r["state"] != "CHANGES_REQUESTED" for r in reviews["nodes"]), f"#{n}: missing/unclear approval")
+    author = pr["author"]["login"].casefold()
+    approvals = sorted(r["id"] for r in reviews["nodes"] if r["state"] == "APPROVED" and r["commit"]
+                       and r["commit"]["oid"] == head and r["author"] and r["author"]["__typename"] == "User"
+                       and r["author"]["login"].casefold() != author)
+    need(approvals, f"#{n}: no independent writer approval of this head")
+    return {"pr": n, "head": head, "individual_candidate": oid(merge["oid"]),
+            "individual_tree": oid(merge["tree"]["oid"]), "approvals": approvals}
+
+
+def git(cwd, env, *args, data=None):
+    return subprocess.run(["git", "-C", str(cwd), *args], env=env, input=data,
+                          stdout=subprocess.PIPE, check=True, timeout=90).stdout
+
+
+def plan(repo, numbers, checkout, read=snapshot):
+    need(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo), "invalid repository")
+    need(2 <= len(numbers) <= 4 and len(set(numbers)) == len(numbers) and
+         all(type(n) is int and n > 0 for n in numbers), "supply 2–4 distinct PR numbers, in order")
+    initial = read(repo, numbers)
+    base, members = initial
+    need(len({m["head"] for m in members}) == len(members), "duplicate head")
+    # The trusted clone supplies immutable objects only. The scratch bare repo has no
+    # checkout, hooks, configured merge drivers or remote, and never writes to the clone.
+    with tempfile.TemporaryDirectory(prefix="goodnote-batch-") as scratch:
+        env = {"PATH": os.environ["PATH"], "HOME": scratch, "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1", "GIT_NO_REPLACE_OBJECTS": "1",
+               "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+        for role in ("AUTHOR", "COMMITTER"):
+            for key, value in (("NAME", "Batch planner"), ("EMAIL", "batch@invalid"),
+                               ("DATE", "2000-01-01T00:00:00Z")):
+                env[f"GIT_{role}_{key}"] = value
+        objects = os.fsdecode(git(checkout, env, "rev-parse", "--path-format=absolute",
+                                  "--git-path", "objects").rstrip(b"\n"))
+        need(Path(objects).is_absolute() and "\n" not in objects and "\r" not in objects,
+             "unsupported object directory")
+        git(scratch, env, "init", "--bare", "--quiet", "--template=")
+        (Path(scratch) / "objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
+
+        def run(*args, data=None):
+            return git(scratch, env, *args, data=data)
+
+        def tree(left, right):
+            return oid(run("merge-tree", "--write-tree", "--no-messages", left, right).decode().strip())
+
+        # Independent work often shares release notes. Permit that overlap only when Git
+        # can reconcile it; changes to any shared source, tests or configuration stay separate.
+        notes = {b"CHANGELOG.md", b"ios/CHANGELOG.md"}
+        current, used = base, set()
+        for m in members:
+            head = m["head"]
+            single = tree(base, head)
+            need(single == m["individual_tree"], f"#{m['pr']}: local tree differs from GitHub preview")
+            paths = set(run("diff", "--no-renames", "--no-ext-diff", "--name-only", "-z",
+                            base, single, "--").split(b"\0")) - {b""}
+            need(paths and not (paths.intersection(used) - notes), f"#{m['pr']}: empty or overlapping changes")
+            used.update(paths)
+            combined = single if current == base else tree(current, head)
+            need(combined != run("rev-parse", current + "^{tree}").decode().strip(),
+                 f"#{m['pr']}: no new change in the combined result")
+            # Reject implicit directory moves or other interactions that silently change a
+            # disjoint source edit. Compare modes, blob IDs and byte-exact names, not just lines.
+            args = ("--", ".", ":(top,exclude)CHANGELOG.md", ":(top,exclude)ios/CHANGELOG.md")
+            def delta(left, right):
+                return run("diff", "--raw", "--no-abbrev", "--no-renames", "-z", left, right, *args)
+            need(delta(current, combined) == delta(base, single), f"#{m['pr']}: changed source delta")
+            current = oid(run("commit-tree", combined, "-p", current, "-p", head,
+                              data=f"reviewed batch step #{m['pr']}\n".encode()).decode().strip())
+    need(read(repo, numbers) == initial, "main, head, merge preview or review changed during planning")
+    payload = {"schema": 1, "mode": "dry-run", "merge_authorized": False, "tests_run": False,
+               "repository": repo, "base": base, "ordered_members": members,
+               "combined_commit": current, "combined_tree": combined}
+    payload["plan_sha256"] = hashlib.sha256(json.dumps(payload, sort_keys=True,
+        separators=(",", ":")).encode()).hexdigest()
+    return payload
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--repo", required=True, metavar="OWNER/REPO")
+    p.add_argument("--checkout", default=".", help="trusted full checkout with all selected heads and main")
+    p.add_argument("--expect", help="require digest from an earlier plan")
+    p.add_argument("pr", type=int, nargs="+", help="2–4 PR numbers, merge order left to right")
+    a = p.parse_args()
+    result = plan(a.repo, a.pr, a.checkout)
+    need(a.expect is None or a.expect == result["plan_sha256"], "previous plan expired or inputs reordered")
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, TypeError, AttributeError, KeyError, OSError, subprocess.SubprocessError) as exc:
+        sys.exit(f"No batch plan; use separate PR review/verification. {exc}")
