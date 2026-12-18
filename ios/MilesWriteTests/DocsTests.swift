@@ -1309,6 +1309,21 @@ extension DocsTests {
         XCTAssertFalse(choice.allowsPDFPageInsertion)
         XCTAssertEqual(choice.block.data, bytes)
         XCTAssertNotNil(Documents.preview(choice.block, maxSize: CGSize(width: 100, height: 150)))
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = BoardStore(url: folder.appendingPathComponent("retained-original.mwpk"))
+        try store.save(Board(blocks: [choice.block]))
+        let restored = try XCTUnwrap(store.load().blocks.first)
+        XCTAssertEqual(restored.id, choice.block.id)
+        let restoredBytes = try XCTUnwrap(restored.data)
+        XCTAssertEqual(restoredBytes, bytes)
+        let restoredPDF = try Documents.extractionPDF(restoredBytes)
+        XCTAssertEqual(restoredPDF.pageCount, 2)
+        XCTAssertTrue(restoredPDF.allowsCopying)
+        XCTAssertFalse(try Documents.pdfForPlacement(named: restored.title, data: restoredBytes).allowsPDFPageInsertion)
+
         XCTAssertThrowsError(try NotePages.splitPDF(choice.block)) { error in
             XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
         }
