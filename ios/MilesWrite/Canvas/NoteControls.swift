@@ -54,7 +54,8 @@ extension WritingDesk {
                 board.editPages(sheets, focus: index)
             }
             Divider().frame(height: 20)
-            pageAction("导入", "square.and.arrow.down") { panel = .importFile }
+            pageAction("导入", "square.and.arrow.down", action: beginDeskFileImport)
+                .disabled(busy)
             if VNDocumentCameraViewController.isSupported {
                 pageAction("扫描", "doc.viewfinder") { panel = .scanner }
             }
