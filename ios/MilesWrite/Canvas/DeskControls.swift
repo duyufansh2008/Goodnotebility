@@ -320,8 +320,8 @@ extension WritingDesk {
 
     @ViewBuilder private func contextualControls(_ layout: DeskLayout) -> some View {
         if !filesOpen && !board.palette && board.pencilMenu == nil &&
-            (board.status == .unreadable || staged != nil || board.inkSelection != nil || board.activeBlock != nil) {
-            if board.status == .unreadable {
+            (board.requiresReadRetry || staged != nil || board.inkSelection != nil || board.activeBlock != nil) {
+            if board.requiresReadRetry {
                 contextualBar.frame(width: layout.workWidth)
                     .position(x: layout.workCenter, y: layout.work.midY)
             } else if staged == nil, board.instrument == .lasso, let ink = board.inkSelection {
@@ -466,7 +466,7 @@ extension WritingDesk {
     @ViewBuilder private func statusBar(width: CGFloat) -> some View {
         let failed = board.status == .failed
         HStack(spacing: 6) {
-            if failed || board.status == .unreadable {
+            if failed || board.requiresReadRetry {
                 Button {
                     if failed { board.save() } else { board.restore() }
                 } label: {
@@ -515,11 +515,11 @@ extension WritingDesk {
     }
 
     @ViewBuilder private var contextualBar: some View {
-        if board.status == .unreadable {
+        if board.requiresReadRetry {
             VStack {
                 Text(LocalizedStringKey(board.status.rawValue))
                 Button("重新读取") { board.restore() }.buttonStyle(.borderedProminent)
-                if book.store.hasPrevious {
+                if board.status == .unreadable, book.store.hasPrevious {
                     Button("恢复上次保存的副本") { perform { try library.recoverPrevious(book) } }
                 }
             }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))

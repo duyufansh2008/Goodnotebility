@@ -57,6 +57,7 @@ final class CanvasInkControlState {
 final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
     enum Status: String {
         case saved = "已保存到本机", pending = "待保存", failed = "保存失败，点按重试"
+        case openingChanged = "笔记正在更新，请重新读取"
         case unreadable = "无法读取画板，原文件已保留"
     }
     private static func makeHistory() -> UndoManager {
@@ -170,7 +171,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var onSavedBlocks: (([BoardBlock]) -> Void)?
     private var editedBlocks = Set<String>()
     var recognizesQuestionsSince = Date()
-    var canLeaveAfterLoad: Bool { ready || status == .unreadable }
+    var requiresReadRetry: Bool { status == .openingChanged || status == .unreadable }
+    var canLeaveAfterLoad: Bool { ready || requiresReadRetry }
+    // Navigating away is harmless when no edit was admitted. Importing a file
+    // into a transiently unavailable board is not.
+    var canHandleQueuedOpen: Bool { ready || status == .unreadable }
     // Before the controller is mounted, no edit can be pending. During the
     // first layout we still require a successful (or explicitly failed) restore.
     var canLeaveWithoutLoading: Bool { !isViewLoaded && !restoring }
@@ -687,7 +692,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func restoreIfNeeded() {
-        guard !ready, !restoring, status != .unreadable, !canvas.bounds.isEmpty else { return }
+        guard !ready, !restoring, !requiresReadRetry, !canvas.bounds.isEmpty else { return }
         if !observingHistory {
             observingHistory = true
             for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup,
@@ -702,18 +707,26 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func restore() {
         guard !ready, !restoring, let owner = openingOwnerGeneration() else { return }
         restoring = true
+        var budget = PagedOpening.CompleteReadBudget()
         do {
-            let openedFiles = try store.journalFiles()
-            if let ticket = PagedOpening.ticket(store: store, files: openedFiles) {
-                beginOpening(ticket, files: openedFiles, owner: owner)
-                return
+            if PagedOpening.enabled {
+                let files = try store.journalFiles()
+                if let ticket = PagedOpening.ticket(store: store, files: files) {
+                    beginOpening(projection: (ticket, files), owner: owner, budget: budget)
+                    return
+                }
             }
-            defer { restoring = false }
-            try installOpenedBoard(store.load(), files: openedFiles)
-        } catch {
+            let (loaded, revision) = try PagedOpening.complete(store)
+            try installOpenedBoard(loaded, files: revision)
             restoring = false
-            canvas.isUserInteractionEnabled = false
-            status = .unreadable
+        } catch {
+            if budget.retry(after: error) {
+                // Do not synchronously decode a second large notebook on main.
+                beginOpening(projection: nil, owner: owner, budget: budget)
+            } else {
+                restoring = false
+                showOpeningFailure(error)
+            }
         }
     }
 
@@ -798,7 +811,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         positionObjects()
     }
 
-    private func beginOpening(_ ticket: PagedOpening.Ticket, files: BoardStore.JournalFiles, owner: UInt64) {
+    private func beginOpening(projection: (PagedOpening.Ticket, BoardStore.JournalFiles)?,
+                              owner: UInt64, budget initial: PagedOpening.CompleteReadBudget) {
         let epoch = UUID(), source = store
         openingEpoch = epoch
         openingReadOnly = true
@@ -808,29 +822,43 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         view.addSubview(surface)
         openingSurface = surface
         openingTask = Task { [weak self] in
-            let preview = try? await PagedOpening.Loader.shared.project(source, ticket: ticket, files: files)
-            guard !Task.isCancelled, self?.openingEpoch == epoch else { return }
-            guard self?.openingOwnerGeneration() == owner else { self?.finishOpening(); return }
-            if let preview, let surface = self?.openingSurface, (try? source.journalFiles()) == files {
-                surface.show(preview)
+            if let (ticket, files) = projection {
+                let preview = try? await PagedOpening.Loader.shared.project(source, ticket: ticket, files: files)
+                guard !Task.isCancelled, self?.openingEpoch == epoch else { return }
+                guard self?.openingOwnerGeneration() == owner else { self?.finishOpening(); return }
+                if let preview, let surface = self?.openingSurface, (try? source.journalFiles()) == files {
+                    surface.show(preview)
+                }
             }
-            // Even an invalid/missing projection never makes the real notebook
-            // unreadable. Always take the existing authoritative loader next.
-            do {
-                let (loaded, revision) = try await PagedOpening.Loader.shared.complete(source)
-                guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
-                guard self.openingOwnerGeneration() == owner else { self.finishOpening(); return }
-                try self.installOpenedBoard(loaded, files: revision)
-                self.finishOpening()
-                if self.viewIfLoaded?.window != nil { self.canvas.becomeFirstResponder() }
-            } catch {
-                guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
-                self.finishOpening()
-                guard self.openingOwnerGeneration() == owner else { return }
-                self.canvas.isUserInteractionEnabled = false
-                self.status = .unreadable
+            // Keep the authorized read-only surface while retrying. There is
+            // still just one authoritative install and one original owner.
+            var budget = initial
+            while !Task.isCancelled, self?.openingEpoch == epoch {
+                guard self?.openingOwnerGeneration() == owner else { self?.finishOpening(); return }
+                do {
+                    let (loaded, revision) = try await PagedOpening.Loader.shared.complete(source)
+                    guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
+                    guard self.openingOwnerGeneration() == owner else { self.finishOpening(); return }
+                    try self.installOpenedBoard(loaded, files: revision)
+                    self.finishOpening()
+                    if self.viewIfLoaded?.window != nil { self.canvas.becomeFirstResponder() }
+                    return
+                } catch {
+                    guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
+                    guard self.openingOwnerGeneration() == owner else { self.finishOpening(); return }
+                    if budget.retry(after: error) { continue }
+                    self.finishOpening()
+                    self.showOpeningFailure(error)
+                    return
+                }
             }
         }
+    }
+
+    private func showOpeningFailure(_ error: Error) {
+        guard !(error is CancellationError) else { return }
+        canvas.isUserInteractionEnabled = false
+        status = error is BoardStore.SaveConflict ? .openingChanged : .unreadable
     }
 
     private func finishOpening() {

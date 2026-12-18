@@ -379,6 +379,39 @@ final class BoardTests: XCTestCase {
 
     #endif
 
+    func testOpeningSnapshotSeparatesRevisionChangeFromStableCorruptOrMissingData() throws {
+        var revision = 1
+        let snapshot = try PagedOpening.stableSnapshot(observe: { revision }, read: { "whole snapshot" })
+        XCTAssertEqual(snapshot.0, "whole snapshot")
+        XCTAssertEqual(snapshot.1, 1)
+
+        XCTAssertThrowsError(try PagedOpening.stableSnapshot(observe: { revision }, read: {
+            revision += 1
+            return "too old to install"
+        })) { XCTAssertTrue($0 is BoardStore.SaveConflict) }
+
+        let corrupt = CocoaError(.fileReadCorruptFile), missing = CocoaError(.fileReadNoSuchFile)
+        for error in [corrupt, missing] {
+            XCTAssertThrowsError(try PagedOpening.stableSnapshot(observe: { revision }, read: { () throws -> String in
+                throw error
+            })) { XCTAssertEqual(($0 as? CocoaError)?.code, error.code) }
+        }
+        // If both happen, check the NEW snapshot, never the superseded one.
+        // A real corruption error on the replacement will still be reported.
+        XCTAssertThrowsError(try PagedOpening.stableSnapshot(observe: { revision }, read: { () throws -> String in
+            revision += 1
+            throw corrupt
+        })) { XCTAssertTrue($0 is BoardStore.SaveConflict) }
+
+        var budget = PagedOpening.CompleteReadBudget()
+        XCTAssertFalse(budget.retry(after: corrupt))
+        XCTAssertFalse(budget.retry(after: missing))
+        XCTAssertFalse(budget.retry(after: CancellationError()))
+        XCTAssertTrue(budget.retry(after: BoardStore.SaveConflict()))
+        XCTAssertTrue(budget.retry(after: BoardStore.SaveConflict()))
+        XCTAssertFalse(budget.retry(after: BoardStore.SaveConflict()))
+    }
+
     func testOpeningWindowDoesNotPaintPartialViewportOrTreatReservedSheetAsWritable() {
         var pages = NotePages()
         pages.sheets = (0..<6).map { _ in .init() }

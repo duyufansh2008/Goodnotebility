@@ -201,6 +201,11 @@ struct QuestionBoard: View {
                 if compactGrid && loaded { questionGrid }
                 if board.status == .unreadable {
                     ContentUnavailableView("无法读取画板，原文件已保留", systemImage: "exclamationmark.triangle")
+                } else if board.status == .openingChanged {
+                    VStack(spacing: 8) {
+                        Text(LocalizedStringKey(board.status.rawValue))
+                        Button("重新读取") { board.restore() }.buttonStyle(.borderedProminent)
+                    }.padding()
                 } else if !loaded {
                     if error == nil { ProgressView() }
                 } else if cards.isEmpty && board.blocks.isEmpty && board.drawing.strokes.isEmpty {

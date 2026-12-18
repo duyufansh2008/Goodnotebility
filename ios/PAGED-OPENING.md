@@ -69,3 +69,9 @@ xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWrite -configuration 
 - **还原**：读取三页的 `Window` 与 `CompleteArchive` 是不同类型；导出历史需明确回执，声称导出当前版本时必须匹配当前回执。恢复只打开已存在的临时库，在同一 SQLite 快照中核验第一次写入的原始笔记摘要和完整冷页；锁定、未找到、原件已换或冷页损坏时不生成恢复候选。启动时允许 SQLite 恢复已有数据库写到一半的日志，但不创建缺失库，不改原始笔记。仍未给生产版安装新数据库或路由导出、备份、同步。
 - **跨页撤销**：调试协调器将窗口加载票据、页标识、历史和确切磁盘回执绑在同一会话。写入成功才登记撤销；撤销和重做生成新的修订，不使过期页面或旧回执复活。原生完整编辑器继续使用自己的撤销管理器。整个调试流程尚未在真实编辑器挂载，不能宣称已支持原生橡皮、套索跨页。
 - **证据**：`PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s ios/ci -p 'test_paged_stage*.py'` 的 12 项 SQLite 合成测试覆盖终止时机、真实热日志、读快照和并发写入、损坏/缺失冷页和原件锚变化。追加独立 XCTest 源码覆盖画布冻结、冷页与历史撤销、原件逐字节不变、共享资源 v5 继续走完整路径。源码不等于已运行，不能代替手势、真实 Pencil 延迟和正式存储接线验证。
+
+### 打开期间遇到同步的新版本
+
+普通打开与分页预览都先核实读取前后的主文件与后缀回执；准备安装完整画布时再核实一次。读盘期间有新版本只会触发整本重读，不会变成「文件损坏」。一个打开请求最多读三次；第一次同步读取碰到争用，后续放到后台。只对版本冲突重试，保持同一个工作区、笔记身份与打开序列；锁定、换账号或退出会取消，任何迟到结果都不安装。稳定版本的文件缺失、解码失败或损坏仍有原错误。连续争用后显示「笔记正在更新，请重新读取」，不提供向旧备份回滚的按钮，也不消耗尚未处理的导入目标。
+
+`PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s ios/ci -p 'test_paged*.py'`：12 项 SQLite 实验加 6 项有界状态模型和源代码约束通过。新增 `testOpeningSnapshotSeparatesRevisionChangeFromStableCorruptOrMissingData` 原生 XCTest 源码，未执行；运行时仍需验证真实的同步写入、打开竞态、工作区切换和 UIKit 呈现。

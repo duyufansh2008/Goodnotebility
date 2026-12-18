@@ -1388,6 +1388,33 @@ enum PagedOpening {
         }
     }
 
+    struct CompleteReadBudget {
+        private var retries = 2
+        mutating func retry(after error: Error) -> Bool {
+            guard error is BoardStore.SaveConflict, retries > 0 else { return false }
+            retries -= 1
+            return true
+        }
+    }
+
+    /// A revision that moved during decode is not evidence of corruption. But
+    /// any error from a stable revision, including missing/corrupt content, is
+    /// returned unchanged. The caller still rechecks the receipt at admission.
+    static func stableSnapshot<Revision: Equatable, Snapshot>(
+        observe: () throws -> Revision, read: () throws -> Snapshot
+    ) throws -> (Snapshot, Revision) {
+        try Task.checkCancellation()
+        let revision = try observe()
+        let candidate = Result(catching: read)
+        try Task.checkCancellation()
+        guard try observe() == revision else { throw BoardStore.SaveConflict() }
+        return (try candidate.get(), revision)
+    }
+
+    static func complete(_ store: BoardStore) throws -> (Board, BoardStore.JournalFiles) {
+        try stableSnapshot(observe: store.journalFiles, read: store.load)
+    }
+
     // Actor work executes off the editor's actor. Fast A→B navigation cannot
     // queue several simultaneous full PencilKit decodes under memory pressure.
     actor Loader {
@@ -1397,12 +1424,7 @@ enum PagedOpening {
             return try PagedOpening.read(store: store, ticket: ticket, files: files)
         }
         func complete(_ store: BoardStore) throws -> (Board, BoardStore.JournalFiles) {
-            try Task.checkCancellation()
-            let files = try store.journalFiles()
-            let scene = try store.load()
-            try Task.checkCancellation()
-            guard try store.journalFiles() == files else { throw BoardStore.SaveConflict() }
-            return (scene, files)
+            try PagedOpening.complete(store)
         }
     }
 

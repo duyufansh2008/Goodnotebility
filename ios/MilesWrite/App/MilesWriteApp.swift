@@ -469,7 +469,7 @@ struct WritingDesk: View {
                    let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
                 if url.isFileURL && !account.workspaceLocked {
                     showLibrary = false
-                    if board.canLeaveAfterLoad { load(url) }
+                    if board.canHandleQueuedOpen { load(url) }
                     else { openingFile = url }
                 }
             }
@@ -553,7 +553,7 @@ struct WritingDesk: View {
                 observeLocalEdits()
                 bindSync()
             }
-            .onChange(of: board.canLeaveAfterLoad && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
+            .onChange(of: board.canHandleQueuedOpen && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
                 if opened { finishOpen() }
             }
     }
@@ -578,7 +578,7 @@ struct WritingDesk: View {
     }
 
     private func finishOpen() {
-        guard library.current.id == book.id, library.current.directory == book.directory else { return }
+        guard board.canHandleQueuedOpen, library.current.id == book.id, library.current.directory == book.directory else { return }
         if let destination {
             self.destination = nil
             if board.ready, destination.notebook.id == book.id, destination.notebook.directory == book.directory {
