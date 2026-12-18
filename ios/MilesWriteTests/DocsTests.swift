@@ -140,11 +140,27 @@ final class DocsTests: XCTestCase {
         XCTAssertEqual(parsed.rows, rows)
     }
 
-    func testBookOrderLocalTextAndInactiveScript() throws {
+    func testBookOrderLocalTextAndInactiveScript() async throws {
         let data = try XCTUnwrap(Data(base64Encoded: "UEsDBBQAAAAIAGEZjV09rSW2NgAAAD4AAAAWAAAATUVUQS1JTkYvY29udGFpbmVyLnhtbLNJzs8rSczMSy2ysynKzy9Jy8xJVUgrzcnRLUgsybBV8g8I1gcpSc0r0csvSFPSt7PRR2gBAFBLAwQUAAAACABhGY1doaZAxVgAAACfAAAADwAAAE9QUy9jb250ZW50Lm9wZk2O0Q2AIAwFVyEdwC4A7FKwCFEIET4cX4IS+O3dvVRmsicdrGWkFByXqmWoHEXYFRAIf7NTYD3S9vgaL8CFm4WbyXFOlRwSf0UTW9R1M1aWG/Xy93F89QJQSwMEFAAAAAgAYRmNXbSEo3w0AAAAPQAAAA4AAABPUFMvY2gvYS54aHRtbLPJKMnNsbPJSE1MscvITElJzbPRB3NskvJTKu1sCuycMxILSlKLFBxt9AvsbPQhwvpgbQBQSwMEFAAAAAgAYRmNXQ2V2E05AAAAQwAAAA4AAABPUFMvY2gvYi54aHRtbLPJKMnNsbNJyk+ptLMpTi7KLCixy8hMSUnN09C00YcK2BTYOWckFpSkFik42egX2NnoQ9TrgzUDAFBLAQIUAxQAAAAIAGEZjV09rSW2NgAAAD4AAAAWAAAAAAAAAAAAAACAAQAAAABNRVRBLUlORi9jb250YWluZXIueG1sUEsBAhQDFAAAAAgAYRmNXaGmQMVYAAAAnwAAAA8AAAAAAAAAAAAAAIABagAAAE9QUy9jb250ZW50Lm9wZlBLAQIUAxQAAAAIAGEZjV20hKN8NAAAAD0AAAAOAAAAAAAAAAAAAACAAe8AAABPUFMvY2gvYS54aHRtbFBLAQIUAxQAAAAIAGEZjV0NldhNOQAAAEMAAAAOAAAAAAAAAAAAAACAAU8BAABPUFMvY2gvYi54aHRtbFBLBQYAAAAABAAEAPkAAAC0AQAAAAA="))
         let book = try DocumentPackage(data).book()
         XCTAssertEqual(book.pages, ["Chapter B", "Chapter A"])
         XCTAssertEqual(book.chapters, [0: "Chapter B", 1: "Chapter A"])
+        async let parsing = DocumentPackage.readerChapters(data)
+        let reader = try await parsing
+        XCTAssertEqual(reader.pages, book.pages)
+        XCTAssertEqual(reader.chapters, book.chapters)
+    }
+
+    func testCancelledEPUBReaderChildStopsBeforeOpeningArchive() async {
+        let stopped = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            // Bad bytes distinguish an early cancellation from an attempted ZIP read.
+            async let parsing = DocumentPackage.readerChapters(Data([0]))
+            do { _ = try await parsing; return false }
+            catch is CancellationError { return true }
+            catch { return false }
+        }.value
+        XCTAssertTrue(stopped)
     }
 
     func testDelimitedQuotesLineBreakAndLimit() throws {
@@ -660,6 +676,31 @@ extension DocsTests {
         XCTAssertFalse(file.frame.contains(point))
         let window = CGRect(origin: point, size: CGSize(width: 1, height: 1))
         XCTAssertEqual(CanvasSpatialIndex([file.canvasBounds]).candidates(in: window), [0])
+    }
+
+    func testPDFRasterIdleBurstUsesOneWorkerAndKeepsTheLatestDeadline() throws {
+        var idle = PDFRasterIdleWindow()
+        let now = ContinuousClock.now
+        let first = try XCTUnwrap(idle.touch(at: now))
+        XCTAssertEqual(first.first, now + .seconds(20))
+        for step in 1...100 {
+            XCTAssertNil(idle.touch(at: now + .milliseconds(step)))
+        }
+        let deadline = now + .milliseconds(20_100)
+        XCTAssertEqual(idle.wake(first.ticket, at: first.first), .wait(deadline))
+        XCTAssertEqual(idle.wake(first.ticket, at: deadline), .release)
+    }
+
+    func testPDFRasterIdleTrimRejectsOldWakeEvenIfNewAccessHasTheSameTime() throws {
+        var idle = PDFRasterIdleWindow()
+        let now = ContinuousClock.now
+        let old = try XCTUnwrap(idle.touch(at: now))
+        idle.clear()
+        XCTAssertEqual(idle.wake(old.ticket, at: old.first), .stale)
+        let next = try XCTUnwrap(idle.touch(at: now))
+        XCTAssertNotEqual(old.ticket, next.ticket)
+        XCTAssertEqual(idle.wake(old.ticket, at: old.first), .stale)
+        XCTAssertEqual(idle.wake(next.ticket, at: next.first), .release)
     }
 
     func testPDFPageRasterLRUIncludesInkScaleAndCost() throws {
