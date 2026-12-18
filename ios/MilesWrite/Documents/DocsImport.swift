@@ -141,7 +141,7 @@ enum Documents {
     }
 
     enum PDFPageInsertion: Equatable, Sendable {
-        case allowed, unavailable, unverifiedForEncryptedDocument
+        case allowed, unavailable, keepEncryptedOriginal
     }
 
     /// Presentation-only permissions, read from the same bytes as the block.
@@ -377,17 +377,11 @@ enum Documents {
 
     static func pageInsertion(for pdf: PDFDocument) -> PDFPageInsertion {
         let quartz = pdf.documentRef
-        let encrypted = pdf.isEncrypted || quartz?.isEncrypted == true
-        let denied: PDFPageInsertion = encrypted ? .unverifiedForEncryptedDocument : .unavailable
-        guard permitsPDFExtraction(pdf), pdf.allowsDocumentAssembly, let quartz else { return denied }
-        if !encrypted { return .allowed }
-
-        // Splitting rewrites the source as isolated, unencrypted pages. PDFKit
-        // alone can overreport assembly permission for an encrypted document.
-        // Require both layers to agree on encryption and on the current user grant.
-        guard pdf.isEncrypted, quartz.isEncrypted, pdf.permissionsStatus == .user,
-              quartz.accessPermissions.contains([.allowsContentCopying, .allowsDocumentAssembly])
-        else { return denied }
+        // Splitting rewrites pages without the original encryption. PDFKit and
+        // Core Graphics can both report assembly allowed for a restricted PDF.
+        // Preserve the original instead; reading and copy policy are independent.
+        if pdf.isEncrypted || quartz?.isEncrypted == true { return .keepEncryptedOriginal }
+        guard quartz != nil, permitsPDFExtraction(pdf), pdf.allowsDocumentAssembly else { return .unavailable }
         return .allowed
     }
 

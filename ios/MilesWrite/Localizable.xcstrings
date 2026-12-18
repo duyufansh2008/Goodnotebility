@@ -630,19 +630,19 @@
         }
       }
     },
-    "无法确认可拆分此加密 PDF。你仍可保留整份讲义。": {
+    "加密 PDF 仅保留整份讲义，不会拆页。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This encrypted PDF’s page permissions couldn’t be verified. You can still keep the whole handout."
+            "value": "Encrypted PDFs are kept as complete handouts and aren’t split into pages."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法確認能否拆分這份加密 PDF。你仍可保留整份講義。"
+            "value": "加密 PDF 僅保留整份講義，不會拆頁。"
           }
         }
       }
