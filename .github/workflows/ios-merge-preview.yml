@@ -11,14 +11,14 @@ permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: ios-combined-${{ github.sha }}
-  cancel-in-progress: false
-
 jobs:
   verify:
     name: Combined iPad XCTest
-    if: github.event_name != 'push' || !github.event.deleted
+    if: github.event_name != 'push' || (github.event.created && !github.event.deleted)
+    # The personal preview lane is serial. A native queue owns its own group membership.
+    concurrency:
+      group: ios-combined-${{ github.event_name == 'push' && 'personal-main' || github.sha }}
+      queue: max
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -29,6 +29,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Bind run to requested candidate
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -45,8 +46,15 @@ jobs:
               [[ "$GITHUB_REF_NAME" =~ ^ci/merge-preview/pr-([1-9][0-9]*)/([0-9a-f]{40})$ ]]
               number="${BASH_REMATCH[1]}"
               [[ "${BASH_REMATCH[2]}" == "$GITHUB_SHA" ]]
-              python3 ios/ci/merge_candidate.py verify --pr "$number" --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" ;;
+              python3 ios/ci/merge_candidate.py verify --pr "$number" --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+              echo "pr=$number" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
       - name: Test exact combined commit
         run: ios/ci/test.sh full
+      - name: Confirm preview still matches main and the approved PR head
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.candidate.outputs.pr }}
+        run: python3 ios/ci/merge_candidate.py verify --pr "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
