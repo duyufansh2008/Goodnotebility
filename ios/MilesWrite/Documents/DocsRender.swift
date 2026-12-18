@@ -849,6 +849,8 @@ final class PDFPageTile: UIImageView {
     private var displayedInk: Data?
     private var waitingForNeighbour = false
 
+    deinit { task?.cancel() }
+
     func cancel() {
         refinements.clear()
         task?.cancel()
