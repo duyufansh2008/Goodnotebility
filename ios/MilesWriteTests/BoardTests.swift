@@ -135,6 +135,7 @@ final class BoardTests: XCTestCase {
         XCTAssertNil(PagedOwnership.plan(pages, ink: [.init(bounds: border, key: "cross")], groups: [:], blocks: []))
     }
 
+    #if DEBUG
     @MainActor
     func testPagedStageColdWindowPinnedExportsAndMonotonicUndo() async throws {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -216,6 +217,51 @@ final class BoardTests: XCTestCase {
         let empty = try await stage.portable(reverted)
         XCTAssertTrue(try BoardStore.readBackup(empty).drawing.strokes.isEmpty)
     }
+
+    @MainActor
+    func testPagedNativeSurfaceRejectsEraseAndLateEventsWithoutDiscardingInk() async throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "local")
+        var pages = NotePages()
+        pages.sheets = (0..<3).map { _ in .init() }
+        func ink(_ x: Int) -> PKStroke {
+            let points = (0..<8).map { i in
+                PKStrokePoint(location: CGPoint(x: CGFloat(x+i), y: 120), timeOffset: Double(i)/120,
+                              size: CGSize(width: 3, height: 3), opacity: 1, force: 0.6, azimuth: 0, altitude: .pi/2)
+            }
+            return PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: points,
+                            creationDate: Date(timeIntervalSince1970: Double(x))), mask: nil, randomSeed: UInt32(x))
+        }
+        let id = pages.sheets[0].id
+        let first = try await stage.stage(complete: BoardStore.encode(Board(pages: pages)), over: nil)
+        let initial = try await stage.window(revision: first.receipt, active: id)
+        let native = PKCanvasView(frame: CGRect(x: 0, y: 0, width: 768, height: 1086))
+        native.drawing = try XCTUnwrap(initial.sheets.first(where: { $0.id == id })).drawing
+        let gate = try XCTUnwrap(PagedNativeInkGate.bind(native, to: initial))
+        let a = ink(30), b = ink(50)
+        native.drawing = PKDrawing(strokes: [a, b])
+        guard case .append(let edits) = gate.classify(native, current: first.receipt, active: id) else {
+            return XCTFail("A verified append from the bound sheet should be staged")
+        }
+        let committed = try await stage.appendInk(edits, over: first.receipt)
+        let saved = try await stage.window(revision: committed.receipt, active: id)
+        native.drawing = try XCTUnwrap(saved.sheets.first(where: { $0.id == id })).drawing
+        let now = try XCTUnwrap(PagedNativeInkGate.bind(native, to: saved))
+        // Synthesize post-eraser native output. This is not a hardware gesture test.
+        native.drawing = PKDrawing(strokes: [b])
+        guard case .needsCompleteEditor = now.classify(native, current: committed.receipt, active: id),
+              case .needsCompleteEditor = gate.classify(native, current: committed.receipt, active: id),
+              case .needsCompleteEditor = now.classify(native, current: committed.receipt, active: pages.sheets[2].id),
+              case .needsCompleteEditor = now.classify(PKCanvasView(), current: committed.receipt, active: id)
+        else { return XCTFail("Reject destructive, wrong-surface, wrong-page and obsolete changes") }
+        XCTAssertEqual(native.drawing.strokes.count, 1) // never silently reverse the student's edit
+        let bytes = try await stage.portable(committed.receipt)
+        XCTAssertEqual(try BoardStore.readBackup(bytes).drawing.strokes.count, 2) // never overwrite the saved version
+    }
+
+    #endif
 
     func testDryRunPortablePagePartitionDoesNotAdmitLossyOrPrivateData() throws {
         var pages = NotePages()

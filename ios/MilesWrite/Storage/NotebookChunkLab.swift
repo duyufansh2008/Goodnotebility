@@ -471,6 +471,7 @@ private final class ChunkDatabase {
     }
 }
 
+#if DEBUG
 // A staging adapter, not an autosave backend. The only caller today is XCTest.
 // Its namespace cannot collide with the disposable #101 cache or a notebook file.
 // The caller supplies a complete portable input, NEVER a partly resident editor Board.
@@ -503,7 +504,8 @@ actor PagedRevisionStage {
         // A discarded stage is recoverable from its untouched canonical notebook.
         let tmp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
         let root = scratch.resolvingSymlinksInPath().standardizedFileURL
-        guard root.deletingLastPathComponent().path == tmp.path,
+        guard try scratch.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
+              root.deletingLastPathComponent().path == tmp.path,
               UUID(uuidString: root.lastPathComponent) != nil,
               try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
               workspace.utf8.count <= 64 else { throw NotebookChunkLab.Failure.unsupported }
@@ -767,6 +769,73 @@ actor PagedRevisionStage {
         }
     }
 }
+
+// Read-only admission bridge for ONE already-mounted native surface, never a
+// PKCanvasViewDelegate, an UndoManager, or a replacement backing store. Run at
+// a settled edit boundary, not on touch-moved or every drawing notification.
+// Using a page projection as if it were a complete drawing is not permitted.
+@MainActor
+final class PagedNativeInkGate {
+    enum Change {
+        case unchanged
+        case append([PagedRevisionStage.InkAppend])
+        // The view may contain unsaved eraser/lasso edits. Do not reload from
+        // disk or discard it: a future host must hand off BEFORE destructive
+        // gestures, or transactionally translate the actual native operation.
+        case needsCompleteEditor
+    }
+    private weak var surface: PKCanvasView?
+    private let revision: PagedRevisionStage.Receipt
+    private let page: UUID
+    private let baseline: PKDrawing
+    private init(surface: PKCanvasView, revision: PagedRevisionStage.Receipt, page: UUID, baseline: PKDrawing) {
+        self.surface = surface
+        self.revision = revision
+        self.page = page
+        self.baseline = baseline
+    }
+
+    private static func small(_ strokes: [PKStroke]) -> Bool {
+        guard strokes.count <= 384 else { return false }
+        var remaining = 8192
+        for stroke in strokes {
+            guard stroke.path.count <= remaining else { return false }
+            remaining -= stroke.path.count
+        }
+        return true
+    }
+
+    /// The synthetic host installs its active sheet in world coordinates. No
+    /// scroll offset, zoom, predicted stroke, or neighbour is ever written here.
+    static func bind(_ surface: PKCanvasView, to window: PagedRevisionStage.Window) -> PagedNativeInkGate? {
+        guard let active = window.sheets.first(where: { $0.id == window.active }) else { return nil }
+        let actual = surface.drawing
+        guard small(actual.strokes), small(active.drawing.strokes),
+              actual.strokes.count == active.drawing.strokes.count,
+              BoardStore.hasPrefix(actual.strokes, active.drawing),
+              actual.dataRepresentation() == active.drawing.dataRepresentation() else { return nil }
+        return PagedNativeInkGate(surface: surface, revision: window.revision, page: window.active, baseline: actual)
+    }
+
+    // The live owner/revision and active sheet are supplied by the host at the
+    // moment of capture. A stale window cannot write through the actor's CAS.
+    func classify(_ candidate: PKCanvasView, current: PagedRevisionStage.Receipt, active: UUID) -> Change {
+        guard surface === candidate, current == revision, active == page else { return .needsCompleteEditor }
+        let drawing = candidate.drawing, strokes = drawing.strokes, oldCount = baseline.strokes.count
+        guard Self.small(strokes), strokes.count >= oldCount, strokes.count - oldCount <= 128,
+              BoardStore.hasPrefix(strokes, baseline) else { return .needsCompleteEditor }
+        if strokes.count == oldCount {
+            return drawing.dataRepresentation() == baseline.dataRepresentation() ? .unchanged : .needsCompleteEditor
+        }
+        // Refuse opaque or newly recoloured prefixes even when count/geometry
+        // still match. The stage separately checks bounds, groups and slot order.
+        let prefix = PKDrawing(strokes: Array(strokes.prefix(oldCount)))
+        guard prefix.dataRepresentation() == baseline.dataRepresentation() else { return .needsCompleteEditor }
+        return .append(strokes.dropFirst(oldCount).map { .init(sheet: page, stroke: $0) })
+    }
+}
+
+#endif // temporary page-revision stage and read-only native ink gate
 
 #if DEBUG
 // This invisible observer is never constructed in release builds. A positive

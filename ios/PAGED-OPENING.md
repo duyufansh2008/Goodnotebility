@@ -40,6 +40,25 @@ A subsequent production writer should extend the same SQLite content-addressing 
 - 只接纳通过原生墨迹字节及完整元数据无损预检的自包含 v4 文件。根保存有序页 UUID、对象和笔迹的全局序号、分组及不可变内容键。任何一页不能无损还原，就回滚整个事务；共享资源 v5、未知字段、跨页几何及其他不支持的笔记仍走完整编辑器。
 - 提交先独占写事务，再比较工作区、版本序号与内容回执。合并多页新增墨迹时按输入事件顺序分配全局序号，只写受影响页面和新根；提交前会读取冷页以验证整本仍可导出，**并非全程只读三页**。没有安全证明的橡皮拆笔、跨页移动、套索不走追加路径。
 - 页面窗口只读当前页和最多两个相邻页，总编码内容上限 4 MiB；超额或损坏回报失败，而非伪装成空白。调用方替换窗口后不会由事务层继续持有旧窗口。携版本回执可读取完整笔记，撤销/重做原语以新序号恢复指定历史根；跨作用域或过期写者不能覆盖其他版本。临时阶段最多保留 1,024 次事务，达到上限拒绝写入，不清理仍被引用的撤销数据。
-- `python3 ios/ci/test_paged_stage_sql.py`：用正式后端的 SQLite 语句和合成字节，在写页之前、写页之后、插入新根后、提交之后强制终止独立子进程，重开数据库并检查内容、旧根、未引用数据以及过期提交。它不执行 Swift 或 PencilKit。两个新增的 Apple XCTest 覆盖窗口、跨页笔序、工作区、完整导出及单调撤销，尚未运行。
+- `python3 ios/ci/test_paged_stage_sql.py`：用正式后端的 SQLite 语句和合成字节，在写页之前、写页之后、插入新根后、提交之后强制终止独立子进程，重开数据库并检查内容、旧根、未引用数据以及过期提交。它不执行 Swift 或 PencilKit。三个新增的 Apple XCTest 覆盖窗口、跨页笔序、工作区、完整导出、单调撤销及原生画布准入，尚未运行。
 
 **放行条件仍未满足**：编辑器未把这条临时链路当作可写源；未接入单个 PKCanvasView 的首笔及离页提交、原生橡皮/套索/撤销、冷页逐出时的交互保护，也未切换历史/备份/同步。必须先在苹果运行时验证上述场景和杀进程重开，并证明真实笔记完整性、首笔延迟与内存，再考虑启用。不得仅凭 SQLite 测试放行。
+
+### 原生画布准入不等于真实编辑器切换
+
+只有 Debug 才能构建临时事务和 `PagedNativeInkGate`，没有正式版配置开关。临时根拒绝符号链接。准入桥不设置画布、不操作 UndoManager，也不保存数据；仅在编辑已结束后比较同一 PKCanvasView、页 UUID、版本和旧原生笔迹的完整前缀。在有界窗口内仅接受追加；擦笔导致笔迹减少、等长改色或重排、套索移动、旧回调，以及来自另一张画布的结果都不能变成追加。拒绝时不改画面，不写存储。真实用户的笔记仍使用现有完整编辑器。
+
+要把它接到真实书写，至少还要：（1）唯一画布的页局部/全局坐标转换、手笔接触期间固定页和版本；（2）橡皮、套索、调页等操作**在原生手势开始前**进入完整编辑，或给分裂/移动的笔迹建立稳定身份和跨页事务；不能编辑后简单重载让用户失去未保存的笔迹；（3）在离页、锁定与换空间时排空或隔离挂起写入，UndoManager 按保留下来的版本跨页恢复；（4）所有导出、同步、历史、附件与旧文件回退只能读取同一完整版本，不能把三页窗口当作整本。
+
+若日后另行允许，先运行以下原生用例（这里只记录命令，并未运行）：
+
+```sh
+cd ios
+xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWrite -configuration Debug \
+  -destination "platform=iOS,id=$IPAD_UDID" -parallel-testing-enabled NO \
+  -only-testing:MilesWriteTests/BoardTests/testPagedStageColdWindowPinnedExportsAndMonotonicUndo \
+  -only-testing:MilesWriteTests/BoardTests/testPagedStageAtomicInkAppendKeepsInterleavedRanksAndRejectsWrongSheet \
+  -only-testing:MilesWriteTests/BoardTests/testPagedNativeSurfaceRejectsEraseAndLateEventsWithoutDiscardingInk
+```
+
+这条命令在可运行测试的已配置信任设备上构建测试宿主，不发布应用。若已有**同一提交、相同目标平台**的测试产物，可改用 `xcodebuild test-without-building -xctestrun "$EXACT_XCTESTRUN"`，保留目标和三项测试选择。第一项确认临时库和整本回读、旧/异空间版本拒绝；第二项确认多个页尾的笔迹追加保序及边界拒绝；第三项使用真实 PKCanvasView 的合成 drawing，确认拒绝破坏性变化而不误存。即使三项全过，也不能证明真实手势、撤销注册、坐标、进程退出恢复、原笔记备份或能耗。发布门槛还包括完成上述四条接线，在脱敏副本上实际跨页擦除、移动/撤销/重做、杀进程恢复与多格式整本对照，并在 iPad 检查首笔和峰值内存。
