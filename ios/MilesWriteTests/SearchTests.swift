@@ -515,6 +515,28 @@ final class SearchTests: XCTestCase {
         XCTAssertThrowsError(try index.commit("a:1", revision: "4", center: .zero, keep: ["one"], changes: [:]))
     }
 
+    func testMultiPartCommitKeepsPayloadsSeparateAndRollsBackOnConflict() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let row = BoardSearchIndex.Entry(text: "alpha", label: "sample", point: .zero)
+        let other = BoardSearchIndex.Entry(text: "beta", label: "sample", point: .zero)
+        let store = try SearchStore(folder: folder)
+        try store.commit("a", revision: "1", center: .zero, keep: [],
+                         changes: ["first": [row], "second": [other], "blank": []])
+        try store.commit("b", revision: "1", center: .zero, keep: [], changes: ["first": [other]])
+        XCTAssertThrowsError(try store.commit("a", revision: "2", center: .zero, keep: ["first"],
+                                              changes: ["first": [other], "extra": [row]]))
+        XCTAssertNotNil(try store.center("a", revision: "1"))
+        XCTAssertEqual(try store.fingerprints("a"), Set(["first", "second", "blank"]))
+        XCTAssertEqual(try store.payload("a", fingerprint: "first"), [row])
+        XCTAssertEqual(try store.payload("a", fingerprint: "second"), [other])
+        XCTAssertEqual(try store.payload("a", fingerprint: "blank"), [])
+        XCTAssertEqual(try store.payload("b", fingerprint: "first"), [other])
+        try store.commit("a", revision: "3", center: .zero, keep: ["second"], changes: ["first": [other]])
+        XCTAssertEqual(try store.payload("a", fingerprint: "first"), [other])
+        XCTAssertEqual(try store.fingerprints("a"), Set(["first", "second"]))
+    }
+
     func testPruneBatchesOnlyStaleIndexKeysAndReopensIntact() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

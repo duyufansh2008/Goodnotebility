@@ -282,6 +282,52 @@ final class BoardTests: XCTestCase {
         XCTAssertLessThanOrEqual(cover.size.height, 336)
     }
 
+    func testShelfCarriesOnlyCertifiedBlankFirstPageAcrossLaterPageInk() async throws {
+        let book = shelfBook(), worker = ShelfThumbnailWorker()
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets.append(contentsOf: (1..<20).map { _ in NotePages.Sheet() })
+        board.pages = pages
+        let base = try store.save(board), initial = try store.journalFiles()
+        var witness: CGRect?
+        let first = try ShelfCheckpoint.image(store, version: BoardFileVersion(book), dark: false) { witness = $0 }
+        XCTAssertNil(first)
+        XCTAssertEqual(witness, pages.frame(0))
+        let old = try await worker.image(for: book, dark: false)
+        XCTAssertNil(old)
+
+        let session = UUID()
+        func stroke(on index: Int) -> PKStroke {
+            var ink = sample().strokes[0]
+            let center = ink.renderBounds
+            ink.transform = CGAffineTransform(translationX: pages.frame(index).midX - center.midX,
+                                              y: pages.frame(index).midY - center.midY)
+            return ink
+        }
+        func append(_ all: [PKStroke], new: PKStroke, previous: BoardStore.JournalFiles,
+                    sequence: Int) throws -> NotebookChangeSet {
+            try store.saveSuffix(all, zoom: 1, center: .zero, base: base, expected: previous)
+            let next = try store.journalFiles()
+            let region = try XCTUnwrap(NotebookChangeSet.Region.make([new.renderBounds], pages: pages))
+            return .init(notebookID: book.id, url: store.url, session: session, sequence: sequence,
+                         previousCheckpoint: base, contentRevision: sequence, commit:
+                         .init(before: previous, after: next, checkpoint: base, scope: .appendedInk(region), center: .zero))
+        }
+        let last = stroke(on: 19), front = stroke(on: 0)
+        let far = try append([last], new: last, previous: initial, sequence: 1)
+        NotebookChangeSet.Ledger.shared.publish([far], at: store.url)
+        let stillBlank = try await worker.image(for: book, dark: false)
+        XCTAssertNil(stillBlank)
+        let near = try append([last, front], new: front, previous: try XCTUnwrap(far.commit.after), sequence: 2)
+        NotebookChangeSet.Ledger.shared.publish([far, near], at: store.url)
+        let changed = try await worker.image(for: book, dark: false)
+        XCTAssertNotNil(changed)
+        var renamed = book
+        renamed.name = "Different title"
+        let same = try await worker.image(for: renamed, dark: false)
+        XCTAssertTrue(try XCTUnwrap(changed) === XCTUnwrap(same))
+    }
+
     func testShelfTracksJournalInkAndItsViewportWithoutOpeningAnEditor() async throws {
         let book = shelfBook(), worker = ShelfThumbnailWorker()
         let base = try store.save(Board(center: .zero))
@@ -337,6 +383,9 @@ final class BoardTests: XCTestCase {
         try store.save(note)
         let protected = try await worker.image(for: book, dark: false)
         XCTAssertNil(protected)
+        var witness: CGRect?
+        _ = try ShelfCheckpoint.image(store, version: BoardFileVersion(book), dark: false) { witness = $0 }
+        XCTAssertNil(witness, "A restricted PDF is not a proven blank first page.")
         note.blocks[0].data = pdf(true)
         try store.save(note)
         let allowed = try await worker.image(for: book, dark: false)
