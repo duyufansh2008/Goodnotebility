@@ -9,3 +9,25 @@ The full plan may emit up to six nonempty shards with at most **two** Mac jobs i
 Logs and the xcresult summary from a failing shard are kept for one day when available. The CI receipt is kept for three days; products are kept for one. The temporary simulator is deleted after the test, including ordinary failures; an interrupted host may need its operator to remove a leftover `iPad-MW-split-…` device. No existing iPad is erased or repurposed.
 
 **Before considering promotion:** run this pilot and the existing full offline lane on the same SHA, compare exact unit/UI membership and results, exercise a controlled failure/retry, and compare queue, build, upload/download, test wall time and total Mac minutes over repeated comparable runs. A single green pilot is not release evidence or a speedup measurement. Until verified on Apple hardware, don't change existing branch protection or release gates to use this pilot.
+
+### Optional sparse checkout for planning
+
+The manual `sparse_plan_checkout` switch affects only the Linux `plan` job. It
+does not change checkout for static checks, Xcode builds, XCTest workers, or
+the final receipt verifier. The default is still a full checkout. The opt-in
+checkout reads complete test source directories (so newly added cases cannot
+disappear), plans, both schemes and the CI helpers at the authorized commit.
+Before producing the matrix, a local check binds the planner/imports to their
+reviewed Git blobs and verifies all tracked input paths against the exact
+commit, including files a sparse glob might otherwise miss. On a missing,
+changed, or unrecognized input, the job obtains a **fresh full checkout** at
+that same commit in a separate directory. New code in a changed helper is not
+executed on an unverified sparse tree. Ordinary test inventory edits are data
+and are accepted only when the complete current tree is present.
+
+When the matrix planner changes, audit the matrix command and its transitive
+reads before updating the reviewed IDs/input directories in
+`tools/ci/prove_plan_checkout.py`; do not refresh the constants mechanically.
+Exercise `python3 -B tools/ci/test_prove_plan_checkout.py`. A future optional
+paired pilot can measure checkout time separately; no wall-time saving has
+been verified. Git partial clones may still fetch objects on demand.

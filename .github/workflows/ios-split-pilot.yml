@@ -3,6 +3,11 @@ name: iPad split XCTest pilot
 on:
   workflow_dispatch:
     inputs:
+      sparse_plan_checkout:
+        description: "Use a verified sparse checkout for the Linux matrix planner only"
+        type: boolean
+        required: false
+        default: false
       parallel_core:
         description: "Measure two XCTest workers for the five audited Core cases (disposable Mac only)"
         type: boolean
@@ -49,11 +54,37 @@ jobs:
       orders: ${{ steps.plan.outputs.orders }}
       attempt: ${{ steps.plan.outputs.attempt }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Try a scoped checkout for the matrix planner only
+        id: narrow
+        if: inputs.sparse_plan_checkout
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
+          path: narrow-plan
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci
+            ios/ci
+            ios/MilesWriteTests
+            ios/MilesWriteUITests
+            ios/TestPlans
+            ios/MilesWrite.xcodeproj/xcshareddata/xcschemes
+      - name: Prove exact matrix inputs or take the full checkout path
+        id: proof
+        if: steps.narrow.outcome == 'success'
+        continue-on-error: true
+        working-directory: narrow-plan
+        run: python3 -I -B tools/ci/prove_plan_checkout.py "$GITHUB_SHA"
+      - name: Check out the full tree for the default or fallback plan
+        if: steps.proof.outcome != 'success'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          path: full-plan
           persist-credentials: false
       - id: plan
+        working-directory: ${{ steps.proof.outcome == 'success' && 'narrow-plan' || 'full-plan' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
