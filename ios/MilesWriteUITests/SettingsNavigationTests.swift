@@ -59,8 +59,19 @@ final class SettingsNavigationTests: XCTestCase {
         let tutorial = button("settings-tutorial")
         if !tutorial.isHittable { app.swipeUp() }
         tutorial.tap()
+        let previous = button("tutorial-previous")
+        // A different test or a previous run may have left a lesson open.
+        for _ in 0..<4 where previous.isEnabled { previous.tap() }
+        XCTAssertTrue(app.staticTexts["把第一笔写在纸上"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
         button("tutorial-next").tap()
+        let markupTitle = app.staticTexts["直接写在讲义上"].firstMatch
+        XCTAssertTrue(markupTitle.wait(for: \.isHittable, toEqual: true, timeout: 8))
         capture("Tutorial")
+        button("tutorial-close").tap()
+        XCTAssertTrue(tutorial.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        tutorial.tap()
+        XCTAssertTrue(markupTitle.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        button("tutorial-previous").tap()
         button("tutorial-close").tap()
         let journal = button("settings-journal")
         if !journal.isHittable { app.swipeUp() }
