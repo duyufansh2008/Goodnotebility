@@ -209,8 +209,17 @@ struct CloudArchive {
         }
         tree.finish(reusing:previous)
         checkpoint.merkle = tree
-        // Replay deletions too, including an interrupted insert removed locally since.
-        for key in Set(checkpoint.hashes.keys).union(checkpoint.pending).subtracting(hashes.keys).sorted() {
+        // Collect only missing keys instead of copying the whole prior key set.
+        var removed = [String]()
+        for key in checkpoint.hashes.keys where hashes[key] == nil {
+            removed.append(key)
+        }
+        // A deletion that still needs to be replayed may no longer have a prior hash.
+        for key in checkpoint.pending where checkpoint.hashes[key] == nil && hashes[key] == nil {
+            removed.append(key)
+        }
+        removed.sort()
+        for key in removed {
             if changes.count == 48 { try flush() }
             changes.append(["key": [id, key], "stamp": stamp, "value": NSNull()])
             checkpoint.pending.insert(key)
