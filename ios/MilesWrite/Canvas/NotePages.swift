@@ -140,9 +140,9 @@ struct NotePages: Codable, Equatable {
     /// the existing tile renderer, reader, search and document tools still work.
     static func splitPDF(_ item: BoardBlock) throws -> [BoardBlock] {
         let pdf = try Documents.document(item.data)
-        // Preserve author permissions and original bytes rather than copying
-        // protected content into a new, unrestricted PDF. It remains readable.
-        if !Documents.permitsPDFExtraction(pdf) || !pdf.allowsDocumentAssembly { return [item] }
+        // Never copy protected content or silently insert the complete
+        // handout when a caller explicitly requests separate pages.
+        guard Documents.permitsPDFPageInsertion(pdf) else { throw DocumentError.pdfPageInsertion }
         var total = 0
         return try (0..<pdf.pageCount).map { index -> BoardBlock in
             try Task.checkCancellation()
