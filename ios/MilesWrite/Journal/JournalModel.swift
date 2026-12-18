@@ -104,7 +104,26 @@ struct JournalReleases: Decodable, Sendable {
     }
 }
 
-private final class JournalDownload: NSObject, URLSessionTaskDelegate, Sendable {
+/// A single strong validator for the fixed, public JSON resource. No identity or payload is sent.
+struct JournalPublicTag: Equatable, Sendable {
+    let value: String
+
+    init?(_ response: HTTPURLResponse) {
+        func directives(_ name: String) -> [String] {
+            (response.value(forHTTPHeaderField: name) ?? "").lowercased().split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        guard !directives("Cache-Control").contains("no-store"),
+              directives("Vary").allSatisfy({ $0 == "accept-encoding" }),
+              let tag = response.value(forHTTPHeaderField: "ETag") else { return nil }
+        let bytes = tag.utf8
+        guard (2...256).contains(bytes.count), bytes.first == 34, bytes.last == 34,
+              bytes.dropFirst().dropLast().allSatisfy({ $0 == 33 || (35...126).contains($0) }) else { return nil }
+        self.value = tag
+    }
+}
+
+final class JournalDownload: NSObject, URLSessionTaskDelegate, Sendable {
     private static let endpoint = URL(string: "https://miles.bar/write/journal-v1.json")!
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -112,17 +131,55 @@ private final class JournalDownload: NSObject, URLSessionTaskDelegate, Sendable 
         completionHandler(nil)
     }
 
-    static func fetch() async throws -> (JournalReleases, Data) {
-        let config = URLSessionConfiguration.ephemeral
+    enum Reply: Sendable {
+        case unchanged(JournalPublicTag)
+        case body(JournalReleases, Data, JournalPublicTag?)
+    }
+
+    private enum Retry: Error { case unconditional }
+    typealias Configuration = @Sendable () -> URLSessionConfiguration
+
+    @MainActor static func fetch(ifCurrent tag: JournalPublicTag?,
+                                 configuration: Configuration = { .ephemeral },
+                                 canRetry: () -> Bool = { true }) async throws -> Reply {
+        let start = ProcessInfo.processInfo.systemUptime
+        do { return try await attempt(tag, configuration: configuration(), lifetime: 18) }
+        catch Retry.unconditional {
+            try Task.checkCancellation()
+            guard canRetry() else { throw CancellationError() }
+            // Only an ambiguous conditional 304/redirect can reach this path. Retry the
+            // original endpoint once, with no tag, within the first check's time allowance.
+            let remaining = 18 - (ProcessInfo.processInfo.systemUptime - start)
+            guard remaining > 0 else { throw URLError(.timedOut) }
+            return try await attempt(nil, configuration: configuration(), lifetime: remaining)
+        }
+    }
+
+    private static func attempt(_ tag: JournalPublicTag?, configuration config: URLSessionConfiguration,
+                                lifetime: TimeInterval) async throws -> Reply {
+        try Task.checkCancellation()
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        config.timeoutIntervalForResource = 18
+        config.timeoutIntervalForResource = lifetime
         let session = URLSession(configuration: config, delegate: JournalDownload(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let (stream, response) = try await session.bytes(from: endpoint)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == endpoint,
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData)
+        if let tag {
+            request.setValue(tag.value, forHTTPHeaderField: "If-None-Match")
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        }
+        let (stream, response) = try await session.bytes(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw CloudFailure.invalid }
+        guard http.url == endpoint else {
+            if tag != nil { throw Retry.unconditional }
+            throw CloudFailure.invalid
+        }
+        if http.statusCode == 304, let tag, JournalPublicTag(http) == tag { return .unchanged(tag) }
+        if tag != nil, (300..<400).contains(http.statusCode) { throw Retry.unconditional }
+        guard http.statusCode == 200,
               http.mimeType?.lowercased() == "application/json",
               http.expectedContentLength <= Int64(JournalReleases.byteLimit) else { throw CloudFailure.invalid }
         var data = Data()
@@ -131,7 +188,7 @@ private final class JournalDownload: NSObject, URLSessionTaskDelegate, Sendable 
             data.append(byte)
         }
         try Task.checkCancellation()
-        return (try JournalReleases.validated(data), data)
+        return .body(try JournalReleases.validated(data), data, JournalPublicTag(http))
     }
 }
 
@@ -253,6 +310,17 @@ final class JournalModel: ObservableObject {
     private var online = false
     private var fetching = false
     private var catalog: JournalReleases?
+    private struct ProbeScope: Equatable {
+        let workspace: String
+        let generation: UInt64
+
+        @MainActor init(_ account: CloudAccount) {
+            workspace = account.intendedWorkspaceKey
+            generation = account.generation
+        }
+    }
+    // Only valid for this open journal and the catalog already accepted below. Never on disk.
+    private var publicValidator: (scope: ProbeScope, tag: JournalPublicTag)?
     @Published private(set) var updatingSnapshot = false
     private var lastKey: Int64 = 0
     @Published private(set) var edition = ""
@@ -306,14 +374,36 @@ final class JournalModel: ObservableObject {
         !saving && past.isEmpty && future.isEmpty && editing == nil && reading == nil && !marking
     }
 
-    func updateSnapshot() async {
+    func updateSnapshot(_ account: CloudAccount, manual: Bool = false) async {
         guard canReplaceSnapshot, !updatingSnapshot else { return }
         updatingSnapshot = true
         defer { updatingSnapshot = false }
+        let scope = ProbeScope(account)
+        let previous = publicValidator
+        let sent = !manual && previous?.scope == scope ? previous?.tag : nil
+        publicValidator = nil // cancellation, failure, or a new scope makes the next attempt unconditional
         do {
-            let (next, data) = try await JournalDownload.fetch()
+            let reply = try await JournalDownload.fetch(ifCurrent: sent, canRetry: {
+                self.canReplaceSnapshot && ProbeScope(account) == scope
+            })
             try Task.checkCancellation()
-            guard canReplaceSnapshot, let catalog, next.succeeds(catalog) else { return }
+            guard canReplaceSnapshot, let catalog, ProbeScope(account) == scope else { return }
+            let next: JournalReleases, data: Data, tag: JournalPublicTag?
+            switch reply {
+            case .unchanged(let matched):
+                publicValidator = (scope, matched)
+                return
+            case .body(let parsed, let bytes, let received):
+                (next, data, tag) = (parsed, bytes, received)
+            }
+            // The first network response may equal the verified disk edition. Never associate a
+            // tag with a rollback, edited/malformed feed, or a newer catalog we couldn't install.
+            if next.publishedAt == catalog.publishedAt && next.newestRelease == catalog.newestRelease &&
+               next.items == catalog.items {
+                publicValidator = tag.map { (scope, $0) }
+                return
+            }
+            guard next.succeeds(catalog) else { return }
             // Other windows may have installed a more recent edition during the request.
             let file = JournalReleases.cache
             let disk = try JournalReleases.best(at: file)
@@ -328,6 +418,7 @@ final class JournalModel: ObservableObject {
                 try data.write(to: file, options: .atomic)
             }
             self.catalog = next
+            publicValidator = tag.map { (scope, $0) }
             guard let rendered else { return }
             self.translations = translations
             if !online { edition = next.newestRelease }

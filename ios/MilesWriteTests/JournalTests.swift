@@ -12,6 +12,67 @@ final class JournalTests: XCTestCase {
         return root
     }
 
+    func testPublicJournalTagAcceptsOnlyReusableStrongValidators() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.invalid/journal"))
+        func tag(_ fields: [String: String]) throws -> String? {
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: fields))
+            return JournalPublicTag(response)?.value
+        }
+        XCTAssertEqual(try tag(["ETag": #""release-1""#, "Vary": "Accept-Encoding"]), #""release-1""#)
+        for value in [#"W/"weak""#, "*", "plain", #""a", "b""#, String(repeating: "x", count: 300)] {
+            XCTAssertNil(try tag(["ETag": value]))
+        }
+        XCTAssertNil(try tag(["Last-Modified": "Tue, 01 Dec 2026 00:00:00 GMT"]))
+        XCTAssertNil(try tag(["ETag": #""x""#, "Cache-Control": "public, NO-STORE"]))
+        XCTAssertNil(try tag(["ETag": #""x""#, "Vary": "Accept-Encoding, Cookie"]))
+    }
+
+    func testPublicJournalReadsOnlyConfirmedSameRepresentationAsUnchanged() async throws {
+        let config: JournalDownload.Configuration = {
+            let c = URLSessionConfiguration.ephemeral
+            c.protocolClasses = [JournalProbeProtocol.self]
+            return c
+        }
+        let url = try XCTUnwrap(URL(string: "https://miles.bar/write/journal-v1.json"))
+        func validator(_ value: String) throws -> JournalPublicTag {
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                        headerFields: ["ETag": value]))
+            return try XCTUnwrap(JournalPublicTag(response))
+        }
+        let same = try validator(#""same""#)
+        guard case .unchanged(let actual) = try await JournalDownload.fetch(ifCurrent: same, configuration: config)
+        else { return XCTFail("A matching conditional response must not need a JSON body") }
+        XCTAssertEqual(actual, same)
+        let invalid: [JournalPublicTag?] = [nil, try validator(#""wrong""#), try validator(#""no-content""#),
+            try validator(#""redirected""#), try validator(#""bad-json""#), try validator(#""no-store""#)]
+        for candidate in invalid {
+            do {
+                _ = try await JournalDownload.fetch(ifCurrent: candidate, configuration: config)
+                XCTFail("Unexpected response must not confirm a snapshot")
+            } catch { XCTAssertTrue(error is CloudFailure) }
+        }
+    }
+
+    func testAmbiguousConditionalGetsFullPublicBodyWithoutRetryingObsoleteScope() async throws {
+        let config: JournalDownload.Configuration = {
+            let c = URLSessionConfiguration.ephemeral
+            c.protocolClasses = [JournalRecoveryProtocol.self]
+            return c
+        }
+        let url = try XCTUnwrap(URL(string: "https://miles.bar/write/journal-v1.json"))
+        let http = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                headerFields: ["ETag": #""old""#]))
+        let tag = try XCTUnwrap(JournalPublicTag(http))
+        guard case .body(let catalog, let data, _) = try await JournalDownload.fetch(ifCurrent: tag, configuration: config)
+        else { return XCTFail("Expected an unconditional fetch on the original URL") }
+        XCTAssertFalse(data.isEmpty)
+        XCTAssertEqual(catalog.publishedAt, 1000)
+        do {
+            _ = try await JournalDownload.fetch(ifCurrent: tag, configuration: config, canRetry: { false })
+            XCTFail("Obsolete workspace must not retry")
+        } catch { XCTAssertTrue(error is CancellationError) }
+    }
+
     func testVerifiedOfflineSnapshotAndDowngradeProtection() throws {
         let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -133,4 +194,57 @@ final class JournalTests: XCTestCase {
         XCTAssertFalse(journal.canRedo)
         XCTAssertEqual(first.text, journal.board.blocks.first?.text)
     }
+}
+
+// No live endpoint is contacted. Use the conditional request itself to select a fixture;
+// no mutable static response or cross-test configuration is required.
+private final class JournalProbeProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let original = request.url else { return }
+        let sent = request.value(forHTTPHeaderField: "If-None-Match")
+        var url = original, status = 304
+        var headers = ["ETag": #""same""#]
+        switch sent {
+        case #""same""# where request.value(forHTTPHeaderField: "Cache-Control") != "no-cache": status = 500
+        case #""no-content""#: status = 204
+        case #""redirected""#: url = original.appendingPathComponent("other"); headers["ETag"] = sent
+        case #""no-store""#: headers = ["ETag": #""no-store""#, "Cache-Control": "no-store"]
+        case #""bad-json""#: status = 200; headers["ETag"] = sent; headers["Content-Type"] = "application/json"
+        default: break
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if status == 200 { client?.urlProtocol(self, didLoad: Data("{}".utf8)) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class JournalRecoveryProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let conditional = request.value(forHTTPHeaderField: "If-None-Match") != nil
+        do {
+            let data: Data
+            if conditional { data = Data() }
+            else {
+                guard let fixture = Bundle.main.url(forResource: "JournalReleases", withExtension: "json"),
+                      var rows = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any]
+                else { throw CocoaError(.fileReadCorruptFile) }
+                rows["format"] = "miles-write-journal"; rows["version"] = 1; rows["publishedAt"] = 1000
+                data = try JSONSerialization.data(withJSONObject: rows)
+            }
+            guard let response = HTTPURLResponse(url: url, statusCode: conditional ? 304 : 200,
+                                                 httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])
+            else { throw URLError(.badServerResponse) }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !data.isEmpty { client?.urlProtocol(self, didLoad: data) }
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    override func stopLoading() {}
 }

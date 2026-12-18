@@ -257,9 +257,10 @@ final class LocalWorkScheduler: ObservableObject {
         if !recovering { recovering = true }
         loadChanged()
         Task { await DocumentRasterizer.shared.releasePDF() }
-        Task { await BoardSearchIndex.shared.releaseIdleInference() }
+        let deadline = ContinuousClock.now + .seconds(20)
+        Task { await BoardSearchIndex.shared.memoryWarning(until: deadline) }
         recovery = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             self?.recovering = false
             self?.loadChanged()
         }

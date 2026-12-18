@@ -43,6 +43,50 @@ final class SearchTests: XCTestCase {
         XCTAssertNil(gate.registerIfBusy())
     }
 
+    func testPressureReleasesOnlyDisposableAttachmentBytesAndPreservesHash() {
+        let now = ContinuousClock.now
+        let warningEnd = now + .seconds(20)
+        let small = Data([1, 2, 3]), changed = Data([1, 2, 4])
+        let large = Data(repeating: 9, count: 1024 * 1024 + 1)
+        var memo = SearchAttachmentDigests()
+        let expectedLarge = SearchStore.hash(large), expectedSmall = SearchStore.hash(small)
+        XCTAssertEqual(memo.digest(small, now: now), expectedSmall)
+        XCTAssertEqual(memo.digest(large, now: now), expectedLarge)
+        memo.memoryWarning(until: warningEnd, now: now)
+        XCTAssertEqual(memo.retainedBytes, small.count)
+        XCTAssertEqual(memo.cached(small), expectedSmall)
+        XCTAssertNil(memo.cached(changed)) // Same length is not an identity.
+        XCTAssertEqual(memo.digest(large, now: now), expectedLarge)
+        XCTAssertNil(memo.cached(large))
+        memo.memoryWarning(until: warningEnd + .seconds(5), now: now)
+        memo.memoryWarning(until: warningEnd, now: now)
+        XCTAssertEqual(memo.cached(small), expectedSmall)
+        memo.removeAll() // Account cleanup cannot end the device's pressure period.
+        XCTAssertEqual(memo.digest(large, now: warningEnd), expectedLarge)
+        XCTAssertNil(memo.cached(large))
+        XCTAssertEqual(memo.digest(large, now: warningEnd + .seconds(5)), expectedLarge)
+        XCTAssertEqual(memo.cached(large), expectedLarge)
+    }
+
+    func testAttachmentPressureKeepsRecentSmallEntriesWithinTheByteBudget() {
+        let now = ContinuousClock.now
+        var memo = SearchAttachmentDigests()
+        let a = Data(repeating: 0xA1, count: 512 * 1024)
+        let b = Data(repeating: 0xB1, count: 512 * 1024)
+        let c = Data(repeating: 0xC1, count: 512 * 1024)
+        for data in [a, b, c] { _ = memo.digest(data, now: now) }
+        _ = memo.cached(b)
+        memo.memoryWarning(until: now + .seconds(20), now: now)
+        XCTAssertNil(memo.cached(a))
+        XCTAssertNotNil(memo.cached(c))
+        XCTAssertNotNil(memo.cached(b))
+        XCTAssertEqual(memo.retainedBytes, 1024 * 1024)
+        _ = memo.digest(a, now: now)
+        XCTAssertNil(memo.cached(c))
+        XCTAssertNotNil(memo.cached(b))
+        XCTAssertNotNil(memo.cached(a))
+    }
+
     func testNotebookDirtyRegionsUseSheetIdentityAndRefuseMixedEdits() throws {
         var pages = NotePages()
         pages.sheets.append(.init())
@@ -469,6 +513,29 @@ final class SearchTests: XCTestCase {
         try index.prune(scope: "a", keeping: [])
         XCTAssertEqual(try count("b:1", "牛顿"), 1)
         XCTAssertThrowsError(try index.commit("a:1", revision: "4", center: .zero, keep: ["one"], changes: [:]))
+    }
+
+    func testPruneBatchesOnlyStaleIndexKeysAndReopensIntact() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let all = (0..<19).map { "one:\($0):ink" } + ["one:kept:text", "two:0:ink"]
+        let keeping: Set<String> = ["one:kept:text", "one:3:ink"]
+        let row = BoardSearchIndex.Entry(text: "atom", label: "fixture", point: .zero)
+        do {
+            let index = try SearchStore(folder: folder)
+            for key in all { try index.commit(key, revision: "r", center: .zero, keep: [], changes: ["f": [row]]) }
+            try index.prune(scope: "one", keeping: keeping)
+            try index.prune(scope: "one", keeping: keeping)
+        }
+        let opened = try SearchStore(folder: folder)
+        for key in all {
+            let expected = keeping.contains(key) || key == "two:0:ink"
+            XCTAssertEqual(try opened.center(key, revision: "r") != nil, expected)
+            XCTAssertEqual(try opened.fingerprints(key).contains("f"), expected)
+            var hits = 0
+            try opened.candidates(key, query: "atom", fuzzy: false) { hits += $0.count; return true }
+            XCTAssertEqual(hits, expected ? 1 : 0)
+        }
     }
 
     private func readSample(_ text: String, using model: SearchModel) async throws -> String {
