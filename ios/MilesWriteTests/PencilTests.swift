@@ -226,7 +226,7 @@ extension PencilTests {
         c.paper = .dark
         let ink = PKInk(.pen, color: .black)
         let source = (0..<260).map { n in
-            mark(CGPoint(x: 1000 + n * 30, y: 200), ink,
+            mark(CGPoint(x: 1000 + n * 30, y: 200), n == 0 ? PKInk(.pen, color: .red) : ink,
                  date: Date(timeIntervalSinceReferenceDate: Double(n)), seed: UInt32(n))
         }
         let selectedSeed: UInt32 = 123
@@ -234,6 +234,7 @@ extension PencilTests {
         var initial = source
         initial[slot].transform = CGAffineTransform(translationX: -1070 - CGFloat(slot * 30), y: -300)
         c.replaceInk(PKDrawing(strokes: initial))
+        c.go(to: CGPoint(x: 100, y: 0), animated: false)
         let polygon = [CGPoint(x: -80, y: -110), CGPoint(x: -50, y: -110),
                        CGPoint(x: -50, y: -90), CGPoint(x: -80, y: -90)].map {
             InkSample(point: $0, time: 0, force: 1, altitude: 1, azimuth: 0, roll: 0)
@@ -243,9 +244,34 @@ extension PencilTests {
         XCTAssertEqual(found.randomSeed, selectedSeed)
         XCTAssertEqual(found.ink.color.inkHex, "#000000")
         XCTAssertLessThan(found.renderBounds.maxX, 0)
-        let original = c.drawing
+        let original = c.drawing.strokes
+        let display = c.canvas.drawing.strokes
+        XCTAssertTrue(c.visible.intersects(found.renderBounds), "Capture the selected ink, not an empty viewport.")
+        XCTAssertEqual(original[slot].ink.color.inkHex, "#000000")
+        XCTAssertEqual(display[slot].ink.color.inkHex, "#ffffff")
+        XCTAssertEqual(display.first?.ink.color.inkHex, "#ff0000")
         _ = c.snapshot()
-        XCTAssertEqual(c.drawing, original) // screenshot must never mutate the live dark-paper palette
+
+        // The canonical getter creates a new PKDrawing wrapper each time.
+        // Compare the ordered native stroke content in both coordinate spaces.
+        func assertSameInk(_ before: [PKStroke], _ after: [PKStroke]) {
+            XCTAssertEqual(before.count, after.count)
+            for (old, new) in zip(before, after) {
+                XCTAssertEqual(new.randomSeed, old.randomSeed)
+                XCTAssertEqual(new.ink.inkType, old.ink.inkType)
+                XCTAssertEqual(new.ink.color.inkHex, old.ink.color.inkHex)
+                XCTAssertEqual(new.ink.color.cgColor.alpha, old.ink.color.cgColor.alpha, accuracy: 0.0001)
+                XCTAssertEqual(new.transform, old.transform)
+                XCTAssertEqual(new.renderBounds, old.renderBounds)
+                XCTAssertEqual(new.maskedPathRanges, old.maskedPathRanges)
+                XCTAssertEqual(new.path.creationDate, old.path.creationDate)
+                XCTAssertEqual(new.path.map(\.location), old.path.map(\.location))
+                XCTAssertEqual(new.path.map(\.timeOffset), old.path.map(\.timeOffset))
+                XCTAssertEqual(new.path.map(\.size), old.path.map(\.size))
+            }
+        }
+        assertSameInk(original, c.drawing.strokes)
+        assertSameInk(display, c.canvas.drawing.strokes)
 
         // The number of strokes and their dates stay unchanged; only the
         // native placement changes. Don't rely on a save/delegate callback.
