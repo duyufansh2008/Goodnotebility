@@ -114,11 +114,26 @@ struct TutorCompletion: Sendable {
         let remaining = (adaptive ? Int.max : 2) - ((body["pages"] as? [String])?.count ?? 0) - reads.count
         guard remaining >= 0 else { throw TutorError() }
         var inspect = false, edit = false
-        for item in items where !["excerpt", "audio_locked"].contains(item["kind"] as? String ?? "") {
-            guard let ref = item["ref"] as? Int else { continue }
-            let count = reads.filter { $0["ref"] as? Int == ref }.count
-            if remaining > 0 && count < (item["pages"] as? Int ?? 100_000) { inspect = true }
-            if count > 0 && item["kind"] as? String != "recording" { edit = true }
+        for item in items {
+            let kind = item["kind"] as? String
+            guard kind != "excerpt", kind != "audio_locked", let ref = item["ref"] as? Int else { continue }
+            let pages = item["pages"] as? Int ?? 100_000
+            // Even if every read matches this ref, an unread page must remain.
+            if remaining > 0 && pages > reads.count { inspect = true }
+            let needsPageCount = !inspect && remaining > 0 && pages > 0
+            let needsEditWitness = !edit && kind != "recording"
+            let threshold = needsPageCount ? pages : (needsEditWitness ? 1 : 0)
+            var matches = 0
+            if threshold > 0 {
+                for read in reads where read["ref"] as? Int == ref {
+                    matches += 1
+                    if matches == threshold { break }
+                }
+            }
+            // Below the page threshold, the loop exhausted all reads for this item.
+            if needsPageCount && matches < pages { inspect = true }
+            if needsEditWitness && matches > 0 { edit = true }
+            if (inspect || remaining == 0) && (edit || reads.isEmpty) { break }
         }
         return try definitions.filter { definition in
             guard let name = (definition["function"] as? TutorJSON)?["name"] as? String else { return false }
