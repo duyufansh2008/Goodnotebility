@@ -193,8 +193,10 @@ private struct TutorialIllustration: View {
 // each stroke finishes before the result appears. The static frame tells the same story.
 private struct TutorialDrawing: View, Animatable {
     let chapter: TutorialChapter
-    var progress: CGFloat
-    var animatableData: CGFloat { get { progress } set { progress = newValue } }
+    // SwiftUI may read or update the interpolation value outside the main actor.
+    // The witness touches only this scalar on the current copy, not View state.
+    nonisolated var progress: CGFloat
+    nonisolated var animatableData: CGFloat { get { progress } set { progress = newValue } }
     private let ink = Color(red: 0.11, green: 0.26, blue: 0.53)
     private let accent = Color(red: 0.24, green: 0.69, blue: 0.55)
 
