@@ -1,19 +1,24 @@
 import Combine
 import Observation
+import os
 import PencilKit
 import SwiftUI
 import PDFKit
 
-/// Only the board's serial writer queue may access this version. It outlives
-/// MainActor acknowledgments, so a synchronous save always sees the outcome of
-/// preceding writes, including a rejected, externally replaced checkpoint.
-private final class CanvasSaveSequence: @unchecked Sendable {
-    private var files: BoardStore.JournalFiles?
+/// The queue orders complete disk transactions. The lock protects only the
+/// last accepted receipt, never disk I/O, PencilKit, or a MainActor callback.
+private struct CanvasSaveSequence: Sendable {
+    let writer = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
+    private let receipt = OSAllocatedUnfairLock(initialState: BoardStore.JournalFiles?.none)
 
-    func bind(_ files: BoardStore.JournalFiles) { self.files = files }
+    func bind(_ files: BoardStore.JournalFiles) {
+        dispatchPrecondition(condition: .onQueue(writer))
+        receipt.withLock { $0 = files }
+    }
 
     func expected() throws -> BoardStore.JournalFiles {
-        guard let files else { throw BoardStore.SaveConflict() }
+        dispatchPrecondition(condition: .onQueue(writer))
+        guard let files = receipt.withLock({ $0 }) else { throw BoardStore.SaveConflict() }
         return files
     }
 }
@@ -162,10 +167,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private(set) var durableChanges = [NotebookChangeSet]()
     private var contentRevision = 0
     @Published private(set) var savedContentRevision = 0
-    private let writes = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
     private let saveSequence = CanvasSaveSequence()
     private var revision = 0
-    private struct JournalBase {
+    private struct JournalBase: Sendable {
         let id: UUID
         let native: PKDrawing
         let suffix: [PKStroke]
@@ -681,7 +685,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             var board = try store.load()
             guard try store.journalFiles() == openedFiles else { throw BoardStore.SaveConflict() }
             offerSavedWindow?(board, openedFiles)
-            writes.sync { saveSequence.bind(openedFiles) }
+            let sequence = saveSequence
+            sequence.writer.sync { sequence.bind(openedFiles) }
             for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
                 // Web archives and interrupted reader sessions can contain page-local ink.
                 // Leave damaged annotations intact instead of refusing the rest of the board.
@@ -2351,7 +2356,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             : scene
         let preparation = ProcessInfo.processInfo.systemUptime - start
         BoardSignposts.end("Prepare autosave", prepare)
-        writes.async { [weak self] in
+        sequence.writer.async { [weak self] in
             let interval = BoardSignposts.begin("Autosave")
             defer { BoardSignposts.end("Autosave", interval) }
             let started = ProcessInfo.processInfo.systemUptime
@@ -2493,10 +2498,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // its older ticket after this serial write.
         do {
             let scope = pendingScope
-            let (id, change) = try writes.sync {
-                let expected = try saveSequence.expected()
-                let (id, after) = try store.saveRevision(snapshot, expected: expected)
-                saveSequence.bind(after)
+            let sequence = saveSequence, destination = store
+            let (id, change) = try sequence.writer.sync {
+                let expected = try sequence.expected()
+                let (id, after) = try destination.saveRevision(snapshot, expected: expected)
+                sequence.bind(after)
                 let change = NotebookChangeSet.Commit(before: expected, after: after, checkpoint: id, scope: scope, center: snapshot.center)
                 return (id, change)
             }
@@ -2505,8 +2511,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             }
             lastCheckpoint = .now
             saved(change)
-            let destination = store
-            if let after = change.after { writes.async { try? destination.archiveAutosave(expected: after) } }
+            if let after = change.after { sequence.writer.async { try? destination.archiveAutosave(expected: after) } }
         } catch { retry(error) }
     }
 }

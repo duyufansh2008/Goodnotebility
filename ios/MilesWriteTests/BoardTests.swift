@@ -1335,6 +1335,27 @@ extension BoardTests {
     }
 
     @MainActor
+    func testPendingAutosaveAndSynchronousSaveCannotAdoptAnExternalCheckpoint() throws {
+        try store.save(Board())
+        let controller = openBoard()
+        if !controller.ready { controller.restore() }
+        let local = BoardBlock(kind: .text, text: "uncommitted local edit")
+        controller.apply(local)
+        let external = BoardBlock(kind: .text, text: "external replacement")
+        try store.save(Board(blocks: [external]))
+        let externalFiles = try store.journalFiles()
+
+        // Queue the stale autosave, then force a synchronous save before its
+        // main-queue completion can run. Neither may adopt the external ticket.
+        controller.saveForInactivity()
+        controller.save()
+        XCTAssertEqual(controller.status, .failed)
+        XCTAssertEqual(try store.journalFiles(), externalFiles)
+        XCTAssertEqual(try store.load().blocks.map(\.text), [external.text])
+        XCTAssertEqual(controller.allBlocks.map(\.text), [local.text])
+    }
+
+    @MainActor
     func testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes() async throws {
         let rect = CGRect(x: 0, y: 0, width: 240, height: 300)
         let pdf = UIGraphicsPDFRenderer(bounds: rect).pdfData { $0.beginPage() }
