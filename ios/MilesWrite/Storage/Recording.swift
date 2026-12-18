@@ -119,6 +119,31 @@ struct RecordingError: LocalizedError {
     var errorDescription: String? { NSLocalizedString(message, comment: "") }
 }
 
+/// Transfer only a newly allocated deep copy to the one capture-queue block.
+/// The tap-owned buffer never escapes and no PCM copy is read or mutated on
+/// the producer after enqueueing. AVAudioFormat is immutable.
+private final class QueuedRecordingPCM: @unchecked Sendable {
+    private let buffer: AVAudioPCMBuffer
+
+    private init?(copying source: AVAudioPCMBuffer, format: AVAudioFormat) {
+        let frames = source.frameLength
+        guard let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let input = source.floatChannelData, let output = copy.floatChannelData else { return nil }
+        copy.frameLength = frames
+        for channel in 0..<Int(format.channelCount) {
+            output[channel].update(from: input[channel], count: Int(frames))
+        }
+        buffer = copy
+    }
+
+    static func enqueueCopy(of source: AVAudioPCMBuffer, format: AVAudioFormat, on queue: DispatchQueue,
+                            consume: @escaping @Sendable (AVAudioPCMBuffer) -> Void) -> Bool {
+        guard let packet = QueuedRecordingPCM(copying: source, format: format) else { return false }
+        queue.async { consume(packet.buffer) }
+        return true
+    }
+}
+
 /// The input tap only copies a buffer. Conversion, AAC and file I/O run on the
 /// serial capture queue. Recognition has a separate, bounded consumer.
 final class AudioCapture: @unchecked Sendable {
@@ -168,19 +193,13 @@ final class AudioCapture: @unchecked Sendable {
                 self.queue.async { self.fail(String(localized: "录音写入跟不上，已保留已录部分。")) }
                 return
             }
-            guard let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
-                  let input = buffer.floatChannelData, let output = copy.floatChannelData else {
-                self.pending.signal()
-                self.queue.async { self.fail(String(localized: "无法读取麦克风")) }
-                return
-            }
-            copy.frameLength = buffer.frameLength
-            for channel in 0..<Int(format.channelCount) {
-                output[channel].update(from: input[channel], count: Int(buffer.frameLength))
-            }
-            self.queue.async {
+            let enqueued = QueuedRecordingPCM.enqueueCopy(of: buffer, format: format, on: self.queue) { copy in
                 defer { self.pending.signal() }
                 do { try self.consume(copy) } catch { self.fail(error.localizedDescription) }
+            }
+            if !enqueued {
+                self.pending.signal()
+                self.queue.async { self.fail(String(localized: "无法读取麦克风")) }
             }
         }
         tapped = true
