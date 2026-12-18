@@ -139,6 +139,36 @@ final class BoardTests: XCTestCase {
 
     #if DEBUG
     @MainActor
+    func testPagedHandoffRejectsSameNoteFromAnotherScratchAndStaleHead() async throws {
+        let fm = FileManager.default
+        let roots = (0..<2).map { _ in fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true) }
+        for root in roots { try fm.createDirectory(at: root, withIntermediateDirectories: false) }
+        defer { for root in roots { try? fm.removeItem(at: root) } }
+        let book = UUID(), pages = NotePages()
+        let seed = try BoardStore.encode(Board(pages: pages))
+        let first = try PagedRevisionStage(scratch: roots[0], book: book, workspace: "local")
+        let separate = try PagedRevisionStage(scratch: roots[1], book: book, workspace: "local")
+        let one = try await first.stage(complete: seed, over: nil).receipt
+        let two = try await separate.stage(complete: seed, over: nil).receipt
+        XCTAssertNotEqual(one, two)
+        let newerCopy = try await separate.restore(two, over: two)
+        XCTAssertFalse(newerCopy.isLaterInSameStage(than: one))
+        do {
+            _ = try await first.completeHandoff(expecting: two, page: pages.sheets[0].id)
+            XCTFail("Equal bytes and revision numbers do not grant stage authority")
+        } catch NotebookChunkLab.Failure.changed { }
+        let updated = try await first.restore(one, over: one)
+        XCTAssertTrue(updated.isLaterInSameStage(than: one))
+        do {
+            _ = try await first.completeHandoff(expecting: one, page: pages.sheets[0].id)
+            XCTFail("Do not return a historical revision as a current editor handoff")
+        } catch NotebookChunkLab.Failure.changed { }
+        let verified = try await first.completeHandoff(expecting: updated, page: pages.sheets[0].id)
+        XCTAssertEqual(verified.archive.revision, updated)
+        XCTAssertEqual(verified.active.id, pages.sheets[0].id)
+    }
+
+    @MainActor
     func testPagedRecoveryUsesIndependentAnchorAndCurrentWholeArchive() async throws {
         let fm = FileManager.default
         let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -348,12 +378,22 @@ final class BoardTests: XCTestCase {
         let stroke = PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: points,
                              creationDate: Date(timeIntervalSince1970: 25)), mask: nil, randomSeed: 73)
         probe.drawing = PKDrawing(strokes: [stroke])
-        guard case .append(let changes) = probe.pending() else { return XCTFail("Settled ink must be a candidate") }
+        guard case .inspect(let seal, let changes) = probe.prepareHandoff() else {
+            return XCTFail("Settled ink must be a candidate")
+        }
         let justBeforeCommit = probe.drawing.dataRepresentation()
         let committed = try await history.append(changes, using: lease)
-        // The trial does not replace the native canvas on CAS success. A real host
-        // must confirm the deferred native output did not change while awaiting it.
+        let verified = try await stage.completeHandoff(expecting: committed, page: active)
+        // A valid receipt plus an exact cold-aware readback is necessary, not just didEnd.
+        XCTAssertTrue(probe.confirmsHandoff(seal, committed: committed, verified: verified))
+        XCTAssertFalse(probe.confirmsHandoff(seal, committed: first.receipt, verified: verified))
         XCTAssertEqual(probe.drawing.dataRepresentation(), justBeforeCommit)
+        // Simulate a late native mutation at the handoff boundary. It must be
+        // retained by the probe; the earlier commit cannot authorize unload.
+        probe.drawing = PKDrawing(strokes: [stroke, stroke])
+        let changedOnScreen = probe.drawing.dataRepresentation()
+        XCTAssertFalse(probe.confirmsHandoff(seal, committed: committed, verified: verified))
+        XCTAssertEqual(probe.drawing.dataRepresentation(), changedOnScreen)
 
         let otherTicket = try history.prepare(page: pages.sheets[7].id)
         let otherWindow = try await stage.window(revision: otherTicket.revision, active: pages.sheets[7].id)

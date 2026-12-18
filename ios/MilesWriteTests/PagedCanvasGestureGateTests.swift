@@ -63,6 +63,18 @@ final class PagedCanvasGestureGateTests: XCTestCase {
         let wrongPage = try fresh()
         XCTAssertFalse(wrongPage.admitContact(at: CGPoint(x: 10, y: pages.frame(2).midY)))
 
+        let cancelled = try fresh()
+        XCTAssertTrue(cancelled.admitContact(at: center))
+        cancelled.nativeContactCancelled(PKCanvasView()) // unrelated callback cannot seal or classify cancellation
+        cancelled.requestCompleteEditor()
+        guard case .waitingForNativeInk = cancelled.prepareHandoff() else { return XCTFail("Wrong view must not cancel") }
+        let beforeCancellation = cancelled.drawing.dataRepresentation()
+        cancelled.nativeContactCancelled(cancelled)
+        guard case .preserveSurface = cancelled.prepareHandoff() else {
+            return XCTFail("Cancellation is a reconciliation path, not a cleared canvas or a save")
+        }
+        XCTAssertEqual(cancelled.drawing.dataRepresentation(), beforeCancellation)
+
         let canvas = try fresh()
         XCTAssertTrue(canvas.admitContact(at: center))
         canvas.requestCompleteEditor()

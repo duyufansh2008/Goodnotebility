@@ -499,6 +499,11 @@ actor PagedRevisionStage {
     struct Receipt: Equatable, Sendable {
         fileprivate let owner: String
         fileprivate let version: NotebookChunkLab.Revision
+
+        /// A newer number alone does not authorize transferring across scopes.
+        func isLaterInSameStage(than previous: Receipt) -> Bool {
+            owner == previous.owner && version.number > previous.version.number
+        }
     }
     struct Result: Sendable { let receipt: Receipt; let newPageBlobs: Int }
     private struct Page: Codable {
@@ -519,6 +524,7 @@ actor PagedRevisionStage {
     private static let maxManifest = 2 * 1024 * 1024
     private let owner: String
     private let directory: URL
+    private let receiptOwner: String
     init(scratch: URL, book: UUID, workspace: String) throws {
         // No raw user paths, archive-provided IDs as paths, or real library locations.
         // A discarded stage is recoverable from its untouched canonical notebook.
@@ -529,8 +535,13 @@ actor PagedRevisionStage {
               UUID(uuidString: root.lastPathComponent) != nil,
               try root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true,
               workspace.utf8.count <= 64 else { throw NotebookChunkLab.Failure.unsupported }
-        owner = NotebookChunkLab.digest(Data(("MWPagedStage/1/" + book.uuidString + "/" + workspace).utf8))
-        directory = root.appendingPathComponent(owner, isDirectory: true)
+        let namespace = NotebookChunkLab.digest(Data(("MWPagedStage/1/" + book.uuidString + "/" + workspace).utf8))
+        let location = root.appendingPathComponent(namespace, isDirectory: true)
+        owner = namespace
+        directory = location
+        // A disposable copy in another scratch root can have the same book,
+        // initial bytes, and revision number. It is not the bound stage.
+        receiptOwner = NotebookChunkLab.digest(Data(("MWPagedStageReceipt/1/" + location.path).utf8))
     }
     private func open(_ access: ChunkDatabase.Access = .writable) throws -> ChunkDatabase {
         let fm = FileManager.default
@@ -562,13 +573,13 @@ actor PagedRevisionStage {
     }
     private func match(_ expected: Receipt?, _ db: ChunkDatabase) throws {
         let actual = try db.revisions(onlyLatest: true).first
-        guard expected?.owner == (actual == nil ? nil : owner),
+        guard expected?.owner == (actual == nil ? nil : receiptOwner),
               expected?.version == actual else { throw NotebookChunkLab.Failure.changed }
         // No automatic GC: no retained undo token may silently lose its blobs.
         guard (actual?.number ?? 0) < 1_024 else { throw NotebookChunkLab.Failure.unsupported }
     }
     private func pinned(_ value: Receipt, _ db: ChunkDatabase) throws {
-        guard value.owner == owner, try db.contains(value.version) else { throw NotebookChunkLab.Failure.changed }
+        guard value.owner == receiptOwner, try db.contains(value.version) else { throw NotebookChunkLab.Failure.changed }
     }
     private func blob(_ bytes: Data, _ db: ChunkDatabase) throws -> (key: String, isNew: Bool) {
         let key = NotebookChunkLab.digest(bytes)
@@ -626,7 +637,7 @@ actor PagedRevisionStage {
             // Use the cold reader, never compare just IDs or just ink counts.
             let unpacked = try reconstruct(row, db)
             guard try Self.sameArchive(unpacked, bytes) else { throw NotebookChunkLab.Failure.invalid }
-            return Result(receipt: Receipt(owner: owner, version: row), newPageBlobs: writes)
+            return Result(receipt: Receipt(owner: receiptOwner, version: row), newPageBlobs: writes)
         }
     }
     struct InkAppend: Sendable {
@@ -705,7 +716,7 @@ actor PagedRevisionStage {
                   roundTrip.pages == metadata.pages, roundTrip.inkGroups == envelope.groups,
                   BoardStore.hasPrefix(Array(roundTrip.drawing.strokes.suffix(edits.count)),
                                        PKDrawing(strokes: edits.map { $0.stroke })) else { throw NotebookChunkLab.Failure.invalid }
-            return Result(receipt: Receipt(owner: owner, version: row), newPageBlobs: writes)
+            return Result(receipt: Receipt(owner: receiptOwner, version: row), newPageBlobs: writes)
         }
     }
     private struct RootMetadata: Codable { let board: String; let groups: [String: String] }
@@ -765,21 +776,25 @@ actor PagedRevisionStage {
         guard let i = head.pages.firstIndex(where: { $0.id == active }) else { throw NotebookChunkLab.Failure.changed }
         let range = max(0, i - 1)...min(head.pages.count - 1, i + 1)
         var remaining = 4 * 1024 * 1024
-        let sheets = try range.map { index -> ResidentSheet in
-            let page = head.pages[index]
-            try Task.checkCancellation()
-            if let key = page.content {
-                let bytes = try db.bytes(key, budget: remaining)
-                remaining -= bytes.count
-                let local = try BoardStore.readBackup(bytes)
-                guard page.ink.count == local.drawing.strokes.count, page.objects.count == local.blocks.count,
-                      local.pages == nil else { throw NotebookChunkLab.Failure.invalid }
-                return ResidentSheet(index: index, id: page.id, drawing: local.drawing, blocks: local.blocks)
-            }
-            guard page.ink.isEmpty, page.objects.isEmpty else { throw NotebookChunkLab.Failure.invalid }
-            return ResidentSheet(index: index, id: page.id, drawing: PKDrawing(), blocks: [])
+        let sheets = try range.map { index in
+            try readSheet(index, of: head, db: db, remaining: &remaining)
         }
         return Window(revision: revision, active: active, sheets: sheets)
+    }
+    private func readSheet(_ index: Int, of head: Manifest, db: ChunkDatabase,
+                           remaining: inout Int) throws -> ResidentSheet {
+        let page = head.pages[index]
+        try Task.checkCancellation()
+        if let key = page.content {
+            let bytes = try db.bytes(key, budget: remaining)
+            remaining -= bytes.count
+            let local = try BoardStore.readBackup(bytes)
+            guard page.ink.count == local.drawing.strokes.count, page.objects.count == local.blocks.count,
+                  local.pages == nil else { throw NotebookChunkLab.Failure.invalid }
+            return ResidentSheet(index: index, id: page.id, drawing: local.drawing, blocks: local.blocks)
+        }
+        guard page.ink.isEmpty, page.objects.isEmpty else { throw NotebookChunkLab.Failure.invalid }
+        return ResidentSheet(index: index, id: page.id, drawing: PKDrawing(), blocks: [])
     }
     // This type cannot be manufactured from an editor Window. Both the inspected bytes and
     // their receipt describe a single complete snapshot, including every nonresident page.
@@ -805,12 +820,37 @@ actor PagedRevisionStage {
     func currentArchive(expecting receipt: Receipt) throws -> CompleteArchive {
         let db = try open(.readOnly)
         return try transaction(db, snapshot: true) {
-            guard receipt.owner == owner, try db.revisions(onlyLatest: true).first == receipt.version else {
+            guard receipt.owner == receiptOwner, try db.revisions(onlyLatest: true).first == receipt.version else {
                 throw NotebookChunkLab.Failure.changed
             }
             return try archive(receipt, db)
         }
     }
+    struct CompleteHandoff: Sendable {
+        let archive: CompleteArchive
+        let active: ResidentSheet
+        fileprivate init(archive: CompleteArchive, active: ResidentSheet) {
+            self.archive = archive
+            self.active = active
+        }
+    }
+
+    /// Even an undamaged active drawing is not a proof that cold pages exist.
+    /// Verify both from one immutable head under one SQLite read transaction.
+    func completeHandoff(expecting receipt: Receipt, page: UUID) throws -> CompleteHandoff {
+        let db = try open(.readOnly)
+        return try transaction(db, snapshot: true) {
+            guard receipt.owner == receiptOwner, try db.revisions(onlyLatest: true).first == receipt.version else {
+                throw NotebookChunkLab.Failure.changed
+            }
+            let head = try manifest(receipt.version, db)
+            guard let index = head.pages.firstIndex(where: { $0.id == page }) else { throw NotebookChunkLab.Failure.changed }
+            var remaining = 4 * 1024 * 1024
+            let active = try readSheet(index, of: head, db: db, remaining: &remaining)
+            return try CompleteHandoff(archive: archive(receipt, db), active: active)
+        }
+    }
+
     // Recover an existing disposable stage only if its original complete input still matches
     // independently supplied canonical bytes. Missing/locked/changed stores and bad cold data
     // return no candidate; never substitute a blank, resident-only, or earlier revision.
@@ -823,7 +863,7 @@ actor PagedRevisionStage {
             guard try db.anchored(to: anchor), let head = try db.revisions(onlyLatest: true).first else {
                 throw NotebookChunkLab.Failure.changed
             }
-            return try archive(Receipt(owner: owner, version: head), db)
+            return try archive(Receipt(owner: receiptOwner, version: head), db)
         }
     }
     func portable(_ receipt: Receipt) throws -> Data {
@@ -836,7 +876,7 @@ actor PagedRevisionStage {
         return try transaction(db) {
             try match(expected, db); try pinned(retained, db)
             _ = try reconstruct(retained.version, db)
-            return try Receipt(owner: owner, version: db.append(root: retained.version.manifest, source: retained.version.source))
+            return try Receipt(owner: receiptOwner, version: db.append(root: retained.version.manifest, source: retained.version.source))
         }
     }
 }

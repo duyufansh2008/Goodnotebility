@@ -21,6 +21,21 @@ final class PagedCanvasGestureGate: PKCanvasView {
         case preserveSurface
     }
 
+    struct HandoffSeal {
+        fileprivate let surface: UUID
+        fileprivate let oldScope: Scope
+        fileprivate let nativeBytes: Data
+        fileprivate let needsCommit: Bool
+    }
+    enum Handoff {
+        case waitingForNativeInk
+        /// Keep the actual native view alive for reconciliation. Do not replace
+        /// it with an earlier portable file or proceed because a timer elapsed.
+        case preserveSurface
+        case inspect(HandoffSeal, [PagedRevisionStage.InkAppend])
+    }
+
+    private let surfaceIdentity = UUID()
     private var admission: PagedNativeInkGate?
     private var scope: Scope?
     private var liveScope: (() -> Scope?)?
@@ -28,6 +43,7 @@ final class PagedCanvasGestureGate: PKCanvasView {
     private var sealed = true
     private var receivedContact = false
     private var ended = false
+    private var explicitCancellation = false
 
     // Native undo gestures must not mutate a partial drawing behind the host.
     // App-level undo/redo must call requestCompleteEditor() before routing them.
@@ -94,11 +110,56 @@ final class PagedCanvasGestureGate: PKCanvasView {
         ended = true
     }
 
+    /// Explicit cancellation routes to reconciliation, never to "unchanged":
+    /// PencilKit may still deliver a final drawing callback after cancellation.
+    /// A host must retain the original view and confirm any remaining ink.
+    func nativeContactCancelled(_ source: PKCanvasView) {
+        guard source === self, receivedContact else { return }
+        explicitCancellation = true
+        sealed = true
+    }
+
+    func prepareHandoff() -> Handoff {
+        guard let scope else { return .preserveSurface }
+        let edits: [PagedRevisionStage.InkAppend]
+        switch pending() {
+        case .waitingForNativeInk: return .waitingForNativeInk
+        case .preserveSurface: return .preserveSurface
+        case .noChange: edits = []
+        case .append(let pending): edits = pending
+        }
+        let bytes = drawing.dataRepresentation()
+        guard bytes.count <= 4 * 1024 * 1024 else { return .preserveSurface }
+        return .inspect(HandoffSeal(surface: surfaceIdentity, oldScope: scope, nativeBytes: bytes,
+                                    needsCommit: !edits.isEmpty), edits)
+    }
+
+    /// The host presents the receipt from the exact commit it just awaited,
+    /// and an authenticated complete readback from that receipt. Still never
+    /// removes a view, installs a drawing, or changes a workspace here.
+    func confirmsHandoff(_ seal: HandoffSeal, committed: Receipt,
+                         verified: PagedRevisionStage.CompleteHandoff) -> Bool {
+        guard sealed, !explicitCancellation, seal.surface == surfaceIdentity,
+              scope == seal.oldScope, liveScope?() == seal.oldScope,
+              verified.archive.revision == committed, verified.active.id == seal.oldScope.page
+        else { return false }
+        if seal.needsCommit {
+            guard committed.isLaterInSameStage(than: seal.oldScope.revision) else { return false }
+        } else {
+            guard committed == seal.oldScope.revision else { return false }
+        }
+        // The last original view check must be synchronous with a potential
+        // handoff. A late PencilKit append or recolour invalidates the proof.
+        return drawing.dataRepresentation() == seal.nativeBytes &&
+            verified.active.drawing.dataRepresentation() == seal.nativeBytes
+    }
+
     /// Call only at a frozen transition boundary. The page lock survives scroll,
     /// zoom and subsequent focus changes. Late ink may require another drain.
     /// An append is a candidate for CAS, never authority to discard the surface.
     func pending() -> Drain {
         guard sealed else { return .waitingForNativeInk }
+        guard !explicitCancellation else { return .preserveSurface }
         guard let scope, liveScope?() == scope, let admission, let paper else { return .preserveSurface }
         if receivedContact && !ended { return .waitingForNativeInk }
         switch admission.classify(self, current: scope.revision, active: scope.page) {
