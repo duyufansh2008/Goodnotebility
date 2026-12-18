@@ -128,7 +128,13 @@ extension SettingsNavigationTests {
                 button("取消").tap()
             }
             if round == 1 {
-                button("chat-capture").tap()
+                XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.exists)
+                for manual in ["数学与经济学作图", "AI 整理草图", "AI 模型", "搜索画板", "chat-capture"] {
+                    XCTAssertFalse(app.buttons[manual].firstMatch.exists, "Unexpected front-row control: \(manual)")
+                }
+                button("chat-more").tap()
+                XCTAssertTrue(button("搜索画板").exists)
+                button("本次提问资料").tap()
                 XCTAssertTrue(app.images["chat-review-image"].firstMatch.waitForExistence(timeout: 8))
                 button("chat-review-done").tap()
             }
