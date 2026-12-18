@@ -663,7 +663,7 @@ extension WritingDesk {
         let title = book.name
         let snapshot = board.scene
         let bytes = try await NotebookBackup.background {
-            try NotebookBackup.archive(snapshot, limit: DriveV2Lab.maxSize)
+            try NotebookBackup.archive(snapshot, limit: DriveV2Lab.maxSize, oversized: DriveV2Staging.Failure.tooLarge)
         }
         try requireDriveV2(ticket)
         let drive = try await account.driveClient(interactive: false)

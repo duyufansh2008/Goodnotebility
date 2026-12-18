@@ -6,7 +6,7 @@ struct NotebookBackupTicket: Equatable {
     let generation: UInt64
 }
 
-/// Only a user-selected Files location, never an app-owned ubiquity container.
+/// Portable notebook archive helpers. Files access is scoped to user-selected locations.
 enum NotebookBackup {
     static let limit = 2 * 1024 * 1024 * 1024 // matches native notebook import
     static func withGrant<T>(_ url: URL,
@@ -31,31 +31,34 @@ enum NotebookBackup {
         return "\(stem)-\(time)-\(id.uuidString).mwpk"
     }
 
-    static func archive(_ board: Board, limit: Int = NotebookBackup.limit) throws -> Data {
+    /// Count embedded sidecars before encoding. The caller owns its cap and its error;
+    /// this calculation neither opens files nor changes the portable archive.
+    static func checkAttachmentBudget(_ blocks: [BoardBlock], limit: Int, oversized: any Error) throws {
+        var remaining = limit
+        func charge(_ size: Int) throws {
+            guard size <= remaining else { throw oversized }
+            remaining -= size
+        }
+        for item in blocks {
+            try Task.checkCancellation()
+            try charge(item.data?.count ?? 0)
+            try charge(item.thumbnail?.count ?? 0)
+            try charge(item.milesPaper?.count ?? 0)
+            for clip in item.recording?.clips ?? [] { try charge(clip.audio.count) }
+            for preview in item.webPages ?? [] { try charge(preview.image.count) }
+            if let ink = item.pageInk { for data in ink.values { try charge(data.count) } }
+            if let ink = item.documentInk { for data in ink.values { try charge(data.count) } }
+        }
+    }
+
+    static func archive(_ board: Board, limit: Int = NotebookBackup.limit,
+                        oversized: any Error = CocoaError(.fileReadTooLarge)) throws -> Data {
         try Task.checkCancellation()
-        // For small cloud limits, reject big embedded payloads before materializing the portable archive.
         if limit < Self.limit {
-            var remaining = limit
-            func charge(_ size: Int) throws {
-                guard size <= remaining else { throw DriveV2Staging.Failure.tooLarge }
-                remaining -= size
-            }
-            for item in board.blocks {
-                try Task.checkCancellation()
-                try charge(item.data?.count ?? 0)
-                try charge(item.thumbnail?.count ?? 0)
-                try charge(item.milesPaper?.count ?? 0)
-                for clip in item.recording?.clips ?? [] { try charge(clip.audio.count) }
-                for preview in item.webPages ?? [] { try charge(preview.image.count) }
-                if let ink = item.pageInk { for data in ink.values { try charge(data.count) } }
-                if let ink = item.documentInk { for data in ink.values { try charge(data.count) } }
-            }
+            try checkAttachmentBudget(board.blocks, limit: limit, oversized: oversized)
         }
         let data = try BoardStore.encode(board) // embedded audio, PDFs and PencilKit ink; not the private store
-        guard data.count <= limit else {
-            if limit < Self.limit { throw DriveV2Staging.Failure.tooLarge }
-            throw CocoaError(.fileReadTooLarge)
-        }
+        guard data.count <= limit else { throw oversized }
         _ = try BoardStore.readBackup(data)
         try Task.checkCancellation()
         return data

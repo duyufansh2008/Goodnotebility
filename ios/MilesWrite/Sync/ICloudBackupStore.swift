@@ -68,21 +68,7 @@ struct ICloudBackupSnapshot: Sendable {
         guard try Self.stamp(book) == stamp else { throw ICloudBackupFailure.localChanged }
         // Sidecars do not count toward the checkpoint length. Reject over-budget media
         // before materializing another full encoded copy in memory.
-        var remaining = limit
-        func charge(_ count: Int) throws {
-            guard count <= remaining else { throw ICloudBackupFailure.tooLarge }
-            remaining -= count
-        }
-        for block in board.blocks {
-            try Task.checkCancellation()
-            try charge(block.data?.count ?? 0)
-            try charge(block.thumbnail?.count ?? 0)
-            try charge(block.milesPaper?.count ?? 0)
-            for clip in block.recording?.clips ?? [] { try charge(clip.audio.count) }
-            for preview in block.webPages ?? [] { try charge(preview.image.count) }
-            if let ink = block.pageInk { for value in ink.values { try charge(value.count) } }
-            if let ink = block.documentInk { for value in ink.values { try charge(value.count) } }
-        }
+        try NotebookBackup.checkAttachmentBudget(board.blocks, limit: limit, oversized: ICloudBackupFailure.tooLarge)
         let data = try BoardStore.encode(board)
         guard data.count <= limit else { throw ICloudBackupFailure.tooLarge }
         _ = try BoardStore.readBackup(data)
