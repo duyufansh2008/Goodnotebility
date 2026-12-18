@@ -1161,6 +1161,46 @@ extension PencilTests {
 }
 
 extension PencilTests {
+    @MainActor
+    func testPageEditUndoRestoresRemovedInkAndRedoCapturesLiveContents() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets.append(.init(pattern: .grid))
+        board.pages = pages
+        board.paper = .dark
+        let removed = BoardBlock(kind: .text, frame: CGRect(x: 80, y: NotePages.pitch + 60, width: 80, height: 30), text: "B")
+        board.blocks = [removed]
+        board.drawing = PKDrawing(strokes: [
+            mark(CGPoint(x: 30, y: 60), PKInk(.pen, color: .black), seed: 11),
+            mark(CGPoint(x: 30, y: NotePages.pitch + 60), PKInk(.pen, color: .red), seed: 22)
+        ])
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        let original = c.scene
+        c.undoManager?.removeAllActions()
+        c.editPages([pages.sheets[0]], focus: 0)
+        XCTAssertEqual(c.drawing.strokes.count, 1)
+        XCTAssertTrue(c.blocks.isEmpty)
+
+        // A checkpoint doesn't open a separate undo group. Redo must restore
+        // what was live at undo time, not the earlier prepared page edit.
+        let late = BoardBlock(kind: .text, frame: CGRect(x: 90, y: 100, width: 80, height: 30), text: "A")
+        c.change(late.id, to: late, inlineCheckpoint: true)
+        let atUndo = c.scene
+        c.undo()
+        XCTAssertEqual(c.pages, original.pages)
+        XCTAssertEqual(c.blocks, original.blocks)
+        XCTAssertEqual(c.drawing.strokes.count, original.drawing.strokes.count)
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, original.drawing))
+        c.redo()
+        XCTAssertEqual(c.pages, atUndo.pages)
+        XCTAssertEqual(c.blocks, atUndo.blocks)
+        XCTAssertEqual(c.drawing.strokes.count, atUndo.drawing.strokes.count)
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, atUndo.drawing))
+    }
+
     func testFittedRotatedPDFUsesTheSameStripAsExport() throws {
         let pages = NotePages()
         for count in [1, 2] {
