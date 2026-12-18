@@ -59,6 +59,14 @@ jobs:
       - name: Record verified full iPad XCTest
         if: github.ref == 'refs/heads/main' && github.event_name == 'push' && steps.tests.outcome == 'success'
         run: echo "Full simulator tests passed at $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save verified full iPad test counts
+        if: success() && env.IOS_SUITE == 'full' && steps.tests.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: iPad-full-test-evidence-${{ github.run_attempt }}
+          path: ${{ steps.tests.outputs.dir }}/full-test-evidence.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Save simulator failure evidence
         if: failure() && steps.tests.outputs.dir != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

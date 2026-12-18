@@ -730,6 +730,91 @@ extension DocsTests {
     }
 
     @MainActor
+    func testWholeNotebookPDFIncludesOnlyTheStoredInkOnItsAttachmentLeaf() throws {
+        let natural = CGRect(x: 0, y: 0, width: 160, height: 200)
+        let handout = UIGraphicsPDFRenderer(bounds: natural).pdfData { output in
+            for text in ["LEFT", "RIGHT"] {
+                output.beginPage()
+                (text as NSString).draw(at: CGPoint(x: 10, y: 10),
+                                        withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
+            }
+        }
+        let points = (0..<7).map { i in
+            PKStrokePoint(location: CGPoint(x: 40 + 12 * i, y: 100), timeOffset: Double(i) / 60,
+                          size: CGSize(width: 12, height: 12), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .red), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        let leaf = CGSize(width: 240, height: 300)
+        var file = BoardBlock(kind: .pdf, frame: CGRect(x: 80, y: 100, width: 492, height: 300),
+                              data: handout, mode: "double", pdfSizes: [leaf, leaf])
+        let pages = NotePages(sheets: [NotePages.Sheet(), NotePages.Sheet()])
+        file.pageInk = [1: PKDrawing(strokes: [stroke]).dataRepresentation()]
+        let export = NoteRenderer(Board(blocks: [file], pages: pages), pages: pages)
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try export.writePDF(to: url)
+        let pdf = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertEqual(pdf.pageCount, 2)
+        let first = try XCTUnwrap(pdf.page(at: 0))
+        XCTAssertTrue(first.string?.contains("LEFT") == true)
+        XCTAssertTrue(first.string?.contains("RIGHT") == true)
+
+        // Render the actual shared bytes to a fixed RGBA buffer. Count saturated red,
+        // independent of PDF metadata, glyph antialiasing, and image display scale.
+        func redCounts(_ page: PDFPage) throws -> (left: Int, right: Int) {
+            let w = 384, h = 543
+            let cg = try XCTUnwrap(page.thumbnail(of: CGSize(width: w, height: h), for: .mediaBox).cgImage)
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            try rgba.withUnsafeMutableBytes { bytes in
+                let g = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                                bytesPerRow: 4 * w, space: CGColorSpaceCreateDeviceRGB(),
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+                g.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            var left = 0, right = 0
+            for p in 0..<(w * h) {
+                let i = p * 4
+                if rgba[i] > 180, rgba[i + 1] < 75, rgba[i + 2] < 75 {
+                    if p % w < 163 { left += 1 } else { right += 1 }
+                }
+            }
+            return (left, right)
+        }
+
+        let ink = try redCounts(first)
+        XCTAssertEqual(ink.left, 0) // The facing leaf was never annotated.
+        XCTAssertGreaterThan(ink.right, 10)
+        let other = try redCounts(XCTUnwrap(pdf.page(at: 1)))
+        XCTAssertEqual(other.left + other.right, 0) // No board-level duplicate on the next sheet.
+
+        // A source PDF need not paint a background. The reference reader must
+        // preserve white paper underneath an annotated leaf even on a dark sheet.
+        let dark = NoteRenderer(Board(blocks: [file], paper: .dark, pages: pages), pages: pages)
+        let reference = try XCTUnwrap(dark.referencePage(0).cgImage)
+        let scale = CGFloat(reference.width) / NotePages.size.width
+        func luminance(x: CGFloat, y: CGFloat) throws -> UInt8 {
+            let region = CGRect(x: floor(x * scale), y: floor(y * scale), width: 1, height: 1)
+            let sample = try XCTUnwrap(reference.cropping(to: region))
+            var gray = [UInt8](repeating: 0, count: 1)
+            try gray.withUnsafeMutableBytes { bytes in
+                let ctx = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 1,
+                                                  bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue))
+                ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            return gray[0]
+        }
+        XCTAssertLessThan(try luminance(x: 30, y: 145), 100) // notebook paper
+        XCTAssertGreaterThan(try luminance(x: 400, y: 145), 235) // inside marked right leaf
+
+        file.pageInk = [1: Data([0])]
+        let damaged = NoteRenderer(Board(blocks: [file], pages: pages), pages: pages)
+        let badURL = url.deletingLastPathComponent().appending(path: UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: badURL) }
+        XCTAssertThrowsError(try damaged.writePDF(to: badURL))
+    }
+
+    @MainActor
     func testPDFTileSurvivesParserEvictionAndRejectsReplacedSource() async throws {
         let rect = CGRect(x: 0, y: 0, width: 128, height: 128)
         func leaf(_ id: String, _ color: UIColor) -> BoardBlock {
