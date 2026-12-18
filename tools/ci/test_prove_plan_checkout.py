@@ -83,6 +83,20 @@ class PlanCheckoutTests(unittest.TestCase):
         self.scope()
         self.assertFalse(self.ok())
 
+    def test_ownership_reader_is_import_only_and_drift_requires_full_checkout(self):
+        # The full matrix must stay usable without the native Xcode project.
+        # The new import is still covered by an exact reviewed content hash.
+        self.scope()
+        self.assertFalse((self.w / "ios/MilesWrite.xcodeproj/project.pbxproj").exists())
+        self.assertTrue(self.ok())
+        plan = self.matrix().splitlines()
+        self.assertTrue(plan[0].startswith("matrix="))
+        imported = self.w / "ios/ci/native_membership.py"
+        imported.write_text(imported.read_text() + "\n# unreviewed reader revision\n")
+        self.git("add", str(imported))
+        self.commit()
+        self.assertFalse(self.ok())
+
     def test_actual_opt_in_step_and_fallback(self):
         # Run only the planner checkout step, substituting a local public remote:
         # no token, GitHub connection, Xcode process or workflow dispatch.
