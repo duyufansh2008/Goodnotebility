@@ -1,0 +1,133 @@
+name: PR 119 exact Debug XCTest
+on:
+  push:
+    branches: ['qa/pr119-debug-651f25b']
+    paths: ['.github/workflows/pr119-exact-debug.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  exact_ipad_debug:
+    if: github.repository == 'duyufansh2008/Goodnotebility' && github.event.created && !github.event.forced && !github.event.deleted
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      EXPECTED_PR_SHA: '651f25b01bd3890f662caf0642a540af00a05fbb'
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      CODE_SIGNING_ALLOWED: 'NO'
+      CODE_SIGNING_REQUIRED: 'NO'
+    steps:
+      - name: Require a disposable GitHub-hosted Apple runner
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_KIND" == github-hosted ]] || { echo "::error::Not a confirmed GitHub-hosted runner. No source checkout or build."; exit 1; }
+          [[ "$(uname -s)" == Darwin && -d "$DEVELOPER_DIR" ]]
+          xcodebuild -version
+          xcrun simctl list runtimes
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '651f25b01bd3890f662caf0642a540af00a05fbb'
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Run and verify only the two PR 119 XCTest methods
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_PR_SHA" ]]
+          git diff --exit-code
+          scratch=$(mktemp -d "${RUNNER_TEMP}/pr119-exact.XXXXXX")
+          device=
+          trap 'if [[ -n "$device" ]]; then xcrun simctl shutdown "$device" >/dev/null 2>&1 || true; xcrun simctl delete "$device" >/dev/null 2>&1 || true; fi' EXIT
+          xcrun simctl list -j > "$scratch/simulators.json"
+          IFS=$'\t' read -r runtime device_type < <(python3 - "$scratch/simulators.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              data = json.load(f)
+          runtimes = [x for x in data["runtimes"] if x.get("isAvailable") and
+                      x.get("identifier", "").startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]
+          runtimes.sort(key=lambda x: tuple(map(int, x["version"].split("."))), reverse=True)
+          for item in runtimes:
+              rt = item["identifier"]
+              supported = [x.get("identifier") for x in item.get("supportedDeviceTypes", [])
+                           if "iPad" in x.get("name", "")]
+              existing = [x.get("deviceTypeIdentifier") for x in data["devices"].get(rt, [])
+                          if x.get("isAvailable") and "iPad" in x.get("name", "")]
+              picks = [x for x in existing + supported if isinstance(x, str) and ".iPad-" in x]
+              if picks:
+                  print(rt + "\t" + picks[0])
+                  break
+          else:
+              raise SystemExit("No installed iOS runtime with an eligible iPad simulator type")
+          PY
+          )
+          [[ "$runtime" == com.apple.CoreSimulator.SimRuntime.iOS-* && "$device_type" == com.apple.CoreSimulator.SimDeviceType.iPad-* ]]
+          device=$(xcrun simctl create "PR119 Debug ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" "$device_type" "$runtime")
+          [[ "$device" =~ ^[0-9A-Fa-f-]{36}$ ]]
+          printf 'iPad runtime: %s, type: %s\n' "$runtime" "$device_type"
+
+          # Build only the app and Unit Test host dependency graph; leave the
+          # checked-in scheme and all exact-source files intact.
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root = Path("ios/MilesWrite.xcodeproj/xcshareddata/xcschemes")
+          tree = ET.parse(root / "MilesWrite.xcscheme")
+          scheme = tree.getroot()
+          groups = [(scheme.find("BuildAction/BuildActionEntries"), "BuildActionEntry"),
+                    (scheme.find("TestAction/Testables"), "TestableReference")]
+          for parent, tag in groups:
+              if parent is None:
+                  raise SystemExit("Default scheme changed; refusing to broaden test scope")
+              matches = [child for child in parent.findall(tag)
+                         if child.find("BuildableReference").get("BlueprintName") == "MilesWriteUITests"]
+              if len(matches) != 1:
+                  raise SystemExit("Expected one UI XCTest target to remove from disposable scheme")
+              parent.remove(matches[0])
+          scheme.find("TestAction").set("buildConfiguration", "Debug")
+          tree.write(root / "PR119Debug.xcscheme", encoding="utf-8", xml_declaration=True)
+          PY
+          git diff --exit-code
+
+          cold=testCompleteHandoffRejectsColdPayloadChangedAtTheSameReceipt
+          editor=testVerifiedCompleteHandoffUsesExistingNativePageCommandAndUndoOnACopy
+          set +e
+          xcodebuild test -project ios/MilesWrite.xcodeproj -scheme PR119Debug -configuration Debug             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -test-iterations 1             -derivedDataPath "$scratch/build" -resultBundlePath "$scratch/result.xcresult"             "-only-testing:MilesWriteTests/BoardTests/$cold" "-only-testing:MilesWriteTests/BoardTests/$editor"             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=''             > "$scratch/xcodebuild.log" 2>&1
+          rc=$?
+          set -e
+          if (( rc != 0 )); then
+            grep -Ei '(^|: )(error|fatal error):|Test Case.*failed|[0-9]+ failures|TEST FAILED|BUILD FAILED' "$scratch/xcodebuild.log" | tail -80 || true
+          fi
+          [[ -d "$scratch/result.xcresult" ]] || { echo "::error::No XCTest result bundle. No tests passed."; exit 1; }
+          xcrun xcresulttool get test-results tests --path "$scratch/result.xcresult" > "$scratch/tests.json"
+          python3 - "$scratch/tests.json" "$cold" "$editor" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              result = json.load(f)
+          wanted = set(sys.argv[2:])
+          actual = {}
+          def walk(node):
+              if node.get("nodeType") == "Test Case":
+                  ident = node.get("nodeIdentifier", "").removesuffix("()")
+                  method = ident.split("/")[-1]
+                  if not ident.endswith("/BoardTests/" + method) and ident != "BoardTests/" + method:
+                      raise SystemExit("Bad test identifier: " + repr(ident))
+                  if method in actual:
+                      raise SystemExit("Duplicate XCTest entry: " + ident)
+                  actual[method] = str(node.get("result", "")).lower()
+              for child in node.get("children", []):
+                  walk(child)
+          for node in result["testNodes"]:
+              walk(node)
+          print(actual)
+          if set(actual) != wanted or set(actual.values()) != {"passed"}:
+              raise SystemExit("Expected exactly both requested XCTest methods to pass, with no skips")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("### PR #119 exact Debug iPad simulator — " + os.environ["EXPECTED_PR_SHA"] + "\n\n")
+              for method in sorted(actual):
+                  f.write("- Passed: `MilesWriteTests/BoardTests/" + method + "`\n")
+          PY
+          [[ "$rc" == 0 ]]
