@@ -407,7 +407,7 @@ extension WritingDesk {
 
     func beginText(at point: CGPoint) {
         closePopups()
-        board.beginCanvasText(at: point)
+        board.beginCanvasText(at: point, afterViewUpdate: true)
     }
 
     private func exitFocusButton(width: CGFloat) -> some View {

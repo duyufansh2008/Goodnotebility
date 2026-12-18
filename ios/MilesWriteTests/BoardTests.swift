@@ -827,6 +827,161 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
+    func testCanvasTextStartupRecoveryIsConsumedOnlyOnceBeforeKeyboardOrInput() {
+        var startup = CanvasTextFocusStartup()
+        let now = ContinuousClock.now
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.begin(at: now)
+        XCTAssertNotNil(startup.consumeEarlyLoss(empty: true, at: now))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.begin(at: now)
+        startup.settle() // a visible keyboard or a change reached the active editor
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.begin(at: now)
+        XCTAssertNil(startup.consumeEarlyLoss(empty: false, at: now))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.begin(at: now)
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now.advanced(by: .seconds(2))))
+    }
+
+    @MainActor
+    func testCanvasTextFocusWaitsForTheViewUpdateAndCannotReopenAnEndedDraft() async throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        board.instrument = .text
+        let page = try XCTUnwrap(board.pages).frame(0)
+        let point = CGPoint(x: page.midX, y: page.midY)
+        func editor() throws -> UITextView {
+            try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+        }
+        func afterViewUpdate() async {
+            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { next.resume() }
+            }
+        }
+
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let opened = try editor()
+        XCTAssertFalse(opened.isFirstResponder)
+        await afterViewUpdate()
+        XCTAssertTrue(opened.isFirstResponder)
+        XCTAssertNotNil(opened.window)
+        board.finishCanvasText()
+
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let left = try editor()
+        board.instrument = .pen
+        await afterViewUpdate()
+        XCTAssertFalse(left.isFirstResponder)
+        XCTAssertNil(left.superview)
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertTrue(board.blocks.isEmpty)
+        XCTAssertFalse(board.undoManager?.canUndo ?? true)
+
+        // A native control in the same window may intentionally take focus.
+        // The canvas must not regain it or save an empty object.
+        board.instrument = .text
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let relinquished = try editor()
+        await afterViewUpdate()
+        XCTAssertTrue(relinquished.isFirstResponder)
+        let field = UITextField(frame: CGRect(x: 16, y: 16, width: 120, height: 44))
+        board.view.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder())
+        await afterViewUpdate()
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertNil(relinquished.superview)
+        XCTAssertTrue(board.blocks.isEmpty)
+        field.resignFirstResponder()
+        field.removeFromSuperview()
+
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let written = try editor()
+        await afterViewUpdate()
+        XCTAssertTrue(written.isFirstResponder)
+        written.text = "保留这段"
+        written.delegate?.textViewDidChange?(written)
+        XCTAssertTrue(written.resignFirstResponder())
+        await afterViewUpdate()
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertFalse(written.isFirstResponder)
+        XCTAssertEqual(board.blocks.map(\.text), ["保留这段"])
+    }
+
+    @MainActor
+    func testCanvasTextRetriesOneEarlyUIKitFocusLossButHonorsItsOwnDismissButton() async throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        board.instrument = .text
+        let page = try XCTUnwrap(board.pages).frame(0)
+
+        func nextViewUpdate() async {
+            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { next.resume() }
+            }
+        }
+
+        func beginWithoutSoftwareKeyboard() throws -> (UITextView, UIButton) {
+            board.beginCanvasText(at: CGPoint(x: page.midX, y: page.midY), afterViewUpdate: true)
+            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let accessory = try XCTUnwrap(input.inputAccessoryView)
+            let button = try XCTUnwrap(accessory.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
+                .first { $0.accessibilityIdentifier == "rich-keyboard.chevron.compact.down" })
+            // Model hardware input without a docked keyboard or suggestions.
+            // UIKit still owns the actual responder session and delegate.
+            input.inputView = UIView(frame: .zero)
+            input.inputAccessoryView = nil
+            input.inputAssistantItem.leadingBarButtonGroups = []
+            input.inputAssistantItem.trailingBarButtonGroups = []
+            return (input, button)
+        }
+
+        let (lost, _) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(lost.isFirstResponder)
+        XCTAssertTrue(lost.resignFirstResponder())
+        await nextViewUpdate()
+        XCTAssertTrue(lost.isFirstResponder)
+        XCTAssertTrue(lost.resignFirstResponder())
+        await nextViewUpdate()
+        XCTAssertFalse(lost.isFirstResponder)
+        XCTAssertNil(lost.superview)
+        XCTAssertFalse(board.typingOnCanvas)
+
+        let (dismissed, button) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(dismissed.isFirstResponder)
+        button.sendActions(for: .touchUpInside)
+        await nextViewUpdate()
+        XCTAssertFalse(dismissed.isFirstResponder)
+        XCTAssertNil(dismissed.superview)
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertTrue(board.blocks.isEmpty)
+        XCTAssertFalse(board.undoManager?.canUndo ?? true)
+    }
+
+    @MainActor
     func testCanvasTypingCanScrollOriginalMarkdownSourceWithoutChangingBlock() async throws {
         let raw = "[Open](https://example.com/" + String(repeating: "long-path/", count: 80) + ")"
         let block = BoardBlock(kind: .text, frame: CGRect(x: 4040, y: 3980, width: 120, height: 35), text: raw)
