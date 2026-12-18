@@ -286,6 +286,38 @@ final class DocsTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testFilesPDFRoutingRetainsPagesAndRequiresAnUnambiguousType() async throws {
+        let rect = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let bytes = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            context.beginPage()
+            context.beginPage()
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let named = root.appendingPathComponent("讲义.PDF")
+        try bytes.write(to: named)
+        // Both the Files picker copy and an open-in-place URL use the direct loader.
+        for owned in [false, true] {
+            let ordinary = try await Documents.load(named, ownedTemporaryCopy: owned)
+            XCTAssertEqual(ordinary.kind, .pdf)
+            XCTAssertEqual(ordinary.pdfSizes, [rect.size, rect.size])
+            XCTAssertEqual(ordinary.data, bytes)
+        }
+
+        let typed = try XCTUnwrap(Documents.importedPDF(named: "讲义", ext: "", providerDeclaresPDF: true, data: bytes))
+        XCTAssertEqual(typed.title, "讲义")
+        XCTAssertEqual(typed.kind, .pdf)
+        XCTAssertEqual(typed.data, bytes)
+        XCTAssertEqual(typed.pdfSizes, [rect.size, rect.size])
+        XCTAssertNil(try Documents.importedPDF(named: "讲义", ext: "", providerDeclaresPDF: false, data: bytes))
+        XCTAssertNil(try Documents.importedPDF(named: "讲义.png", ext: "png", providerDeclaresPDF: true, data: bytes))
+        for invalid in [Data("not a PDF".utf8), Data("%PDF-1.7\n%%EOF".utf8)] {
+            XCTAssertThrowsError(try Documents.importedPDF(named: "讲义", ext: "", providerDeclaresPDF: true, data: invalid))
+        }
+    }
+
     func testInvalidFileFailsWithoutSaving() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
