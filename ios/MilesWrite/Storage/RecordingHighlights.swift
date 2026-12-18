@@ -115,8 +115,12 @@ enum RecordingHighlights {
 /// Short-lived, non-synchronised cache. Only numbered replies are persisted, never the audio or transcript.
 actor HighlightCache {
     static let shared = HighlightCache()
-    private let folder = URL.cachesDirectory.appending(path: "VoiceHighlights-1", directoryHint: .isDirectory)
+    private let folder: URL
     private let lifetime: TimeInterval = 3 * 24 * 60 * 60
+
+    init(folder: URL = URL.cachesDirectory.appending(path: "VoiceHighlights-1", directoryHint: .isDirectory)) {
+        self.folder = folder
+    }
 
     func prune() {
         let fm = FileManager.default
@@ -131,13 +135,20 @@ actor HighlightCache {
         for (file, _) in fresh.sorted(by: { $0.1 > $1.1 }).dropFirst(512) { try? fm.removeItem(at: file) }
     }
 
-    func key(_ scope: [String], text: String) -> URL {
+    /// Hashing and reading stay off the caller's actor. A refresh still needs
+    /// the same write destination but must not read the old reply.
+    func lookup(_ scope: [String], text: String, reuseReply: Bool) -> (key: URL, reply: String?) {
+        let target = key(scope, text: text)
+        return (target, reuseReply ? read(target) : nil)
+    }
+
+    private func key(_ scope: [String], text: String) -> URL {
         let serialized = (try? JSONEncoder().encode(scope + [text])) ?? Data(UUID().uuidString.utf8)
         let hash = SHA256.hash(data: serialized).map { String(format: "%02x", $0) }.joined()
         return folder.appending(path: hash + ".txt")
     }
 
-    func read(_ url: URL) -> String? {
+    private func read(_ url: URL) -> String? {
         guard let meta = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
               let time = meta.contentModificationDate, time > Date().addingTimeInterval(-lifetime),
               let size = meta.fileSize, size <= 32_768 else { return nil }
