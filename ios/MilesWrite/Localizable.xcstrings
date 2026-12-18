@@ -14294,6 +14294,22 @@
         }
       }
     },
+    "正在准备录音": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing to Record"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在準備錄音"
+          }
+        }
+      }
+    },
     "开始录音": {
       "localizations": {
         "en": {
