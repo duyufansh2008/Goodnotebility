@@ -13,6 +13,22 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(app.buttons["library-settings"].firstMatch.exists)
         XCTAssertTrue(app.buttons["library-account"].firstMatch.exists)
         XCTAssertFalse(app.buttons["home-google"].firstMatch.exists)
+        // The document preview and title open the note. Its separate menu
+        // must remain discoverable and tappable without opening the canvas.
+        let board = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-")).firstMatch
+        XCTAssertTrue(board.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let id = String(board.identifier.dropFirst("library-board-".count))
+        let more = app.buttons["library-category-\(id)"].firstMatch
+        XCTAssertTrue(more.isHittable)
+        XCTAssertGreaterThanOrEqual(more.frame.height, 44)
+        more.tap()
+        let rename = app.buttons["重命名"].firstMatch
+        XCTAssertTrue(rename.waitForExistence(timeout: 5))
+        rename.tap()
+        let cancel = app.alerts.buttons["取消"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(board.wait(for: \.isHittable, toEqual: true, timeout: 5))
         attachPreview(app, "Personal shelf")
         app.buttons["library-account"].firstMatch.tap()
         let close = app.buttons["settings-close"].firstMatch
