@@ -257,6 +257,22 @@ final class SearchTests: XCTestCase {
         }
     }
 
+    func testWarmPDFTextIsBoundedExactAndLocalToOneSnapshot() {
+        let first = BoardSearchIndex.IndexSnapshot(bookKey: "a", revision: "1", files: nil)
+        let next = BoardSearchIndex.IndexSnapshot(bookKey: "a", revision: "2", files: nil)
+        let maximum = String(repeating: "頁", count: 170) + "ab"
+        first.rememberPDFText(maximum, block: 0, page: 3)
+        first.rememberPDFText(maximum + "c", block: 1, page: 3)
+        first.rememberPDFText("", block: 1, page: 4)
+        XCTAssertEqual(first.pdfText(block: 0, page: 3), maximum)
+        XCTAssertNil(first.pdfText(block: 1, page: 3))
+        XCTAssertNil(first.pdfText(block: 1, page: 4))
+        XCTAssertNil(next.pdfText(block: 0, page: 3))
+        for page in 0..<128 { first.rememberPDFText("page", block: 2, page: page) }
+        XCTAssertEqual(first.pdfText(block: 2, page: 126), "page")
+        XCTAssertNil(first.pdfText(block: 2, page: 127))
+    }
+
     func testFoldAndLongMixedText() {
         let query = BoardSearchIndex.fold("ABC测试")
         let body = String(repeating: "x", count: 1021) + "Ａｂｃ 測\n試"
