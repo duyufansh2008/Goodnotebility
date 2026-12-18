@@ -172,7 +172,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private struct JournalBase: Sendable {
         let id: UUID
         let native: PKDrawing
-        let suffix: [PKStroke]
+        let suffix: BoardStore.InkSuffix
         let contentRevision: Int
     }
     private var baseline: JournalBase?
@@ -747,7 +747,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             canvas.isUserInteractionEnabled = true
             zoomPercent = Int((board.zoom * 100).rounded())
             if let id = board.baseline {
-                baseline = JournalBase(id: id, native: canvas.drawing, suffix: [], contentRevision: contentRevision)
+                baseline = JournalBase(id: id, native: canvas.drawing, suffix: .init([]), contentRevision: contentRevision)
             }
             alignInkSurface()
             measuredOrigin = canvas.bounds.origin
@@ -2366,18 +2366,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                     // A viewport save carries forward all committed suffix ink.
                     // Only skip verification when there is no pending content.
                     let suffix = viewportOnly ? base.suffix : mayAppend
-                        ? BoardStore.cumulativeSuffix(native, after: base.native, keeping: base.suffix, origin: origin)
+                        ? BoardStore.cumulativeSuffix(native, after: base.native, keeping: base.suffix.strokes, origin: origin)
+                            .map { BoardStore.InkSuffix($0) }
                         : nil
                     if let suffix {
-                        let after = try destination.saveSuffix(suffix, zoom: zoom, center: center,
-                                                               base: base.id, expected: expected)
+                        let (after, committed) = try destination.saveInkSuffix(suffix, zoom: zoom, center: center,
+                                                                               base: base.id, expected: expected)
                         sequence.bind(after)
                         let ticket = JournalBase(id: base.id, native: viewportOnly ? base.native : native,
-                                                 suffix: suffix, contentRevision: content)
+                                                 suffix: committed, contentRevision: content)
                         // Only the writer has proved the full saved prefix is
                         // unchanged. Never infer append geometry from a live
                         // delegate callback or a mere difference in counts.
-                        let bounds = suffix.dropFirst(base.suffix.count).map(\.renderBounds)
+                        let bounds = suffix.strokes.dropFirst(base.suffix.strokes.count).map(\.renderBounds)
                         let region = NotebookChangeSet.Region.make(bounds, pages: pageLayout)
                         let delta: NotebookChangeSet.Scope = viewportOnly ? .viewport : region.map { .appendedInk($0) } ?? .all
                         return (ticket, false, .init(before: expected, after: after,
@@ -2391,7 +2392,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 let (id, after) = try destination.saveRevision(complete, expected: expected)
                 sequence.bind(after)
                 let ticket = deferred
-                    ? JournalBase(id: id, native: native, suffix: [], contentRevision: content) : nil
+                    ? JournalBase(id: id, native: native, suffix: .init([]), contentRevision: content) : nil
                 return (ticket, true, .init(before: expected, after: after,
                                              checkpoint: id, scope: scope, center: complete.center))
             }
@@ -2507,7 +2508,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 return (id, change)
             }
             if !isFocused {
-                baseline = JournalBase(id: id, native: canvas.drawing, suffix: [], contentRevision: contentRevision)
+                baseline = JournalBase(id: id, native: canvas.drawing, suffix: .init([]), contentRevision: contentRevision)
             }
             lastCheckpoint = .now
             saved(change)
