@@ -1157,6 +1157,16 @@ extension PencilTests {
         controller.scrollViewDidScroll(canvas)
         XCTAssertTrue(canvas.layer.mask === mask)
         try checkClip()
+
+        controller.setZoom((canvas.bounds.width + 128) / NotePages.size.width)
+        let width = canvas.contentSize.width - canvas.bounds.width
+        XCTAssertGreaterThan(width, 0)
+        canvas.contentOffset.x = width / 3 + 0.125
+        controller.scrollViewDidScroll(canvas)
+        try checkClip()
+        let horizontal = try XCTUnwrap(mask.path)
+        controller.scrollViewDidScroll(canvas)
+        XCTAssertTrue(mask.path === horizontal)
     }
 
     @MainActor

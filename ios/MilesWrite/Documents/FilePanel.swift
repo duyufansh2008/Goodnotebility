@@ -111,7 +111,7 @@ extension WritingDesk {
                 filesOpen && !showLibrary && !busy && board.ready && staged == nil && importedPDFChoice == nil &&
                     panel == nil && !pickingPhoto && library.current.directory == book.directory && importStillCurrent(generation)
             }, receive: { attachment, name in
-                try stageDocument(attachment.block(named: name))
+                try stageDocument(attachment.importCandidate(named: name))
                 filesOpen = false
             }, issue: { board.issue = $0 }))
             .id(generation)
