@@ -2759,12 +2759,13 @@ extension CanvasController {
                     canvas.contentSize.width - canvas.bounds.width + inset.right)
         let y = max(-inset.top, min(canvas.contentOffset.y,
                                     canvas.contentSize.height - canvas.bounds.height + inset.bottom))
-        let offset = CGPoint(x: x, y: y)
-        if canvas.contentOffset != offset { canvas.contentOffset = offset }
+        let requestedOffset = CGPoint(x: x, y: y)
+        if canvas.contentOffset != requestedOffset { canvas.contentOffset = requestedOffset }
         let page = pages.index(visible.midY)
         if currentPage != page { currentPage = page }
-        let z = canvas.zoomScale
-        let clip = PageClip(rows: pages.visible(visible), zoom: z, offset: offset)
+        // UIScrollView may align the requested offset to display pixels. Keep
+        // the cache and both masks in the same viewport as the visible paper.
+        let clip = PageClip(rows: pages.visible(visible), zoom: canvas.zoomScale, offset: canvas.contentOffset)
         // Layout, selection and scroll callbacks can repeat the exact same viewport.
         // Always constrain scrolling and publish the current page before considering reuse.
         if clip == appliedPageClip, canvas.layer.mask === paperMask, objects.layer.mask === objectMask,
@@ -2772,7 +2773,8 @@ extension CanvasController {
            paperMask.path != nil, objectMask.path != nil { return }
         let shape = CGMutablePath()
         for i in clip.rows {
-            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: z, y: z)).offsetBy(dx: -x, dy: -y))
+            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: clip.zoom, y: clip.zoom))
+                .offsetBy(dx: -clip.offset.x, dy: -clip.offset.y))
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
