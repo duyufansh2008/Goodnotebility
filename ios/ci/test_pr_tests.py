@@ -157,8 +157,9 @@ class PRRouting(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "Apple property-list converter not available")
     def test_apple_parser_on_actual_committed_project(self):
         # plutil and Git only; no Xcode project loading or Apple SDK.
-        revision = route.git(CI, "rev-parse", "HEAD").decode().strip()
-        self.assertTrue(membership.owns(CI, route.git, revision, {
+        root = CI.parents[1]
+        revision = route.git(root, "rev-parse", "HEAD").decode().strip()
+        self.assertTrue(membership.owns(root, route.git, revision, {
             AI: "MilesWrite",
             "ios/MilesWriteTests/AssistantTests.swift": "MilesWriteTests",
             "ios/MilesWriteUITests/WritingTests.swift": "MilesWriteUITests",
