@@ -1072,7 +1072,7 @@ extension TutorProvider {
         }
         result.requestBytes = sentBytes
         result.requestCount = attempts
-        if !result.answer.isEmpty { await update(result.answer) }
+        if !result.answer.isEmpty { update(result.answer) }
         return result
     }
 }
