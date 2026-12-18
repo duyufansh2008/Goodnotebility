@@ -1,0 +1,49 @@
+name: Goodnotebility iOS 1.8.6 device build
+on:
+  push:
+    branches: [ci/ios-186-device-only]
+    paths: [.github/workflows/ios-186-device.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 5e174dbc4a002be51cfa41d3926bac86eb4c3350
+          persist-credentials: false
+      - name: Build unsigned 1.8.6 from main through PR 259
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          test "$sha" = "5e174dbc4a002be51cfa41d3926bac86eb4c3350"
+          echo "Release source $sha" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$sha" = "$(bash ios/ci/source-revision.sh)"
+          GITHUB_RUN_NUMBER=272 ios/ci/package.sh unsigned
+          cd ios/build
+          unzip -p MilesWrite-unsigned.ipa Payload/MilesWrite.app/Info.plist > "$RUNNER_TEMP/app.plist"
+          test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/app.plist")" = 1.8.6
+          test "$(plutil -extract GoodnotebilitySourceRevision raw "$RUNNER_TEMP/app.plist")" = "$sha"
+          echo "$sha" > source.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Goodnotebility-ios-1.8.6-device
+          path: |
+            ios/build/MilesWrite-unsigned.ipa
+            ios/build/MilesWrite-unsigned.ipa.sha256
+            ios/build/source.txt
+          if-no-files-found: error
+          retention-days: 14
+  tag:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api repos/${{ github.repository }}/git/refs -f ref=refs/tags/ios-v1.8.6 -f sha=5e174dbc4a002be51cfa41d3926bac86eb4c3350
