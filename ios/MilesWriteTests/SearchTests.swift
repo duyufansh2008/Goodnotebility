@@ -43,6 +43,50 @@ final class SearchTests: XCTestCase {
         XCTAssertNil(gate.registerIfBusy())
     }
 
+    func testPressureReleasesOnlyDisposableAttachmentBytesAndPreservesHash() {
+        let now = ContinuousClock.now
+        let warningEnd = now + .seconds(20)
+        let small = Data([1, 2, 3]), changed = Data([1, 2, 4])
+        let large = Data(repeating: 9, count: 1024 * 1024 + 1)
+        var memo = SearchAttachmentDigests()
+        let expectedLarge = SearchStore.hash(large), expectedSmall = SearchStore.hash(small)
+        XCTAssertEqual(memo.digest(small, now: now), expectedSmall)
+        XCTAssertEqual(memo.digest(large, now: now), expectedLarge)
+        memo.memoryWarning(until: warningEnd, now: now)
+        XCTAssertEqual(memo.retainedBytes, small.count)
+        XCTAssertEqual(memo.cached(small), expectedSmall)
+        XCTAssertNil(memo.cached(changed)) // Same length is not an identity.
+        XCTAssertEqual(memo.digest(large, now: now), expectedLarge)
+        XCTAssertNil(memo.cached(large))
+        memo.memoryWarning(until: warningEnd + .seconds(5), now: now)
+        memo.memoryWarning(until: warningEnd, now: now)
+        XCTAssertEqual(memo.cached(small), expectedSmall)
+        memo.removeAll() // Account cleanup cannot end the device's pressure period.
+        XCTAssertEqual(memo.digest(large, now: warningEnd), expectedLarge)
+        XCTAssertNil(memo.cached(large))
+        XCTAssertEqual(memo.digest(large, now: warningEnd + .seconds(5)), expectedLarge)
+        XCTAssertEqual(memo.cached(large), expectedLarge)
+    }
+
+    func testAttachmentPressureKeepsRecentSmallEntriesWithinTheByteBudget() {
+        let now = ContinuousClock.now
+        var memo = SearchAttachmentDigests()
+        let a = Data(repeating: 0xA1, count: 512 * 1024)
+        let b = Data(repeating: 0xB1, count: 512 * 1024)
+        let c = Data(repeating: 0xC1, count: 512 * 1024)
+        for data in [a, b, c] { _ = memo.digest(data, now: now) }
+        _ = memo.cached(b)
+        memo.memoryWarning(until: now + .seconds(20), now: now)
+        XCTAssertNil(memo.cached(a))
+        XCTAssertNotNil(memo.cached(c))
+        XCTAssertNotNil(memo.cached(b))
+        XCTAssertEqual(memo.retainedBytes, 1024 * 1024)
+        _ = memo.digest(a, now: now)
+        XCTAssertNil(memo.cached(c))
+        XCTAssertNotNil(memo.cached(b))
+        XCTAssertNotNil(memo.cached(a))
+    }
+
     func testNotebookDirtyRegionsUseSheetIdentityAndRefuseMixedEdits() throws {
         var pages = NotePages()
         pages.sheets.append(.init())
@@ -256,9 +300,26 @@ final class SearchTests: XCTestCase {
 
     func testPaddleCTCAndDetectorEdges() throws {
         let scores: [Float] = [0.01,0.8,0.19, 0.01,0.85,0.14, 1,0,0, 0.1,0.9,0]
-        let (word, alternatives) = try PaddleSearch.decode(scores, dictionary: ["","甲","乙"])
+        let dictionary = ["","甲","乙"]
+        let (word, alternatives) = try PaddleSearch.decode(scores, dictionary: dictionary)
         XCTAssertEqual(word, "甲甲")
         XCTAssertEqual(alternatives, ["乙甲"])
+        try scores.withUnsafeBufferPointer {
+            let native = UnsafeRawBufferPointer($0)
+            let storage = UnsafeMutableRawPointer.allocate(byteCount: native.count + 1,
+                                                          alignment: MemoryLayout<Float>.alignment)
+            defer { storage.deallocate() }
+            let shifted = storage.advanced(by: 1)
+            shifted.copyMemory(from: try XCTUnwrap(native.baseAddress), byteCount: native.count)
+            let decoded = try PaddleSearch.decodeScores(.init(start: shifted, count: native.count), dictionary: dictionary)
+            XCTAssertEqual(decoded.text, word)
+            XCTAssertEqual(decoded.alternatives, alternatives)
+            XCTAssertEqual(decoded.confidence.bitPattern, ((Float(0.8) + Float(0.9)) / 2).bitPattern)
+            XCTAssertThrowsError(try PaddleSearch.decodeScores(.init(start: shifted, count: native.count - 1),
+                                                               dictionary: dictionary))
+            XCTAssertThrowsError(try PaddleSearch.decodeScores(
+                .init(start: shifted, count: native.count - MemoryLayout<Float>.stride), dictionary: dictionary))
+        }
         XCTAssertTrue(BoardSearchIndex.near("计算方法", "记算方"))
         XCTAssertFalse(BoardSearchIndex.near("计算方法", "记算"))
         var map = [Float](repeating: 0, count: 32 * 16)

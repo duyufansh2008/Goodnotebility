@@ -22,6 +22,8 @@
 
 `ios/ci/pr_impact.py` 登记额外依赖的证据。例如修改 `InkModel.swift`，除原笔迹测试外，还会选中直接使用 `InkModel` 的文档和云端测试。维护规则时应核对真实用例，运行 `python3 -B ios/ci/test_pr_tests.py`。静态类型引用不是完整调用图，不证明历史故障覆盖率，也不改变主分支全量测试或发布门禁。
 
+选测还会读取同一合并提交中的 Xcode 工程。目录名相似不代表同属一个编译目标：改动的 Swift 源码和选中的测试组都必须是对应目标唯一且显式列出的源码。归属不明、工程引入未审查的自动目录或条件配置、系统属性列表解析不可用时，改跑完整离线套件。图谱只核对本工程现有的 App、Widget、单元及 UI 测试目标归属，不证明 Swift 编译输入闭包。Widget、NoteOCR、外部 SDK、资源及生成文件仍不走选测；没有跳过任何编译工作。
+
 ## 按领域选跑原生 XCTest
 
 在 Xcode 切到共享的 **MilesWriteFocused** scheme，在 Product → Test Plan 选择计划后运行。它是开发时的快捷入口，不是发布门禁；默认的 **MilesWrite** scheme 和 `ios/ci/test.sh full` 仍覆盖单元和 UI 两个目标。不要把单个计划通过当作整套通过。
