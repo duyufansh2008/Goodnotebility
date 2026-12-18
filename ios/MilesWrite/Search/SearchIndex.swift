@@ -421,7 +421,7 @@ actor BoardSearchIndex {
             try await update(book, ink: true, background: true, intake: intake, changes: changes)
             return
         }
-        let snapshot = IndexSnapshot(revision: initial, files: try? book.store.journalFiles())
+        let snapshot = IndexSnapshot(bookKey: key(book, ink: false), revision: initial, files: try? book.store.journalFiles())
         try await update(book, ink: false, background: true, snapshot: snapshot, changes: changes)
         try Task.checkCancellation()
         guard generation == epoch else { return }
@@ -544,10 +544,27 @@ actor BoardSearchIndex {
     // Shared by the two serial warm lanes; allocated before either lane, but
     // only decodes on a real reconciliation. Never survives this warm request.
     final class IndexSnapshot {
+        let bookKey: String
         let revision: String
         let files: BoardStore.JournalFiles?
         private var board: Board?
-        init(revision: String, files: BoardStore.JournalFiles?) {
+        // Positions belong to this single decoded Board, not a potentially repeated block ID.
+        // Only complete, short PDFKit strings; no page images, OCR output or permissions.
+        private struct PDFLocation: Hashable {
+            let block: Int
+            let page: Int
+        }
+        private var shortPDFText = [PDFLocation: String]()
+        func rememberPDFText(_ text: String, block: Int, page: Int) {
+            guard shortPDFText.count < 128, !text.isEmpty,
+                  text.utf8.prefix(513).count <= 512 else { return }
+            shortPDFText[PDFLocation(block: block, page: page)] = text
+        }
+        func pdfText(block: Int, page: Int) -> String? {
+            shortPDFText[PDFLocation(block: block, page: page)]
+        }
+        init(bookKey: String, revision: String, files: BoardStore.JournalFiles?) {
+            self.bookKey = bookKey
             self.revision = revision
             self.files = files
         }
@@ -581,7 +598,8 @@ actor BoardSearchIndex {
         // are intentionally memory-only: after relaunch use normal fingerprints.
         let disk = try? book.store.journalFiles()
         if let snapshot {
-            guard snapshot.files == disk, try revision(book, ink: false) == snapshot.revision
+            guard snapshot.bookKey == key(book, ink: false), snapshot.files == disk,
+                  try revision(book, ink: false) == snapshot.revision
             else { throw SearchModelError.changed }
         }
         // The publish-side file pair witnesses both the change and its saved
@@ -674,7 +692,7 @@ actor BoardSearchIndex {
         if ink {
             beginRuntime(.ocr)
             defer { endRuntime(.ocr) }
-            try await recognizeBoard(board, book: book, key: id, into: &parts)
+            try await recognizeBoard(board, book: book, key: id, snapshot: disk == nil ? nil : snapshot, into: &parts)
         } else {
             for (index, item) in board.blocks.enumerated() {
                 if let restricted, !restricted.contains(item.id) { continue }
@@ -722,7 +740,8 @@ actor BoardSearchIndex {
                             return copy
                         }
                     } else if background {
-                        parts.changes[positioned] = try await backgroundPDFEntries(item) {
+                        let share = snapshot != nil && disk != nil && InkOptions.images && engine?.includesImages == true && engine?.model == InkOptions.model
+                        parts.changes[positioned] = try await backgroundPDFEntries(item, capture: share ? snapshot.map { ($0, index) } : nil) {
                             try await LocalWorkScheduler.shared.checkpoint(.indexing)
                             guard generation == self.epoch else { throw CancellationError() }
                             guard try self.revision(book, ink: false) == version else { throw SearchModelError.changed }
@@ -934,7 +953,8 @@ actor BoardSearchIndex {
 
     /// Cooperative background slices; the immutable PDF stays with the index actor.
     /// The caller still commits the entire matching revision, never a partial prefix.
-    func backgroundPDFEntries(_ item: BoardBlock, checkpoint: () async throws -> Void) async throws -> [Entry] {
+    func backgroundPDFEntries(_ item: BoardBlock, capture: (snapshot: IndexSnapshot, block: Int)? = nil,
+                              checkpoint: () async throws -> Void) async throws -> [Entry] {
         guard item.kind == .pdf else { return try Self.entries(Board(blocks: [item])) }
         var metadata = item
         metadata.data = nil
@@ -955,6 +975,7 @@ actor BoardSearchIndex {
             }
             autoreleasepool {
                 if let text = pdf.page(at: i)?.string, !text.isEmpty {
+                    if let capture { capture.snapshot.rememberPDFText(text, block: capture.block, page: i) }
                     output.append(Entry(text: text, label: "PDF", point: center, block: item.id, page: i))
                 }
             }
@@ -1263,7 +1284,7 @@ actor BoardSearchIndex {
         }
     }
 
-    private func recognizeBoard(_ board: Board, book: Notebook, key: String, into parts: inout Parts) async throws {
+    private func recognizeBoard(_ board: Board, book: Notebook, key: String, snapshot: IndexSnapshot?, into parts: inout Parts) async throws {
         let hints = try InkCorrections.load(book)
         var world = InkOptions.enabled ? board.drawing : PKDrawing()
         var documents = board.blocks
@@ -1276,7 +1297,7 @@ actor BoardSearchIndex {
             catch { continue }
         }
         try await handwriting(world, book: book, id: key, hints: hints, into: &parts)
-        for item in documents {
+        for (blockIndex, item) in documents.enumerated() {
             try SearchModel.checkPower()
             if InkOptions.enabled, let annotations = item.markupInk {
                 for (page, bytes) in annotations where (0..<1000).contains(page) {
@@ -1304,7 +1325,10 @@ actor BoardSearchIndex {
                         return page.thumbnail(of: CGSize(width: 1400, height: 1800), for: .cropBox).cgImage
                     }
                     if let image {
-                        let embedded = Self.fold(pdf.page(at: pageIndex)?.string ?? "")
+                        // Both lanes use this snapshot's block order; collecting markup changes only its ink.
+                        // The OCR lane above still opens and authorizes the PDF and inspects the actual page.
+                        let text = snapshot?.pdfText(block: blockIndex, page: pageIndex) ?? pdf.page(at: pageIndex)?.string ?? ""
+                        let embedded = Self.fold(text)
                         for result in try await engine.scan(image, frame: item.frame) {
                             let match = Self.fold(result.text)
                             guard !match.isEmpty, !embedded.contains(match) else { continue }
