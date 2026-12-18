@@ -16,6 +16,12 @@
 
 原生修改在 macOS 上使用 [XCTest](../ios/README.md#验证)。跨平台工作先核对[生成文件](compatibility.md)。报告运行环境及可观测的行为，分别列出未验证的真实硬件、授权或线上链路。
 
+## 拉取请求的测试影响范围
+
+普通同仓 iPad PR 仅在能核实合并提交的双亲、文件状态都是修改、且影响落在已登记的单一领域时，才在八项核心测试上追加测试组。跨领域文件、未登记源码、共享配置、改名、增删文件或改到不相关的测试都回退到完整离线套件。改动触及整个 `SearchTests` 时也回退，避免整组包含与联网 OCR 的单项排除相互冲突；完整离线套件只排除联网 OCR。
+
+`ios/ci/pr_impact.py` 登记额外依赖的证据。例如修改 `InkModel.swift`，除原笔迹测试外，还会选中直接使用 `InkModel` 的文档和云端测试。维护规则时应核对真实用例，运行 `python3 -B ios/ci/test_pr_tests.py`。静态类型引用不是完整调用图，不证明历史故障覆盖率，也不改变主分支全量测试或发布门禁。
+
 ## 按领域选跑原生 XCTest
 
 在 Xcode 切到共享的 **MilesWriteFocused** scheme，在 Product → Test Plan 选择计划后运行。它是开发时的快捷入口，不是发布门禁；默认的 **MilesWrite** scheme 和 `ios/ci/test.sh full` 仍覆盖单元和 UI 两个目标。不要把单个计划通过当作整套通过。
@@ -62,6 +68,6 @@ xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWriteFocused \
 
 新测试放入相应的 `tests/<分组>/`，支持独立执行的 .mjs 或 .ts。复用的测试服务与断言放在 `tests/fixtures/`。CI 在 PR 和 main 上分别运行当前和原版的类型检查、共享资源、双构建、服务端回归、文件兼容和浏览器冒烟测试。按改动补跑对应的完整分组。
 
-同一仓库的 PR 涉及 `ios/` 或 iOS 工作流时，Xcode 构建会验证资源、编译设备版并检查未签名的应用包。同时在 iPad 模拟器比较被测合并提交与其基线：每次保留八项核心 XCTest，已知的助教、笔迹、文档、设置、同步和搜索模块再运行相应测试类的并集。未验证的基线、新增/删除/改名文件、共享存储或影响不明时直接运行离线全量（不访问真实 OCR 模型 CDN）；不做整套 UI 预览、不上传 IPA、不签名或发布。main、标签及正式预览的验证策略见 [iOS 指南](../ios/README.md#验证)。来自 fork 的 PR 不使用专用 Xcode 运行器。
+同一仓库的 PR 涉及 `ios/` 或 iOS 工作流时，Xcode 构建会验证资源、编译设备版并检查未签名的应用包。iPad 模拟器的选测和全量回退规则见[拉取请求的测试影响范围](#拉取请求的测试影响范围)，不会访问真实 OCR 模型 CDN；不做整套 UI 预览、不上传 IPA、不签名或发布。main、标签及正式预览的验证策略见 [iOS 指南](../ios/README.md#验证)。来自 fork 的 PR 不使用专用 Xcode 运行器。
 
 原生测试删并依据见 [iOS 测试取舍](ios-test-audit.md)。三种真正需要联网的 OCR 模型用例集中为单独命令 `ios/ci/test.sh ocr`；修改 OCR 模型、来源或识别实现时跑这一组，不能用未运行的离线检查替代。

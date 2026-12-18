@@ -1,5 +1,6 @@
 """Offline fixtures for exact-merge PR routing; no Apple SDK, compilation or simulator."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import unittest
@@ -22,18 +23,50 @@ CORE = [
 
 
 class PRRouting(unittest.TestCase):
-    def test_domain_union_real_tests_and_cross_module_consumers(self):
-        for domain in route.DOMAINS:
-            selectors = route.select([f"ios/MilesWrite/{domain}/Edited.swift", "ios/CHANGELOG.md"])
-            self.assertTrue(selectors, domain)
-            for group in selectors:
-                suite = group.split("/")[-1]
-                self.assertIn(f"class {suite}: XCTestCase", (CI.parent / (group + ".swift")).read_text())
-        both = route.select([AI, "ios/MilesWrite/Ink/GraphTutor.swift", "ios/MilesWriteUITests/HomeTests.swift"])
-        self.assertTrue({f"{route.UNIT}/NativeServicesTests", f"{route.UNIT}/PencilTests",
-                         f"{route.UI}/HomeTests"} <= set(both))
-        self.assertEqual(both, sorted(set(both)))
-        self.assertIn(f"{route.UI}/SettingsNavigationTests", route.select(["ios/MilesWrite/Documents/FilePanel.swift"]))
+    def test_reviewed_sources_never_drop_existing_offline_coverage(self):
+        for domain, files in route.SOURCES.items():
+            for stem in files:
+                path = f"ios/MilesWrite/{domain}/{stem}.swift"
+                with self.subTest(path=path):
+                    self.assertTrue((CI.parents[1] / path).is_file())
+                    groups = route.select([path, "ios/CHANGELOG.md"])
+                    must_run = set(route.DOMAINS[domain])
+                    must_run.update(s for s, _ in route.WITNESSES.get(f"{domain}/{stem}", ()))
+                    if "SearchTests" in must_run:
+                        self.assertIsNone(groups)
+                    else:
+                        self.assertEqual({s.split("/")[-1] for s in groups}, must_run)
+                        for group in groups:
+                            name = group.split("/")[-1]
+                            self.assertIn(f"class {name}: XCTestCase", (CI.parent / (group + ".swift")).read_text())
+
+    def test_each_extra_edge_has_a_real_source_type_used_inside_an_xctest(self):
+        for key, witnesses in route.WITNESSES.items():
+            domain, stem = key.split("/")
+            self.assertIn(stem, route.SOURCES[domain])
+            source = (CI.parent / "MilesWrite" / (key + ".swift")).read_text()
+            for suite, symbol in witnesses:
+                with self.subTest(key=key, suite=suite, symbol=symbol):
+                    self.assertRegex(source, rf"(?m)^.*?\b(?:class|enum|struct|actor|protocol) {symbol}\b")
+                    target = route.UI if suite in route.UI_SUITES else route.UNIT
+                    tests = (CI.parent / target / (suite + ".swift")).read_text()
+                    bodies = re.findall(r"^    func test\w+\([^\n]*\{(.*?)^    \}", tests, re.M | re.S)
+                    self.assertTrue(any(re.search(rf"\b{symbol}\b", body) for body in bodies))
+
+    def test_domain_boundaries_unreviewed_files_and_live_ocr_fall_back(self):
+        for changes in [
+                [AI, "ios/MilesWrite/Ink/InkModel.swift"], [AI, "ios/MilesWriteUITests/HomeTests.swift"],
+                ["ios/MilesWrite/Documents/FilePanel.swift"], ["ios/MilesWrite/Ink/GraphTutor.swift"],
+                ["ios/MilesWrite/Canvas/CanvasPDFPages.swift"], ["ios/MilesWrite/Assistant/Future.swift"],
+                ["ios/MilesWrite/Ink/MathGraph.swift"], ["ios/MilesWrite/Search/SearchIndex.swift"],
+                ["ios/MilesWriteTests/SearchTests.swift"],
+                ["ios/MilesWriteTests/DocsTests.swift", "ios/MilesWriteTests/CloudTests.swift"]]:
+            with self.subTest(changes=changes):
+                self.assertIsNone(route.select(changes))
+        groups = route.select(["ios/MilesWrite/Ink/InkModel.swift", "ios/MilesWriteTests/DocsTests.swift"])
+        self.assertIn("MilesWriteTests/DocsTests", groups)
+        self.assertIn("MilesWriteTests/CloudTests", groups)
+        self.assertEqual(groups, sorted(set(groups)))
 
     def test_fail_closed(self):
         for other in ["ios/ci/test.sh", ".github/workflows/ios.yml", "ios/NoteOCR/Package.swift",
@@ -57,9 +90,11 @@ class PRRouting(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         root = f.root
         (root / "git").unlink()  # Real merge diff, not the lanes fixture's git stub.
-        shutil.copy2(CI / "pr_tests.py", root / "ios/ci")
+        for helper in ("pr_tests.py", "pr_impact.py"):
+            shutil.copy2(CI / helper, root / "ios/ci")
         groups = route.select([AI])
-        paths = [AI] + ["ios/" + s + ".swift" for s in groups]
+        graph = "ios/MilesWrite/Ink/MathGraph.swift"
+        paths = [AI, graph] + ["ios/" + s + ".swift" for s in groups]
         for path in paths:
             p = root / path
             p.parent.mkdir(exist_ok=True, parents=True)
@@ -93,6 +128,18 @@ class PRRouting(unittest.TestCase):
         run = f.lane("changed", **{**env, "PR_BASE_SHA": head})
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertNotIn("-only-testing", f.trace.read_text())
+        # A graph-only edit reaches a whole search suite. Exercise the actual
+        # CLI route to ensure no inclusion competes with the live exclusion.
+        git("checkout", "-qb", "graph", base)
+        (root / graph).write_text("graph changed\n")
+        git("commit", "-qam", "graph")
+        graph_head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "--detach", base)
+        git("merge", "--no-ff", "-qm", "graph merge", graph_head)
+        run = f.lane("changed", **{**env, "PR_HEAD_SHA": graph_head})
+        self.assertEqual(run.returncode, 0, run.stdout)
+        flags = [a for a in f.trace.read_text().splitlines() if a.startswith(("-only-testing", "-skip-testing"))]
+        self.assertEqual(flags, ["-skip-testing:MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse"])
         # A file rename has two sides, not just a trustworthy new name.
         git("checkout", "-q", "pr")
         git("mv", AI, AI.replace("TutorWeb", "Other"))
