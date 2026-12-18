@@ -32,7 +32,7 @@ func comparison(_ hashes: [String], count: Int = 3, status: String = "diverged")
      "commits": hashes.map { ["sha": $0] }]
 }
 func pull(_ n: Int, _ sha: String, _ merged: Bool = true, base: String = "main", repository: String = ReleaseNoticeFeed.repository) -> [String: Any] {
-    ["number": n, "title": "PR \(n)", "base": ["ref": base, "repo": ["full_name": repository]], "merge_commit_sha": sha, "merged_at": merged ? "2026-01-01T00:00:00Z" as Any : NSNull()]
+    ["number": n, "title": "PR \(n)", "state": merged ? "closed" : "open", "base": ["ref": base, "repo": ["full_name": repository]], "merge_commit_sha": sha, "merged_at": merged ? "2026-01-01T00:00:00Z" as Any : NSNull()]
 }
 func feed(_ pages: [String: Page]) -> ReleaseNoticeFeed {
     ReleaseNoticeFeed { path, accept in
@@ -234,3 +234,31 @@ for invalid in invalidDetailPages {
     await mustFail { _ = try await feed([detailPath: invalid]).detail(for: detailRow); return 0 }
 }
 print("PASS: validated PR details, strict merge membership, bounded inert text and legacy verified list")
+
+let legacyList = ReleaseNoticeFeed.MainGap(source: initial, head: target, relation: .ahead, rows: [oldRow], verifiedAt: verifiedAt)
+let exactList = ReleaseNoticeFeed.MainGap(source: initial, head: target, relation: .ahead, rows: [detailRow], verifiedAt: verifiedAt)
+let oldTicket = legacyList.ticket(for: oldRow, epoch: 1)!
+let exactTicket = exactList.ticket(for: detailRow, epoch: 2)!
+precondition(!exactList.accepts(oldTicket, epoch: 1) && !exactList.accepts(oldTicket, epoch: 2))
+precondition(exactList.accepts(exactTicket, epoch: 2) && !exactList.accepts(exactTicket, epoch: 3))
+precondition(!legacyList.accepts(exactTicket, epoch: 2) && legacyList.ticket(for: detailRow, epoch: 1) == nil)
+let otherInstall = ReleaseNoticeFeed.MainGap(source: direct, head: target, relation: .ahead, rows: [detailRow], verifiedAt: verifiedAt)
+precondition(!otherInstall.accepts(exactTicket, epoch: 2))
+precondition(Set([oldTicket, exactTicket]).count == 2)
+let emptyMain = ReleaseNoticeFeed.MainGap(source: initial, head: initial, relation: .identical, rows: [], verifiedAt: verifiedAt)
+let receipt = ReleaseNoticeFeed.LiveConfirmation(source: initial, head: initial, epoch: 5, checkedAt: verifiedAt)
+precondition(emptyMain.currentCount(with: nil, epoch: 5, at: verifiedAt) == nil)
+precondition(emptyMain.currentCount(with: receipt, epoch: 5, at: verifiedAt) == 0)
+precondition(emptyMain.currentCount(with: receipt, epoch: 6, at: verifiedAt) == nil)
+precondition(emptyMain.currentCount(with: receipt, epoch: 5, at: verifiedAt.addingTimeInterval(21_600)) == nil)
+precondition(exactList.currentCount(with: receipt, epoch: 5, at: verifiedAt) == nil)
+let oversizedCluster = "x" + String(repeating: "\u{0301}", count: 40_000)
+let boundedDetail = try await feed([detailPath: detailPage(body: oversizedCluster)]).detail(for: detailRow)
+precondition(boundedDetail.shortened && boundedDetail.summary.utf8.count <= 32_000)
+var inconsistent = pull(11, target)
+inconsistent["state"] = "open"
+var inconsistentPages = forwardPages
+inconsistentPages[pulls+"1"] = try page([inconsistent])
+let contradictory = inconsistentPages
+await mustFail { try await feed(contradictory).mainGap(from: initial, version: "1.8.4", to: target, knownRelease: nil).rows.count }
+print("PASS: current-zero requires live same-scope receipt; stale detail tickets cannot overwrite new inventory")

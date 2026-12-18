@@ -20,8 +20,13 @@ private final class UpdateNotice: ObservableObject {
     @Published private(set) var mainGap: ReleaseNoticeFeed.MainGap?
     enum MainProblem { case rateLimit, partial, untrusted, unavailable }
     @Published private(set) var mainProblem: MainProblem?
-    var mainUnconfirmed: Bool { mainProblem != nil }
-    private var details: [String: (Date, ReleaseNoticeFeed.Detail)] = [:]
+    // A disk snapshot is historical, even when recent. Only a live foreground
+    // verification of this exact generation can publish a current (including zero) count.
+    @Published private(set) var mainEpoch: UInt64 = 0
+    @Published private var liveMain: ReleaseNoticeFeed.LiveConfirmation?
+    var currentCount: Int? { mainProblem == nil ? mainGap?.currentCount(with: liveMain, epoch: mainEpoch, at: Date()) : nil }
+    var mainUnconfirmed: Bool { mainProblem != nil || (mainGap != nil && currentCount == nil) }
+    private var details: [ReleaseNoticeFeed.DetailTicket: (Date, ReleaseNoticeFeed.Detail)] = [:]
     @Published private(set) var checking = false
     @Published private(set) var issue: String?
     private var nextAttempt = Date.distantPast
@@ -52,7 +57,7 @@ private final class UpdateNotice: ObservableObject {
         guard !checking else { return }
         let now = Date()
         let releaseDue = includeRelease && (manual || !(result.map { (0..<21_600).contains(now.timeIntervalSince($0.releaseCheckedAt)) && ($0.verified?.isFresh(at: now) ?? true) } ?? false))
-        let mainDue = !source.isEmpty && (manual || (now >= nextAutomaticMainAttempt && !(0..<21_600).contains(now.timeIntervalSince(mainCheckedAt))))
+        let mainDue = !source.isEmpty && (manual || (now >= nextAutomaticMainAttempt && (liveMain == nil || !(0..<21_600).contains(now.timeIntervalSince(mainCheckedAt)))))
         guard releaseDue || mainDue else { return }
         let uptime = ProcessInfo.processInfo.systemUptime
         let recent = manual ? lastManualAttempt : lastAttempt
@@ -63,6 +68,7 @@ private final class UpdateNotice: ObservableObject {
             }
             return
         }
+        if mainDue { liveMain = nil; mainProblem = nil }
         checking = true
         issue = nil
         lastAttempt = uptime
@@ -93,13 +99,18 @@ private final class UpdateNotice: ObservableObject {
                 gap = try await feed.mainGap(from: source, version: version, to: head, knownRelease: knownRelease)
             }
             try Task.checkCancellation()
+            mainEpoch &+= 1
             mainGap = gap
+            details.removeAll(keepingCapacity: true)
             mainProblem = nil
             mainCheckedAt = Date()
+            liveMain = .init(source: gap.source, head: gap.head, epoch: mainEpoch, checkedAt: mainCheckedAt)
             if let bytes = try? JSONEncoder().encode(MainSnapshot(identity: identity, gap: gap, checkedAt: mainCheckedAt)) { UserDefaults.standard.set(bytes, forKey: mainCache) }
         } catch ReleaseNoticeFeed.Failure.untrustedInstallation {
             // An explicit withdrawal or an attested different source is not a transient error.
             mainGap = nil
+            mainEpoch &+= 1
+            details.removeAll(keepingCapacity: true)
             mainCheckedAt = .distantPast
             mainProblem = .untrusted
             nextAutomaticMainAttempt = Date().addingTimeInterval(900)
@@ -158,19 +169,18 @@ private final class UpdateNotice: ObservableObject {
         UserDefaults.standard.set(date, forKey: retry)
         issue = "GitHub 暂时限制请求，请稍后刷新。"
     }
-    func detail(for row: ReleaseNoticeFeed.Row, in head: String) async throws -> ReleaseNoticeFeed.Detail {
-        guard mainGap?.head == head,
-              mainGap?.rows.contains(where: { $0.number == row.number && $0.mergeSHA == row.mergeSHA }) == true
-        else { throw ReleaseNoticeFeed.Failure.incomplete }
-        let key = "\(head)/\(row.number)"
-        if let (date, detail) = details[key], (0..<900).contains(Date().timeIntervalSince(date)) { return detail }
+    func detail(for ticket: ReleaseNoticeFeed.DetailTicket, row: ReleaseNoticeFeed.Row) async throws -> ReleaseNoticeFeed.Detail {
+        try Task.checkCancellation()
+        guard ticket.number == row.number, ticket.mergeSHA == row.mergeSHA,
+              mainGap?.accepts(ticket, epoch: mainEpoch) == true else { throw ReleaseNoticeFeed.Failure.incomplete }
+        if let (date, detail) = details[ticket], (0..<900).contains(Date().timeIntervalSince(date)) { return detail }
         guard Date() >= nextAttempt else { throw ReleaseNoticeFeed.Failure.rateLimited(nextAttempt) }
         do {
             let value = try await ReleaseNoticeFeed.live().detail(for: row)
             try Task.checkCancellation()
-            guard mainGap?.head == head else { throw ReleaseNoticeFeed.Failure.incomplete }
+            guard mainGap?.accepts(ticket, epoch: mainEpoch) == true else { throw ReleaseNoticeFeed.Failure.incomplete }
             if details.count >= 12, let oldest = details.min(by: { $0.value.0 < $1.value.0 })?.key { details.removeValue(forKey: oldest) }
-            details[key] = (Date(), value)
+            details[ticket] = (Date(), value)
             return value
         } catch ReleaseNoticeFeed.Failure.rateLimited(let date) {
             rateLimited(until: date)
@@ -207,8 +217,8 @@ struct VersionSettings: View {
                         Text(settingText("与 main 主分支比较")).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if let gap = model.mainGap, !model.mainUnconfirmed {
-                        Text(verbatim: gap.rows.count.formatted()).monospacedDigit()
+                    if let count = model.currentCount {
+                        Text(verbatim: count.formatted()).monospacedDigit()
                     }
                     Image(systemName: "chevron.forward").font(.footnote).accessibilityHidden(true)
                 }
@@ -284,7 +294,9 @@ private struct MainPRBrowser: View {
                 if let gap = model.mainGap {
                     Section {
                         if gap.rows.isEmpty {
-                            Label(settingText("没有缺少的已合并 PR"), systemImage: "checkmark.circle")
+                            if model.currentCount == 0 {
+                                Label(settingText("没有缺少的已合并 PR"), systemImage: "checkmark.circle")
+                            } else { Text(settingText("尚未核实当前差异")).foregroundStyle(.secondary) }
                         } else {
                             ForEach(gap.rows) { row in
                                 NavigationLink(value: row.number) {
@@ -301,7 +313,9 @@ private struct MainPRBrowser: View {
                             }
                         }
                     } header: {
-                        Text(verbatim: "\(settingText("本安装包未包含")) · \(gap.rows.count.formatted())")
+                        if let count = model.currentCount {
+                            Text(verbatim: "\(settingText("本安装包未包含")) · \(count.formatted())")
+                        } else { Text(settingText("上次核实的 PR")) }
                     }
                 } else if model.checking {
                     Label { Text(settingText("正在核实主分支差异")) } icon: { ProgressView() }
@@ -324,8 +338,9 @@ private struct MainPRBrowser: View {
             }
         } detail: {
             if let selection, let gap = model.mainGap,
-               let row = gap.rows.first(where: { $0.number == selection }) {
-                MainPRDetails(model: model, row: row, head: gap.head).id("\(gap.head)/\(selection)")
+               let row = gap.rows.first(where: { $0.number == selection }),
+               let ticket = gap.ticket(for: row, epoch: model.mainEpoch) {
+                MainPRDetails(model: model, row: row, ticket: ticket).id(ticket)
             } else {
                 ContentUnavailableView {
                     Label(settingText("PR 详情"), systemImage: "doc.text")
@@ -357,7 +372,7 @@ private struct MainPRBrowser: View {
 @MainActor
 private struct MainPRDetails: View {
     @ObservedObject var model: UpdateNotice
-    let row: ReleaseNoticeFeed.Row, head: String
+    let row: ReleaseNoticeFeed.Row, ticket: ReleaseNoticeFeed.DetailTicket
     @State private var state: Load = .loading
     @State private var attempt = 0
 
@@ -368,6 +383,7 @@ private struct MainPRDetails: View {
             Section {
                 Text(verbatim: displayedTitle).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Label(settingText("已合并到 main"), systemImage: "arrow.triangle.merge")
+                if model.mainUnconfirmed { Label(settingText("显示上次核实的清单"), systemImage: "clock") }
                 LabeledContent(settingText("本安装包"), value: settingText("未包含此 PR"))
             }
             switch state {
@@ -405,7 +421,7 @@ private struct MainPRDetails: View {
         .task(id: attempt) {
             state = .loading
             do {
-                let detail = try await model.detail(for: row, in: head)
+                let detail = try await model.detail(for: ticket, row: row)
                 guard !Task.isCancelled else { return }
                 state = .loaded(detail)
             } catch ReleaseNoticeFeed.Failure.rateLimited(let date) {
