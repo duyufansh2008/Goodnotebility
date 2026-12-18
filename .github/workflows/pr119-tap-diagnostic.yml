@@ -1,0 +1,60 @@
+name: PR 119 canvas input diagnostics
+on:
+  push:
+    branches: ['qa/pr119-tap-7478c99']
+    paths: ['.github/workflows/pr119-tap-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'duyufansh2008/Goodnotebility' && !github.event.deleted && !github.event.forced
+    runs-on: xcode-27
+    timeout-minutes: 29
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - name: Only on a disposable hosted Mac
+        env:
+          KIND: ${{ runner.environment }}
+        run: '[[ "$KIND" == github-hosted ]]'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '7478c99f722af77a9f88bcac020894d42ee4b66c'
+          persist-credentials: false
+      - name: Trace the synthetic note interaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ios
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('MilesWrite/Canvas/CanvasController.swift')
+          s=p.read_text()
+          def instrument(start,after):
+              global s
+              assert s.count(start)==1, start
+              s=s.replace(start,start+'\n        '+after)
+          instrument('private let typeTap = UITapGestureRecognizer()', '''private var inputStages = ""
+              private func signal(_ stage: String) {
+                  inputStages += "-" + stage
+                  canvas.accessibilityValue = "TRACE" + inputStages
+                  print("GN119", stage)
+              }''')
+          instrument('if typeTap.isEnabled != canType { typeTap.isEnabled = canType }','if canType && inputStages.isEmpty { signal("enabled") }')
+          instrument('func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {','if gestureRecognizer === typeTap { signal("received") }')
+          instrument('func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {','if gestureRecognizer === typeTap { signal("begin") }')
+          instrument('@objc private func tap(_ gesture: UITapGestureRecognizer) {','if gesture === typeTap { signal("tapped") }')
+          instrument('func beginCanvasText(at point: CGPoint) {','signal("point")')
+          instrument('func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil) {','signal(inkBusy ? "busy" : "create")')
+          instrument('view.addSubview(input)','signal("mounted")')
+          instrument('guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }','signal("focused")')
+          instrument('s.rich.canvasEnd = { [weak self, weak s] in','self?.signal("focusLost")')
+          instrument('func finishCanvasText(cancel: Bool = false) {','if inlineText != nil { signal(cancel ? "cancel" : "finished") }')
+          p.write_text(s)
+          p=Path('MilesWriteUITests/SettingsNavigationTests.swift')
+          s=p.read_text().replace('let editor = app.textViews["canvas-editor"].firstMatch','''let editor = app.textViews["canvas-editor"].firstMatch
+                  print("GN119", paper.debugDescription)''')
+          p.write_text(s)
+          PY
+          device=$(xcrun simctl list devices available --json | jq -er '[.devices|to_entries[]|select(.key|contains(".iOS-"))|.key as $runtime | .value[]|select(.name|startswith("iPad"))|{udid,runtime: ($runtime|split(".iOS-")[1]|split("-")|map(tonumber))}] | sort_by(.runtime,.udid)|last|.udid')
+          xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWrite -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -configuration Debug -derivedDataPath "$RUNNER_TEMP/qa119" -only-testing:MilesWriteUITests/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "GN119|TRACE-|writing-surface.*value:|Test Case|: error:|TEST FAILED|TEST SUCCEEDED"
