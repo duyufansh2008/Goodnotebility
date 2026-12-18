@@ -846,6 +846,12 @@ final class BoardTests: XCTestCase {
         XCTAssertTrue(input.isFirstResponder)
         XCTAssertTrue(input.isScrollEnabled)
 
+        // Cover a controller appearance that completes after editing begins.
+        // The canvas must not reclaim the keyboard from the embedded editor.
+        board.viewDidAppear(false)
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertTrue(board.typingOnCanvas)
+
         func selectCaret(at location: Int) async throws -> CGFloat {
             let selection = NSRange(location: location, length: 0)
             input.selectedRange = selection
