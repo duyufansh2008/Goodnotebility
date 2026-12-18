@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   exact_ipad_debug:
-    if: github.repository == 'duyufansh2008/Goodnotebility' && github.event.created && !github.event.forced && !github.event.deleted
+    if: github.repository == 'duyufansh2008/Goodnotebility' && (github.event.created || github.event.before == '6a912ad56493f5a4eefd09edc5f50a3336695fdb') && !github.event.forced && !github.event.deleted
     runs-on: xcode-27
     timeout-minutes: 35
     env:
@@ -95,7 +95,7 @@ jobs:
           cold=testCompleteHandoffRejectsColdPayloadChangedAtTheSameReceipt
           editor=testVerifiedCompleteHandoffUsesExistingNativePageCommandAndUndoOnACopy
           set +e
-          xcodebuild test -project ios/MilesWrite.xcodeproj -scheme PR119Debug -configuration Debug             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -test-iterations 1             -derivedDataPath "$scratch/build" -resultBundlePath "$scratch/result.xcresult"             "-only-testing:MilesWriteTests/BoardTests/$cold" "-only-testing:MilesWriteTests/BoardTests/$editor"             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=''             > "$scratch/xcodebuild.log" 2>&1
+          xcodebuild test -project ios/MilesWrite.xcodeproj -scheme PR119Debug -configuration Debug             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO             -derivedDataPath "$scratch/build" -resultBundlePath "$scratch/result.xcresult"             "-only-testing:MilesWriteTests/BoardTests/$cold" "-only-testing:MilesWriteTests/BoardTests/$editor"             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=''             > "$scratch/xcodebuild.log" 2>&1
           rc=$?
           set -e
           if (( rc != 0 )); then
