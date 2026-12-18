@@ -16212,6 +16212,22 @@
         }
       }
     },
+    "已复制回答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer copied"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已複製回答"
+          }
+        }
+      }
+    },
     "复制": {
       "extractionState": "manual",
       "localizations": {
