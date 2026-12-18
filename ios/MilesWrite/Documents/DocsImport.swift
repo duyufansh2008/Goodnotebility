@@ -423,11 +423,13 @@ struct DroppedAttachment: Transferable {
             guard hasPDFHeader(bytes) else { throw DocumentError.pdf }
             return Self(data: bytes, contents: .pdf(try Documents.pageSizes(Documents.document(bytes))))
         }
+        // Inspect dimensions without caching a decoded full-size image.
+        let metadataOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = Documents.imageSource(for: bytes),
               let identifier = CGImageSourceGetType(source),
               let actual = UTType(identifier as String), actual.conforms(to: .image),
               let ext = actual.preferredFilenameExtension,
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, metadataOptions) as? [CFString: Any],
               let w = properties[kCGImagePropertyPixelWidth] as? NSNumber,
               let h = properties[kCGImagePropertyPixelHeight] as? NSNumber,
               (1...65536).contains(w.int64Value), (1...65536).contains(h.int64Value),

@@ -1298,7 +1298,8 @@ extension DocsTests {
             let data = try XCTUnwrap(Data(base64Encoded: fixture))
             let source = try XCTUnwrap(Documents.imageSource(for: data))
             XCTAssertNotNil(CGImageSourceGetType(source))
-            XCTAssertNotNil(CGImageSourceCopyPropertiesAtIndex(source, 0, nil))
+            let metadataOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+            XCTAssertNotNil(CGImageSourceCopyPropertiesAtIndex(source, 0, metadataOptions))
             // The old import used a fresh source after inspecting the type/properties.
             let independent = try XCTUnwrap(CGImageSourceCreateWithData(
                 data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary))
