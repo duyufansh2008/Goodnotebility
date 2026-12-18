@@ -680,7 +680,7 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
-    func testCanvasTypingCanScrollOriginalMarkdownSourceWithoutChangingBlock() throws {
+    func testCanvasTypingCanScrollOriginalMarkdownSourceWithoutChangingBlock() async throws {
         let raw = "[Open](https://example.com/" + String(repeating: "long-path/", count: 80) + ")"
         let block = BoardBlock(kind: .text, frame: CGRect(x: 4040, y: 3980, width: 120, height: 35), text: raw)
         try store.save(Board(blocks: [block]))
@@ -695,10 +695,30 @@ final class BoardTests: XCTestCase {
         board.beginCanvasText(block, existing: true)
         let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
         XCTAssertEqual(input.text, raw)
+        XCTAssertTrue(input.isEditable)
+        XCTAssertTrue(input.isFirstResponder)
         XCTAssertTrue(input.isScrollEnabled)
-        input.selectedRange = NSRange(location: raw.utf16.count, length: 0)
-        input.scrollRangeToVisible(input.selectedRange)
-        XCTAssertGreaterThan(input.contentOffset.y, 0)
+
+        func selectCaret(at location: Int) async throws -> CGFloat {
+            let selection = NSRange(location: location, length: 0)
+            input.selectedRange = selection
+            // Programmatic selection doesn't have to call the delegate on
+            // every UIKit version. Deliver it and drain the queued app reveal.
+            input.delegate?.textViewDidChangeSelection?(input)
+            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { next.resume() }
+            }
+            XCTAssertEqual(input.selectedRange, selection)
+            let range = try XCTUnwrap(input.selectedTextRange)
+            let caret = input.caretRect(for: range.end)
+            XCTAssertFalse(caret.isEmpty)
+            XCTAssertTrue(input.bounds.insetBy(dx: -1, dy: -1).contains(CGPoint(x: caret.midX, y: caret.midY)))
+            return input.contentOffset.y
+        }
+        let start = try await selectCaret(at: 0)
+        let end = try await selectCaret(at: raw.utf16.count)
+        XCTAssertGreaterThan(end, start, "The original source must scroll inside the editor, not only pan the canvas.")
+        XCTAssertTrue(input.isFirstResponder)
         board.finishCanvasText()
         board.save()
         XCTAssertEqual(try store.load().blocks, [block])

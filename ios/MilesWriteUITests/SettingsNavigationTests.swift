@@ -20,10 +20,14 @@ final class SettingsNavigationTests: XCTestCase {
             attachPreview(app, name)
         }
 
-        button("tool-text").tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+        let tool = button("tool-text")
+        tool.tap()
+        XCTAssertTrue(tool.wait(for: \.isSelected, toEqual: true, timeout: 6))
+        let paper = app.descendants(matching: .any)["writing-surface"].firstMatch
+        XCTAssertTrue(paper.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
-        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
         XCTAssertFalse(app.buttons["text-done"].exists)
         XCTAssertFalse(app.buttons["text-cancel"].exists)
         editor.typeText("Miles")
@@ -123,9 +127,15 @@ extension SettingsNavigationTests {
             XCTAssertFalse(app.buttons["助教模式"].exists)
             if round == 0 {
                 button("chat-more").tap()
-                button("chat-preferences").tap()
-                XCTAssertTrue(app.navigationBars["助教偏好"].waitForExistence(timeout: 6))
+                // The native iPad menu exposes this row by its localized
+                // label, not the SwiftUI identifier attached to the action.
+                let preferences = button("助教偏好")
+                XCTAssertTrue(preferences.isHittable)
+                preferences.tap()
+                let sheet = app.navigationBars["助教偏好"]
+                XCTAssertTrue(sheet.waitForExistence(timeout: 6))
                 button("取消").tap()
+                XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
             }
             if round == 1 {
                 button("chat-capture").tap()
