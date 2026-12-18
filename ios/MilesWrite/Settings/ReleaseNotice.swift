@@ -151,6 +151,7 @@ struct ReleaseNoticeFeed: Sendable {
         guard let published = release.workflowProvenance else { throw Failure.incomplete }
         let targetPage = try await get("/commits/\(release.tag_name)", "application/vnd.github.sha")
         let target = String(decoding: targetPage.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isSHA(target) else { throw Failure.incomplete }
         guard target == published.revision else { throw Failure.untrustedInstallation }
         return published
     }

@@ -193,3 +193,17 @@ do {
     try await limited.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
     fatalError("rate-limited publication treated as verified")
 } catch ReleaseNoticeFeed.Failure.rateLimited {}
+
+let releaseRecord = try page(tag("ios-v1.8.4", body: footer(initial)))
+let retagged = feed(["/releases/tags/ios-v1.8.4": releaseRecord,
+                     "/commits/ios-v1.8.4": Page(data: Data(direct.utf8), more: false)])
+do {
+    try await retagged.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
+    fatalError("the tag points to a different valid SHA; cached history must be cleared")
+} catch ReleaseNoticeFeed.Failure.untrustedInstallation {}
+let damaged = feed(["/releases/tags/ios-v1.8.4": releaseRecord,
+                    "/commits/ios-v1.8.4": Page(data: Data("short/incomplete response".utf8), more: false)])
+do {
+    try await damaged.verifyDetached(initial, version: "1.8.4", knownRelease: nil)
+    fatalError("malformed response was accepted as authoritative")
+} catch ReleaseNoticeFeed.Failure.incomplete {}
