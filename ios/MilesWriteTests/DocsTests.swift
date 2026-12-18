@@ -1270,6 +1270,49 @@ extension DocsTests {
     }
 
     @MainActor
+    func testAssemblyRestrictedPDFStillPermitsCopyingAndPreservesOriginal() throws {
+        // Synthetic two-page PDF, generated with an empty user password and
+        // PDF assembly denied (AES-128); the independent copy flag remains set.
+        // No PDF library or external file is needed to create it at test time.
+        let bytes = try XCTUnwrap(Data(base64Encoded: """
+        JVBERi0xLjcKJcK1wrYKCjEgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDIgMCBSPj4KZW5kb2JqCgoyIDAgb2Jq
+        Cjw8L1R5cGUvUGFnZXMvQ291bnQgMi9LaWRzWzQgMCBSIDcgMCBSXT4+CmVuZG9iagoKMyAwIG9iago8PC9Gb250PDwv
+        aGVsdiA1IDAgUj4+Pj4KZW5kb2JqCgo0IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFswIDAgMTAwIDE1MF0vUm90
+        YXRlIDAvUmVzb3VyY2VzIDMgMCBSL1BhcmVudCAyIDAgUi9Db250ZW50c1s2IDAgUl0+PgplbmRvYmoKCjUgMCBvYmoK
+        PDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhL0VuY29kaW5nL1dpbkFuc2lFbmNvZGlu
+        Zz4+CmVuZG9iagoKNiAwIG9iago8PC9MZW5ndGggOTYvRmlsdGVyL0ZsYXRlRGVjb2RlPj4Kc3RyZWFtCsOIjsyP9VSs
+        k6zWidouzWLI2SCn7AxVdaCwX013d3wU3I32q3ljWFMSuV19RHerTNhkVR+x7J11atFXuZHfdJVK58eijPBc5B1Dszud
+        Jt0v1vYYZfra659p4QKU1Zxy/AplbmRzdHJlYW0KZW5kb2JqCgo3IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFsw
+        IDAgMTAwIDE1MF0vUm90YXRlIDAvUmVzb3VyY2VzIDMgMCBSL1BhcmVudCAyIDAgUi9Db250ZW50c1s4IDAgUl0+Pgpl
+        bmRvYmoKCjggMCBvYmoKPDwvTGVuZ3RoIDk2L0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQojy3YBaGIuigxEpTOg
+        N8IS0RqNJ7SotDpSzcuGa3OzUFEIYMNAjCgk8W9QdJ+LleUDRDMOPNkmBYMs8U+Gz0Ry33zZOmFYqRzPqREGlaAO/cMp
+        C4CoLLMbwgMb9ODTw/0KZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDkKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAw
+        MDE2IDAwMDAwIG4gCjAwMDAwMDAwNjIgMDAwMDAgbiAKMDAwMDAwMDEyMCAwMDAwMCBuIAowMDAwMDAwMTYxIDAwMDAw
+        IG4gCjAwMDAwMDAyNjggMDAwMDAgbiAKMDAwMDAwMDM1NyAwMDAwMCBuIAowMDAwMDAwNTIxIDAwMDAwIG4gCjAwMDAw
+        MDA2MjggMDAwMDAgbiAKCnRyYWlsZXIKPDwvU2l6ZSA5L1Jvb3QgMSAwIFIvSURbPDc2Mjg1MjM5NThDMzlBMzFDMzk2
+        QzM4MjFDQzI5MEMzPjw4QkU5MTBCRERBQTFGMUE1NDJFNUEyN0NFQjExNTM0Nj5dL0VuY3J5cHQ8PC9GaWx0ZXIvU3Rh
+        bmRhcmQvUiA0L1YgNC9MZW5ndGggMTI4L1AgLTEwMjgvRW5jcnlwdE1ldGFkYXRhIHRydWUvU3RtRi9TdGRDRi9TdHJG
+        L1N0ZENGL0NGPDwvU3RkQ0Y8PC9BdXRoRXZlbnQvRG9jT3Blbi9DRk0vQUVTVjIvTGVuZ3RoIDE2Pj4+Pi9PPDQ4RjIx
+        OTdBMkVBMUZFQzgzMTlCNTg2QTZENkIyMUMwOEU2ODY1RDc3MTBCQzA3QTQ4QUJEQTMxRUY4MUVDQUM+L1U8MkY3MjM3
+        NzhERkVDMDg4NjM2MTNEMjk3RTkwQTRBNjMyOEJGNEU1RTRFNzU4QTQxNjQwMDRFNTZGRkZBMDEwOD4+Pj4+CnN0YXJ0
+        eHJlZgo3OTIKJSVFT0YK
+        """, options: .ignoreUnknownCharacters))
+        let choice = try Documents.pdfForPlacement(named: "Assembly restricted.pdf", data: bytes)
+        let document = try Documents.extractionPDF(choice.block.data)
+        XCTAssertTrue(document.allowsCopying)
+        XCTAssertFalse(document.allowsDocumentAssembly)
+        XCTAssertEqual(document.pageCount, 2)
+        XCTAssertTrue(document.page(at: 0)?.string?.contains("Page 1") == true)
+        XCTAssertTrue(document.page(at: 1)?.string?.contains("Page 2") == true)
+        XCTAssertFalse(choice.allowsPDFPageInsertion)
+        XCTAssertEqual(choice.block.data, bytes)
+        XCTAssertNotNil(Documents.preview(choice.block, maxSize: CGSize(width: 100, height: 150)))
+        XCTAssertThrowsError(try NotePages.splitPDF(choice.block)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
+        }
+    }
+
+    @MainActor
     func testMixedPDFWithEmbeddedFooterStillNeedsRecognition() throws {
         let bounds = CGRect(x: 0, y: 0, width: 280, height: 400)
         let text: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 14)]
