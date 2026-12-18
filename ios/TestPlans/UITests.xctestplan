@@ -1,0 +1,21 @@
+{
+  "configurations": [
+    {
+      "id": "95558599-26E5-422A-B508-EFD66450D29A",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:MilesWrite.xcodeproj",
+        "identifier": "006F546E19CD725CB35E5277",
+        "name": "MilesWriteUITests"
+      },
+      "parallelizable": false
+    }
+  ],
+  "version": 1
+}
