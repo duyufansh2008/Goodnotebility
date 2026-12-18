@@ -113,11 +113,7 @@ def helpers(plan, shard):
     return args
 
 
-def run(work):
-    shard = os.environ["SHARD"]
-    plan = json.loads((work / "plan.json").read_text())
-    flags = helpers(plan, shard)
-    spec = json.loads(os.environ["SIM_SPEC"])
+def check_runtime(spec):
     runtimes, devices = runtime_inventory(), all_devices()
     # Other preinstalled models on a runner need not match; the chosen
     # runtime build and hardware type must both exist, however.
@@ -125,13 +121,77 @@ def run(work):
                                               if d.get("deviceTypeIdentifier") == spec["type"]]}}
     if select_simulator(narrowed, runtimes, sdk_version()) != spec:
         die("no compatible iPad/runtime build on this runner")
-    device = subprocess.check_output(["xcrun", "simctl", "create",
-                                      f"iPad-MW-split-{os.environ['GITHUB_RUN_ID']}-{shard}-{uuid.uuid4().hex[:8]}",
+
+
+def owned_name(work):
+    # Unique private job directory plus attempt/shard. No preset device name
+    # can authorize modifying a simulator belonging to another job.
+    token = uuid.uuid5(uuid.NAMESPACE_URL, str(work.resolve())).hex[:16]
+    return f"iPad-MW-split-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{os.environ['SHARD']}-{token}"
+
+
+def create_owned(work, spec):
+    marker = work / "owned-device"
+    if marker.exists() or marker.is_symlink():
+        die("refusing to replace an existing device lease")
+    check_runtime(spec)
+    device = subprocess.check_output(["xcrun", "simctl", "create", owned_name(work),
                                       spec["type"], spec["runtime"]], text=True).strip()
-    # Accept only a real simctl UUID, never a shared name, 'all' or 'booted'.
-    if re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", device) is None:
+    if not re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", device):
         die("unexpected simulator UDID")
-    (work / "owned-device").write_text(device)
+    with marker.open("x") as out:
+        out.write(device)
+    return device
+
+
+def check_prewarm_context():
+    repo = "duyufansh2008/Goodnotebility"
+    if (os.environ.get("MILES_PREWARM_SIMULATOR") != "true"
+            or os.environ.get("GITHUB_REPOSITORY") != repo or os.environ.get("GITHUB_REF") != "refs/heads/main"
+            or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.environ.get("SHARD") not in IDS
+            or os.environ.get("GITHUB_WORKFLOW_REF") != f"{repo}/.github/workflows/ios-split-pilot.yml@refs/heads/main"
+            or not (os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" or os.environ.get("MILES_DISPOSABLE_MAC") == "true")):
+        die("prewarm requires this manual main pilot and a disposable Mac")
+
+
+def checked_lease(work, spec=None):
+    marker = work / "owned-device"
+    if marker.is_symlink() or not marker.is_file():
+        die("missing or unsafe prewarm device lease")
+    device = str(uuid.UUID(marker.read_text())).upper()
+    # Include unavailable devices for cleanup; never delete an unrecognized
+    # UUID even if the local marker remains after an interrupted prior run.
+    inventory = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "--json"]))["devices"]
+    matches = [(rt, d) for rt, ds in inventory.items() for d in ds if d.get("udid", "").upper() == device]
+    if len(matches) != 1 or matches[0][1].get("name") != owned_name(work):
+        die("prewarmed device is missing or belongs to another job")
+    rt, sim = matches[0]
+    if spec and (rt != spec["runtime"] or sim.get("deviceTypeIdentifier") != spec["type"] or not sim.get("isAvailable")):
+        die("prewarmed destination no longer matches the producer")
+    return device
+
+
+def prewarm(work):
+    check_prewarm_context()
+    helpers(json.loads((work / "plan.json").read_text()), os.environ["SHARD"])
+    device = create_owned(work, json.loads(os.environ["SIM_SPEC"]))
+    # Request boot only. CoreSimulator performs initialization while GitHub
+    # downloads products; do not detach a worker or run/install any tests here.
+    subprocess.run(["xcrun", "simctl", "boot", device], check=True, timeout=120)
+
+
+def run(work):
+    shard = os.environ["SHARD"]
+    plan = json.loads((work / "plan.json").read_text())
+    flags = helpers(plan, shard)
+    spec = json.loads(os.environ["SIM_SPEC"])
+    if os.environ.get("MILES_PREWARM_SIMULATOR") == "true":
+        check_prewarm_context()
+        check_runtime(spec)
+        device = checked_lease(work, spec)
+        subprocess.run(["xcrun", "simctl", "bootstatus", device], check=True, timeout=180)
+    else:
+        device = create_owned(work, spec)
     result = work / "Test.xcresult"
     log = work / "test.log"
     with log.open("w") as out:
@@ -168,7 +228,8 @@ def run(work):
 def cleanup(work):
     owned = work / "owned-device"
     if owned.is_file():
-        device = str(uuid.UUID(owned.read_text()))
+        device = (checked_lease(work) if os.environ.get("MILES_PREWARM_SIMULATOR") == "true"
+                  else str(uuid.UUID(owned.read_text())))
         # XCTest may leave this one device booted; already-shut-down is fine.
         subprocess.run(["xcrun", "simctl", "shutdown", device], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=False)
@@ -183,6 +244,8 @@ def main(args):
     elif action == "simulator":
         print("simulator=" + json.dumps(select_simulator(all_devices(), runtime_inventory(), sdk_version()),
                                         separators=(",", ":")))
+    elif action == "prewarm":
+        prewarm(Path(args[0]))
     elif action == "run":
         run(Path(args[0]))
     elif action == "cleanup":
