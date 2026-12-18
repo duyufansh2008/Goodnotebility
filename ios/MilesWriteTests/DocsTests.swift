@@ -1,4 +1,5 @@
 import CoreText
+import Darwin
 import ImageIO
 import PDFKit
 import PencilKit
@@ -271,21 +272,54 @@ final class DocsTests: XCTestCase {
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: root) }
+
+        let prefix = Data("Text fixture\n".utf8)
+        let suffix = Data([0x0A])
+        func state(_ file: FileHandle) throws -> stat {
+            var information = stat()
+            guard fstat(file.fileDescriptor, &information) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            return information
+        }
+        func verifyOriginal(_ url: URL, initial: stat, count: Int, _ label: String) throws {
+            // URL.resourceValues may still cache the length from before truncate.
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            let current = try state(file)
+            XCTAssertEqual(current.st_dev, initial.st_dev, label)
+            XCTAssertEqual(current.st_ino, initial.st_ino, label)
+            XCTAssertEqual(current.st_size, off_t(count), label)
+            XCTAssertEqual(try file.read(upToCount: prefix.count), prefix, label)
+            try file.seek(toOffset: UInt64(count - suffix.count))
+            XCTAssertEqual(try file.read(upToCount: suffix.count), suffix, label)
+            XCTAssertTrue((try file.read(upToCount: 1) ?? Data()).isEmpty, label)
+        }
+
         for ext in ["TXT", "md", "Csv", "tsv"] {
             let url = root.appendingPathComponent("attachment." + ext)
-            try Data().write(to: url)
+            try prefix.write(to: url)
+            let original = try FileHandle(forReadingFrom: url)
+            defer { try? original.close() }
+            let identity = try state(original)
             for (count, expected) in [(Documents.maxTextBytes + 1, DocumentError.text),
                                       (Documents.maxBytes + 1, DocumentError.large)] {
-                let writer = try FileHandle(forWritingTo: url)
-                try writer.truncate(atOffset: UInt64(count))
-                try writer.close()
+                do {
+                    let writer = try FileHandle(forWritingTo: url)
+                    defer { try? writer.close() }
+                    try writer.truncate(atOffset: UInt64(count))
+                    try writer.seek(toOffset: UInt64(count - suffix.count))
+                    try writer.write(contentsOf: suffix)
+                }
+                try verifyOriginal(url, initial: identity, count: count, "Before import: \(ext), \(count) bytes")
                 for owned in [false, true] {
+                    let label = "\(ext), \(count) bytes, ownedTemporaryCopy=\(owned)"
                     do {
                         _ = try await Documents.load(url, ownedTemporaryCopy: owned)
-                        XCTFail("Oversized text was accepted")
-                    } catch { XCTAssertEqual(error as? DocumentError, expected) }
+                        XCTFail("Oversized text was accepted: \(label)")
+                    } catch { XCTAssertEqual(error as? DocumentError, expected, label) }
+                    try verifyOriginal(url, initial: identity, count: count, "After reject: \(label)")
                 }
-                XCTAssertEqual(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, count)
             }
         }
     }
