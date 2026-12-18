@@ -9,11 +9,11 @@ permissions:
 
 jobs:
   exact_ipad_debug:
-    if: github.repository == 'duyufansh2008/Goodnotebility' && (github.event.created || github.event.before == '6a912ad56493f5a4eefd09edc5f50a3336695fdb') && !github.event.forced && !github.event.deleted
+    if: github.repository == 'duyufansh2008/Goodnotebility' && github.event.before == 'c20ce9bf7ff2b36f22c15e22b5b9a054040e640f' && !github.event.forced && !github.event.deleted
     runs-on: xcode-27
     timeout-minutes: 35
     env:
-      EXPECTED_PR_SHA: '651f25b01bd3890f662caf0642a540af00a05fbb'
+      EXPECTED_PR_SHA: 'b7694eadb02c179a328d54f37813c5b0481221d5'
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       CODE_SIGNING_ALLOWED: 'NO'
       CODE_SIGNING_REQUIRED: 'NO'
@@ -30,7 +30,7 @@ jobs:
           xcrun simctl list runtimes
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: '651f25b01bd3890f662caf0642a540af00a05fbb'
+          ref: 'b7694eadb02c179a328d54f37813c5b0481221d5'
           persist-credentials: false
           fetch-depth: 1
       - name: Run and verify only the two PR 119 XCTest methods
