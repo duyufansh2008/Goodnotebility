@@ -4,7 +4,7 @@ import Charts
 struct TutorAnswer: View {
     let text: String
 
-    static func split(_ text: String) -> (body: String, code: String?) {
+    nonisolated static func split(_ text: String) -> (body: String, code: String?) {
         guard let start = text.range(of: #"```openui[ \t]*\r?\n"#, options: [.regularExpression, .caseInsensitive]),
               let end = text.range(of: "```", range: start.upperBound..<text.endIndex) else { return (text, nil) }
         let body = String(text[..<start.lowerBound]) + String(text[end.upperBound...])

@@ -1,5 +1,5 @@
 // Standalone deterministic Foundation fixture. Run from the repository root:
-// cat ios/MilesWrite/Settings/ReleaseNotice.swift ios/ci/ReleaseNoticeChecks.swift | swift -
+// cat ios/MilesWrite/Settings/ReleaseNotice.swift ios/ci/ReleaseNoticeChecks.swift | swift -swift-version 6 -strict-concurrency=complete -warnings-as-errors -
 let initial = String(repeating: "a", count: 40)
 let rebased = String(repeating: "b", count: 40)
 let target = String(repeating: "c", count: 40)
@@ -8,7 +8,7 @@ typealias Page = ReleaseNoticeFeed.Page
 func page(_ value: Any, more: Bool = false) throws -> Page {
     Page(data: try JSONSerialization.data(withJSONObject: value), more: more)
 }
-let bot: [String: Any] = ["id": 41_898_282, "login": "github-actions[bot]"]
+let bot: [String: any Sendable] = ["id": 41_898_282, "login": "github-actions[bot]"]
 let actor: [String: Any] = ["id": 10, "login": "example-user"]
 let digest = "sha256:" + String(repeating: "a", count: 64)
 func footer(_ sha: String, second: String? = nil, site: String = ReleaseNoticeFeed.site) -> String {

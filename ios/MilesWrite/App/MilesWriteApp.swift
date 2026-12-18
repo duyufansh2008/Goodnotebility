@@ -294,6 +294,12 @@ struct WritingDesk: View {
     @State var sheetInPlace: BoardBlock?
     @State var graphLaunch: GraphLaunch?
 
+    // No reference command on phones or in scenes that cannot open another window.
+    private var readerReference: ((BoardBlock) -> Void)? {
+        guard multipleWindows, UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+        return { item in openReference(item) }
+    }
+
     private func openReference(_ item: BoardBlock) {
         guard !account.workspaceLocked, library.current.id == book.id, item.kind == .pdf else { return }
         let ticket = ReferenceWindow.offer(item, book: book.id, workspace: library.workspace, generation: account.generation)
@@ -427,7 +433,7 @@ struct WritingDesk: View {
                 if library.current.id == book.id { board.finishReading(pending) }
             }) {
                 DocumentReader(block: $pending, book: book, drawing: PKDrawing(),
-                               reference: multipleWindows && UIDevice.current.userInterfaceIdiom == .pad ? openReference : nil,
+                               reference: readerReference,
                                commitMarkup: { saved in
                     guard library.current.id == book.id, !account.workspaceLocked else { return }
                     board.endReading(saved)

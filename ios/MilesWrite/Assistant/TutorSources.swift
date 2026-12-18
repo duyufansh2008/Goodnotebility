@@ -209,14 +209,13 @@ private actor TutorPageSearch {
         }
     }
 
-    func run(_ file: BoardBlock, query: String, recognize: Bool, semantic: Bool) async throws -> String {
-        let phrase = BoardSearchIndex.fold(query)
-        let terms = TutorWorkspace.terms(query) + SemanticSearch.terms(query)
-        let words = Set(terms.filter { $0 != phrase && $0.count >= 2 })
+    private struct Candidates {
+        let phrase: String
+        let words: Set<String>
+        let semantic: Bool
         var matches = [Hit]()
         var passages = [BoardSearchIndex.Entry]()
-        var scanned = false
-        func consider(_ original: String, page: Int, time: Double? = nil) {
+        mutating func consider(_ original: String, page: Int, time: Double? = nil) {
             let text = original.tutorLimit(32_000)
             guard !text.isEmpty, TutorWorkspace.safe(text) else { return }
             let folded = BoardSearchIndex.fold(text)
@@ -237,6 +236,31 @@ private actor TutorPageSearch {
             matches.sort { $0.score == $1.score ? $0.page < $1.page : $0.score > $1.score }
             if matches.count > 4 { matches.removeLast() }
         }
+    }
+
+    // PDFKit pages and thumbnails stay inside each synchronous borrow; only
+    // text and flags leave it. The async scan still yields and checks power.
+    private static func pageText(_ pdf: PDFDocument, index: Int, recognize: Bool) -> (text: String, needsOCR: Bool)? {
+        autoreleasepool {
+            guard let page = pdf.page(at: index) else { return nil }
+            return (page.string?.tutorTrim ?? "", recognize && Documents.needsPDFPageOCR(page))
+        }
+    }
+
+    private static func recognizedText(_ pdf: PDFDocument, index: Int) -> String? {
+        autoreleasepool {
+            guard let page = pdf.page(at: index),
+                  let image = page.thumbnail(of: CGSize(width: 1000, height: 1320), for: .cropBox).cgImage else { return nil }
+            return try? BoardSearchIndex.tutorText(image, separator: "\n")
+        }
+    }
+
+    func run(_ file: BoardBlock, query: String, recognize: Bool, semantic: Bool) async throws -> String {
+        let phrase = BoardSearchIndex.fold(query)
+        let terms = TutorWorkspace.terms(query) + SemanticSearch.terms(query)
+        let words = Set(terms.filter { $0 != phrase && $0.count >= 2 })
+        var candidates = Candidates(phrase: phrase, words: words, semantic: semantic)
+        var scanned = false
         switch file.kind {
         case .pdf:
             let pdf = try Documents.extractionPDF(file.data)
@@ -244,64 +268,56 @@ private actor TutorPageSearch {
             for i in 0..<pdf.pageCount {
                 if i.isMultiple(of: 16) { try await yieldToInput() }
                 try Task.checkCancellation()
-                autoreleasepool {
-                    guard let page = pdf.page(at: i) else { return }
-                    let text = page.string?.tutorTrim ?? ""
-                    if !text.isEmpty { consider(text, page: i + 1) }
-                    if recognize && Documents.needsPDFPageOCR(page) { scans.append(i) }
-                    else if text.isEmpty { scanned = true }
-                }
+                guard let page = Self.pageText(pdf, index: i, recognize: recognize) else { continue }
+                if !page.text.isEmpty { candidates.consider(page.text, page: i + 1) }
+                if page.needsOCR { scans.append(i) }
+                else if page.text.isEmpty { scanned = true }
             }
             // Native scanned pages have no text layer. Use installed Vision only with explicit
             // recognition permission, and stop early once there are enough matching pages.
             scanned = scanned || !scans.isEmpty
-            if recognize && !matches.contains(where: { $0.score >= 100 }) {
+            if recognize && !candidates.matches.contains(where: { $0.score >= 100 }) {
                 for i in scans {
                     do { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
                     catch { try Task.checkCancellation(); break }
                     guard (try? SearchModel.checkPower()) != nil else { break }
-                    let text = autoreleasepool { () -> String? in
-                        guard let page = pdf.page(at: i),
-                              let image = page.thumbnail(of: CGSize(width: 1000, height: 1320), for: .cropBox).cgImage else { return nil }
-                        return try? BoardSearchIndex.tutorText(image, separator: "\n")
-                    }
-                    if let text {
+                    if let text = Self.recognizedText(pdf, index: i) {
                         let embedded = BoardSearchIndex.fold(pdf.page(at: i)?.string ?? "")
                         let novel = text.components(separatedBy: .newlines).filter {
                             let line = BoardSearchIndex.fold($0)
                             return !line.isEmpty && !embedded.contains(line)
                         }.joined(separator: "\n")
-                        consider(novel, page: i + 1)
+                        candidates.consider(novel, page: i + 1)
                     }
-                    if matches.filter({ $0.score >= 100 }).count >= 2 { break }
+                    if candidates.matches.filter({ $0.score >= 100 }).count >= 2 { break }
                 }
             }
         case .recording:
             for (i, cue) in (file.recording?.transcript ?? []).enumerated() {
                 if i.isMultiple(of: 128) { try await yieldToInput() }
-                consider(cue.display, page: i + 1, time: cue.time)
+                candidates.consider(cue.display, page: i + 1, time: cue.time)
             }
         case .word, .presentation, .epub:
             let count = Documents.pageCount(file)
             for (i, text) in file.text.components(separatedBy: "\u{c}").prefix(count).enumerated() {
                 try Task.checkCancellation()
                 guard !text.hasPrefix("\u{2}") else { continue }
-                consider(text + "\n" + (file.notes[i] ?? ""), page: i + 1)
+                candidates.consider(text + "\n" + (file.notes[i] ?? ""), page: i + 1)
             }
         default: break
         }
-        if matches.isEmpty && !passages.isEmpty && (try? SearchModel.checkPower()) != nil {
-            let ranked = try? await SemanticSearch().ranked(passages, query: query)
+        if candidates.matches.isEmpty && !candidates.passages.isEmpty && (try? SearchModel.checkPower()) != nil {
+            let ranked = try? await SemanticSearch().ranked(candidates.passages, query: query)
             for (entry, _) in (ranked ?? []).prefix(4) {
                 if let page = entry.page {
-                    matches.append(Hit(score: 1, page: page, text: " ~ " + entry.text.tutorLimit(56)))
+                    candidates.matches.append(Hit(score: 1, page: page, text: " ~ " + entry.text.tutorLimit(56)))
                 }
             }
         }
         try Task.checkCancellation()
-        guard !matches.isEmpty else {
+        guard !candidates.matches.isEmpty else {
             return scanned ? "No matches in searchable text. Some pages are scans. Ask for a page number." : "No matches."
         }
-        return matches.map { "page=\($0.page)\($0.text)" }.joined(separator: " | ").tutorLimit(396)
+        return candidates.matches.map { "page=\($0.page)\($0.text)" }.joined(separator: " | ").tutorLimit(396)
     }
 }

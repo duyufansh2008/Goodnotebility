@@ -176,6 +176,7 @@ struct TranslateExcerpt: View {
 
 @available(iOS 18, *)
 private struct TranslationPreview: View {
+    private enum Outcome: Sendable { case translated(String), failed(String) }
     let source: String
     let adopt: (String) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -217,12 +218,23 @@ private struct TranslationPreview: View {
                     Button("使用译文") { adopt(output); dismiss() }.disabled(output.isEmpty || running || output.utf16.count > 16000)
                 }
             }
-            .translationTask(config) { session in
-                defer { running = false }
+            .translationTask(config) { @Sendable [source] session in
+                // The session belongs to this translation task. Only the resulting
+                // text (or failure description) is transferred to the UI actor.
+                let outcome: Outcome
                 do {
-                    let result = try await session.translate(source)
-                    if !Task.isCancelled { output = result.targetText }
-                } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+                    outcome = .translated(try await session.translate(source).targetText)
+                } catch {
+                    outcome = .failed(error.localizedDescription)
+                }
+                await MainActor.run {
+                    defer { running = false }
+                    guard !Task.isCancelled else { return }
+                    switch outcome {
+                    case .translated(let text): output = text
+                    case .failed(let message): error = message
+                    }
+                }
             }
         }
     }

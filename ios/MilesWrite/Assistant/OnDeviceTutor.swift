@@ -115,16 +115,23 @@ enum OnDeviceTutor {
     }
 
     static func withPublicSearch(_ question: String, request: URLRequest, session: URLSession,
+                                 onLookup: @escaping @MainActor @Sendable (Bool) -> Void,
                                  validate: @escaping TutorWeb.DispatchCheck) async throws -> (String, TutorWeb.Result?) {
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
             try await validate()
             let state = status()
             guard state == .ready else { throw state }
-            let attempt = ApplePublicLookup {
-                try await validate()
+            let attempt = ApplePublicLookup { @MainActor in
+                try validate()
+                // Only the tool's actual invocation changes the progress row. Never surface its arguments.
+                onLookup(true)
+                defer {
+                    // A cancelled or superseded turn must not repaint a newer turn's status.
+                    if (try? validate()) != nil { onLookup(false) }
+                }
                 let result = try await TutorWeb.lookup(request, session: session, validate: validate)
-                try await validate()
+                try validate()
                 return result
             }
             let instructions = try TutorPrompts.joined(["appleSearch", "language"])

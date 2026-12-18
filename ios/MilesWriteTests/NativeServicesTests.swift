@@ -2,6 +2,12 @@ import XCTest
 import Foundation
 @testable import MilesWrite
 
+private actor RelayRequestLedger {
+    private(set) var requests = [URLRequest]()
+
+    func record(_ request: URLRequest) { requests.append(request) }
+}
+
 final class NativeServicesTests: XCTestCase {
 
     @MainActor
@@ -112,24 +118,30 @@ final class NativeServicesTests: XCTestCase {
         let receiver = TutorPermissions.relayWebReceiver(profile.base)
         let permit = try XCTUnwrap(p.webPermit(scope: "guest", receiver: receiver, existingConsent: true))
         let rejected = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
-        var requests = 0
+        let ledger = RelayRequestLedger()
         do {
-            _ = try await TutorRelayWeb.verify(profile, validate: { try p.checkWeb(permit) }) { _ in
-                requests += 1
+            _ = try await TutorRelayWeb.verify(profile, validate: { try p.checkWeb(permit) }, exchange: { @Sendable request in
+                await ledger.record(request)
                 await MainActor.run { p.revoke("guest") }
                 return .init(status: 400, content: rejected)
-            }
+            })
             XCTFail("Revocation must halt the compatibility probe")
-        } catch { XCTAssertEqual(requests, 1) }
+        } catch {
+            let requests = await ledger.requests
+            XCTAssertEqual(requests.count, 1)
+        }
 
         do {
             _ = try await TutorRelayWeb.answer(profile, question: "Public fixture", forced: true,
-                                               validate: { try p.checkWeb(permit) }) { _ in
-                requests += 1
+                                               validate: { try p.checkWeb(permit) }, exchange: { @Sendable request in
+                await ledger.record(request)
                 return .init(status: 200, content: Data())
-            }
+            })
             XCTFail("An explicit retry with revoked authorization must fail")
-        } catch { XCTAssertEqual(requests, 1) }
+        } catch {
+            let requests = await ledger.requests
+            XCTAssertEqual(requests.count, 1)
+        }
     }
 
 
@@ -261,11 +273,11 @@ final class NativeServicesTests: XCTestCase {
                                        key: "test-secret", assistant: "tutor-test", naming: "names-test")
         let reject = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
         var sent: [URLRequest] = []
-        let verification = try await TutorRelayWeb.verify(profile) { request in
+        let verification = try await TutorRelayWeb.verify(profile, exchange: { request in
             sent.append(request)
             return .init(status: sent.count == 1 ? 400 : 200,
                          content: sent.count == 1 ? reject : self.relayFixture(search: true, annotations: true))
-        }
+        })
         XCTAssertEqual(verification, .preview)
         XCTAssertEqual(sent.map { $0.url?.absoluteString ?? "" }, Array(repeating: "https://api.example.com:8443/custom/v1/responses", count: 2))
         let first = try relayRequestBody(sent[0]), second = try relayRequestBody(sent[1])
@@ -283,19 +295,19 @@ final class NativeServicesTests: XCTestCase {
         for status in [200, 302, 401, 403, 429, 503] {
             var count = 0
             do {
-                _ = try await TutorRelayWeb.verify(profile) { _ in
+                _ = try await TutorRelayWeb.verify(profile, exchange: { _ in
                     count += 1
                     return .init(status: status, content: self.relayFixture(search: false, annotations: true))
-                }
+                })
                 XCTFail("Expected a failed verification for \(status)")
             } catch { XCTAssertEqual(count, 1) }
         }
         var count = 0
         do {
-            _ = try await TutorRelayWeb.verify(profile) { _ in
+            _ = try await TutorRelayWeb.verify(profile, exchange: { _ in
                 count += 1
                 throw URLError(.timedOut)
-            }
+            })
             XCTFail("Expected timeout")
         } catch { XCTAssertEqual(count, 1) }
     }
@@ -305,22 +317,22 @@ final class NativeServicesTests: XCTestCase {
         for access in [TutorRelayWeb.Access(enabled: false, verification: .responses), .init(enabled: true, verification: .unverified)] {
             profile.searchAccess = access
             do {
-                _ = try await TutorRelayWeb.answer(profile, question: "Test", forced: false) { _ in
+                _ = try await TutorRelayWeb.answer(profile, question: "Test", forced: false, exchange: { _ in
                     XCTFail("Unverified or disabled preference sent a request")
                     return .init(status: 200, content: Data())
-                }
+                })
                 XCTFail("Expected route refusal")
             } catch {}
         }
         profile.searchAccess = .init(enabled: true, verification: .responses)
         for (question, searched) in [("今天香港天文台有哪些公告？", true), ("2 + 2 = ?", false)] {
-            let reply = try await TutorRelayWeb.answer(profile, question: question, forced: false) { request in
+            let reply = try await TutorRelayWeb.answer(profile, question: question, forced: false, exchange: { request in
                 let body = try self.relayRequestBody(request)
                 XCTAssertEqual(body["tool_choice"] as? String, "auto")
                 XCTAssertEqual(body["input"] as? String, question)
                 self.assertRelayOmitsPrivateFields(body)
                 return .init(status: 200, content: self.relayFixture(search: searched, annotations: searched))
-            }
+            })
             XCTAssertEqual(reply.evidence != nil, searched)
         }
     }
@@ -350,11 +362,12 @@ final class NativeServicesTests: XCTestCase {
 
     func testRelayCancellationDoesNotPublishSuccessOrTryAnotherProtocol() async throws {
         let profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
+        let response = relayFixture(search: true, annotations: true)
         let task = Task {
-            try await TutorRelayWeb.verify(profile) { _ in
+            try await TutorRelayWeb.verify(profile, exchange: { _ in
                 try await Task.sleep(for: .seconds(2))
-                return .init(status: 200, content: self.relayFixture(search: true, annotations: true))
-            }
+                return .init(status: 200, content: response)
+            })
         }
         task.cancel()
         do {
@@ -422,16 +435,26 @@ final class NativeServicesTests: XCTestCase {
         var profile = try TutorProfile(endpoint: "https://relay.example.com/v1", key: "test-secret", assistant: "demo", naming: "demo")
         let draft = "今天几号？香港什么天气？ alice@example.invalid"
         let query = try XCTUnwrap(TutorPublicTopic.query(draft, forced: false, originalAuthorized: false))
-        var inputs = [String]()
-        let exchange: TutorRelayWeb.Exchange = { req in
-            let body = try self.relayRequestBody(req)
-            inputs.append(try XCTUnwrap(body["input"] as? String))
-            self.assertRelayOmitsPrivateFields(body)
-            return .init(status: 200, content: self.relayFixture(search: true, annotations: true))
+        let ledger = RelayRequestLedger()
+        let fixture = relayFixture(search: true, annotations: true)
+        let exchange: @Sendable (URLRequest) async throws -> TutorRelayWeb.HTTPReply = { request in
+            await ledger.record(request)
+            return .init(status: 200, content: fixture)
+        }
+        func checkedInputs() async throws -> [String] {
+            let requests = await ledger.requests
+            return try requests.map { request in
+                let body = try relayRequestBody(request)
+                assertRelayOmitsPrivateFields(body)
+                return try XCTUnwrap(body["input"] as? String)
+            }
         }
         XCTAssertFalse(TutorRelayWeb.ready(profile))
         do { _ = try await TutorRelayWeb.answer(profile, question: query, forced: true, validate: {}, exchange: exchange); XCTFail("Unverified send must not probe") }
-        catch { XCTAssertTrue(inputs.isEmpty) }
+        catch {
+            let inputs = try await checkedInputs()
+            XCTAssertTrue(inputs.isEmpty)
+        }
         let method = try await TutorRelayWeb.verify(profile, validate: {}, exchange: exchange)
         let verified = TutorRelayWeb.recordingVerification(method, for: profile)
         XCTAssertTrue(TutorRelayWeb.ready(verified))
@@ -440,13 +463,18 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertEqual(verified.searchAccess?.verification, .responses)
         XCTAssertTrue(verified.searchAccess?.enabled == true)
         XCTAssertEqual(TutorRelayWeb.recordingVerification(.unsupported, for: profile).searchAccess?.verification, .unsupported)
-        XCTAssertEqual(inputs, [TutorRelayWeb.sample])
+        let probeInputs = try await checkedInputs()
+        XCTAssertEqual(probeInputs, [TutorRelayWeb.sample])
         let result = try await TutorRelayWeb.answer(verified, question: query, forced: true, validate: {}, exchange: exchange)
         XCTAssertNotNil(result.evidence)
-        XCTAssertEqual(inputs, [TutorRelayWeb.sample, "Hong Kong current date and weather forecast today"])
+        let answerInputs = try await checkedInputs()
+        XCTAssertEqual(answerInputs, [TutorRelayWeb.sample, "Hong Kong current date and weather forecast today"])
         profile.searchAccess = .init(enabled: false, verification: .responses)
         do { _ = try await TutorRelayWeb.answer(profile, question: query, forced: true, validate: {}, exchange: exchange); XCTFail("Off must stay off") }
-        catch { XCTAssertEqual(inputs.count, 2) }
+        catch {
+            let inputs = try await checkedInputs()
+            XCTAssertEqual(inputs.count, 2)
+        }
     }
 
     @MainActor

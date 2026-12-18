@@ -309,6 +309,23 @@ extension TutorPracticeTests {
 }
 
 extension TutorPracticeTests {
+    func testPracticeReadImagesOnlyCarryTheSelectedImageAndPDFReadsInOrder() {
+        let items = [BoardBlock(kind: .image), BoardBlock(kind: .text), BoardBlock(kind: .pdf)]
+        let reads: [TutorJSON] = [
+            ["ref": 3, "image": "pdf-page", "page": 4, "text": "unneeded"],
+            ["ref": 2, "image": "unselected"],
+            ["ref": Int.min, "image": "invalid"],
+            ["ref": 4, "image": "out-of-range"],
+            ["ref": 3, "text": "text only"],
+            ["ref": 1, "image": "photo", "page": 99],
+            ["ref": 3, "image": "pdf-without-page"],
+            ["ref": 1, "image": "photo"]
+        ]
+        let projected = QuestionIntake.readImages(reads, items: items)
+        XCTAssertEqual(projected.map(\.url), ["pdf-page", "photo", "pdf-without-page", "photo"])
+        XCTAssertEqual(projected.map(\.pdfPage), [4, nil, nil, nil])
+    }
+
     func testQuestionIntakeRequiresAnExerciseAndPreservesOldCards() {
         let book = UUID()
         let source = QuestionSource(book: book)

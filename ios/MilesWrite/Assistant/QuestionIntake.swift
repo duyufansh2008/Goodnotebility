@@ -317,10 +317,27 @@ extension TutorMistakeStore {
 }
 
 extension QuestionIntake {
+    struct ReadImage: Sendable {
+        let url: String
+        let pdfPage: Int?
+    }
+
+    // Project the current turn's selected reads before leaving its actor.
+    // The catalog's untyped tool payloads and unselected files never travel to the worker.
+    static func readImages(_ reads: [TutorJSON], items: [BoardBlock]) -> [ReadImage] {
+        reads.compactMap { read in
+            guard let ref = read["ref"] as? Int, ref > 0, ref <= items.count,
+                  let url = read["image"] as? String else { return nil }
+            let kind = items[ref - 1].kind
+            guard kind == .image || kind == .pdf else { return nil }
+            return ReadImage(url: url, pdfPage: kind == .pdf ? read["page"] as? Int : nil)
+        }
+    }
+
     // Use the exact images from this turn, never a later snapshot or the
     // whole PDF. Pinned screenshots and text-only turns have no live fallback.
     static func materials(pages: [String], name: String, capture: String?, selection: Bool,
-                          catalog: TutorCatalog, visible: BoardBlock?) async -> [QuestionPicture] {
+                          reads: [ReadImage], visible: BoardBlock?) async -> [QuestionPicture] {
         var result = [QuestionPicture]()
         let numbers = name.components(separatedBy: " · ").last?.components(separatedBy: ", ").compactMap { Int($0) } ?? []
         for (index, url) in pages.enumerated() {
@@ -330,13 +347,10 @@ extension QuestionIntake {
                 result.append(image)
             }
         }
-        for read in catalog.reads {
-            guard let ref = read["ref"] as? Int, catalog.items.indices.contains(ref - 1),
-                  let url = read["image"] as? String else { continue }
-            let item = catalog.items[ref - 1]
-            guard item.kind == .image || item.kind == .pdf else { continue }
-            let page = item.kind == .pdf ? read["page"] as? Int : nil
-            if let image = QuestionPicture(url: url, kind: page == nil ? .photo : .pdf, page: page) { result.append(image) }
+        for read in reads {
+            if let image = QuestionPicture(url: read.url, kind: read.pdfPage == nil ? .photo : .pdf, page: read.pdfPage) {
+                result.append(image)
+            }
         }
         if let visible, result.isEmpty, let page = pagePicture(visible, page: visible.page) { result.append(page) }
         if let capture, let shot = QuestionPicture(url: capture, kind: selection ? .ink : .capture) { result.append(shot) }
