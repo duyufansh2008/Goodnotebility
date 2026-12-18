@@ -203,13 +203,13 @@ final class SearchTests: XCTestCase {
         let worker = BoardSearchIndex()
         let foreground = try BoardSearchIndex.entries(Board(blocks: [block]))
         let recorder = PDFCheckpointRecorder()
-        let background = try await worker.backgroundPDFEntries(block) { await recorder.record() }
+        let background = try await worker.backgroundPDFEntries(block, checkpoint: { @Sendable in await recorder.record() })
         XCTAssertEqual(background, foreground)
         XCTAssertEqual(background.last?.page, 18)
         let checks = await recorder.count
         XCTAssertGreaterThanOrEqual(checks, 2)
         do {
-            _ = try await worker.backgroundPDFEntries(block) { throw CancellationError() }
+            _ = try await worker.backgroundPDFEntries(block, checkpoint: { @Sendable in throw CancellationError() })
             XCTFail("An interrupted slice must not return a partial index")
         } catch is CancellationError {}
     }

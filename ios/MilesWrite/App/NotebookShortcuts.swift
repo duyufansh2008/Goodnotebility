@@ -5,8 +5,8 @@ import UIKit
 /// A shortcut stores an opaque grant, never an account, filename, title or URL.
 /// Renaming a notebook doesn't break it; revoking and regranting creates a new ID.
 struct StudyNotebookEntity: AppEntity {
-    static var typeDisplayRepresentation: TypeDisplayRepresentation = "画板"
-    static var defaultQuery = StudyNotebookQuery()
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "画板" }
+    static var defaultQuery: StudyNotebookQuery { StudyNotebookQuery() }
 
     let id: UUID
     let name: String?
@@ -31,7 +31,7 @@ struct StudyNotebookQuery: EntityStringQuery {
 }
 
 struct OpenChosenStudyBoard: AppIntent {
-    static var title: LocalizedStringResource = "打开指定画板"
+    static var title: LocalizedStringResource { "打开指定画板" }
     static var openAppWhenRun: Bool { true }
     static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
 
