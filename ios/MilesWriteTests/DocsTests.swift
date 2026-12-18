@@ -662,6 +662,31 @@ extension DocsTests {
         XCTAssertEqual(CanvasSpatialIndex([file.canvasBounds]).candidates(in: window), [0])
     }
 
+    func testPDFRasterIdleBurstUsesOneWorkerAndKeepsTheLatestDeadline() throws {
+        var idle = PDFRasterIdleWindow()
+        let now = ContinuousClock.now
+        let first = try XCTUnwrap(idle.touch(at: now))
+        XCTAssertEqual(first.first, now + .seconds(20))
+        for step in 1...100 {
+            XCTAssertNil(idle.touch(at: now + .milliseconds(step)))
+        }
+        let deadline = now + .milliseconds(20_100)
+        XCTAssertEqual(idle.wake(first.ticket, at: first.first), .wait(deadline))
+        XCTAssertEqual(idle.wake(first.ticket, at: deadline), .release)
+    }
+
+    func testPDFRasterIdleTrimRejectsOldWakeEvenIfNewAccessHasTheSameTime() throws {
+        var idle = PDFRasterIdleWindow()
+        let now = ContinuousClock.now
+        let old = try XCTUnwrap(idle.touch(at: now))
+        idle.clear()
+        XCTAssertEqual(idle.wake(old.ticket, at: old.first), .stale)
+        let next = try XCTUnwrap(idle.touch(at: now))
+        XCTAssertNotEqual(old.ticket, next.ticket)
+        XCTAssertEqual(idle.wake(old.ticket, at: old.first), .stale)
+        XCTAssertEqual(idle.wake(next.ticket, at: next.first), .release)
+    }
+
     func testPDFPageRasterLRUIncludesInkScaleAndCost() throws {
         let small = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { $0.fill(CGRect(x: 0, y: 0, width: 32, height: 32)) }
         let cg = try XCTUnwrap(small.cgImage)
