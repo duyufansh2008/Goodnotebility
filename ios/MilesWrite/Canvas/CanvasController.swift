@@ -2868,9 +2868,12 @@ extension CanvasController {
         ready && !isFocused && !inkBusy && !voice.locked && !zoomingBoard && moving == nil && transformSource == nil
     }
 
-    private func installPages(_ state: Board) {
-        let previous = scene
-        history.registerUndo(withTarget: self) { $0.installPages(previous) }
+    private func installPages(_ state: Board, replacing previous: Board) {
+        // The caller already captured the live board before its synchronous edit.
+        // On undo/redo, snapshot at replay time, not when this closure is created.
+        history.registerUndo(withTarget: self) { target in
+            target.installPages(previous, replacing: target.scene)
+        }
         lastPageStrokeCount = nil
         pages = state.pages
         inkGroups = state.inkGroups
@@ -2891,10 +2894,11 @@ extension CanvasController {
         }
         captureNativeChanges()
         guard pages == self.pages else { return }
-        var next = pages.reordered(scene, into: updated)
+        let before = scene
+        var next = pages.reordered(before, into: updated)
         next.blocks.append(contentsOf: additions)
         next.center.y = pages.frame(index).minY + (canvas.bounds.height / 2 - 72) / canvas.zoomScale
-        installPages(next)
+        installPages(next, replacing: before)
         showPage(index)
     }
 
@@ -3382,7 +3386,7 @@ extension CanvasController {
         if let b = parts.last?.bounds, !visible.intersects(b) {
             updated.center = CGPoint(x:b.midX,y:b.midY)
         } else { updated.center = before.center }
-        if parts.contains(where:{ $0.step.action != .select }) { installPages(updated) }
+        if parts.contains(where:{ $0.step.action != .select }) { installPages(updated, replacing: before) }
         if let part = parts.last, part.step.action == .select {
             let keys = Set(part.indices.map { before.drawing.strokes[$0].groupKey })
             let ink = drawing.strokes
@@ -3399,7 +3403,8 @@ extension CanvasController {
     func undoTutor(_ receipt: TutorReceipt) throws {
         guard canEditPages, canvas.drawingGestureRecognizer.state == .possible else { throw TutorError() }
         captureNativeChanges()
-        let result = try receipt.restoring(scene)
-        installPages(result)
+        let before = scene
+        let result = try receipt.restoring(before)
+        installPages(result, replacing: before)
     }
 }
