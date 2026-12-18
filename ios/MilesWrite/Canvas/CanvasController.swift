@@ -2905,29 +2905,62 @@ extension CanvasController {
         updateHistory()
     }
 
-    func editPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock] = []) {
+    var canInsertPendingPDFPages: Bool { canEditPages && !typingOnCanvas && !committingNotebookEdit }
+
+    // The unmaterialized last sheet means “after the last real sheet”.
+    var pdfInsertionPage: UUID? {
+        guard let sheets = pages?.sheets, !sheets.isEmpty else { return nil }
+        return sheets[min(max(0, currentPage), sheets.count - 1)].id
+    }
+
+    func containsPDFInsertionPage(_ id: UUID) -> Bool {
+        pages?.sheets.contains(where: { $0.id == id }) == true
+    }
+
+    @discardableResult
+    func editPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock] = []) -> Bool {
         finishCanvasText()
-        guard canEditPages, let pages else { return }
+        guard canEditPages, let pages else { return false }
+        return commitPages(updated, focus: index, additions: additions, replacing: pages)
+    }
+
+    private func commitPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock],
+                             replacing pages: NotePages) -> Bool {
         guard !updated.isEmpty, updated.count <= NotePages.limit, blocks.count + additions.count <= 10_000,
               Set(updated.map(\.id)).count == updated.count else {
             issue = String(localized: "页数或对象数量超过上限。")
-            return
+            return false
         }
         captureNativeChanges()
-        guard pages == self.pages else { return }
+        // Native capture can materialize an additional sheet after the plan
+        // was made. The caller must retry instead of overwriting live work.
+        guard pages == self.pages, canEditPages, !hasUnreportedInk else { return false }
         let before = scene
         var next = pages.reordered(before, into: updated)
         next.blocks.append(contentsOf: additions)
         next.center.y = pages.frame(index).minY + (canvas.bounds.height / 2 - 72) / canvas.zoomScale
         installPages(next, replacing: before)
         showPage(index)
+        return true
     }
 
-    func insertPages(_ files: [BoardBlock]) throws {
-        guard let pages, canEditPages, !files.isEmpty else { throw DocumentError.invalid }
+    @discardableResult
+    func insertPages(_ files: [BoardBlock], after destination: UUID? = nil) throws -> Bool {
+        guard pages != nil, canEditPages, !files.isEmpty else { throw DocumentError.invalid }
+        // Inline text can materialize the virtual trailing sheet. Plan insertions
+        // only after that final edit so a newly created sheet cannot be lost.
+        finishCanvasText()
+        guard canEditPages, let pages else { return false }
+        let previousIndex: Int
+        if let destination {
+            guard let index = pages.sheets.firstIndex(where: { $0.id == destination }) else { return false }
+            previousIndex = index
+        } else {
+            previousIndex = currentPage
+        }
         var sheets = pages.sheets
         if sheets.count == 1, blocks.isEmpty, drawing.strokes.isEmpty { sheets.removeAll() }
-        let position = min(currentPage + 1, sheets.count)
+        let position = min(previousIndex + 1, sheets.count)
         guard sheets.count + files.count <= NotePages.limit, blocks.count + files.count <= 10_000 else {
             throw DocumentError.large
         }
@@ -2937,8 +2970,9 @@ extension CanvasController {
             let box = pages.frame(position + i)
             placed[i].center(at: CGPoint(x: box.midX, y: box.midY))
         }
-        editPages(sheets, focus: position, additions: placed)
+        guard commitPages(sheets, focus: position, additions: placed, replacing: pages) else { return false }
         instrument = .pen
+        return true
     }
 }
 
