@@ -57,6 +57,39 @@ final class DocsTests: XCTestCase {
     }
 
     @MainActor
+    func testTutorPDFLayoutUsesTheCurrentSourceAndOnlyTheDisplayedPages() throws {
+        let rect = CGRect(x: 0, y: 0, width: 120, height: 180)
+        func makePDF(_ label: String) -> Data {
+            UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+                for index in 0..<3 {
+                    context.beginPage()
+                    ("\(label)-\(index)" as NSString).draw(at: CGPoint(x: 12, y: 16),
+                        withAttributes: [.font: UIFont.systemFont(ofSize: 12)])
+                }
+            }
+        }
+        var item = BoardBlock(kind: .pdf, frame: rect.offsetBy(dx: 170, dy: -90),
+                              rotation: .pi / 2, data: makePDF("first"), mode: "double")
+        let sample = CGRect(x: 5, y: 7, width: 16, height: 23)
+        for continuous in [false, true] {
+            item.pdfSizes = continuous ? Array(repeating: rect.size, count: 3) : nil
+            let resolved = try XCTUnwrap(Documents.tutorPDFLayout(page: 1, in: item))
+            let page = try XCTUnwrap(resolved.document.page(at: 1))
+            XCTAssertTrue(page.string?.contains("first-1") == true)
+            let expected = try XCTUnwrap(Documents.annotationBounds(sample, page: 1, in: item))
+            XCTAssertEqual(sample.applying(resolved.toWorld), expected)
+        }
+        item.pdfSizes = nil
+        XCTAssertNil(Documents.tutorPDFLayout(page: 2, in: item))
+        XCTAssertNil(Documents.tutorPDFLayout(page: -1, in: item))
+        item.data = makePDF("second") // Same block identity is not a document cache key.
+        let replaced = try XCTUnwrap(Documents.tutorPDFLayout(page: 0, in: item))
+        XCTAssertTrue(replaced.document.page(at: 0)?.string?.contains("second-0") == true)
+        item.data = Data([0, 1, 2])
+        XCTAssertNil(Documents.tutorPDFLayout(page: 0, in: item))
+    }
+
+    @MainActor
     func testPageInkRoundTripRotationGutterAndCorruptRollback() throws {
         let page = CGRect(x: 0, y: 0, width: 200, height: 300)
         let data = UIGraphicsPDFRenderer(bounds: page).pdfData { pdf in
