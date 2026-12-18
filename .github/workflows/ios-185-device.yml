@@ -14,12 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: refs/heads/main
+          ref: 9fbd2e62ae34b4b1dccfb13cd8bc0374e573686d
           persist-credentials: false
-      - name: Build unsigned 1.8.5 from main
+      - name: Build unsigned 1.8.5 from main through PR 227
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
+          test "$sha" = "9fbd2e62ae34b4b1dccfb13cd8bc0374e573686d"
           echo "Release source $sha" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$sha" = "$(bash ios/ci/source-revision.sh)"
           printf 'MARKETING_VERSION = 1.8.5\n' > "$RUNNER_TEMP/release185.xcconfig"
