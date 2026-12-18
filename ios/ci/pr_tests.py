@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 
+from pr_impact import SOURCES, WITNESSES
+
 UNIT = "MilesWriteTests"
 UI = "MilesWriteUITests"
 # Conservative directory-level dependency closure, including cross-feature readers.
@@ -25,11 +27,6 @@ DOMAINS = {
     "Search": ("SearchTests", "BoardTests", "NativeServicesTests"),
 }
 UI_SUITES = {"SettingsNavigationTests", "WritingTests", "HomeTests"}
-SPECIAL = {
-    "ios/MilesWrite/Canvas/CanvasPDFPages.swift": ("Documents", "Ink"),
-    "ios/MilesWrite/Ink/GraphTutor.swift": ("Ink", "Assistant"),
-    "ios/MilesWrite/Documents/FilePanel.swift": ("Documents", "Settings"),
-}
 KNOWN = {f"{UI if name in UI_SUITES else UNIT}/{name}"
          for group in DOMAINS.values() for name in group} | {f"{UI}/HomeTests"}
 DOCS = {"CHANGELOG.md", "ios/CHANGELOG.md", "README.md", "ios/README.md",
@@ -37,30 +34,36 @@ DOCS = {"CHANGELOG.md", "ios/CHANGELOG.md", "README.md", "ios/README.md",
 
 
 def select(paths):
-    suites = set()
+    sources, tests, domains = set(), set(), set()
     for p in paths:
-        path = p.split("/")
         if p in DOCS:
             continue
-        if p in SPECIAL:
-            domains = SPECIAL[p]
-        elif (len(path) == 4 and path[:2] == ["ios", "MilesWrite"]
-              and path[2] in DOMAINS and re.fullmatch(r"[A-Za-z0-9_]+\.swift", path[3])):
-            domains = (path[2],)
-        elif len(path) == 3 and path[0] == "ios" and path[2].endswith(".swift"):
-            suite = path[1] + "/" + path[2][:-6]
-            if suite not in KNOWN:
+        parts = p.split("/")
+        if len(parts) == 4 and parts[:2] == ["ios", "MilesWrite"]:
+            domain, name = parts[2:]
+            stem, ext = os.path.splitext(name)
+            if ext != ".swift" or stem not in SOURCES.get(domain, ()):
                 return None
-            suites.add(suite)
-            continue
+            domains.add(domain)
+            if len(domains) > 1:
+                return None  # Do not assume two edited modules are independent.
+            sources.update(DOMAINS[domain])
+            sources.update(suite for suite, _ in WITNESSES.get(domain + "/" + stem, ()))
+        elif len(parts) == 3 and parts[0] == "ios" and parts[2].endswith(".swift"):
+            name = parts[2][:-6]
+            if parts[1] + "/" + name not in KNOWN:
+                return None
+            tests.add(name)
         else:
-            # Shared canvas/storage, new modules, build plumbing and mixed
-            # repository changes cannot be narrowed with this dependency map.
             return None
-        for domain in domains:
-            for name in DOMAINS[domain]:
-                suites.add(f"{UI if name in UI_SUITES else UNIT}/{name}")
-    return sorted(suites) or None
+    if (sources and not tests <= sources) or (not sources and len(tests) > 1):
+        return None  # Test edits outside the declared impact require offline full.
+    suites = sources | tests
+    if "SearchTests" in suites:
+        # Never combine a whole-class inclusion with a nested exclusion of
+        # live OCR. The full offline lane uses only the exclusion.
+        return None
+    return sorted(f"{UI if name in UI_SUITES else UNIT}/{name}" for name in suites) or None
 
 
 def git(root, *args):
