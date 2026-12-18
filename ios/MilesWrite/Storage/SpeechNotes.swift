@@ -76,7 +76,7 @@ enum XASR {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count == bytes else { return false }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == hash
     }
-    private final class DownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private final class DownloadProgress: NSObject, URLSessionDownloadDelegate {
         let before: Int
         let total: Double
         let progress: @Sendable (Double) -> Void

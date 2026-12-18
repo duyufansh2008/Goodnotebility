@@ -305,6 +305,33 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(SearchModel.passes(enabled: true, paused: false), [false, true])
     }
 
+    func testFinishedDownloadHandsOffOnlyToItsLiveConsumer() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let input = folder.appending(path: "download"), target = folder.appending(path: "staging")
+        let bytes = Data([1, 2, 3])
+        let (stream, continuation) = AsyncThrowingStream<Void, Error>.makeStream()
+        try bytes.write(to: input)
+        try SearchAsset.stageDownload(input, at: target, continuation: continuation)
+        continuation.finish()
+        var signals = 0
+        for try await _ in stream { signals += 1 }
+        XCTAssertEqual(signals, 1)
+        XCTAssertEqual(try Data(contentsOf: target), bytes)
+        try FileManager.default.removeItem(at: target)
+
+        // Cancel the consumer before a system delegate returns its temp file.
+        let (retiring, late) = AsyncThrowingStream<Void, Error>.makeStream()
+        let consumer = Task { for try await _ in retiring {} }
+        consumer.cancel()
+        _ = await consumer.result
+        try bytes.write(to: input)
+        try SearchAsset.stageDownload(input, at: target, continuation: late)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: input.path))
+    }
+
     func testTransferRateFollowsReceivedBytesAndStopsWhenStalled() throws {
         var meter = SearchTransferMeter()
         meter.time = 100

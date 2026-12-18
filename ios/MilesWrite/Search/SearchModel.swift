@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 import SwiftUI
 
 func searchText(_ key: String, _ number: Int? = nil) -> String {
@@ -64,7 +65,7 @@ struct SearchTransfer: Sendable {
 }
 
 /// Per-file samples use URLSession's cumulative count and monotonic time, including on slow links.
-struct SearchTransferMeter {
+struct SearchTransferMeter: Sendable {
     var time = ProcessInfo.processInfo.systemUptime
     private(set) var bytes = 0
 
@@ -118,7 +119,7 @@ enum SearchModelError: LocalizedError {
 
 /// Pin the deployment's search-v1 digest as well as the file length. Do not trust a remote
 /// manifest to authorize a different ONNX graph. Only the immutable, public model URL is fetched.
-struct SearchAsset {
+struct SearchAsset: Sendable {
     let name: String, bytes: Int, digest: String
 
     static let directory = URL.cachesDirectory.appending(path: "MilesWrite-search-v1", directoryHint: .isDirectory)
@@ -127,7 +128,7 @@ struct SearchAsset {
 
     // Immutable upstream locations for PaddlePaddle and Goodnotebility. No board, account,
     // search term or correction ever enters a download request.
-    struct Origin {
+    struct Origin: Sendable {
         let url: URL
         let bytes: Int
         let yamlHash: String?
@@ -260,6 +261,17 @@ struct SearchAsset {
         }
     }
 
+    /// URLSession owns its location only until the delegate returns. If the
+    /// consumer already cancelled and cleaned its unique target, a late
+    /// callback must not leave a new orphan in the model cache.
+    static func stageDownload(_ location: URL, at target: URL,
+                              continuation: AsyncThrowingStream<Void, Error>.Continuation) throws {
+        try FileManager.default.moveItem(at: location, to: target)
+        if case .terminated = continuation.yield(()) {
+            try FileManager.default.removeItem(at: target)
+        }
+    }
+
     private func fetch(origin: Origin?, base: Int, total: Int,
                        progress: @escaping @Sendable (SearchTransfer) -> Void) async throws {
         guard let remote = origin?.url ?? URL(string: "https://miles.bar/write/search-v1/" + name) else {
@@ -303,15 +315,19 @@ struct SearchAsset {
     }
 }
 
-// URLSession serializes delegate callbacks on its own queue.
-private final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+/// One instance per file. The lock covers only counters, never network callbacks,
+/// the filesystem, or the progress observer.
+private final class ModelDownload: NSObject, URLSessionDownloadDelegate {
+    private struct Counters: Sendable {
+        var meter = SearchTransferMeter()
+        var redirectsRemaining = 4
+    }
     let target: URL
     let expected: Int
     let progress: @Sendable (Int, Double) -> Void
     let continuation: AsyncThrowingStream<Void, Error>.Continuation
-    private var meter = SearchTransferMeter()
+    private let counters = OSAllocatedUnfairLock(initialState: Counters())
     private let upstream: Bool
-    private var redirects = 0
 
     init(target: URL, expected: Int, upstream: Bool, progress: @escaping @Sendable (Int, Double) -> Void,
          continuation: AsyncThrowingStream<Void, Error>.Continuation) {
@@ -323,9 +339,13 @@ private final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchec
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        redirects += 1
-        guard upstream, redirects <= 4, let url = request.url, SearchAsset.permitsRedirect(url) else {
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        guard upstream, let url = request.url, SearchAsset.permitsRedirect(url),
+              counters.withLock({ state in
+                  guard state.redirectsRemaining > 0 else { return false }
+                  state.redirectsRemaining -= 1
+                  return true
+              }) else {
             completionHandler(nil)
             return
         }
@@ -337,7 +357,7 @@ private final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchec
         if totalBytesWritten > expected {
             continuation.finish(throwing: SearchModelError.integrity)
             downloadTask.cancel()
-        } else if let rate = meter.sample(Int(totalBytesWritten), at: ProcessInfo.processInfo.systemUptime) {
+        } else if let rate = counters.withLock({ $0.meter.sample(Int(totalBytesWritten), at: ProcessInfo.processInfo.systemUptime) }) {
             progress(Int(totalBytesWritten), rate)
         }
     }
@@ -345,7 +365,7 @@ private final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchec
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         do {
             guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200 else { throw SearchModelError.unavailable }
-            try FileManager.default.moveItem(at: location, to: target)
+            try SearchAsset.stageDownload(location, at: target, continuation: continuation)
         } catch { continuation.finish(throwing: error) }
     }
 
