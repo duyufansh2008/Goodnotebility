@@ -1,10 +1,15 @@
 """Offline fixtures for exact-merge PR routing; no Apple SDK, compilation or simulator."""
 from pathlib import Path
+import os
+import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
+import native_membership as membership
 import pr_tests as route
 import test_lanes   # Its fake xcodebuild/xcrun are just executable log fixtures.
 
@@ -20,6 +25,44 @@ CORE = [
     "TutorContextTests/testOverwriteRequiresSeparateConsent",
     "InteropTests/testChunkedArchiveRoundTripAndMalformedInput",
 ]
+
+
+def fixture_project(paths):
+    objects = {}
+
+    def add(key, isa, **data):
+        objects[key] = dict(isa=isa, **data)
+        return key
+
+    config = add("config", "XCBuildConfiguration", buildSettings={}, name="Debug")
+    configs = add("config list", "XCConfigurationList", buildConfigurations=[config])
+    targets = {}
+    for target, dependencies in membership.DEPENDENCIES.items():
+        deps = [add(f"dependency {target} {dep}", "PBXTargetDependency", target=dep)
+                for dep in sorted(dependencies)]
+        phase = add(f"sources {target}", "PBXSourcesBuildPhase", files=[])
+        targets[target] = add(target, "PBXNativeTarget", name=target,
+                              buildConfigurationList=configs, buildPhases=[phase], dependencies=deps)
+    children = []
+    for path in paths:
+        file = add(path, "PBXFileReference", path=path.removeprefix("ios/"),
+                   sourceTree="<group>")
+        children.append(file)
+        target = path.split("/")[1]
+        build = add(f"build {path}", "PBXBuildFile", fileRef=file)
+        objects[f"sources {target}"]["files"].append(build)
+    for target in targets:
+        if not objects[f"sources {target}"]["files"]:
+            # A real target is not empty; give fixture-only targets explicit members.
+            source = f"ios/{target}/Fixture.swift"
+            file = add(source, "PBXFileReference", path=source.removeprefix("ios/"),
+                       sourceTree="<group>")
+            children.append(file)
+            objects[f"sources {target}"]["files"].append(add("build " + source, "PBXBuildFile", fileRef=file))
+    group = add("main group", "PBXGroup", children=children, sourceTree="<group>")
+    root = add("project", "PBXProject", targets=list(targets), mainGroup=group,
+               buildConfigurationList=configs)
+    return dict(rootObject=root, objects=objects)
 
 
 class PRRouting(unittest.TestCase):
@@ -84,13 +127,51 @@ class PRRouting(unittest.TestCase):
             self.assertTrue(route.verify([line], [group], [method]))
         self.assertFalse(route.verify([case, case], [group], [method]))
 
+    def test_xcode_membership_is_not_a_directory_name(self):
+        paths = [AI, "ios/MilesWriteUITests/WritingTests.swift"]
+        project = fixture_project(paths)
+        self.assertEqual(membership.source_owners(project)[AI], {"MilesWrite"})
+        objects = project["objects"]
+        objects["sources StudyWidget"]["files"].append(f"build {AI}")
+        self.assertEqual(membership.source_owners(project)[AI], {"MilesWrite", "StudyWidget"})
+        objects["sources MilesWrite"]["files"].clear()
+        with self.assertRaises(ValueError):
+            membership.source_owners(project)
+
+    def test_unreviewed_project_shapes_are_not_interpreted(self):
+        for mutate in (
+            lambda o: o["config"]["buildSettings"].update({"EXCLUDED_SOURCE_FILE_NAMES[sdk=iphoneos*]": "*"}),
+            lambda o: o["config"].update(baseConfigurationReference="Generated.xcconfig"),
+            lambda o: o["MilesWrite"].update(fileSystemSynchronizedGroups=["auto"]),
+            lambda o: o["MilesWrite"].update(dependencies=[]),
+            lambda o: o["main group"]["children"].append("main group"),
+            lambda o: o[f"build {AI}"].update(platformFilter="ios"),
+            lambda o: o[AI].update(path="../TutorWeb.swift"),
+        ):
+            with self.subTest(mutation=mutate):
+                project = fixture_project([AI])
+                mutate(project["objects"])
+                with self.assertRaises(ValueError):
+                    membership.source_owners(project)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Apple property-list converter not available")
+    def test_apple_parser_on_actual_committed_project(self):
+        # plutil and Git only; no Xcode project loading or Apple SDK.
+        revision = route.git(CI, "rev-parse", "HEAD").decode().strip()
+        self.assertTrue(membership.owns(CI, route.git, revision, {
+            AI: "MilesWrite",
+            "ios/MilesWriteTests/AssistantTests.swift": "MilesWriteTests",
+            "ios/MilesWriteUITests/WritingTests.swift": "MilesWriteUITests",
+            "ios/StudyWidget/StudyWidget.swift": "StudyWidget",
+        }))
+
     def test_exact_pr_tree_and_real_cli_with_stub_sdk(self):
         f = test_lanes.TestLanes()
         f.setUp()
         self.addCleanup(f.doCleanups)
         root = f.root
         (root / "git").unlink()  # Real merge diff, not the lanes fixture's git stub.
-        for helper in ("pr_tests.py", "pr_impact.py"):
+        for helper in ("pr_tests.py", "pr_impact.py", "native_membership.py"):
             shutil.copy2(CI / helper, root / "ios/ci")
         groups = route.select([AI])
         graph = "ios/MilesWrite/Ink/MathGraph.swift"
@@ -99,10 +180,15 @@ class PRRouting(unittest.TestCase):
             p = root / path
             p.parent.mkdir(exist_ok=True, parents=True)
             p.write_text("before\n")
+        project = root / membership.PROJECT
+        project.parent.mkdir(parents=True)
+        fixture = fixture_project(paths)
+        project.write_bytes(plistlib.dumps(fixture))
+        f.stub("plutil", """[ "$*" = '-convert xml1 -o - -' ] || exit 9; cat""")
         def git(*args):
             return subprocess.check_output(["git", "-C", root, *args], stderr=subprocess.STDOUT).decode().strip()
         git("init", "-q"); git("config", "user.email", "fixture@example.invalid")
-        git("config", "user.name", "Fixture"); git("add", "."); git("commit", "-qm", "base")
+        git("config", "user.name", "Fixture"); git("add", "ios"); git("commit", "-qm", "base")
         base = git("rev-parse", "HEAD")
         git("checkout", "-qb", "pr")
         (root / AI).write_text("changed\n")
@@ -110,8 +196,13 @@ class PRRouting(unittest.TestCase):
         head = git("rev-parse", "HEAD")
         git("checkout", "-q", "--detach", base)
         git("merge", "--no-ff", "-qm", "merged", head)
-        self.assertEqual(route.from_merge(root, base, head), groups)
-        self.assertIsNone(route.from_merge(root, head, base))
+        with patch.dict(os.environ, PATH=f.env["PATH"]):
+            self.assertEqual(route.from_merge(root, base, head), groups)
+            self.assertIsNone(route.from_merge(root, head, base))
+            # Inspect immutable Git specs, not an uncommitted project rewrite.
+            project.write_text("broken working copy")
+            self.assertEqual(route.from_merge(root, base, head), groups)
+            project.write_bytes(plistlib.dumps(fixture))
         # Test summaries can't hide a stale/missing selector.
         verdicts = [f"Test Case '-[MilesWriteTests.{m.replace('/', ' ')}]' passed (0.01 seconds)." for m in CORE]
         verdicts += [f"Test Case '-[{g.replace('/', '.')} testSpecialty]' passed (0.01 seconds)." for g in groups]
@@ -128,6 +219,31 @@ class PRRouting(unittest.TestCase):
         run = f.lane("changed", **{**env, "PR_BASE_SHA": head})
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertNotIn("-only-testing", f.trace.read_text())
+        # Stub parser fails: full keeps both targets and only excludes live OCR.
+        f.stub("plutil", "exit 7")
+        run = f.lane("changed", **env)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("PR test selection:\nfull", run.stdout)
+        self.assertNotIn("-only-testing:", f.trace.read_text())
+        f.stub("plutil", "cat")
+        # Source still exists with the exact eligible name, but is no longer a
+        # member of its expected target at the merge revision.
+        git("checkout", "-qb", "unowned-base", base)
+        phase = fixture["objects"]["sources MilesWrite"]["files"]
+        phase.remove("build " + AI)
+        project.write_bytes(plistlib.dumps(fixture))
+        git("commit", "-qam", "source membership changed before PR")
+        unowned = git("rev-parse", "HEAD")
+        git("checkout", "-qb", "unowned-pr")
+        (root / AI).write_text("unowned change\n")
+        git("commit", "-qam", "source text only")
+        unowned_pr = git("rev-parse", "HEAD")
+        git("checkout", "-q", "--detach", unowned)
+        git("merge", "--no-ff", "-qm", "unowned merge", unowned_pr)
+        run = f.lane("changed", **{**env, "PR_BASE_SHA": unowned, "PR_HEAD_SHA": unowned_pr})
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("PR test selection:\nfull", run.stdout)
+        self.assertNotIn("-only-testing:", f.trace.read_text())
         # A graph-only edit reaches a whole search suite. Exercise the actual
         # CLI route to ensure no inclusion competes with the live exclusion.
         git("checkout", "-qb", "graph", base)
