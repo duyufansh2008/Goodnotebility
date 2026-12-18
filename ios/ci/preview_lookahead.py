@@ -65,8 +65,11 @@ def existing(get, candidate):
     matching = [j for j in rows if j.get("name") == JOB]
     require(len(matching) == 1, "no unique combined simulator job")
     job = matching[0]
+    # This exact-attempt endpoint binds the attempt even when its job record
+    # omits the optional run_attempt field. An explicitly different value fails.
+    job_attempt = job.get("run_attempt", attempt)
     require(positive(job.get("run_id")) and job["run_id"] == run_id
-            and positive(job.get("run_attempt")) and job["run_attempt"] == attempt
+            and positive(job_attempt) and job_attempt == attempt
             and job.get("head_sha") == sha and job.get("head_branch") == ref
             and job.get("status") == "completed", "combined job identity or status differs")
     evidence(run, ref, sha, rows, repo)
