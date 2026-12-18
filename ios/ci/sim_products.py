@@ -327,6 +327,40 @@ def build(args, identity):
                     print("products_sha256=" + checksum, file=out)
 
 
+# Independent of the generated plan: editing a plan cannot silently opt a new
+# method, shared fixture or whole class into parallel execution.
+PARALLEL_CORE = frozenset("MilesWriteTests/" + case for case in (
+    "InkModelTests/testHoverCursorCapsLeadAndRejectsTurns",
+    "InkModelTests/testIncrementalCorrectionDedupAndContactWinding",
+    "InkModelTests/testWebReferenceCommittedInk",
+    "InkModelTests/testWebShapesAndWindingCue",
+    "TutorStudioTests/testGraphPreservesFunctionAndRegeneratesGeometry",
+))
+
+
+def parallel_settings(args, identity, env):
+    if env.get("MILES_PARALLEL_CORE") != "true":
+        return ["-parallel-testing-enabled", "NO"]
+    repo = "duyufansh2008/Goodnotebility"
+    require(env.get("GITHUB_REPOSITORY") == repo and env.get("GITHUB_REF") == "refs/heads/main"
+            and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and env.get("GITHUB_SHA") == identity["sha"]
+            and env.get("GITHUB_WORKFLOW_REF") == f"{repo}/.github/workflows/ios-split-pilot.yml@refs/heads/main"
+            and env.get("SHARD") == "core", "parallel Core is restricted to its manual main pilot")
+    require(env.get("RUNNER_ENVIRONMENT") == "github-hosted" or env.get("MILES_DISPOSABLE_MAC") == "true",
+            "parallel Core needs a disposable Mac; never leave Xcode worker clones on a shared runner")
+    require(identity["xcode"].splitlines()[:1] == ["Xcode 27.1"] and (os.cpu_count() or 1) >= 2,
+            "parallel Core requires the pinned Xcode 27.1 and two logical CPUs")
+    require(not args.skip and len(args.only) == len(PARALLEL_CORE) and set(args.only) == PARALLEL_CORE,
+            "parallel Core requires all and only the explicitly audited individual methods")
+    # Check this installation, not just its advertised version number.
+    help_text = subprocess.run(["xcodebuild", "-help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, check=True, timeout=30).stdout
+    require(all(re.search(r"(?<![\w-])" + re.escape(flag) + r"(?![\w-])", help_text)
+                for flag in ("-parallel-testing-enabled", "-parallel-testing-worker-count")),
+            "installed xcodebuild does not advertise the Core worker controls")
+    return ["-parallel-testing-enabled", "YES", "-parallel-testing-worker-count", "2"]
+
+
 def test(args, identity):
     device = str(uuid.UUID(args.device)).upper()
     sims = json.loads(output("xcrun", "simctl", "list", "devices", "available", "--json"))["devices"]
@@ -358,7 +392,7 @@ def test(args, identity):
         validate_products(root, root / RUN)
         subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(root / RUN),
                         "-destination", "platform=iOS Simulator,id=" + device,
-                        "-parallel-testing-enabled", "NO", "-resultBundlePath", str(result), *selectors],
+                        *parallel_settings(args, identity, os.environ), "-resultBundlePath", str(result), *selectors],
                        env={**os.environ, "TEST_RUNNER_MILESWRITE_PREVIEWS": "0"}, cwd=IOS, check=True)
 
 

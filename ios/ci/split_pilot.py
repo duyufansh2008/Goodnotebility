@@ -147,11 +147,22 @@ def run(work):
     with summary.open("w") as out:
         subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)],
                        stdout=out, check=True)
+    evidence = ["--log", str(log)]
+    if os.environ.get("MILES_PARALLEL_CORE") == "true":
+        if shard != "core":
+            die("parallel evidence is only valid for the Core shard")
+        # Worker log lines can interleave; attest real XCTest bundle/method
+        # records from the same result bundle as the summary instead.
+        tree = work / "tests.json"
+        with tree.open("w") as out:
+            subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(result)],
+                           stdout=out, check=True)
+        evidence = ["--core-tree", str(tree)]
     receipts = work / "receipts"
     receipts.mkdir()
     with (receipts / (shard + ".json")).open("w") as out:
         subprocess.run([sys.executable, str(CI / "test_shards.py"), "receipt", "--plan", str(work / "plan.json"),
-                        "--shard", shard, "--log", str(log), "--summary", str(summary)], stdout=out, check=True)
+                        "--shard", shard, *evidence, "--summary", str(summary)], stdout=out, check=True)
 
 
 def cleanup(work):

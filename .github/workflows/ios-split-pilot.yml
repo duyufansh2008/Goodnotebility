@@ -3,6 +3,11 @@ name: iPad split XCTest pilot
 on:
   workflow_dispatch:
     inputs:
+      parallel_core:
+        description: "Measure two XCTest workers for the five audited Core cases (disposable Mac only)"
+        type: boolean
+        required: false
+        default: false
       native_compilation_cache:
         description: "Measure native compilation caching (fresh local store, emits Xcode remarks)"
         type: boolean
@@ -122,7 +127,8 @@ jobs:
           retention-days: 1
 
   shard:
-    name: 'iPad ${{ matrix.id }} [t1:${{ needs.products.outputs.profile }}:${{ matrix.inventory }}]'
+    # Do not mix experimental Core timings into the serial scheduler's samples.
+    name: "iPad ${{ matrix.id }} [t1:${{ needs.products.outputs.profile }}:${{ matrix.inventory }}]${{ inputs.parallel_core && matrix.id == 'core' && ' Core×2' || '' }}"
     needs: [plan, products]
     runs-on: xcode-27
     timeout-minutes: 60
@@ -159,6 +165,9 @@ jobs:
       - name: Run only this shard on a fresh iPad and attest its results
         env:
           WORK: ${{ steps.setup.outputs.work }}
+          MILES_PARALLEL_CORE: ${{ inputs.parallel_core && matrix.id == 'core' && 'true' || 'false' }}
+          # Private pools must attest that the whole VM is discarded after each job.
+          MILES_DISPOSABLE_MAC: ${{ vars.MILES_DISPOSABLE_XCODE_27 }}
           PRODUCT_SHA256: ${{ needs.products.outputs.sha256 }}
           SIM_SPEC: ${{ needs.products.outputs.simulator }}
         run: |

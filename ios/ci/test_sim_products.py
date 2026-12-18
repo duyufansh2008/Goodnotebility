@@ -37,6 +37,8 @@ elif name == "xcrun":
           "deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB"}]}}))
 elif args == ["-version"]:
     print("Xcode 27.1\nBuild version " + os.environ.get("XCB", "18B1"))
+elif args == ["-help"]:
+    print(os.environ.get("CLI_HELP", "  -parallel-testing-enabled YES|NO   -parallel-testing-worker-count NUMBER"))
 elif "-resolvePackageDependencies" in args:
     lock = Path(val("-project")) / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
     if not lock.exists():
@@ -63,7 +65,11 @@ elif "build-for-testing" in args:
 elif args[0] == "test-without-building":
     plan = Path(val("-xctestrun"))
     assert plan.is_file() and "-project" not in args and "-scheme" not in args
-    assert val("-parallel-testing-enabled") == "NO"
+    if os.environ.get("MILES_PARALLEL_CORE") == "true":
+        assert val("-parallel-testing-enabled") == "YES" and val("-parallel-testing-worker-count") == "2"
+        assert len([a for a in args if a.startswith("-only-testing:")]) == 5 and not any(a.startswith("-skip-testing:") for a in args)
+    else:
+        assert val("-parallel-testing-enabled") == "NO" and "-parallel-testing-worker-count" not in args
     for name, app in [("MilesWriteTests","MilesWrite.app"),("MilesWriteUITests","MilesWriteUITests-Runner.app")]:
         binary = plan.parent/"Debug-iphonesimulator"/app/"PlugIns"/(name+".xctest")/"Alias"
         assert binary.is_symlink() and os.access(binary, os.X_OK)
@@ -134,6 +140,28 @@ class ProductsTests(unittest.TestCase):
                 "GITHUB_WORKFLOW_REF": "duyufansh2008/Goodnotebility/.github/workflows/"
                                        "ios-split-pilot.yml@refs/heads/main",
                 "MILES_NATIVE_COMPILATION_CACHE": "true"}
+
+    def test_parallel_opt_in_is_bound_to_five_cases_trusted_context_and_capable_worker(self):
+        cases = sorted(products.PARALLEL_CORE)
+        base = {**self.env, **self.pilot_env(), "SHARD": "core", "MILES_DISPOSABLE_MAC": "true",
+                "MILES_PARALLEL_CORE": "true"}
+        self.invoke("build")
+        for i, (env, ids, skip, ok) in enumerate([
+                ({}, cases, [], True), ({"MILES_DISPOSABLE_MAC": "", "RUNNER_ENVIRONMENT": "github-hosted"}, cases, [], True),
+                ({"MILES_DISPOSABLE_MAC": ""}, cases, [], False), ({"SHARD": "ui"}, cases, [], False),
+                ({"GITHUB_WORKFLOW_REF": "another"}, cases, [], False), ({"GITHUB_REF": "refs/pull/1/merge"}, cases, [], False),
+                ({"GITHUB_SHA": "2" * 40}, cases, [], False), ({"CLI_HELP": "-parallel-testing-enabled"}, cases, [], False),
+                ({}, cases[:-1], [], False), ({}, [*cases, cases[0]], [], False), ({}, ["MilesWriteTests"], [], False),
+                ({}, [*cases[:-1], "MilesWriteTests/StorageTests/testSomething"], [], False),
+                ({}, cases, [cases[0]], False)]):
+            with self.subTest(env=env, ids=ids, skip=skip):
+                self.env = {**base, **env}
+                flags = [s for case in ids for s in ("--only", case)] + [s for case in skip for s in ("--skip", case)]
+                self.consume(*flags, result=self.root / f"run-{i}.xcresult", ok=ok)
+        runs = [c for c in self.commands() if "test-without-building" in c]
+        self.assertEqual(len(runs), 2)
+        self.assertEqual({tuple(c[c.index("-resultBundlePath") + 2:]) for c in runs},
+                         {tuple("-only-testing:" + case for case in cases)})
 
     def test_cache_requested_only_for_compile_and_never_in_products(self):
         self.env.update(self.pilot_env())
