@@ -740,25 +740,29 @@ extension GraphFunction {
             }
             return nil
         }
+        let shaded = rule.shaded
         func draw(_ a: Vertex, _ b: Vertex, _ c: Vertex) {
             guard a.v.isFinite, b.v.isFinite, c.v.isFinite else { return }
             if max(a.v, b.v, c.v) < 0 { return }
             if min(a.v, b.v, c.v) >= 0 {
-                if rule.shaded { emit([a.p, b.p, c.p], true) }
+                if shaded { emit([a.p, b.p, c.p], true) }
                 return
             }
             var polygon = [GraphPoint]()
-            var boundary = [GraphPoint]()
-            for (u, v) in [(a, b), (b, c), (c, a)] {
-                if u.v >= 0 { polygon.append(u.p) }
-                if (u.v < 0) != (v.v < 0) {
-                    guard let point = zero(u, v) else { return }
-                    polygon.append(point)
-                    boundary.append(point)
-                }
+            var first: GraphPoint?, second: GraphPoint?
+            func edge(_ u: Vertex, _ v: Vertex) -> Bool {
+                if shaded && u.v >= 0 { polygon.append(u.p) }
+                guard (u.v < 0) != (v.v < 0) else { return true }
+                guard let point = zero(u, v) else { return false }
+                if shaded { polygon.append(point) }
+                if first == nil { first = point } else { second = point }
+                return true
             }
-            if rule.shaded { emit(polygon, true) }
-            if boundary.count == 2 { emit(boundary, false) }
+            // A mixed triangle crosses twice. Finish both roots before emitting
+            // anything: a singular edge must discard the entire triangle.
+            guard edge(a, b), edge(b, c), edge(c, a) else { return }
+            if shaded { emit(polygon, true) }
+            if let first, let second { emit([first, second], false) }
         }
         // Probe near-boundary cells at the centre without subdividing the
         // entire viewport. Four triangles share this exact sample.
