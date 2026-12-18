@@ -221,9 +221,9 @@ extension BoardSearchIndex {
         let selected = Self.selection(drawing, rect: rect)
         guard !selected.strokes.isEmpty else { return [] }
         try SearchModel.checkPower()
-        manualRequests += 1
+        manualInk.begin()
         beginRuntime(.ocr)
-        defer { manualRequests -= 1; endRuntime(.ocr) }
+        defer { manualInk.end(); endRuntime(.ocr) }
         let hints = try InkCorrections.load(book)
         let language = InkOptions.language(book)
         var rows = [[String]]()

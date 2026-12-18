@@ -67,6 +67,32 @@ struct SearchRuntimeUse {
     func canRetire(_ ticket: UInt64) -> Bool { users == 0 && generation == ticket }
 }
 
+/// Owned by BoardSearchIndex. Each waiting task gets its own cancellable stream;
+/// cancelling one background job must never unblock its siblings.
+struct SearchManualInkActivity {
+    private var active = 0
+    private var waiters = [UUID: AsyncStream<Void>.Continuation]()
+
+    mutating func begin() { active += 1 }
+    mutating func end() {
+        precondition(active > 0)
+        active -= 1
+        guard active == 0 else { return }
+        for signal in waiters.values { signal.finish() }
+        waiters.removeAll()
+    }
+
+    mutating func registerIfBusy() -> (id: UUID, signal: AsyncStream<Void>)? {
+        guard active > 0 else { return nil }
+        let id = UUID()
+        let (signal, continuation) = AsyncStream<Void>.makeStream()
+        waiters[id] = continuation
+        return (id, signal)
+    }
+
+    mutating func remove(_ id: UUID) { waiters.removeValue(forKey: id)?.finish() }
+}
+
 /// One serial worker limits decoded documents and Vision requests to a single board at a time.
 /// Keys include file identity because an autosave atomically replaces the previous file.
 actor BoardSearchIndex {
@@ -197,7 +223,7 @@ actor BoardSearchIndex {
         }
     }
     var engine: PaddleSearch?
-    var manualRequests = 0
+    var manualInk = SearchManualInkActivity()
     // Bounded by retained bytes as well as count. Only exact data equality
     // permits digest reuse after a file is imported, replaced or synchronized.
     private var attachments = [(bytes: Data, digest: String)]()
@@ -1175,7 +1201,13 @@ actor BoardSearchIndex {
             let point = CGPoint(x: frame.midX, y: frame.midY)
             let label = searchText(block == nil ? "手写" : "手写批注")
             if !parts.reuse(id) {
-                while manualRequests > 0 { try await Task.sleep(for: .milliseconds(80)) }
+                // Check and register on this actor without suspending in between.
+                // A new foreground request may have arrived before we resume.
+                while let wait = manualInk.registerIfBusy() {
+                    defer { manualInk.remove(wait.id) }
+                    for await _ in wait.signal {}
+                    try Task.checkCancellation()
+                }
                 let line = PKDrawing(strokes: row.strokes)
                 let result: Reading
                 if correction != nil { result = Reading() }
