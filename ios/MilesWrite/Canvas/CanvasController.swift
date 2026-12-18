@@ -2161,8 +2161,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 readerSnapshot = input
             } else { current = before }
             if current.pdfSizes != nil {
-                setZoom(FilePanelLayout.scale(item: current, viewport: canvas.bounds.size))
-                go(to: current.focusCenter, animated: false)
+                let destination = FilePanelLayout.destination(item: current, viewport: canvas.bounds.size)
+                setZoom(destination.scale)
+                go(to: destination.center, animated: false)
             }
         } catch { issue = error.localizedDescription }
     }

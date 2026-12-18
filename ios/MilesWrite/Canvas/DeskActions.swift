@@ -205,7 +205,7 @@ extension WritingDesk {
         }
         if item.pdfSizes != nil, let actual = board.activeBlock {
             board.tools.selectedPDF = item.id
-            let page = PDFPageStrip(actual).pages.first { $0.index == actual.page }?.rect ?? actual.frame
+            let page = PDFPageStrip.currentPlacement(in: actual)?.page ?? actual.frame
             let destination = CGPoint(x: page.midX, y: page.midY).applying(actual.worldToPDF.inverted())
             board.go(to: destination, animated: false)
         } else { board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY)) }

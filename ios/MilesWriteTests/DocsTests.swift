@@ -506,6 +506,34 @@ extension DocsTests {
         XCTAssertEqual(item.frame.size, sizes[4])
     }
 
+    func testKnownPDFPageAndSpreadMatchFullLayoutAfterDocumentChanges() {
+        var item = BoardBlock(kind: .pdf, frame: CGRect(x: -70.5, y: 11.25, width: 90, height: 100))
+        for count in [1, 2, 5, 32, 999, 1000] {
+            item.pdfSizes = (0..<count).map { index in
+                CGSize(width: CGFloat((index * 73) % 211) + 0.25,
+                       height: CGFloat((index * 13 + count) % 299) + 0.75)
+            }
+            item.frame.origin.y += 7.5
+            for mode in ["single", "double", "flip"] {
+                item.mode = mode
+                for index in Set([0, count / 2, max(0, count - 2), count - 1]) {
+                    item.page = index
+                    let full = PDFPageStrip(item)
+                    let placement = PDFPageStrip.currentPlacement(in: item)
+                    XCTAssertEqual(placement?.page, full.pages.first { $0.index == index }?.rect)
+                    XCTAssertEqual(placement?.row, full.row(at: index))
+                }
+            }
+        }
+        item.page = -1
+        XCTAssertNil(PDFPageStrip.currentPlacement(in: item))
+        item.page = 1000
+        XCTAssertNil(PDFPageStrip.currentPlacement(in: item))
+        item.page = 0
+        item.pdfSizes = nil
+        XCTAssertEqual(item.focusFrame, item.frame)
+    }
+
     func testPDFStripFarViewportDoesNotMountEveryPage() {
         let size = CGSize(width: 540, height: 720)
         let block = BoardBlock(kind: .pdf, frame: CGRect(origin: .zero, size: size),
