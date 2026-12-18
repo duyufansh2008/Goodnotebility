@@ -37,11 +37,14 @@ jobs:
       contents: read
       actions: read
     env:
-      IOS_SUITE: ${{ github.event_name == 'pull_request' && 'smoke' || ((github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')) && 'preview') || 'full' }}
+      IOS_SUITE: ${{ github.event_name == 'pull_request' && 'changed' || ((github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')) && 'preview') || 'full' }}
+      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 2  # Keep both parents of the tested PR merge commit.
       - name: Look for full XCTest on this tagged commit
         id: prior
         if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -114,6 +117,7 @@ jobs:
           python3 ios/ci/test_device_mode.py
           python3 ios/ci/test_signing.py
           python3 ios/ci/test_lanes.py
+          python3 ios/ci/test_pr_tests.py
       - name: Check CocoaPods for device build
         run: pod --version
       - name: Verify unsigned device build without producing an IPA

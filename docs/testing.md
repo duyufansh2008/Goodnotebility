@@ -16,6 +16,31 @@
 
 原生修改在 macOS 上使用 [XCTest](../ios/README.md#验证)。跨平台工作先核对[生成文件](compatibility.md)。报告运行环境及可观测的行为，分别列出未验证的真实硬件、授权或线上链路。
 
+## 按领域选跑原生 XCTest
+
+在 Xcode 切到共享的 **MilesWriteFocused** scheme，在 Product → Test Plan 选择计划后运行。它是开发时的快捷入口，不是发布门禁；默认的 **MilesWrite** scheme 和 `ios/ci/test.sh full` 仍覆盖单元和 UI 两个目标。不要把单个计划通过当作整套通过。
+
+| 计划 | 主要覆盖 | XCTest 工作进程 |
+| --- | --- | --- |
+| CoreTests | 已逐个检查的笔迹几何、采样和助教函数图形计算；只用内存中的输入 | 可并行 |
+| InkTests | PencilKit、笔迹兼容、原生路径与渲染 | 串行 |
+| StorageTests | 存档、云备份、日志、镜像、重放与同步 | 串行 |
+| AssistantTests | 助教工具、来源、练习与录音处理 | 串行 |
+| UITests | 整个 UI 测试目标，包括首页、设置及书写 | 串行 |
+| IntegrationTests | 其余离线用例，包括文档、检索、原生服务、互操作及尚未归类的新测试 | 串行 |
+
+例如在配好依赖的 Mac 上，进入 `ios/`，设置 `UDID` 为可用 iPad 模拟器的 ID，再运行：
+
+```sh
+xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWriteFocused \
+  -testPlan CoreTests -destination "platform=iOS Simulator,id=$UDID" \
+  -maximum-parallel-testing-workers 2
+```
+
+其他计划换成对应名称，移除工作进程上限；不要强制开启并行，或让多条命令同时占用同一台模拟器。画板目录、账户/偏好、模型缓存、文件和 UI 状态可能共享，不因名字带“单元测试”就自动并行。联网模型下载仍只用 `ios/ci/test.sh ocr`，不在这六组内。
+
+新增用例默认走串行。只有明确审查过输入、间接依赖、测试类的 setup/teardown 及共享状态后，才能把**单个方法**放入 Core。调整其他组的选择器时，同时更新 Integration 的排除项；运行 `python3 ios/ci/check-test-plans.py` 可在不启动 Xcode 的情况下检查六组不漏、不重、没有误收联网 OCR。耗时变化应通过同机同提交的多次运行测量，不能从分组直接推算。
+
 ## 分组运行
 
 从仓库根目录执行。先用 `bun run test:all --list` 看清单。每个测试在独立进程中顺序运行，失败后继续收集其余结果，最后返回非零状态。聚合命令拒绝线上 URL，单文件的显式环境选项仍可使用。
@@ -37,6 +62,6 @@
 
 新测试放入相应的 `tests/<分组>/`，支持独立执行的 .mjs 或 .ts。复用的测试服务与断言放在 `tests/fixtures/`。CI 在 PR 和 main 上分别运行当前和原版的类型检查、共享资源、双构建、服务端回归、文件兼容和浏览器冒烟测试。按改动补跑对应的完整分组。
 
-同一仓库的 PR 涉及 `ios/` 或 iOS 工作流时，Xcode 构建会验证资源、编译设备版并检查未签名的应用包。同时在 iPad 模拟器执行有断言的快速 XCTest，检查存档、坏档恢复、笔迹与 PDF 批注、检索隐私、云同步和跨格式读写；不做整套 UI 预览、不上传 IPA、不签名或发布。main、标签及正式预览的验证策略见 [iOS 指南](../ios/README.md#验证)。来自 fork 的 PR 不使用专用 Xcode 运行器。
+同一仓库的 PR 涉及 `ios/` 或 iOS 工作流时，Xcode 构建会验证资源、编译设备版并检查未签名的应用包。同时在 iPad 模拟器比较被测合并提交与其基线：每次保留八项核心 XCTest，已知的助教、笔迹、文档、设置、同步和搜索模块再运行相应测试类的并集。未验证的基线、新增/删除/改名文件、共享存储或影响不明时直接运行离线全量（不访问真实 OCR 模型 CDN）；不做整套 UI 预览、不上传 IPA、不签名或发布。main、标签及正式预览的验证策略见 [iOS 指南](../ios/README.md#验证)。来自 fork 的 PR 不使用专用 Xcode 运行器。
 
 原生测试删并依据见 [iOS 测试取舍](ios-test-audit.md)。三种真正需要联网的 OCR 模型用例集中为单独命令 `ios/ci/test.sh ocr`；修改 OCR 模型、来源或识别实现时跑这一组，不能用未运行的离线检查替代。
