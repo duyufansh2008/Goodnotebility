@@ -1,10 +1,15 @@
 import SwiftUI
 import WidgetKit
 
-struct Recent: TimelineEntry {
+struct Recent: TimelineEntry, Sendable {
     let date = Date()
-    var books: [Book] = []
-    struct Book: Identifiable, Decodable {
+    let books: [Book]
+
+    init(books: [Book] = []) {
+        self.books = books
+    }
+
+    struct Book: Identifiable, Decodable, Sendable {
         let id: UUID
         let title: String
         var link: URL { URL(string: "mileswrite://recent/" + id.uuidString)! }
@@ -13,10 +18,10 @@ struct Recent: TimelineEntry {
 
 struct RecentProvider: TimelineProvider {
     func placeholder(in context: Context) -> Recent { Recent() }
-    func getSnapshot(in context: Context, completion: @escaping (Recent) -> Void) {
+    func getSnapshot(in context: Context, completion: @escaping @Sendable (Recent) -> Void) {
         completion(context.isPreview ? Recent() : read())
     }
-    func getTimeline(in context: Context, completion: @escaping (Timeline<Recent>) -> Void) {
+    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<Recent>) -> Void) {
         completion(Timeline(entries: [read()], policy: .after(Date().addingTimeInterval(1800))))
     }
     private func read() -> Recent {
