@@ -537,6 +537,43 @@ extension SettingsTests {
         }
     }
 
+    func testFirstPhoneInputHonorsDeviceInstallEvidenceAndExplicitPreferences() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suite = "FirstPhoneInput." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        func apply(_ offer: TutorialLaunch.State, phone: Bool = true) {
+            TutorialLaunch.configureInitialInput(offer: offer, isPhone: phone, defaults: defaults, root: root, domain: suite)
+        }
+        func stored(_ key: String) -> Bool? { defaults.persistentDomain(forName: suite)?[key] as? Bool }
+
+        apply(.seen)
+        apply(.established)
+        apply(.pending, phone: false)
+        XCTAssertNil(stored("fingerDrawing"))
+        XCTAssertNil(stored("practiceFinger"))
+
+        // A persisted pending offer is not sufficient evidence of a new phone.
+        for marker in ["Library.json", "Notebook.mwpk", "Workspaces"] {
+            let url = root.appending(path: marker)
+            try Data().write(to: url)
+            apply(.pending)
+            XCTAssertNil(stored("fingerDrawing"))
+            XCTAssertNil(stored("practiceFinger"))
+            try FileManager.default.removeItem(at: url)
+        }
+        defaults.set(false, forKey: "fingerDrawing")
+        apply(.pending)
+        XCTAssertEqual(stored("fingerDrawing"), false)
+        XCTAssertEqual(stored("practiceFinger"), true)
+        defaults.removeObject(forKey: "fingerDrawing")
+        defaults.set(false, forKey: "practiceFinger")
+        apply(.pending)
+        XCTAssertEqual(stored("fingerDrawing"), true)
+        XCTAssertEqual(stored("practiceFinger"), false)
+    }
+
     func testTutorialBookmarkResumesWithoutChangingTheFirstOffer() throws {
         let suite = "TutorialBookmarkTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
