@@ -204,6 +204,40 @@ final class DocsTests: XCTestCase {
         XCTAssertThrowsError(try Documents.delimited(Data(String(repeating: ",", count: 12).utf8), separator: ","))
     }
 
+    @MainActor
+    func testStagedDocumentsCanRetryAfterNativeInkSettles() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let canvas = CanvasController(store: BoardStore(url: folder.appending(path: "placement.mwpk")))
+        canvas.view.frame = CGRect(x: 0, y: 0, width: 740, height: 560)
+        canvas.view.layoutIfNeeded()
+        if !canvas.ready { canvas.restore() }
+        XCTAssertTrue(canvas.ready)
+        for kind in [BlockKind.epub, .word, .presentation] {
+            let item = BoardBlock(kind: kind, frame: CGRect(x: 0, y: 0, width: 360, height: 480),
+                                  text: "one\u{c}two", mode: "single")
+            let before = canvas.blocks.map(\.id)
+            canvas.instrument = .pen
+            canvas.canvasViewDidBeginUsingTool(canvas.canvas)
+            canvas.canvasViewDidEndUsingTool(canvas.canvas)
+            XCTAssertTrue(canvas.inkBusy)
+            XCTAssertFalse(canvas.placeStagedBlock(item, centerNew: true))
+            XCTAssertNotNil(canvas.issue)
+            XCTAssertEqual(canvas.blocks.map(\.id), before)
+
+            // The delegate schedules the end-of-stroke handoff on the main queue.
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            XCTAssertFalse(canvas.inkBusy)
+            canvas.issue = nil
+            XCTAssertTrue(canvas.placeStagedBlock(item, centerNew: true))
+            XCTAssertEqual(canvas.blocks.map(\.id), before + [item.id])
+            XCTAssertNil(canvas.issue)
+        }
+    }
+
     func testDeskFilePickerKeepsOnlyFirstCallbackFromCurrentPicker() {
         let context = NotebookBackupTicket(book: UUID(), workspace: "guest", generation: 8)
         var current = DeskFileImportSelection(context: context, canvas: "editor-1")
