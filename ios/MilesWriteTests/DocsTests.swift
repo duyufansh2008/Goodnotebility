@@ -757,6 +757,36 @@ extension DocsTests {
         XCTAssertEqual(CanvasSpatialIndex([file.canvasBounds]).candidates(in: window), [0])
     }
 
+    func testPDFTileRefinementsKeepTheNewestTierWithoutDroppingAnotherVisibleTile() throws {
+        var first = PDFTileRefinementSlot<Int>()
+        var second = PDFTileRefinementSlot<Int>()
+        let low = try XCTUnwrap(first.offer(128))
+        let other = try XCTUnwrap(second.offer(2048))
+        for tier in [256, 512, 1024, 512] { XCTAssertNil(first.offer(tier)) }
+        let last = try XCTUnwrap(first.finish(low.ticket))
+        XCTAssertEqual(last.request, 512) // Latest, not first or highest.
+        XCTAssertEqual(other.request, 2048)
+        XCTAssertNil(first.finish(low.ticket)) // A duplicate completion is stale.
+        XCTAssertNil(first.finish(last.ticket))
+        XCTAssertNil(second.finish(other.ticket))
+        XCTAssertNotNil(second.offer(128))
+    }
+
+    func testPDFTileRefinementResetDoesNotDrainReplacementGeneration() throws {
+        var slot = PDFTileRefinementSlot<Int>()
+        let old = try XCTUnwrap(slot.offer(128))
+        XCTAssertNil(slot.offer(256))
+        slot.clear() // Removed or superseded by a new source or ink.
+        let current = try XCTUnwrap(slot.offer(128))
+        XCTAssertNil(slot.offer(2048))
+        XCTAssertNil(slot.finish(old.ticket))
+        let last = try XCTUnwrap(slot.finish(current.ticket))
+        XCTAssertEqual(last.request, 2048)
+        XCTAssertNil(slot.finish(last.ticket))
+        slot.clear()
+        XCTAssertNotNil(slot.offer(512))
+    }
+
     func testPDFRasterIdleBurstUsesOneWorkerAndKeepsTheLatestDeadline() throws {
         var idle = PDFRasterIdleWindow()
         let now = ContinuousClock.now
