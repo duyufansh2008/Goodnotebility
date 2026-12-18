@@ -245,6 +245,7 @@ struct DocumentReader: View {
 
     private func open() async {
         guard source == nil else { return }
+        let openingID = block.id
         guard let bytes = block.data else {
             if block.webPages != nil { block.page = max(0, min(block.page, count - 1)) }
             else if ![BlockKind.text, .sheet].contains(block.kind) { error = DocumentError.invalid.localizedDescription }
@@ -262,12 +263,17 @@ struct DocumentReader: View {
                 try bytes.write(to: file, options: [.atomic, .completeFileProtection])
             }.value
             if Task.isCancelled { try? FileManager.default.removeItem(at: folder); return }
+            guard block.id == openingID else { return }
             switch block.kind {
             case .pdf:
                 pdf = try Documents.document(bytes)
             case .epub:
                 if block.text.isEmpty || block.chapterNames == nil {
-                    let book = try await Task.detached { try DocumentPackage(bytes).book() }.value
+                    // The view owns this read. Leaving cancels the child and its ZIP
+                    // and chapter checkpoints; a late result must never edit a new item.
+                    async let parsing = DocumentPackage.readerChapters(bytes)
+                    let book = try await parsing
+                    guard !Task.isCancelled, block.id == openingID else { return }
                     if block.text.isEmpty { block.text = book.pages.joined(separator: "\u{c}") }
                     block.chapterNames = book.chapters
                 }
@@ -290,7 +296,10 @@ struct DocumentReader: View {
             }
             block.page = max(0, min(block.page, count - 1))
             source = file
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            guard !Task.isCancelled, block.id == openingID else { return }
+            self.error = error.localizedDescription
+        }
     }
 
     private func exportPDF() {
