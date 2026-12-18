@@ -206,7 +206,8 @@ struct DocumentReader: View {
     }
 
     private var rail: some View {
-        HStack(spacing: 12) {
+        let bookmarked = block.bookmarks?.contains(block.page) == true
+        return HStack(spacing: 12) {
             if let previousPage, (0..<count).contains(previousPage) {
                 Button {
                     block.page = previousPage
@@ -219,16 +220,20 @@ struct DocumentReader: View {
                 var bookmarks = block.bookmarks ?? []
                 if !bookmarks.insert(block.page).inserted { bookmarks.remove(block.page) }
                 block.bookmarks = bookmarks.isEmpty ? nil : bookmarks
-            } label: { Label("书签", systemImage: block.bookmarks?.contains(block.page) == true ? "bookmark.fill" : "bookmark") }
+            } label: { Label("书签", systemImage: bookmarked ? "bookmark.fill" : "bookmark") }
+            .accessibilityValue(Text("第 \(block.page + 1) 页"))
+            .accessibilityAddTraits(bookmarked ? .isSelected : [])
             Button { block.page = max(0, visiblePages.lowerBound - (paired ? 2 : 1)) } label: { Label("上一页", systemImage: "chevron.left") }
                 .disabled(visiblePages.lowerBound == 0)
             Slider(value: Binding(get: { Double(block.page) }, set: { block.page = Int($0) }),
                    in: 0...Double(count - 1), step: 1)
                 .accessibilityLabel("页码")
+                .accessibilityValue(Text("第 \(block.page + 1) 页，共 \(count) 页"))
             Group {
                 if visiblePages.count == 2 { Text("\(visiblePages.lowerBound + 1)–\(visiblePages.upperBound) / \(count)") }
                 else { Text("\(block.page + 1) / \(count)") }
             }.monospacedDigit().font(.footnote)
+                .accessibilityHidden(visiblePages.count == 1)
             Button { block.page = min(count - 1, visiblePages.upperBound) } label: { Label("下一页", systemImage: "chevron.right") }
                 .disabled(visiblePages.upperBound >= count)
         }
