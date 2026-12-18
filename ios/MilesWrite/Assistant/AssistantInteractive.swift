@@ -195,6 +195,7 @@ struct TutorExercise: Equatable {
 }
 
 struct TutorPlayground: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let exercise: TutorExercise
     @State private var answers: [String: Double] = [:]
     @State private var flipped = Set<Int>()
@@ -215,7 +216,9 @@ struct TutorPlayground: View {
         switch control {
         case let .card(question, answer, hint):
             Button {
-                withAnimation(.snappy) { if flipped.contains(index) { flipped.remove(index) } else { flipped.insert(index) } }
+                withAnimation(reduceMotion ? nil : .snappy) {
+                    if flipped.contains(index) { flipped.remove(index) } else { flipped.insert(index) }
+                }
             } label: {
                 VStack(spacing: 10) {
                     TutorRichText(source: flipped.contains(index) ? answer : question, size: 21)
