@@ -381,7 +381,7 @@ struct WritingDesk: View {
             }
     }
 
-    private var deskWithSheets: some View {
+    private var deskWithPanel: some View {
         deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.generation) { _, _ in cancelFileBackup() }
@@ -409,6 +409,10 @@ struct WritingDesk: View {
                     photo = nil
                 }
             }
+    }
+
+    private var deskWithStudyCovers: some View {
+        deskWithPanel
             .fullScreenCover(isPresented: $showQuestions, onDismiss: { questionSeed = nil; questionResume = nil }) {
                 QuestionBoard(library: library, account: account, seed: questionSeed, resume: questionResume,
                               locate: { item, target, card in
@@ -423,6 +427,10 @@ struct WritingDesk: View {
             }
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
+    }
+
+    private var deskWithSheets: some View {
+        deskWithStudyCovers
             .fullScreenCover(isPresented: $reading, onDismiss: {
                 if library.current.id == book.id { board.finishReading(pending) }
             }) {
@@ -438,17 +446,19 @@ struct WritingDesk: View {
             .onChange(of: photo) { _, item in
                 if let item { photo = nil; importPhoto(item) }
             }
-            .onOpenURL { url in
-                if NativeGoogle.handle(url) { return }
-                if url.scheme == "mileswrite", url.host == "library" { access.send(.library) }
-                if url.scheme == "mileswrite", url.host == "recent", recentTitles,
-                   let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
-                if url.isFileURL && !account.workspaceLocked {
-                    showLibrary = false
-                    if board.canLeaveAfterLoad { load(url) }
-                    else { openingFile = url }
-                }
-            }
+            .onOpenURL { url in handleDeskURL(url) }
+    }
+
+    private func handleDeskURL(_ url: URL) {
+        if NativeGoogle.handle(url) { return }
+        if url.scheme == "mileswrite", url.host == "library" { access.send(.library) }
+        if url.scheme == "mileswrite", url.host == "recent", recentTitles,
+           let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
+        if url.isFileURL && !account.workspaceLocked {
+            showLibrary = false
+            if board.canLeaveAfterLoad { load(url) }
+            else { openingFile = url }
+        }
     }
 
     private var issuePresented: Binding<Bool> {

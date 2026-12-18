@@ -225,7 +225,7 @@ final class StudyAccess: ObservableObject {
 }
 
 struct ScanStudyHandout: AppIntent {
-    static var title: LocalizedStringResource = "扫描讲义到当前画板"
+    static var title: LocalizedStringResource { "扫描讲义到当前画板" }
     static var openAppWhenRun: Bool { true }
     @MainActor func perform() async throws -> some IntentResult {
         StudyAccess.shared.send(.scan)
@@ -234,7 +234,7 @@ struct ScanStudyHandout: AppIntent {
 }
 
 struct NewStudyBoard: AppIntent {
-    static var title: LocalizedStringResource = "新建画板"
+    static var title: LocalizedStringResource { "新建画板" }
     static var openAppWhenRun: Bool { true }
     @Parameter(title: "画板名称") var name: String?
     @MainActor func perform() async throws -> some IntentResult {
@@ -244,7 +244,7 @@ struct NewStudyBoard: AppIntent {
 }
 
 struct FindStudyBoard: AppIntent {
-    static var title: LocalizedStringResource = "搜索画板"
+    static var title: LocalizedStringResource { "搜索画板" }
     static var openAppWhenRun: Bool { true }
     @Parameter(title: "关键词") var keyword: String?
     @MainActor func perform() async throws -> some IntentResult {
@@ -254,7 +254,7 @@ struct FindStudyBoard: AppIntent {
 }
 
 struct OpenStudyBoard: AppIntent {
-    static var title: LocalizedStringResource = "打开最近画板"
+    static var title: LocalizedStringResource { "打开最近画板" }
     static var openAppWhenRun: Bool { true }
     @MainActor func perform() async throws -> some IntentResult {
         StudyAccess.shared.send(.openCurrent)
@@ -263,7 +263,7 @@ struct OpenStudyBoard: AppIntent {
 }
 
 struct ReviewStudyQuestions: AppIntent {
-    static var title: LocalizedStringResource = "打开题目本"
+    static var title: LocalizedStringResource { "打开题目本" }
     static var openAppWhenRun: Bool { true }
     @MainActor func perform() async throws -> some IntentResult {
         StudyAccess.shared.send(.questions)
