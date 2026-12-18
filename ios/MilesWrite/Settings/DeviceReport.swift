@@ -65,10 +65,19 @@ private final class NoReportRedirect: NSObject, URLSessionTaskDelegate {
 
 // MetricKit may deliver reports after a later launch. Keep only the numeric
 // exception and app-relative frame offsets, never the system's raw payload.
-final class CrashSummaries: NSObject, MXMetricManagerSubscriber {
+// The subscriber only owns an immutable queue; history writes are serialized on it.
+final class CrashSummaries: NSObject, MXMetricManagerSubscriber, Sendable {
     static let shared = CrashSummaries()
     private static let key = "deviceCrashes.v2"
     private let queue = DispatchQueue(label: "bar.miles.system-diagnostics", qos: .utility)
+    // MetricKit explicitly allows processing a delivered payload on a separate
+    // thread. Only these read-only payloads can cross this bridge; they are
+    // consumed on the serial queue and never retained as part of history.
+    private struct Delivery: @unchecked Sendable {
+        let diagnostics: [MXDiagnosticPayload]
+        let metrics: [MXMetricPayload]
+    }
+
     static var saved: DiagnosticHistory {
         if let data = UserDefaults.standard.data(forKey: key),
            let values = try? JSONDecoder().decode(DiagnosticHistory.self, from: data) { return values }
@@ -88,11 +97,15 @@ final class CrashSummaries: NSObject, MXMetricManagerSubscriber {
     }
 
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
-        queue.async { self.receive(payloads, metrics: []) }
+        enqueue(Delivery(diagnostics: payloads, metrics: []))
     }
 
     func didReceive(_ payloads: [MXMetricPayload]) {
-        queue.async { self.receive([], metrics: payloads) }
+        enqueue(Delivery(diagnostics: [], metrics: payloads))
+    }
+
+    private func enqueue(_ delivery: Delivery) {
+        queue.async { self.receive(delivery.diagnostics, metrics: delivery.metrics) }
     }
 
     private static func numericVersion(_ raw: String) -> String? {
