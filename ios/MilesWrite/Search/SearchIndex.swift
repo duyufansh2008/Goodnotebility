@@ -67,6 +67,44 @@ struct SearchRuntimeUse {
     func canRetire(_ ticket: UInt64) -> Bool { users == 0 && generation == ticket }
 }
 
+/// These bytes are held only to memoize an exact SHA-256, never as source or index data.
+/// Isolated by BoardSearchIndex; there is no await between lookup, hashing and admission.
+struct SearchAttachmentDigests {
+    private var entries = [(bytes: Data, digest: String)]()
+    private var reducedUntil: ContinuousClock.Instant?
+    private static let normalBudget = 32 * 1024 * 1024
+    private static let pressureBudget = 1024 * 1024
+    var retainedBytes: Int { entries.reduce(0) { $0 + $1.bytes.count } }
+
+    mutating func removeAll() { entries.removeAll() } // Do not reset the pressure deadline.
+
+    mutating func memoryWarning(until deadline: ContinuousClock.Instant, now: ContinuousClock.Instant = .now) {
+        guard deadline > now else { return }
+        reducedUntil = max(reducedUntil ?? deadline, deadline)
+        // Keep recent small hits instead of repeatedly flushing them on duplicate warnings.
+        entries.removeAll { $0.bytes.count > Self.pressureBudget }
+        while retainedBytes > Self.pressureBudget { entries.removeFirst() }
+    }
+
+    mutating func cached(_ bytes: Data) -> String? {
+        guard let i = entries.lastIndex(where: { $0.bytes == bytes }) else { return nil }
+        let hit = entries.remove(at: i)
+        entries.append(hit)
+        return hit.digest
+    }
+
+    mutating func digest(_ bytes: Data, now: ContinuousClock.Instant? = nil) -> String {
+        if let hit = cached(bytes) { return hit }
+        let digest = SearchStore.hash(bytes)
+        if let deadline = reducedUntil, (now ?? .now) >= deadline { reducedUntil = nil }
+        let budget = reducedUntil == nil ? Self.normalBudget : Self.pressureBudget
+        guard bytes.count <= budget else { return digest }
+        while entries.count >= 8 || retainedBytes > budget - bytes.count { entries.removeFirst() }
+        entries.append((bytes, digest))
+        return digest
+    }
+}
+
 /// Owned by BoardSearchIndex. Each waiting task gets its own cancellable stream;
 /// cancelling one background job must never unblock its siblings.
 struct SearchManualInkActivity {
@@ -224,25 +262,7 @@ actor BoardSearchIndex {
     }
     var engine: PaddleSearch?
     var manualInk = SearchManualInkActivity()
-    // Bounded by retained bytes as well as count. Only exact data equality
-    // permits digest reuse after a file is imported, replaced or synchronized.
-    private var attachments = [(bytes: Data, digest: String)]()
-    private func attachmentDigest(_ data: Data) -> String {
-        if let i = attachments.lastIndex(where: { $0.bytes == data }) {
-            let cached = attachments.remove(at: i)
-            attachments.append(cached)
-            return cached.digest
-        }
-        let digest = SearchStore.hash(data)
-        let budget = 32 * 1024 * 1024
-        if data.count <= budget {
-            while attachments.count >= 8 || attachments.reduce(data.count, { $0 + $1.bytes.count }) > budget {
-                attachments.removeFirst()
-            }
-            attachments.append((data, digest))
-        }
-        return digest
-    }
+    private var attachments = SearchAttachmentDigests()
     private var preparation = 0
     func retireEngine() {
         // Reject outdated index commits immediately. Do not pull the graph out
@@ -255,7 +275,8 @@ actor BoardSearchIndex {
         grouping = nil
     }
 
-    func releaseIdleInference() {
+    func memoryWarning(until deadline: ContinuousClock.Instant) {
+        attachments.memoryWarning(until: deadline)
         // In-flight native recognition cannot be forcibly interrupted. Drop
         // existing idle working sets now, and active ones on the last exit.
         retireWhenIdle(.ocr)
@@ -668,7 +689,7 @@ actor BoardSearchIndex {
                 content.recording?.peaks = []
                 content.pageInk = nil
                 content.documentInk = nil
-                let attachment = content.data.map { attachmentDigest($0) } ?? ""
+                let attachment = content.data.map { attachments.digest($0) } ?? ""
                 content.data = nil
                 content.thumbnail = nil
                 content.milesPaper = nil
@@ -1264,7 +1285,7 @@ actor BoardSearchIndex {
                 }
             }
             guard InkOptions.images, let engine, engine.includesImages, engine.model == InkOptions.model, item.kind == .image || item.kind == .pdf, let data = item.data else { continue }
-            let imageKey = "image-v2:\(engine.model.rawValue):\(item.id):" + attachmentDigest(data)
+            let imageKey = "image-v2:\(engine.model.rawValue):\(item.id):" + attachments.digest(data)
             if parts.reuse(imageKey) { continue }
             var rows = [Entry]()
             if item.kind == .image {
