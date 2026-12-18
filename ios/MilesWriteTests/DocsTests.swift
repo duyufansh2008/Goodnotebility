@@ -1228,7 +1228,9 @@ extension DocsTests {
         let pdf = try Documents.document(data)
         XCTAssertFalse(pdf.allowsCopying, "The synthetic PDF must exercise the author restriction")
         XCTAssertNotNil(Documents.preview(item, maxSize: bounds.size))
-        XCTAssertEqual(try NotePages.splitPDF(item).map(\.data), [data])
+        XCTAssertThrowsError(try NotePages.splitPDF(item)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
+        }
         XCTAssertFalse(try BoardSearchIndex.entries(Board(blocks: [item])).contains { $0.text.contains("laboratory") })
         XCTAssertFalse(TutorSources.permitsCanvasCapture([item], in: bounds))
         XCTAssertTrue(TutorSources.permitsCanvasCapture([item], in: bounds.offsetBy(dx: 800, dy: 0)))
@@ -1250,6 +1252,186 @@ extension DocsTests {
         let detail = try TutorSources.pageDetail(allowed, page: 1)
         XCTAssertTrue(detail.text?.contains("laboratory") == true)
         XCTAssertFalse(detail.image.isEmpty)
+    }
+
+    @MainActor
+    func testMultipageImportOnlyOffersPageInsertionWhenPermitted() async throws {
+        let bounds = CGRect(x: 0, y: 0, width: 240, height: 320)
+        func render(_ format: UIGraphicsPDFRendererFormat) -> Data {
+            UIGraphicsPDFRenderer(bounds: bounds, format: format).pdfData { page in
+                for number in 1...2 {
+                    page.beginPage()
+                    ("Synthetic page \(number)" as NSString).draw(
+                        at: CGPoint(x: 20, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 14)]
+                    )
+                }
+            }
+        }
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = [
+            kCGPDFContextOwnerPassword as String: "synthetic-page-insertion-owner",
+            kCGPDFContextAllowsCopying as String: false
+        ]
+        let bytes = render(format)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Protected.pdf")
+        try bytes.write(to: url)
+
+        let restricted = try await Documents.loadForPlacement(url, ownedTemporaryCopy: true)
+        let dropped = try DroppedAttachment.receive(url, as: .pdf).importCandidate(named: "Protected")
+        XCTAssertFalse(dropped.allowsPDFPageInsertion)
+        XCTAssertEqual(dropped.block.data, bytes)
+        XCTAssertEqual(Documents.pageCount(restricted.block), 2)
+        XCTAssertFalse(restricted.allowsPDFPageInsertion)
+        XCTAssertEqual(restricted.block.data, bytes)
+        XCTAssertEqual(try Documents.document(restricted.block.data).pageCount, 2)
+        XCTAssertNotNil(Documents.preview(restricted.block, maxSize: bounds.size))
+        XCTAssertThrowsError(try NotePages.splitPDF(restricted.block)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
+        }
+
+        let allowed = try Documents.pdfForPlacement(named: "Open.pdf", data: render(UIGraphicsPDFRendererFormat()))
+        XCTAssertTrue(allowed.allowsPDFPageInsertion)
+        let pages = try NotePages.splitPDF(allowed.block)
+        XCTAssertEqual(pages.count, 2)
+        for (index, page) in pages.enumerated() {
+            let pdf = try Documents.document(page.data)
+            XCTAssertEqual(pdf.pageCount, 1)
+            XCTAssertTrue(pdf.page(at: 0)?.string?.contains("Synthetic page \(index + 1)") == true)
+        }
+    }
+
+    @MainActor
+    func testAssemblyRestrictedPDFStillPermitsCopyingAndPreservesOriginal() throws {
+        // Synthetic two-page PDF, generated with an empty user password and
+        // PDF assembly denied (AES-128); the independent copy flag remains set.
+        // No PDF library or external file is needed to create it at test time.
+        let bytes = try XCTUnwrap(Data(base64Encoded: """
+        JVBERi0xLjcKJcK1wrYKCjEgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDIgMCBSPj4KZW5kb2JqCgoyIDAgb2Jq
+        Cjw8L1R5cGUvUGFnZXMvQ291bnQgMi9LaWRzWzQgMCBSIDcgMCBSXT4+CmVuZG9iagoKMyAwIG9iago8PC9Gb250PDwv
+        aGVsdiA1IDAgUj4+Pj4KZW5kb2JqCgo0IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFswIDAgMTAwIDE1MF0vUm90
+        YXRlIDAvUmVzb3VyY2VzIDMgMCBSL1BhcmVudCAyIDAgUi9Db250ZW50c1s2IDAgUl0+PgplbmRvYmoKCjUgMCBvYmoK
+        PDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhL0VuY29kaW5nL1dpbkFuc2lFbmNvZGlu
+        Zz4+CmVuZG9iagoKNiAwIG9iago8PC9MZW5ndGggOTYvRmlsdGVyL0ZsYXRlRGVjb2RlPj4Kc3RyZWFtCsOIjsyP9VSs
+        k6zWidouzWLI2SCn7AxVdaCwX013d3wU3I32q3ljWFMSuV19RHerTNhkVR+x7J11atFXuZHfdJVK58eijPBc5B1Dszud
+        Jt0v1vYYZfra659p4QKU1Zxy/AplbmRzdHJlYW0KZW5kb2JqCgo3IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFsw
+        IDAgMTAwIDE1MF0vUm90YXRlIDAvUmVzb3VyY2VzIDMgMCBSL1BhcmVudCAyIDAgUi9Db250ZW50c1s4IDAgUl0+Pgpl
+        bmRvYmoKCjggMCBvYmoKPDwvTGVuZ3RoIDk2L0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQojy3YBaGIuigxEpTOg
+        N8IS0RqNJ7SotDpSzcuGa3OzUFEIYMNAjCgk8W9QdJ+LleUDRDMOPNkmBYMs8U+Gz0Ry33zZOmFYqRzPqREGlaAO/cMp
+        C4CoLLMbwgMb9ODTw/0KZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDkKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAw
+        MDE2IDAwMDAwIG4gCjAwMDAwMDAwNjIgMDAwMDAgbiAKMDAwMDAwMDEyMCAwMDAwMCBuIAowMDAwMDAwMTYxIDAwMDAw
+        IG4gCjAwMDAwMDAyNjggMDAwMDAgbiAKMDAwMDAwMDM1NyAwMDAwMCBuIAowMDAwMDAwNTIxIDAwMDAwIG4gCjAwMDAw
+        MDA2MjggMDAwMDAgbiAKCnRyYWlsZXIKPDwvU2l6ZSA5L1Jvb3QgMSAwIFIvSURbPDc2Mjg1MjM5NThDMzlBMzFDMzk2
+        QzM4MjFDQzI5MEMzPjw4QkU5MTBCRERBQTFGMUE1NDJFNUEyN0NFQjExNTM0Nj5dL0VuY3J5cHQ8PC9GaWx0ZXIvU3Rh
+        bmRhcmQvUiA0L1YgNC9MZW5ndGggMTI4L1AgLTEwMjgvRW5jcnlwdE1ldGFkYXRhIHRydWUvU3RtRi9TdGRDRi9TdHJG
+        L1N0ZENGL0NGPDwvU3RkQ0Y8PC9BdXRoRXZlbnQvRG9jT3Blbi9DRk0vQUVTVjIvTGVuZ3RoIDE2Pj4+Pi9PPDQ4RjIx
+        OTdBMkVBMUZFQzgzMTlCNTg2QTZENkIyMUMwOEU2ODY1RDc3MTBCQzA3QTQ4QUJEQTMxRUY4MUVDQUM+L1U8MkY3MjM3
+        NzhERkVDMDg4NjM2MTNEMjk3RTkwQTRBNjMyOEJGNEU1RTRFNzU4QTQxNjQwMDRFNTZGRkZBMDEwOD4+Pj4+CnN0YXJ0
+        eHJlZgo3OTIKJSVFT0YK
+        """, options: .ignoreUnknownCharacters))
+        let choice = try Documents.pdfForPlacement(named: "Assembly restricted.pdf", data: bytes)
+        let document = try Documents.extractionPDF(choice.block.data)
+        recordNativePDFPermissions(document, label: "copy allowed, assembly denied")
+        XCTAssertTrue(document.isEncrypted)
+        XCTAssertTrue(document.allowsCopying)
+        XCTAssertEqual(document.pageCount, 2)
+        XCTAssertTrue(document.page(at: 0)?.string?.contains("Page 1") == true)
+        XCTAssertTrue(document.page(at: 1)?.string?.contains("Page 2") == true)
+        XCTAssertEqual(choice.pdfPageInsertion, .keepEncryptedOriginal)
+        XCTAssertFalse(choice.allowsPDFPageInsertion)
+        XCTAssertEqual(choice.block.data, bytes)
+        XCTAssertNotNil(Documents.preview(choice.block, maxSize: CGSize(width: 100, height: 150)))
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = BoardStore(url: folder.appendingPathComponent("retained-original.mwpk"))
+        try store.save(Board(blocks: [choice.block]))
+        let restored = try XCTUnwrap(store.load().blocks.first)
+        XCTAssertEqual(restored.id, choice.block.id)
+        let restoredBytes = try XCTUnwrap(restored.data)
+        XCTAssertEqual(restoredBytes, bytes)
+        let restoredPDF = try Documents.extractionPDF(restoredBytes)
+        XCTAssertEqual(restoredPDF.pageCount, 2)
+        XCTAssertTrue(restoredPDF.allowsCopying)
+        XCTAssertFalse(try Documents.pdfForPlacement(named: restored.title, data: restoredBytes).allowsPDFPageInsertion)
+
+        XCTAssertThrowsError(try NotePages.splitPDF(choice.block)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
+        }
+    }
+
+    @MainActor
+    func testReadableEncryptedPDFKeepsOriginalAndLockedPDFIsRejected() throws {
+        // Companion AES-128 fixture: copying and assembly are both allowed in the
+        // original. Neither Apple permission API distinguishes it from the
+        // assembly-restricted fixture. The app retains both encrypted originals.
+        let bytes = try XCTUnwrap(Data(base64Encoded: """
+        JVBERi0xLjcKJcK1wrYKCjEgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDIgMCBSPj4KZW5kb2JqCgoyIDAgb2Jq
+        Cjw8L1R5cGUvUGFnZXMvQ291bnQgMi9LaWRzWzQgMCBSIDcgMCBSXT4+CmVuZG9iagoKMyAwIG9iago8PC9Gb250PDwv
+        aGVsdiA1IDAgUj4+Pj4KZW5kb2JqCgo0IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFswIDAgMTAwIDE1MF0vUm90
+        YXRlIDAvUmVzb3VyY2VzIDMgMCBSL1BhcmVudCAyIDAgUi9Db250ZW50c1s2IDAgUl0+PgplbmRvYmoKCjUgMCBvYmoK
+        PDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhL0VuY29kaW5nL1dpbkFuc2lFbmNvZGlu
+        Zz4+CmVuZG9iagoKNiAwIG9iago8PC9MZW5ndGggOTYvRmlsdGVyL0ZsYXRlRGVjb2RlPj4Kc3RyZWFtCnpznS+2kFM/
+        KvfFTOEprFXanT4CeEVqqXMWbCjkSroUP3XWaKQeDg4nvPCW1aWyx4jOUN+RwZZAGBKtxhFzQ825fOO0Gy9/3t9kestd
+        Cn+wD4EZEfmDbNVFUeQZ11gowgplbmRzdHJlYW0KZW5kb2JqCgo3IDAgb2JqCjw8L1R5cGUvUGFnZS9NZWRpYUJveFsw
+        IDAgMTAwIDE1MF0vUm90YXRlIDAvUmVzb3VyY2VzIDMgMCBSL1BhcmVudCAyIDAgUi9Db250ZW50c1s4IDAgUl0+Pgpl
+        bmRvYmoKCjggMCBvYmoKPDwvTGVuZ3RoIDk2L0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQqadkUkT73t3WNPVLZn
+        8mHFguWkt2RN4UndJS9M2zZgtwkFu8GcCM1XweI/dbbpytzCa4HMkyDhwPl4CyIIbGfBlZ8dMkhQiYqzl+jmtkTOVvhH
+        crobNV3qCsOnKHPjF7sKZW5kc3RyZWFtCmVuZG9iagoKeHJlZgowIDkKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAw
+        MDE2IDAwMDAwIG4gCjAwMDAwMDAwNjIgMDAwMDAgbiAKMDAwMDAwMDEyMCAwMDAwMCBuIAowMDAwMDAwMTYxIDAwMDAw
+        IG4gCjAwMDAwMDAyNjggMDAwMDAgbiAKMDAwMDAwMDM1NyAwMDAwMCBuIAowMDAwMDAwNTIxIDAwMDAwIG4gCjAwMDAw
+        MDA2MjggMDAwMDAgbiAKCnRyYWlsZXIKPDwvU2l6ZSA5L1Jvb3QgMSAwIFIvSURbPEMyQURDMjkzQzNBMTFDQzNCRkMz
+        QjVDMkIwQzNBOUMzPihcMjAyXDAyNF9gQXwweFwwMzFwXDMyMVwxNzcyTHJ5KV0vRW5jcnlwdDw8L0ZpbHRlci9TdGFu
+        ZGFyZC9SIDQvViA0L0xlbmd0aCAxMjgvUCAtNC9FbmNyeXB0TWV0YWRhdGEgdHJ1ZS9TdG1GL1N0ZENGL1N0ckYvU3Rk
+        Q0YvQ0Y8PC9TdGRDRjw8L0F1dGhFdmVudC9Eb2NPcGVuL0NGTS9BRVNWMi9MZW5ndGggMTY+Pj4+L088NDhGMjE5N0Ey
+        RUExRkVDODMxOUI1ODZBNkQ2QjIxQzA4RTY4NjVENzcxMEJDMDdBNDhBQkRBMzFFRjgxRUNBQz4vVTw2REIwN0YwNzU2
+        MTRENzk0NDhGRUY4NDgyMDQ1NzgwMDI4QkY0RTVFNEU3NThBNDE2NDAwNEU1NkZGRkEwMTA4Pj4+Pj4Kc3RhcnR4cmVm
+        Cjc5MgolJUVPRgo=
+        """, options: .ignoreUnknownCharacters))
+        let document = try Documents.extractionPDF(bytes)
+        recordNativePDFPermissions(document, label: "copy and assembly allowed")
+        XCTAssertTrue(document.isEncrypted)
+        XCTAssertTrue(document.allowsCopying)
+        let choice = try Documents.pdfForPlacement(named: "Assembly allowed.pdf", data: bytes)
+        XCTAssertEqual(choice.pdfPageInsertion, .keepEncryptedOriginal)
+        XCTAssertFalse(choice.allowsPDFPageInsertion)
+        XCTAssertEqual(choice.block.data, bytes)
+        XCTAssertEqual(document.pageCount, 2)
+        for index in 0..<document.pageCount {
+            XCTAssertTrue(document.page(at: index)?.string?.contains("Page \(index + 1)") == true)
+        }
+        XCTAssertNotNil(Documents.preview(choice.block, maxSize: CGSize(width: 100, height: 150)))
+        XCTAssertThrowsError(try NotePages.splitPDF(choice.block)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
+        }
+
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = [
+            kCGPDFContextUserPassword as String: "synthetic-open-password",
+            kCGPDFContextOwnerPassword as String: "synthetic-owner-password"
+        ]
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 150)
+        let locked = UIGraphicsPDFRenderer(bounds: bounds, format: format).pdfData {
+            $0.beginPage()
+            $0.beginPage()
+        }
+        let lockedDocument = try XCTUnwrap(PDFDocument(data: locked))
+        recordNativePDFPermissions(lockedDocument, label: "locked")
+        XCTAssertTrue(lockedDocument.isLocked)
+        XCTAssertThrowsError(try Documents.pdfForPlacement(named: "Locked.pdf", data: locked)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdf)
+        }
+    }
+
+    private func recordNativePDFPermissions(_ document: PDFDocument, label: String) {
+        let quartz = document.documentRef
+        let permissionBits = quartz.map { String($0.accessPermissions.rawValue) } ?? "unavailable"
+        print("PDF permission fixture [\(label)] encrypted=\(document.isEncrypted), locked=\(document.isLocked), "
+              + "grant=\(document.permissionsStatus.rawValue), toolkitCopy=\(document.allowsCopying), "
+              + "toolkitAssembly=\(document.allowsDocumentAssembly), coreBits=\(permissionBits)")
     }
 
     @MainActor
