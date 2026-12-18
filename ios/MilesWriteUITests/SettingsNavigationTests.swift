@@ -120,6 +120,13 @@ extension SettingsNavigationTests {
             button("tool-search").tap()
             let close = button("chat-close")
             XCTAssertTrue(close.isHittable)
+            XCTAssertFalse(app.buttons["助教模式"].exists)
+            if round == 0 {
+                button("chat-more").tap()
+                button("chat-preferences").tap()
+                XCTAssertTrue(app.navigationBars["助教偏好"].waitForExistence(timeout: 6))
+                button("取消").tap()
+            }
             if round == 1 {
                 button("chat-capture").tap()
                 XCTAssertTrue(app.images["chat-review-image"].firstMatch.waitForExistence(timeout: 8))

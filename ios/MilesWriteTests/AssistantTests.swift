@@ -31,6 +31,32 @@ final class AssistantTests: XCTestCase {
         XCTAssertTrue(user.contains(foreign))
     }
 
+    func testCurrentQuestionChoosesStyleWithoutHidingOrdinaryTools() throws {
+        let profile = try TutorProfile(endpoint: "https://provider.invalid", key: "fixture",
+                                      assistant: "model", naming: "title")
+        func request(_ question: String) throws -> TutorJSON {
+            let intent = TutorIntent(question, continuing: false)
+            return try TutorProvider.payload(profile, naming: false, body: [
+                "language":"en", "nativeTutor":2, "intent":intent.route.rawValue,
+                "tutorMode":intent.style.rawValue, "interactive":intent.interactive,
+                "question":question, "history":[] as [[String:String]], "textOnly":true
+            ])
+        }
+        func names(_ request: TutorJSON) -> Set<String> {
+            Set((request["tools"] as? [TutorJSON] ?? []).compactMap { ($0["function"] as? TutorJSON)?["name"] as? String })
+        }
+        let hints = try request("Only give me hints on how to draw it.")
+        let instruction = try XCTUnwrap((hints["messages"] as? [TutorJSON])?.first?["content"] as? String)
+        XCTAssertTrue(instruction.contains(try TutorPrompts.text("mode.只给提示", language: "en")))
+        XCTAssertTrue(names(hints).isEmpty)
+        // On the next ordinary turn the full eligible catalog is back; absence of board
+        // and history must not advertise tools that require a readable source.
+        let neutral = try request("Help me study this topic.")
+        XCTAssertNil(neutral["tool_choice"])
+        XCTAssertTrue(Set(["plot_graph","canvas_plan","text","sheet","diagram"]).isSubset(of: names(neutral)))
+        XCTAssertTrue(Set(["inspect","read_pages","search","edit","previous"]).isDisjoint(with: names(neutral)))
+    }
+
     @MainActor
     func testPDFPreviewsLimitPagesAndDoNotIncludeNeighbor() throws {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 160, height: 240))
