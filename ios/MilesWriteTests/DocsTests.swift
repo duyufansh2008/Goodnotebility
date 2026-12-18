@@ -1194,7 +1194,9 @@ extension DocsTests {
         let pdf = try Documents.document(data)
         XCTAssertFalse(pdf.allowsCopying, "The synthetic PDF must exercise the author restriction")
         XCTAssertNotNil(Documents.preview(item, maxSize: bounds.size))
-        XCTAssertEqual(try NotePages.splitPDF(item).map(\.data), [data])
+        XCTAssertThrowsError(try NotePages.splitPDF(item)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
+        }
         XCTAssertFalse(try BoardSearchIndex.entries(Board(blocks: [item])).contains { $0.text.contains("laboratory") })
         XCTAssertFalse(TutorSources.permitsCanvasCapture([item], in: bounds))
         XCTAssertTrue(TutorSources.permitsCanvasCapture([item], in: bounds.offsetBy(dx: 800, dy: 0)))
@@ -1216,6 +1218,55 @@ extension DocsTests {
         let detail = try TutorSources.pageDetail(allowed, page: 1)
         XCTAssertTrue(detail.text?.contains("laboratory") == true)
         XCTAssertFalse(detail.image.isEmpty)
+    }
+
+    @MainActor
+    func testMultipageImportOnlyOffersPageInsertionWhenPermitted() async throws {
+        let bounds = CGRect(x: 0, y: 0, width: 240, height: 320)
+        func render(_ format: UIGraphicsPDFRendererFormat) -> Data {
+            UIGraphicsPDFRenderer(bounds: bounds, format: format).pdfData { page in
+                for number in 1...2 {
+                    page.beginPage()
+                    ("Synthetic page \(number)" as NSString).draw(
+                        at: CGPoint(x: 20, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 14)]
+                    )
+                }
+            }
+        }
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = [
+            kCGPDFContextOwnerPassword as String: "synthetic-page-insertion-owner",
+            kCGPDFContextAllowsCopying as String: false
+        ]
+        let bytes = render(format)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Protected.pdf")
+        try bytes.write(to: url)
+
+        let restricted = try await Documents.loadForPlacement(url, ownedTemporaryCopy: true)
+        let dropped = try DroppedAttachment.receive(url, as: .pdf).importCandidate(named: "Protected")
+        XCTAssertFalse(dropped.allowsPDFPageInsertion)
+        XCTAssertEqual(dropped.block.data, bytes)
+        XCTAssertEqual(Documents.pageCount(restricted.block), 2)
+        XCTAssertFalse(restricted.allowsPDFPageInsertion)
+        XCTAssertEqual(restricted.block.data, bytes)
+        XCTAssertEqual(try Documents.document(restricted.block.data).pageCount, 2)
+        XCTAssertNotNil(Documents.preview(restricted.block, maxSize: bounds.size))
+        XCTAssertThrowsError(try NotePages.splitPDF(restricted.block)) { error in
+            XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
+        }
+
+        let allowed = try Documents.pdfForPlacement(named: "Open.pdf", data: render(UIGraphicsPDFRendererFormat()))
+        XCTAssertTrue(allowed.allowsPDFPageInsertion)
+        let pages = try NotePages.splitPDF(allowed.block)
+        XCTAssertEqual(pages.count, 2)
+        for (index, page) in pages.enumerated() {
+            let pdf = try Documents.document(page.data)
+            XCTAssertEqual(pdf.pageCount, 1)
+            XCTAssertTrue(pdf.page(at: 0)?.string?.contains("Synthetic page \(index + 1)") == true)
+        }
     }
 
     @MainActor
