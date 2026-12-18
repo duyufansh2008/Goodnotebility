@@ -101,18 +101,27 @@ exit "${BUILD_EXIT:-0}"''')
         run = {"id": 7, "run_attempt": 2, "head_branch": "main", "head_sha": self.env["COMMIT"],
                "event": "push", "conclusion": "success", "head_repository": {"full_name": "test/app"}}
         step = {"name": "Record verified full iPad XCTest", "conclusion": "success"}
-        job = {"name": "simulator", "conclusion": "success", "steps": [step]}
+        job = {"name": "simulator", "conclusion": "success", "status": "completed",
+               "head_sha": run["head_sha"], "head_branch": "main", "run_id": 7, "run_attempt": 2, "steps": [step]}
+        without_attempt = {key: val for key, val in job.items() if key != "run_attempt"}
         self.stub("gh", '''case "$2" in
 "repos/test/app/actions/workflows/ios.yml/runs?"*) printf '%s' "$RUNS";;
 "repos/test/app/actions/runs/7/attempts/2/jobs?per_page=100") printf '%s' "$JOBS";;
 *) exit 1;;
 esac''')
         for candidate, result, expected in [
-            (run, job, "7"), ({**run, "head_sha": "b" * 40}, job, ""),
+            (run, job, "7"), (run, without_attempt, "7"),
+            ({**run, "head_sha": "b" * 40}, job, ""),
             ({**run, "event": "pull_request"}, job, ""), ({**run, "head_branch": "topic"}, job, ""),
             ({**run, "head_repository": {"full_name": "fork/app"}}, job, ""),
             (run, {**job, "steps": [{**step, "conclusion": "skipped"}]}, ""),
             (run, {**job, "conclusion": "failure"}, ""), (run, {**job, "steps": []}, ""),
+            *[(run, {**job, key: val}, "") for key, val in [
+                ("head_sha", "b" * 40), ("head_branch", "topic"), ("run_id", 8),
+                ("status", "in_progress"), ("run_attempt", 1), ("run_attempt", None),
+                ("run_attempt", "2"), ("run_attempt", True)]],
+            *[(run, {k: v for k, v in job.items() if key != k}, "")
+              for key in ("head_sha", "head_branch", "run_id", "status")],
         ]:
             with self.subTest(candidate=candidate, result=result):
                 proof = self.call(CI / "main-test-proof.sh", RUNS=json.dumps({"workflow_runs": [candidate]}),

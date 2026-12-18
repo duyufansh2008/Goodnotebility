@@ -9,9 +9,14 @@ if run=$(gh api "$runs?branch=main&event=push&head_sha=$commit&status=success&pe
      .workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push"
        and .head_repository.full_name == $repo and .conclusion == "success")
      | "\(.id)/attempts/\(.run_attempt)"') &&
+   [[ "$run" =~ ^[1-9][0-9]*/attempts/[1-9][0-9]*$ ]] &&
    gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" |
-     jq -e 'any(.jobs[]; .name == "simulator" and .conclusion == "success" and
-        any(.steps[]; .name == "Record verified full iPad XCTest" and .conclusion == "success"))' >/dev/null; then
+     jq -e --arg sha "$commit" --argjson id "${run%%/*}" --argjson attempt "${run##*/}" '
+       any(.jobs[]; .name == "simulator" and .status == "completed" and .conclusion == "success"
+         and .run_id == $id and .head_branch == "main" and .head_sha == $sha
+         # The attempt-specific endpoint binds the optional job-level field when it is absent.
+         and ((has("run_attempt") | not) or .run_attempt == $attempt)
+         and any(.steps[]; .name == "Record verified full iPad XCTest" and .conclusion == "success"))' >/dev/null; then
   proof="${run%%/*}"
   echo "Using successful main XCTest for $commit: run $run"
 else
