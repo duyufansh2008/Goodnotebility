@@ -853,7 +853,7 @@ actor BoardSearchIndex {
         let transform = InkOptions.recognitionTransform(ink)
         await recognizer.updateDrawing(transform.isIdentity ? ink : ink.transformed(using: transform))
         guard (try? SearchModel.checkPower()) != nil,
-              let match = await recognizer.search(query).first?.bounds else { return nil }
+              let match = await recognizer.firstMatchBounds(for: query) else { return nil }
         let world = match.applying(transform.inverted())
         return !world.isEmpty && !world.isInfinite && world.intersects(rect) ? world : nil
     }
@@ -1365,6 +1365,14 @@ actor BoardSearchIndex {
                          bounds: CGRect(x: frame.minX + box.minX * frame.width, y: frame.maxY - box.maxY * frame.height,
                                         width: box.width * frame.width, height: box.height * frame.height))
         }
+    }
+}
+
+@available(iOS 27.0, *)
+private extension PKStrokeRecognizer {
+    /// SearchResult is local to the recognizer's executor; only geometry leaves it.
+    func firstMatchBounds(for query: String) async -> CGRect? {
+        await search(query).first?.bounds
     }
 }
 
