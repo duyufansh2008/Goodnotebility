@@ -613,6 +613,23 @@
         }
       }
     },
+    "此 PDF 不能拆页，但可以保留整份讲义。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This PDF can’t be split into pages. You can keep the complete handout."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這份 PDF 不能拆頁，但可以保留整份講義。"
+          }
+        }
+      }
+    },
     "未能完成操作": {
       "extractionState": "manual",
       "localizations": {
@@ -17601,6 +17618,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "PDF 還沒放進筆記。請完成目前的操作後再試。"
+          }
+        }
+      }
+    },
+    "内容还未放入笔记。请完成当前操作后再试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This item hasn’t been placed. Finish your current action and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "內容還沒放進筆記。請完成目前的操作後再試。"
           }
         }
       }
