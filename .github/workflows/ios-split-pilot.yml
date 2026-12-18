@@ -18,6 +18,11 @@ on:
         type: boolean
         required: false
         default: false
+      prewarm_simulator:
+        description: "Request this shard's fresh iPad boot before download (disposable Mac only)"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 
@@ -158,7 +163,7 @@ jobs:
 
   shard:
     # Do not mix experimental Core timings into the serial scheduler's samples.
-    name: "iPad ${{ matrix.id }} [t1:${{ needs.products.outputs.profile }}:${{ matrix.inventory }}]${{ inputs.parallel_core && matrix.id == 'core' && ' Core×2' || '' }}"
+    name: "iPad ${{ matrix.id }} [t1:${{ needs.products.outputs.profile }}:${{ matrix.inventory }}]${{ inputs.parallel_core && matrix.id == 'core' && ' Core×2' || '' }}${{ inputs.prewarm_simulator && ' Prewarm' || '' }}"
     needs: [plan, products]
     runs-on: xcode-27
     timeout-minutes: 60
@@ -169,6 +174,10 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       SHARD: ${{ matrix.id }}
+      SIM_SPEC: ${{ needs.products.outputs.simulator }}
+      MILES_PREWARM_SIMULATOR: ${{ inputs.prewarm_simulator && 'true' || 'false' }}
+      # Private pools must attest that the whole VM is discarded after each job.
+      MILES_DISPOSABLE_MAC: ${{ vars.MILES_DISPOSABLE_XCODE_27 }}
       TEST_RUNNER_MILESWRITE_PREVIEWS: '0'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -187,6 +196,11 @@ jobs:
           work=$(mktemp -d "$RUNNER_TEMP/split-shard.XXXXXXXX")
           echo "work=$work" >> "$GITHUB_OUTPUT"
           python3 ios/ci/test_shards.py plan --mode full > "$work/plan.json"
+      - name: Optionally start this shard's fresh iPad before downloading products
+        if: inputs.prewarm_simulator
+        env:
+          WORK: ${{ steps.setup.outputs.work }}
+        run: python3 ios/ci/split_pilot.py prewarm "$WORK"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           artifact-ids: ${{ needs.products.outputs.id }}
@@ -196,10 +210,7 @@ jobs:
         env:
           WORK: ${{ steps.setup.outputs.work }}
           MILES_PARALLEL_CORE: ${{ inputs.parallel_core && matrix.id == 'core' && 'true' || 'false' }}
-          # Private pools must attest that the whole VM is discarded after each job.
-          MILES_DISPOSABLE_MAC: ${{ vars.MILES_DISPOSABLE_XCODE_27 }}
           PRODUCT_SHA256: ${{ needs.products.outputs.sha256 }}
-          SIM_SPEC: ${{ needs.products.outputs.simulator }}
         run: |
           set -euo pipefail
           [[ "$PRODUCT_SHA256" =~ ^[0-9a-f]{64}$ ]]

@@ -20,7 +20,7 @@ HELPERS = {
     "pr_tests.py": "d916fd7ed78e00c7664f213230c6de56d8e4f8e2",
     "shard_schedule.py": "b4c9acb46009c9d5e8086ed351da542657da52d9",
     "sim_products.py": "06ec6ba944e10f9287b425585ab452dfcacbd50d",
-    "split_pilot.py": "4adb0cfd360345bcf1ea55cfce2871d53290d061",
+    "split_pilot.py": "ee596b7cb4be3dec2eb70fbe48251111389028ba",
     "test_shards.py": "f26243a1a69e36165c7c3e268ab74a26a9b98ec7",
 }
 ROOTS = ("ios/ci", "ios/MilesWriteTests", "ios/MilesWriteUITests", "ios/TestPlans",
