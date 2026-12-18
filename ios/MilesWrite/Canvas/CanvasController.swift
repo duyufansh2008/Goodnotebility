@@ -3235,10 +3235,18 @@ extension CanvasController {
             s.keyboardPadding = padding
             if pages != nil { constrainPages() }
         }
-        if s.editor.isScrollEnabled {
-            s.editor.scrollRangeToVisible(s.editor.selectedRange)
+        let input = s.editor
+        if input.isScrollEnabled {
+            // The editor may just have gained its document-sized bounds.
+            // Resolve the inner TextKit scroll before panning the outer canvas.
+            input.layoutIfNeeded()
+            UIView.performWithoutAnimation {
+                input.scrollRangeToVisible(input.selectedRange)
+                let insertion = input.caretRect(for: range.end)
+                if Self.canCapture(insertion) { input.scrollRectToVisible(insertion, animated: false) }
+            }
         }
-        let caret = s.editor.convert(s.editor.caretRect(for: range.end), to: view)
+        let caret = input.convert(input.caretRect(for: range.end), to: view)
         let viewport = view.bounds.inset(by: view.safeAreaInsets)
         let inset = canvas.adjustedContentInset
         let original = canvas.contentOffset

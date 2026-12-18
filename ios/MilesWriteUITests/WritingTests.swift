@@ -62,17 +62,19 @@ final class WritingTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
-        let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
-        create.tap()
-        // The shelf creates paged paper, whose minimum zoom is fit-to-width.
-        // This case specifically exercises the infinite board at 13%.
-        let whiteboard = app.buttons.matching(NSPredicate(format: "label == %@", "白板")).firstMatch
-        XCTAssertTrue(whiteboard.waitForExistence(timeout: 10))
+        // The primary shelf action creates a paged notebook. The neighboring
+        // menu creates the infinite board needed to exercise native ink at 13%.
+        let more = app.buttons["library-create-more"].firstMatch
+        XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        more.tap()
+        // Some UIKit menu presentations expose the action label, not its ID.
+        let whiteboard = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "library-create-whiteboard", "新建无限白板")).firstMatch
+        XCTAssertTrue(whiteboard.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
         whiteboard.tap()
-        XCTAssertTrue(app.buttons["note-page-count"].waitForNonExistence(timeout: 8))
         let pencil = app.buttons["tool-pencil"].firstMatch
         XCTAssertTrue(pencil.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["note-page-count"].waitForNonExistence(timeout: 8))
         if !pencil.isSelected { pencil.tap() }
         pencil.tap()
         let finger = app.switches["finger-input"].firstMatch
