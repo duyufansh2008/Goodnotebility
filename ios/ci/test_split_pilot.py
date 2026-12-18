@@ -113,7 +113,7 @@ class PilotTests(unittest.TestCase):
             mocks.enter_context(patch.object(pilot, "runtime_inventory", return_value=runtimes))
             mocks.enter_context(patch.object(pilot, "sdk_version", return_value=sdk))
             mocks.enter_context(patch.dict(os.environ, SIM_SPEC=json.dumps(spec), GITHUB_SHA=plan["commit"],
-                                           PRODUCT_SHA256="1" * 64))
+                                           PRODUCT_SHA256="1" * 64, MILES_PREWARM_SIMULATOR="false"))
             for shard, part in plan["shards"].items():
                 scratch = root / shard
                 scratch.mkdir()
@@ -292,6 +292,33 @@ class PilotTests(unittest.TestCase):
                 with patch.dict(os.environ, {key:value}), patch.object(pilot,"create_owned") as create, self.assertRaises(ValueError):
                     pilot.prewarm(Path("."))
                 create.assert_not_called()
+
+    def test_failed_boot_leaves_lease_for_cleanup_but_does_not_touch_another_ipad(self):
+        uid = "B72A6DD4-51E5-48CB-B467-DABFF42C967B"
+        with tempfile.TemporaryDirectory() as td, patch.dict(
+                os.environ, SHARD="ui", GITHUB_RUN_ID="9", GITHUB_RUN_ATTEMPT="2",
+                SIM_SPEC='{"runtime":"rt","type":"ipad"}', MILES_PREWARM_SIMULATOR="true"):
+            work = Path(td)
+            (work / "plan.json").write_text(json.dumps(BASE))
+            devices = {"devices": {"rt": [{"name": "another job's iPad",
+                                            "udid": "D52DC94C-FB9D-41BE-A024-8D178B110EBB"},
+                                           {"name": pilot.owned_name(work), "udid": uid}]}}
+
+            def run(argv, **kwargs):
+                self.assertEqual(argv[3], uid)
+                if argv[2] == "boot":
+                    raise subprocess.CalledProcessError(1, argv)
+                return subprocess.CompletedProcess(argv, 0)
+
+            with patch.object(pilot, "check_prewarm_context"), patch.object(pilot, "check_runtime"), \
+                    patch.object(subprocess, "check_output", side_effect=[uid,json.dumps(devices)]), \
+                    patch.object(subprocess, "run", side_effect=run) as command:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    pilot.prewarm(work)
+                self.assertFalse((work / "receipts").exists())
+                self.assertEqual((work / "owned-device").read_text(), uid)
+                pilot.cleanup(work)
+                self.assertEqual([c.args[0][2] for c in command.call_args_list], ["boot","shutdown","delete"])
 
     def test_prewarm_failure_is_not_a_cold_retry_or_a_passing_receipt(self):
         with tempfile.TemporaryDirectory() as td:
