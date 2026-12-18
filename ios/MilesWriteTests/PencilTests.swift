@@ -290,8 +290,10 @@ extension PencilTests {
     func testEditedPackedIndexMatchesNativeSlotOrderAndGroupExpansion() {
         let ink = PKInk(.pen, color: .black)
         let sharedDate = Date(timeIntervalSinceReferenceDate: 1)
+        // Spatial traversal and native slot order intentionally differ.
+        // Each position is shared by two strokes with distinct slots.
         let original = (0..<300).map { i in
-            mark(CGPoint(x: i * 20, y: 0), ink,
+            mark(CGPoint(x: (i * 137 % 150) * 40, y: 0), ink,
                  date: (i == 5 || i == 295) ? sharedDate : Date(timeIntervalSinceReferenceDate: Double(i + 10)))
         }
         let groups = [original[5].groupKey: "group"]
@@ -309,7 +311,8 @@ extension PencilTests {
         copy.append(mark(CGPoint(x: 18, y: 900), ink, date: sharedDate))
         next = PKDrawing(strokes: copy)
         XCTAssertTrue(index.advance(from: live, to: next, edit: .append(1), groups: groups))
-        for rect in [CGRect(x: 0, y: -3, width: 200, height: 10),
+        for rect in [original[5].renderBounds, copy[3].renderBounds,
+                     CGRect(x: 0, y: -3, width: 200, height: 10),
                      CGRect(x: -20, y: 800, width: 650, height: 250),
                      CGRect(x: -100, y: -100, width: 10000, height: 1200)] {
             XCTAssertEqual(index.candidates(in: rect), copy.indices.filter { copy[$0].renderBounds.intersects(rect) })

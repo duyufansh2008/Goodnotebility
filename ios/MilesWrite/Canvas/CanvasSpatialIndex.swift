@@ -36,15 +36,21 @@ struct CanvasSpatialIndex {
         levels = result
     }
 
-    func candidates(in rect: CGRect) -> [Int] {
-        var matches = [Int]()
+    /// Tree traversal is spatial, not in native draw order. Consumers that
+    /// remap handles to live slots sort only after applying that mapping.
+    fileprivate func forEachCandidate(in rect: CGRect, _ receive: (Int) -> Void) {
         func visit(_ level: Int, _ range: Range<Int>) {
             for node in levels[level][range] where node.bounds.intersects(rect) {
-                if level == 0 { matches.append(node.range.lowerBound) }
+                if level == 0 { receive(node.range.lowerBound) }
                 else { visit(level - 1, node.range) }
             }
         }
         visit(levels.count - 1, levels[levels.count - 1].indices)
+    }
+
+    func candidates(in rect: CGRect) -> [Int] {
+        var matches = [Int]()
+        forEachCandidate(in: rect) { matches.append($0) }
         matches.sort()
         return matches
     }
@@ -107,14 +113,15 @@ final class CanvasInkSpatialIndex {
     }
 
     func candidates(in box: CGRect) -> [Int] {
-        let base = packed.candidates(in: box)
-        if removed.isEmpty && overlay.isEmpty { return base }
+        if removed.isEmpty && overlay.isEmpty { return packed.candidates(in: box) }
         var result = [Int]()
-        for id in base where !removed.contains(id) && overlay[id] == nil {
+        packed.forEachCandidate(in: box) { id in
+            guard !removed.contains(id), overlay[id] == nil else { return }
             result.append(slot(of: id))
         }
         for (id, bounds) in overlay where bounds.intersects(box) { result.append(slot(of: id)) }
-        return result.sorted()
+        result.sort()
+        return result
     }
 
     func addMembers(of groups: Set<String>, to slots: inout IndexSet) {
