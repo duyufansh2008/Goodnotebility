@@ -59,6 +59,10 @@ jq -e --argjson count "$count" '
   and .passedTests > 0 and ($count == 0 or .passedTests == $count)
 ' "$out/summary.json" >/dev/null || { cat "$out/summary.json" >&2; exit 1; }
 
+if [[ "$suite" == full ]]; then
+  python3 ci/full-test-evidence.py "$out"
+fi
+
 if [[ "$suite" == preview ]]; then
   xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/Previews"
   xcrun simctl bootstatus "$device" -b
