@@ -562,7 +562,11 @@ struct WritingDesk: View {
                 if open { board.openSelected = false; openBlock() }
             }
             .onChange(of: board.textPoint) { _, point in
-                if let point { beginText(at: point); board.textPoint = nil }
+                if let point {
+                    board.recordQATextTap("point-delivered")
+                    beginText(at: point)
+                    board.textPoint = nil
+                }
             }
             .onChange(of: board.ask) { _, go in
                 if go { board.ask = false; showTutor(auto: summon && gesture) }
