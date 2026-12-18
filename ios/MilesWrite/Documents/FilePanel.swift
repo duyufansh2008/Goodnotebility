@@ -106,10 +106,7 @@ extension WritingDesk {
                 }
             }
             let generation = account.generation
-            fileAction("导入文件（可拖入 PDF 或图片）", "square.and.arrow.up") {
-                filesOpen = false
-                panel = .importFile
-            }
+            fileAction("导入文件（可拖入 PDF 或图片）", "square.and.arrow.up", action: beginDeskFileImport)
             .modifier(AttachmentDropTarget(canAccept: {
                 filesOpen && !showLibrary && !busy && board.ready && staged == nil && importedPDFChoice == nil &&
                     panel == nil && !pickingPhoto && library.current.directory == book.directory && importStillCurrent(generation)
