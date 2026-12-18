@@ -1073,6 +1073,39 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
+    func testPagedClipPreservesExactGeometryAndReinstallsDetachedMask() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try BoardStore(url: url).save(.notebook())
+        let controller = makeBoard(url)
+        let canvas = controller.canvas
+        let pages = try XCTUnwrap(controller.pages)
+        let mask = try XCTUnwrap(canvas.layer.mask as? CAShapeLayer)
+        func checkClip() throws {
+            let expected = CGMutablePath()
+            let z = canvas.zoomScale
+            for index in pages.visible(controller.visible) {
+                expected.addRect(pages.frame(index).applying(CGAffineTransform(scaleX: z, y: z))
+                    .offsetBy(dx: -canvas.contentOffset.x, dy: -canvas.contentOffset.y))
+            }
+            XCTAssertEqual(try XCTUnwrap(mask.path), expected)
+            XCTAssertEqual(mask.frame, canvas.bounds)
+        }
+        let initial = try XCTUnwrap(mask.path)
+        controller.scrollViewDidScroll(canvas)
+        XCTAssertTrue(mask.path === initial)
+        try checkClip()
+
+        canvas.contentOffset.y += 19.375
+        controller.scrollViewDidScroll(canvas)
+        try checkClip()
+        canvas.layer.mask = nil
+        controller.scrollViewDidScroll(canvas)
+        XCTAssertTrue(canvas.layer.mask === mask)
+        try checkClip()
+    }
+
+    @MainActor
     func testPagedNotebookRoundTripAndSparePaper() throws {
         var scene = Board.notebook()
         var pages = try XCTUnwrap(scene.pages)

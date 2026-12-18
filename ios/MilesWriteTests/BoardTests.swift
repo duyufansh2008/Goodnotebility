@@ -1,4 +1,6 @@
+import AVFoundation
 import Combine
+import CryptoKit
 import Observation
 import os
 import XCTest
@@ -137,6 +139,45 @@ final class BoardTests: XCTestCase {
 
     #if DEBUG
     @MainActor
+    func testPagedRecoveryUsesIndependentAnchorAndCurrentWholeArchive() async throws {
+        let fm = FileManager.default
+        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: scratch) }
+        let book = UUID(), scope = "synthetic"
+        var pages = NotePages()
+        pages.sheets = (0..<8).map { _ in .init() }
+        var board = Board(blocks: [1, 6].map { index in
+            .init(kind: .text, frame: CGRect(x: 16, y: pages.frame(index).minY + 36, width: 96, height: 28),
+                  text: "sheet-\(index)")
+        }, pages: pages)
+        let seed = try BoardStore.encode(board)
+        let writer = try PagedRevisionStage(scratch: scratch, book: book, workspace: scope)
+        let first = try await writer.stage(complete: seed, over: nil)
+        board.blocks[0].text = "later"
+        let next = try await writer.stage(complete: BoardStore.encode(board), over: first.receipt)
+        let reopened = try PagedRevisionStage(scratch: scratch, book: book, workspace: scope)
+        let window = try await reopened.window(revision: next.receipt, active: pages.sheets[5].id)
+        XCTAssertEqual(window.sheets.map(\.index), [4,5,6])
+        let recovered = try await reopened.recover(anchoredTo: seed)
+        XCTAssertEqual(recovered.revision, next.receipt)
+        XCTAssertEqual(try BoardStore.readBackup(recovered.bytes).blocks, board.blocks)
+        let historical = try await reopened.completeArchive(at: first.receipt)
+        XCTAssertEqual(try BoardStore.readBackup(historical.bytes).blocks[0].text, "sheet-1")
+        let current = try await reopened.currentArchive(expecting: next.receipt)
+        XCTAssertEqual(current.revision, next.receipt)
+        do { _ = try await reopened.currentArchive(expecting: first.receipt); XCTFail("stale head") }
+        catch NotebookChunkLab.Failure.changed { }
+        do { _ = try await reopened.recover(anchoredTo: Data([0])); XCTFail("wrong independent anchor") }
+        catch NotebookChunkLab.Failure.changed { }
+        let other = try PagedRevisionStage(scratch: scratch, book: book, workspace: "other")
+        let before = try fm.contentsOfDirectory(atPath: scratch.path).sorted()
+        do { _ = try await other.recover(anchoredTo: seed); XCTFail("cannot recover another scope") }
+        catch { }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: scratch.path).sorted(), before)
+    }
+
+    @MainActor
     func testPagedStageColdWindowPinnedExportsAndMonotonicUndo() async throws {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
@@ -261,7 +302,141 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(try BoardStore.readBackup(bytes).drawing.strokes.count, 2) // never overwrite the saved version
     }
 
+    @MainActor
+    func testPagedTrialCanvasHandoffKeepsColdContentAcrossCommitUndoAndReopen() async throws {
+        let fm = FileManager.default
+        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: scratch) }
+        let book = UUID(), scope = "probe"
+        var pages = NotePages()
+        pages.sheets = (0..<9).map { _ in .init() }
+        let active = pages.sheets[2].id
+        let cold = BoardBlock(kind: .text,
+                              frame: CGRect(x: 24, y: pages.frame(8).minY + 10, width: 180, height: 40),
+                              text: "cold anchor")
+        let seed = try BoardStore.encode(Board(blocks: [cold], pages: pages))
+        let authority = scratch.appendingPathComponent("Original.mwpk")
+        try seed.write(to: authority, options: .atomic)
+        let stage = try PagedRevisionStage(scratch: scratch, book: book, workspace: scope)
+        let first = try await stage.stage(complete: seed, over: nil)
+        let history = PagedUndoCoordinator(stage: stage, revision: first.receipt)
+        let requested = try history.prepare(page: active)
+        let prepared = try await stage.window(revision: requested.revision, active: active)
+        let lease = try history.activate(requested, window: prepared)
+        XCTAssertFalse(prepared.sheets.flatMap(\.blocks).contains { $0.id == cold.id })
+
+        let probe = PagedCanvasGestureGate(frame: CGRect(x: 0, y: 0, width: 768, height: 1086))
+        probe.tool = PKInkingTool(.pen, color: .blue, width: 3)
+        probe.drawing = try XCTUnwrap(prepared.sheets.first { $0.id == active }).drawing
+        let pinned = PagedCanvasGestureGate.Scope(revision: prepared.revision, page: active)
+        let admitted = probe.arm(prepared, current: { pinned })
+        if probe.drawingGestureRecognizer.view !== probe {
+            XCTAssertFalse(admitted, "Do not attach to an SDK-managed child recognizer")
+            throw XCTSkip("This OS did not put the native recognizer on the trial canvas")
+        }
+        XCTAssertTrue(admitted)
+        let y = pages.frame(2).minY + 80
+        XCTAssertTrue(probe.admitContact(at: CGPoint(x: 30 * probe.zoomScale, y: y * probe.zoomScale)))
+        probe.requestCompleteEditor()
+        probe.nativeContactEnded(probe)
+        guard case .waitingForNativeInk = probe.pending() else { return XCTFail("End alone is not saved ink") }
+        let points = (0..<8).map { i in
+            PKStrokePoint(location: CGPoint(x: CGFloat(30+i), y: y), timeOffset: Double(i)/120,
+                          size: CGSize(width: 3, height: 3), opacity: 1, force: 0.6, azimuth: 0, altitude: .pi/2)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .blue), path: PKStrokePath(controlPoints: points,
+                             creationDate: Date(timeIntervalSince1970: 25)), mask: nil, randomSeed: 73)
+        probe.drawing = PKDrawing(strokes: [stroke])
+        guard case .append(let changes) = probe.pending() else { return XCTFail("Settled ink must be a candidate") }
+        let justBeforeCommit = probe.drawing.dataRepresentation()
+        let committed = try await history.append(changes, using: lease)
+        // The trial does not replace the native canvas on CAS success. A real host
+        // must confirm the deferred native output did not change while awaiting it.
+        XCTAssertEqual(probe.drawing.dataRepresentation(), justBeforeCommit)
+
+        let otherTicket = try history.prepare(page: pages.sheets[7].id)
+        let otherWindow = try await stage.window(revision: otherTicket.revision, active: pages.sheets[7].id)
+        let elsewhere = try history.activate(otherTicket, window: otherWindow)
+        let previous = try await history.undo(using: elsewhere)
+        let undone = try await stage.currentArchive(expecting: previous)
+        XCTAssertEqual(try BoardStore.readBackup(undone.bytes).blocks, [cold])
+        XCTAssertTrue(try BoardStore.readBackup(undone.bytes).drawing.strokes.isEmpty)
+
+        let again = try history.prepare(page: pages.sheets[7].id)
+        let refreshed = try await stage.window(revision: again.revision, active: pages.sheets[7].id)
+        let redoLease = try history.activate(again, window: refreshed)
+        let redone = try await history.redo(using: redoLease)
+        XCTAssertNotEqual(redone, committed) // same content, new revision identity
+        let reopened = try PagedRevisionStage(scratch: scratch, book: book, workspace: scope)
+        let recovered = try await reopened.recover(anchoredTo: Data(contentsOf: authority))
+        XCTAssertEqual(recovered.revision, redone)
+        let output = try BoardStore.readBackup(recovered.bytes)
+        XCTAssertEqual(output.blocks, [cold])
+        XCTAssertEqual(output.drawing.strokes.count, 1)
+        XCTAssertEqual(try Data(contentsOf: authority), seed)
+    }
+
     #endif
+
+    func testOpeningWindowDoesNotPaintPartialViewportOrTreatReservedSheetAsWritable() {
+        var pages = NotePages()
+        pages.sheets = (0..<6).map { _ in .init() }
+        let y = pages.frame(2).minY
+        let inside = CGRect(x: 10, y: y + 30, width: 400, height: 500)
+        XCTAssertEqual(pages.ownedSheetIndex(for: inside), 2)
+        XCTAssertEqual(pages.coveredOpeningSheets(in: inside, resident: 1...3), [2])
+        let wide = pages.frame(1).union(pages.frame(4))
+        XCTAssertNil(pages.coveredOpeningSheets(in: wide, resident: 1...3))
+        XCTAssertNil(pages.coveredOpeningSheets(in: wide, resident: 3...5))
+        XCTAssertEqual(pages.coveredOpeningSheets(in: wide, resident: 1...4), [1, 2, 3, 4])
+        let gutter = CGRect(x: 20, y: pages.frame(2).maxY + 2, width: 20, height: 4)
+        XCTAssertNil(pages.ownedSheetIndex(for: gutter))
+        XCTAssertNil(pages.coveredOpeningSheets(in: gutter, resident: 1...3))
+        XCTAssertNil(pages.ownedSheetIndex(for: pages.frame(6).insetBy(dx: 40, dy: 40)))
+        XCTAssertNil(pages.ownedSheetIndex(for: inside.offsetBy(dx: -11, dy: 0)))
+    }
+
+    @MainActor
+    func testSharedV5AndColdPDFContinueThroughUntouchedCompleteEditorPath() throws {
+        var target = try XCTUnwrap(store)
+        target.bookID = UUID()
+        let fm = FileManager.default
+        try fm.createDirectory(at: target.assetFolder, withIntermediateDirectories: true)
+        var pages = NotePages()
+        pages.sheets = (0..<30).map { _ in .init() }
+        let paper = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let data = UIGraphicsPDFRenderer(bounds: paper).pdfData { context in
+            context.beginPage()
+            ("cold PDF" as NSString).draw(at: CGPoint(x: 20, y: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+        }
+        let id = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let asset = target.assetFolder.appendingPathComponent(id)
+        try data.write(to: asset, options: .atomic)
+        let rect = paper.offsetBy(dx: 20, dy: pages.frame(29).minY + 40)
+        let pdf = BoardBlock(kind: .pdf, frame: rect, data: data)
+        let v4 = try BoardStore.encode(Board(center: CGPoint(x: 384, y: 500), blocks: [pdf], pages: pages))
+        var v5 = try XCTUnwrap(PropertyListSerialization.propertyList(from: v4, options: [], format: nil)
+            as? [String: Any])
+        var blocks = try XCTUnwrap(v5["blocks"] as? [[String: Any]])
+        blocks[0].removeValue(forKey: "data")
+        v5["blocks"] = blocks
+        v5["version"] = 5
+        v5["assets"] = [pdf.id: id]
+        let root = try PropertyListSerialization.data(fromPropertyList: v5, format: .binary, options: 0)
+        try root.write(to: target.url, options: .atomic)
+
+        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(root))
+        XCTAssertNil(try BoardStore.inspectPortablePageOwnership(v4))
+        let loaded = try target.load()
+        XCTAssertTrue(loaded.hasSharedAssets)
+        XCTAssertEqual(loaded.pages, pages)
+        XCTAssertEqual(loaded.blocks.first?.id, pdf.id)
+        XCTAssertEqual(loaded.blocks.first?.data, data)
+        XCTAssertEqual(try BoardStore.readBackup(BoardStore.encode(loaded)).blocks.first?.data, data)
+        XCTAssertEqual(try Data(contentsOf: target.url), root)
+        XCTAssertEqual(try Data(contentsOf: asset), data)
+    }
 
     func testDryRunPortablePagePartitionDoesNotAdmitLossyOrPrivateData() throws {
         var pages = NotePages()
@@ -302,6 +477,36 @@ final class BoardTests: XCTestCase {
         let completed = slot.begin()
         XCTAssertTrue(slot.finish(completed))
         XCTAssertFalse(slot.owns(completed))
+    }
+
+    func testRecordingConverterScratchKeepsOnlyExactCapacityAndNeverSharesSpeechSamples() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1))
+        let scratch = RecordingOutputScratch(format: format)
+        let first = try XCTUnwrap(scratch.prepare(capacity: 1664))
+        first.frameLength = 2
+        let firstSamples = try XCTUnwrap(first.floatChannelData)[0]
+        firstSamples[0] = 0.25; firstSamples[1] = -0.5
+        let spoken = Array(UnsafeBufferPointer(start: firstSamples, count: Int(first.frameLength)))
+
+        let next = try XCTUnwrap(scratch.prepare(capacity: 1664))
+        XCTAssertTrue(first === next)
+        XCTAssertEqual(next.frameLength, 0)
+        next.frameLength = 1
+        let nextSamples = try XCTUnwrap(next.floatChannelData)[0]
+        nextSamples[0] = 0.75
+        XCTAssertEqual(spoken, [0.25, -0.5])
+
+        let small = try XCTUnwrap(scratch.prepare(capacity: 512))
+        XCTAssertFalse(small === next)
+        XCTAssertEqual(small.frameCapacity, 512)
+        let overLimit = RecordingOutputScratch.retainedFrameLimit + 1
+        let large = try XCTUnwrap(scratch.prepare(capacity: overLimit))
+        let anotherLarge = try XCTUnwrap(scratch.prepare(capacity: overLimit))
+        XCTAssertFalse(large === anotherLarge)
+        XCTAssertEqual(large.frameCapacity, overLimit)
+        XCTAssertTrue(try XCTUnwrap(scratch.prepare(capacity: 512)) === small)
+        scratch.reset()
+        XCTAssertFalse(try XCTUnwrap(scratch.prepare(capacity: 512)) === small)
     }
 
     func testCaptureLimitIsAppliedBeforeWritingTheLastBuffer() {

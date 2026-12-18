@@ -29,6 +29,8 @@ HOSTS = ("MilesWrite.app", "MilesWriteUITests-Runner.app")
 TESTS = {"MilesWriteTests", "MilesWriteUITests"}
 LIMIT = 4 * 1024 ** 3
 MAX_FILES = 80000
+BLOB_MIN = 256 * 1024
+BLOB_PROOF = "MILESWRITE.sha256"
 
 
 def require(ok, message):
@@ -104,19 +106,51 @@ def safe_link(item):
             "link leaves its bundle")
 
 
+def framework_binary(name):
+    """Only direct framework executables; not resources, manifests or test receipts."""
+    p = PurePosixPath(name)
+    return (p.parts[:1] == (PRODUCTS,) and p.parent.name == p.name + ".framework"
+            and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,150}", p.name) is not None)
+
+
 def write_tar(path, products, plan, metadata):
+    # This catalogue lives for one completed build. Delay reading a digest until a second
+    # candidate matches the first one's framework name and size. Local paths never leave the job.
+    pending, catalogue = {}, {}
+    duplicate_bytes = logical_bytes = members = 0
     with tarfile.open(path, "x:") as tar:
         def add(node, dest):
+            nonlocal duplicate_bytes, logical_bytes, members
             archive_path(dest)
-            # Xcode may use hard links. Store each regular file as bytes instead of tar hardlink entries.
+            # Never emit filesystem hard links inferred by tarfile; only admit proven content records.
             tar.inodes.clear()
             info = tar.gettarinfo(str(node), dest)
             require(info and (info.isdir() or info.isfile() or info.issym()), "unexpected product file type")
+            members += 1
+            logical_bytes += info.size
+            require(members <= MAX_FILES and logical_bytes <= LIMIT, "oversized simulator product tree")
             if info.issym():
                 safe_link(info)
             info.uid = info.gid = 0
             info.uname = info.gname = ""
             if info.isfile():
+                if framework_binary(dest) and BLOB_MIN <= info.size <= LIMIT:
+                    key = (node.name, info.size)
+                    if key not in pending and key not in catalogue:
+                        pending[key] = (node, dest)
+                    else:
+                        if key in pending:
+                            first, first_name = pending.pop(key)
+                            catalogue[key] = {digest(first): first_name}
+                        sha = digest(node)
+                        origin = catalogue[key].get(sha)
+                        if origin is not None:
+                            duplicate_bytes += info.size
+                            info.type, info.linkname, info.size = tarfile.LNKTYPE, origin, 0
+                            info.pax_headers[BLOB_PROOF] = sha
+                            tar.addfile(info)
+                            return
+                        catalogue[key][sha] = dest
                 with node.open("rb") as data:
                     tar.addfile(info, data)
             else:
@@ -137,20 +171,33 @@ def write_tar(path, products, plan, metadata):
                         "invalid simulator bundle root")
                 add(child, PRODUCTS + "/" + child.name)
 
+    return duplicate_bytes
+
 
 def unpack(path, dest):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size <= LIMIT,
             "invalid or oversized product archive")
-    seen, links, total = set(), {}, 0
-    # No custom archive command, compression bombs, hard links, devices, or links used as parents.
+    require(dest.is_dir() and not dest.is_symlink() and not any(dest.iterdir()), "expected empty restore root")
+    seen, links, bodies, total = set(), {}, {}, 0
+    # Never ask the operating system or tarfile to resolve a hard link.
     with tarfile.open(path, "r:") as tar:
         for item in tar:
             p = archive_path(item.name)
-            total += item.size
+            proof = item.pax_headers.get(BLOB_PROOF)
+            body = None
+            if item.islnk():
+                body = bodies.get(item.linkname)
+                require(body is not None and framework_binary(item.name) and item.size == 0
+                        and p.name == PurePosixPath(item.linkname).name
+                        and isinstance(proof, str) and re.fullmatch(r"[0-9a-f]{64}", proof),
+                        "invalid framework content reference")
+            else:
+                require(proof is None, "unexpected framework content proof")
+            total += body[1] if body else item.size
             require(len(seen) < MAX_FILES and total <= LIMIT and p not in seen and not any(parent in links for parent in p.parents),
                     "duplicate, oversized or linked product path")
             seen.add(p)
-            require(item.isfile() or item.isdir() or item.issym(), "unexpected tar member")
+            require(item.isfile() or item.isdir() or item.issym() or body is not None, "unexpected tar member")
             target = dest / p
             target.parent.mkdir(parents=True, exist_ok=True)
             if item.isdir():
@@ -160,8 +207,21 @@ def unpack(path, dest):
                 links[p] = item.linkname
             else:
                 # Copy data only. Don't restore tar owners, special modes, links or file attributes.
-                with tar.extractfile(item) as source, target.open("xb") as sink:
-                    shutil.copyfileobj(source, sink)
+                if body:
+                    # Open only the earlier admitted regular file, not the archive's linkname.
+                    # Each restored copy gets independent storage and its own original permissions.
+                    h = hashlib.sha256()
+                    with body[0].open("rb") as source, target.open("xb") as sink:
+                        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                            h.update(chunk)
+                            sink.write(chunk)
+                    require(h.hexdigest() == proof, "framework content digest mismatch")
+                else:
+                    with tar.extractfile(item) as source, target.open("xb") as sink:
+                        shutil.copyfileobj(source, sink)
+                    if (item.type in (tarfile.REGTYPE, tarfile.AREGTYPE)
+                            and framework_binary(item.name) and item.size >= BLOB_MIN):
+                        bodies[item.name] = (target, item.size)
                 target.chmod(0o755 if item.mode & 0o111 else 0o644)
     # Materialize links last, so no archive member can be written through one.
     for p, link in links.items():
@@ -256,7 +316,8 @@ def build(args, identity):
         # Publish only a complete artifact, on the destination filesystem.
         with tempfile.TemporaryDirectory(dir=dest) as staging:
             archive = Path(staging) / "products.tar"
-            write_tar(archive, products, plans[0], metadata)
+            duplicate_bytes = write_tar(archive, products, plans[0], metadata)
+            print(f"Duplicate framework payload bytes omitted from this tar: {duplicate_bytes}")
             require(archive.stat().st_size <= LIMIT, "oversized simulator products")
             checksum = digest(archive)
             archive.rename(dest / "products.tar")
@@ -264,6 +325,40 @@ def build(args, identity):
             if os.environ.get("GITHUB_OUTPUT"):
                 with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                     print("products_sha256=" + checksum, file=out)
+
+
+# Independent of the generated plan: editing a plan cannot silently opt a new
+# method, shared fixture or whole class into parallel execution.
+PARALLEL_CORE = frozenset("MilesWriteTests/" + case for case in (
+    "InkModelTests/testHoverCursorCapsLeadAndRejectsTurns",
+    "InkModelTests/testIncrementalCorrectionDedupAndContactWinding",
+    "InkModelTests/testWebReferenceCommittedInk",
+    "InkModelTests/testWebShapesAndWindingCue",
+    "TutorStudioTests/testGraphPreservesFunctionAndRegeneratesGeometry",
+))
+
+
+def parallel_settings(args, identity, env):
+    if env.get("MILES_PARALLEL_CORE") != "true":
+        return ["-parallel-testing-enabled", "NO"]
+    repo = "duyufansh2008/Goodnotebility"
+    require(env.get("GITHUB_REPOSITORY") == repo and env.get("GITHUB_REF") == "refs/heads/main"
+            and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and env.get("GITHUB_SHA") == identity["sha"]
+            and env.get("GITHUB_WORKFLOW_REF") == f"{repo}/.github/workflows/ios-split-pilot.yml@refs/heads/main"
+            and env.get("SHARD") == "core", "parallel Core is restricted to its manual main pilot")
+    require(env.get("RUNNER_ENVIRONMENT") == "github-hosted" or env.get("MILES_DISPOSABLE_MAC") == "true",
+            "parallel Core needs a disposable Mac; never leave Xcode worker clones on a shared runner")
+    require(identity["xcode"].splitlines()[:1] == ["Xcode 27.1"] and (os.cpu_count() or 1) >= 2,
+            "parallel Core requires the pinned Xcode 27.1 and two logical CPUs")
+    require(not args.skip and len(args.only) == len(PARALLEL_CORE) and set(args.only) == PARALLEL_CORE,
+            "parallel Core requires all and only the explicitly audited individual methods")
+    # Check this installation, not just its advertised version number.
+    help_text = subprocess.run(["xcodebuild", "-help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, check=True, timeout=30).stdout
+    require(all(re.search(r"(?<![\w-])" + re.escape(flag) + r"(?![\w-])", help_text)
+                for flag in ("-parallel-testing-enabled", "-parallel-testing-worker-count")),
+            "installed xcodebuild does not advertise the Core worker controls")
+    return ["-parallel-testing-enabled", "YES", "-parallel-testing-worker-count", "2"]
 
 
 def test(args, identity):
@@ -297,7 +392,7 @@ def test(args, identity):
         validate_products(root, root / RUN)
         subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(root / RUN),
                         "-destination", "platform=iOS Simulator,id=" + device,
-                        "-parallel-testing-enabled", "NO", "-resultBundlePath", str(result), *selectors],
+                        *parallel_settings(args, identity, os.environ), "-resultBundlePath", str(result), *selectors],
                        env={**os.environ, "TEST_RUNNER_MILESWRITE_PREVIEWS": "0"}, cwd=IOS, check=True)
 
 

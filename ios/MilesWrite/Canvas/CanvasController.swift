@@ -79,10 +79,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let meter = FrameMonitor()
     let viewportChanges = PassthroughSubject<Void, Never>()
     private let background = PaperView()
-    @Published private(set) var pages: NotePages? { didSet { background.pages = pages } }
+    @Published private(set) var pages: NotePages? {
+        didSet {
+            appliedPageClip = nil
+            background.pages = pages
+        }
+    }
     @Published private(set) var currentPage = 0
     @Published var showPageTools = false
     private var pageViewport = CGSize.zero
+    // Pure geometry for the currently installed vector masks; no page content or bitmap.
+    private struct PageClip: Equatable {
+        let rows: ClosedRange<Int>
+        let zoom: CGFloat
+        let offset: CGPoint
+    }
+    private var appliedPageClip: PageClip?
     private let paperMask = CAShapeLayer()
     private let objectMask = CAShapeLayer()
     private var checkingBounds = false
@@ -1899,6 +1911,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         return CGPoint(x: location.x / canvas.zoomScale - inkOrigin.x, y: location.y / canvas.zoomScale - inkOrigin.y)
     }
     func hit(_ p: CGPoint, reading: Bool = false) -> BoardBlock? {
+        resolveHit(p, reading: reading) { item, _ in item }
+    }
+
+    /// The dwell offer needs the row of the page under the viewport centre,
+    /// not necessarily the stored reading page. Use the same strip that hit it.
+    func readingHit(_ p: CGPoint) -> (file: BoardBlock, focusFrame: CGRect)? {
+        resolveHit(p, reading: true) { item, strip in
+            (item, strip?.row(at: item.page) ?? item.frame)
+        }
+    }
+
+    private func resolveHit<Result>(_ p: CGPoint, reading: Bool,
+                                    result: (BoardBlock, PDFPageStrip?) -> Result) -> Result? {
         let contact = CGRect(origin: p, size: .zero).insetBy(dx: -0.001, dy: -0.001)
         for (_, candidate) in candidates(in: contact).reversed() {
             var item = candidate
@@ -1907,11 +1932,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 let local = p.applying(item.worldToPDF)
                 guard let page = reading ? layout.readingPage(at: local) : layout.hit(local) else { continue }
                 item.page = page
-                return item
+                return result(item, layout)
             }
             let delta = CGPoint(x: p.x - item.frame.midX, y: p.y - item.frame.midY)
                 .applying(CGAffineTransform(rotationAngle: -item.rotation))
-            if abs(delta.x) <= item.frame.width / 2 && abs(delta.y) <= item.frame.height / 2 { return item }
+            if abs(delta.x) <= item.frame.width / 2 && abs(delta.y) <= item.frame.height / 2 { return result(item, nil) }
         }
         return nil
     }
@@ -2783,8 +2808,14 @@ extension CanvasController {
         let page = pages.index(visible.midY)
         if currentPage != page { currentPage = page }
         let z = canvas.zoomScale
+        let clip = PageClip(rows: pages.visible(visible), zoom: z, offset: offset)
+        // Layout, selection and scroll callbacks can repeat the exact same viewport.
+        // Always constrain scrolling and publish the current page before considering reuse.
+        if clip == appliedPageClip, canvas.layer.mask === paperMask, objects.layer.mask === objectMask,
+           paperMask.frame == canvas.bounds, objectMask.frame == objects.bounds,
+           paperMask.path != nil, objectMask.path != nil { return }
         let shape = CGMutablePath()
-        for i in pages.visible(visible) {
+        for i in clip.rows {
             shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: z, y: z)).offsetBy(dx: -x, dy: -y))
         }
         CATransaction.begin()
@@ -2796,6 +2827,7 @@ extension CanvasController {
         if canvas.layer.mask !== paperMask { canvas.layer.mask = paperMask }
         if objects.layer.mask !== objectMask { objects.layer.mask = objectMask }
         CATransaction.commit()
+        appliedPageClip = clip
     }
 
     func showPage(_ index: Int) {

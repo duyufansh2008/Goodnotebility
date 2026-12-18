@@ -3,6 +3,16 @@ name: iPad split XCTest pilot
 on:
   workflow_dispatch:
     inputs:
+      sparse_plan_checkout:
+        description: "Use a verified sparse checkout for the Linux matrix planner only"
+        type: boolean
+        required: false
+        default: false
+      parallel_core:
+        description: "Measure two XCTest workers for the five audited Core cases (disposable Mac only)"
+        type: boolean
+        required: false
+        default: false
       native_compilation_cache:
         description: "Measure native compilation caching (fresh local store, emits Xcode remarks)"
         type: boolean
@@ -44,11 +54,36 @@ jobs:
       orders: ${{ steps.plan.outputs.orders }}
       attempt: ${{ steps.plan.outputs.attempt }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Try and verify a scoped checkout for the matrix planner only
+        id: narrow
+        if: inputs.sparse_plan_checkout
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          # This is the public repository verified by authorize. No token or
+          # persisted credential is supplied for this optional read-only clone.
+          if [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+            git -c credential.helper= clone --quiet --no-checkout --filter=blob:none --depth=1 --no-tags --single-branch --branch main \
+              https://github.com/duyufansh2008/Goodnotebility.git narrow-plan &&
+            [[ "$(git -C narrow-plan rev-parse HEAD)" == "$GITHUB_SHA" ]] &&
+            git -C narrow-plan -c credential.helper= sparse-checkout set --cone tools/ci ios/ci ios/MilesWriteTests ios/MilesWriteUITests \
+              ios/TestPlans ios/MilesWrite.xcodeproj/xcshareddata/xcschemes &&
+            git -C narrow-plan -c credential.helper= checkout --quiet --detach "$GITHUB_SHA" &&
+            (cd narrow-plan && python3 -I -B tools/ci/prove_plan_checkout.py "$GITHUB_SHA"); then
+            echo 'verified=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Using a separate full checkout for planning.'
+          fi
+      - name: Check out the full tree for the default or fallback plan
+        if: steps.narrow.outputs.verified != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
+          path: full-plan
           persist-credentials: false
       - id: plan
+        working-directory: ${{ steps.narrow.outputs.verified == 'true' && 'narrow-plan' || 'full-plan' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -122,7 +157,8 @@ jobs:
           retention-days: 1
 
   shard:
-    name: 'iPad ${{ matrix.id }} [t1:${{ needs.products.outputs.profile }}:${{ matrix.inventory }}]'
+    # Do not mix experimental Core timings into the serial scheduler's samples.
+    name: "iPad ${{ matrix.id }} [t1:${{ needs.products.outputs.profile }}:${{ matrix.inventory }}]${{ inputs.parallel_core && matrix.id == 'core' && ' Core×2' || '' }}"
     needs: [plan, products]
     runs-on: xcode-27
     timeout-minutes: 60
@@ -159,6 +195,9 @@ jobs:
       - name: Run only this shard on a fresh iPad and attest its results
         env:
           WORK: ${{ steps.setup.outputs.work }}
+          MILES_PARALLEL_CORE: ${{ inputs.parallel_core && matrix.id == 'core' && 'true' || 'false' }}
+          # Private pools must attest that the whole VM is discarded after each job.
+          MILES_DISPOSABLE_MAC: ${{ vars.MILES_DISPOSABLE_XCODE_27 }}
           PRODUCT_SHA256: ${{ needs.products.outputs.sha256 }}
           SIM_SPEC: ${{ needs.products.outputs.simulator }}
         run: |

@@ -611,6 +611,11 @@ extension DocsTests {
         item.page = 36
         canvas.apply(item, centerNew: false)
         XCTAssertEqual(canvas.hit(canvas.boardCenter)?.page, 36)
+        let firstRow = try XCTUnwrap(canvas.readingHit(CGPoint(x: item.frame.midX, y: item.frame.midY)))
+        XCTAssertEqual(firstRow.file.id, item.id)
+        XCTAssertEqual(firstRow.file.page, 0) // Stored reading page is 36.
+        XCTAssertEqual(firstRow.focusFrame, item.frame)
+        XCTAssertEqual(canvas.readingHit(canvas.boardCenter)?.focusFrame, item.focusFrame)
         XCTAssertTrue(item.isVisible(in: canvas.visible))
         XCTAssertFalse(item.frame.intersects(canvas.visible))
         let views = canvas.view.subviews.flatMap { $0.subviews }.compactMap { $0 as? PDFPageTile }
@@ -634,6 +639,7 @@ extension DocsTests {
         XCTAssertNotNil(flip.pageInk?[36])
         XCTAssertNil(canvas.hit(flip.focusCenter))
         XCTAssertEqual(canvas.hit(flip.focusCenter, reading: true)?.page, 2)
+        XCTAssertEqual(canvas.readingHit(flip.focusCenter)?.focusFrame, flip.focusFrame)
         flip.mode = "double"
         flip.page = 36
         canvas.apply(flip, centerNew: false)

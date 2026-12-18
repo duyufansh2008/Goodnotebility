@@ -45,6 +45,32 @@ struct NotePages: Codable, Equatable {
 
     func visible(_ rect: CGRect) -> ClosedRange<Int> { index(rect.minY)...index(rect.maxY) }
 
+    /// Physical ownership, not nearest centre: a stroke/object that crosses a
+    /// gutter, hangs outside the sheet, or belongs to the reserved blank
+    /// writing area must stay in the complete editor.
+    func ownedSheetIndex(for rect: CGRect) -> Int? {
+        guard !rect.isNull, !rect.isInfinite, !rect.isEmpty,
+              rect.minX.isFinite, rect.maxX.isFinite, rect.minY.isFinite, rect.maxY.isFinite else { return nil }
+        let sheet = index(rect.midY)
+        guard sheets.indices.contains(sheet), frame(sheet).contains(rect) else { return nil }
+        return sheet
+    }
+
+    /// Partial windows may paint only when they cover every actual sheet in
+    /// the viewport. Never paint a missing cold sheet as blank paper or reveal
+    /// a neighbour under a new geometry after rotation/Split View.
+    func coveredOpeningSheets(in viewport: CGRect, resident: ClosedRange<Int>) -> [Int]? {
+        guard !viewport.isNull, !viewport.isInfinite, !viewport.isEmpty,
+              viewport.minX.isFinite, viewport.maxX.isFinite, viewport.minY.isFinite, viewport.maxY.isFinite,
+              sheets.indices.contains(resident.lowerBound), sheets.indices.contains(resident.upperBound)
+        else { return nil }
+        let intersecting = visible(viewport).filter { i in
+            sheets.indices.contains(i) && frame(i).intersects(viewport)
+        }
+        guard !intersecting.isEmpty, intersecting.allSatisfy(resident.contains) else { return nil }
+        return intersecting
+    }
+
     static func fit(_ size: CGSize) -> CGFloat {
         let landscape = size.width > size.height && size.width >= 820
         let side: CGFloat = size.width > 700 ? 84 : 20
@@ -243,19 +269,12 @@ struct PagedOwnership: Equatable {
         guard (1...1_024).contains(pages.sheets.count), pages.valid, ink.count <= 32_768,
               blocks.count <= 2_048, groups.count <= ink.count else { return nil }
         var shards = pages.sheets.map { Sheet(id: $0.id) }
-        func owner(_ box: CGRect) -> Int? {
-            guard !box.isNull, !box.isInfinite, !box.isEmpty, box.minX.isFinite, box.maxX.isFinite,
-                  box.minY.isFinite, box.maxY.isFinite else { return nil }
-            let sheet = pages.index(box.midY)
-            guard pages.sheets.indices.contains(sheet), pages.frame(sheet).contains(box) else { return nil }
-            return sheet
-        }
         // Do not split an existing lasso group, guess ownership from its
         // centroid, or quietly discard stale or ambiguous group mappings.
         var groupOwners = [String: UUID]()
         var seenGroupKeys = Set<String>()
         for (slot, item) in ink.enumerated() {
-            guard let page = owner(item.bounds) else { return nil }
+            guard let page = pages.ownedSheetIndex(for: item.bounds) else { return nil }
             if let group = groups[item.key] {
                 guard seenGroupKeys.insert(item.key).inserted,
                       groupOwners[group].map({ $0 == shards[page].id }) != false else { return nil }
@@ -265,7 +284,7 @@ struct PagedOwnership: Equatable {
         }
         guard seenGroupKeys.count == groups.count else { return nil }
         for (slot, bounds) in blocks.enumerated() {
-            guard let page = owner(bounds) else { return nil }
+            guard let page = pages.ownedSheetIndex(for: bounds) else { return nil }
             shards[page].blocks.append(slot)
         }
         return PagedOwnership(sheets: shards)
@@ -480,7 +499,8 @@ final class OpeningPaperView: UIView {
         let x = min(max(-side, center.x*z - bounds.width/2), width - bounds.width + side)
         let y = max(-top, min(center.y*z - bounds.height/2, pages.frame(pages.count - 1).maxY*z - bounds.height + 96))
         let world = CGRect(x: x/z, y: y/z, width: bounds.width/z, height: bounds.height/z)
-        for i in pages.visible(world) where resident.contains(i) {
+        guard let visible = pages.coveredOpeningSheets(in: world, resident: resident) else { return }
+        for i in visible {
             let f = pages.frame(i)
             g.saveGState()
             g.translateBy(x: f.minX*z-x, y: f.minY*z-y)

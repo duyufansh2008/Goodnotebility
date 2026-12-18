@@ -271,7 +271,7 @@ actor NotebookChunkLab {
     // wrong-owner or corrupt revisions never fall back to unrelated or newer content.
     func portableRevision(_ revision: Revision, book: Notebook, scope: String, root: URL = .cachesDirectory) throws -> Data {
         let namespace = try Self.namespace(book: book, scope: scope)
-        let db = try ChunkDatabase(folder: Self.folder(namespace, root: root, create: false), readOnly: true)
+        let db = try ChunkDatabase(folder: Self.folder(namespace, root: root, create: false), access: .readOnly)
         try db.exec("BEGIN")
         defer { try? db.exec("ROLLBACK") }
         guard try db.revisions().contains(revision) else { throw Failure.invalid }
@@ -283,7 +283,7 @@ actor NotebookChunkLab {
 
     func revisions(book: Notebook, scope: String, root: URL = .cachesDirectory) throws -> [Revision] {
         let id = try Self.namespace(book: book, scope: scope)
-        return try ChunkDatabase(folder: Self.folder(id, root: root, create: false), readOnly: true).revisions()
+        return try ChunkDatabase(folder: Self.folder(id, root: root, create: false), access: .readOnly).revisions()
     }
 
     private static func readHead(_ data: Data, bookID: UUID, scope: String) throws -> Head {
@@ -346,16 +346,23 @@ private final class ChunkDatabase {
     private var db: OpaquePointer?
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private var failed: NotebookChunkLab.Failure { .database }
-    init(folder: URL, readOnly: Bool = false) throws {
+    enum Access { case readOnly, recoverExisting, writable }
+    init(folder: URL, access: Access = .writable) throws {
         let file = folder.appendingPathComponent("chunks.sqlite")
-        let flags = (readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)) | SQLITE_OPEN_NOFOLLOW
+        let mode: Int32
+        switch access {
+        case .readOnly: mode = SQLITE_OPEN_READONLY
+        case .recoverExisting: mode = SQLITE_OPEN_READWRITE // VFS may roll back a hot journal; never create a database.
+        case .writable: mode = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
+        }
+        let flags = mode | SQLITE_OPEN_NOFOLLOW
         guard sqlite3_open_v2(file.path, &db, flags, nil) == SQLITE_OK else {
             if let db { sqlite3_close(db) }; db = nil
             throw NotebookChunkLab.Failure.database
         }
         do {
             _ = sqlite3_limit(db, SQLITE_LIMIT_LENGTH, Int32(NotebookChunkLab.maxBlob + 4096))
-            if readOnly { try exec("PRAGMA query_only=ON"); return }
+            if access != .writable { try exec("PRAGMA query_only=ON"); return }
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
             try exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA page_size=4096; PRAGMA max_page_count=24576; PRAGMA temp_store=MEMORY;")
             try exec("CREATE TABLE IF NOT EXISTS chunk(key TEXT PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS revision(serial INTEGER PRIMARY KEY, manifest TEXT NOT NULL, source TEXT NOT NULL); CREATE TEMP TABLE live(key TEXT PRIMARY KEY) WITHOUT ROWID;")
@@ -403,6 +410,19 @@ private final class ChunkDatabase {
         }
         return .init(number: sqlite3_last_insert_rowid(db), manifest: root, source: source)
     }
+    #if DEBUG
+    func anchored(to source: String) throws -> Bool {
+        // A restored root may have the same contents but must not replace the independent canonical anchor.
+        try statement("SELECT 1 FROM revision WHERE serial=1 AND source=?") { s in
+            try bind(source, to: s)
+            switch sqlite3_step(s) {
+            case SQLITE_ROW: return true
+            case SQLITE_DONE: return false
+            default: throw failed
+            }
+        }
+    }
+    #endif
     func contains(_ revision: NotebookChunkLab.Revision) throws -> Bool {
         try statement("SELECT 1 FROM revision WHERE serial=? AND manifest=? AND source=?") { s in
             guard sqlite3_bind_int64(s, 1, revision.number) == SQLITE_OK else { throw failed }
@@ -512,18 +532,24 @@ actor PagedRevisionStage {
         owner = NotebookChunkLab.digest(Data(("MWPagedStage/1/" + book.uuidString + "/" + workspace).utf8))
         directory = root.appendingPathComponent(owner, isDirectory: true)
     }
-    private func open(readOnly: Bool = false) throws -> ChunkDatabase {
+    private func open(_ access: ChunkDatabase.Access = .writable) throws -> ChunkDatabase {
         let fm = FileManager.default
-        if !readOnly && !fm.fileExists(atPath: directory.path) {
+        // Recheck the scratch parent on every access, including a reopen after suspension.
+        let parent = directory.deletingLastPathComponent()
+        let parentInfo = try parent.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        guard parentInfo.isDirectory == true, parentInfo.isSymbolicLink == false,
+              parent.resolvingSymlinksInPath().standardizedFileURL.path == parent.standardizedFileURL.path
+        else { throw NotebookChunkLab.Failure.invalid }
+        if access == .writable && !fm.fileExists(atPath: directory.path) {
             try fm.createDirectory(at: directory, withIntermediateDirectories: false,
                                    attributes: [.protectionKey: FileProtectionType.complete])
         }
         let info = try directory.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
         guard info.isDirectory == true, info.isSymbolicLink == false else { throw NotebookChunkLab.Failure.invalid }
-        return try ChunkDatabase(folder: directory, readOnly: readOnly)
+        return try ChunkDatabase(folder: directory, access: access)
     }
-    private func transaction<T>(_ db: ChunkDatabase, _ body: () throws -> T) throws -> T {
-        try db.exec("BEGIN IMMEDIATE")
+    private func transaction<T>(_ db: ChunkDatabase, snapshot: Bool = false, _ body: () throws -> T) throws -> T {
+        if snapshot { try db.exec("BEGIN DEFERRED") } else { try db.exec("BEGIN IMMEDIATE") }
         do {
             let result = try body()
             try Task.checkCancellation()
@@ -720,6 +746,7 @@ actor PagedRevisionStage {
         return complete
     }
     struct ResidentSheet: Sendable {
+        let index: Int // Absolute zero-based position in this immutable manifest, not in the window.
         let id: UUID
         let drawing: PKDrawing
         let blocks: [BoardBlock]
@@ -732,13 +759,14 @@ actor PagedRevisionStage {
     // Never cache a second window. Replacing this value drops cold page data;
     // the full export path cannot accept Window or ResidentSheet.
     func window(revision: Receipt, active: UUID) throws -> Window {
-        let db = try open(readOnly: true)
+        let db = try open(.readOnly)
         try pinned(revision, db)
         let head = try manifest(revision.version, db)
         guard let i = head.pages.firstIndex(where: { $0.id == active }) else { throw NotebookChunkLab.Failure.changed }
         let range = max(0, i - 1)...min(head.pages.count - 1, i + 1)
         var remaining = 4 * 1024 * 1024
-        let sheets = try head.pages[range].map { page -> ResidentSheet in
+        let sheets = try range.map { index -> ResidentSheet in
+            let page = head.pages[index]
             try Task.checkCancellation()
             if let key = page.content {
                 let bytes = try db.bytes(key, budget: remaining)
@@ -746,17 +774,60 @@ actor PagedRevisionStage {
                 let local = try BoardStore.readBackup(bytes)
                 guard page.ink.count == local.drawing.strokes.count, page.objects.count == local.blocks.count,
                       local.pages == nil else { throw NotebookChunkLab.Failure.invalid }
-                return ResidentSheet(id: page.id, drawing: local.drawing, blocks: local.blocks)
+                return ResidentSheet(index: index, id: page.id, drawing: local.drawing, blocks: local.blocks)
             }
             guard page.ink.isEmpty, page.objects.isEmpty else { throw NotebookChunkLab.Failure.invalid }
-            return ResidentSheet(id: page.id, drawing: PKDrawing(), blocks: [])
+            return ResidentSheet(index: index, id: page.id, drawing: PKDrawing(), blocks: [])
         }
         return Window(revision: revision, active: active, sheets: sheets)
     }
-    func portable(_ receipt: Receipt) throws -> Data {
-        let db = try open(readOnly: true)
+    // This type cannot be manufactured from an editor Window. Both the inspected bytes and
+    // their receipt describe a single complete snapshot, including every nonresident page.
+    struct CompleteArchive: Sendable {
+        let revision: Receipt
+        let bytes: Data
+        fileprivate init(revision: Receipt, bytes: Data) {
+            self.revision = revision
+            self.bytes = bytes
+        }
+    }
+    private func archive(_ receipt: Receipt, _ db: ChunkDatabase) throws -> CompleteArchive {
         try pinned(receipt, db)
-        return try reconstruct(receipt.version, db)
+        return try CompleteArchive(revision: receipt, bytes: reconstruct(receipt.version, db))
+    }
+    // An explicit history operation. A retained revision is valid even when it is not current.
+    func completeArchive(at receipt: Receipt) throws -> CompleteArchive {
+        let db = try open(.readOnly)
+        return try transaction(db, snapshot: true) { try archive(receipt, db) }
+    }
+    // A save/export consumer that intends to capture the *current* head must not silently
+    // use a stale token. A later edit still needs its own receipt at the destination.
+    func currentArchive(expecting receipt: Receipt) throws -> CompleteArchive {
+        let db = try open(.readOnly)
+        return try transaction(db, snapshot: true) {
+            guard receipt.owner == owner, try db.revisions(onlyLatest: true).first == receipt.version else {
+                throw NotebookChunkLab.Failure.changed
+            }
+            return try archive(receipt, db)
+        }
+    }
+    // Recover an existing disposable stage only if its original complete input still matches
+    // independently supplied canonical bytes. Missing/locked/changed stores and bad cold data
+    // return no candidate; never substitute a blank, resident-only, or earlier revision.
+    func recover(anchoredTo canonical: Data) throws -> CompleteArchive {
+        guard !canonical.isEmpty, canonical.count <= Self.maxBytes else { throw NotebookChunkLab.Failure.unsupported }
+        try Task.checkCancellation()
+        let anchor = NotebookChunkLab.digest(canonical)
+        let db = try open(.recoverExisting)
+        return try transaction(db, snapshot: true) {
+            guard try db.anchored(to: anchor), let head = try db.revisions(onlyLatest: true).first else {
+                throw NotebookChunkLab.Failure.changed
+            }
+            return try archive(Receipt(owner: owner, version: head), db)
+        }
+    }
+    func portable(_ receipt: Receipt) throws -> Data {
+        try completeArchive(at: receipt).bytes
     }
     // Restoration is a new commit. A stale pre-undo token cannot pass CAS after
     // undo/redo returns to byte-identical content (the serial never goes backwards).
