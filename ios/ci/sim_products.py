@@ -198,6 +198,29 @@ def validate_products(root, plan):
             resolve(path, host)
 
 
+def native_cache_settings(identity, scratch, env):
+    # This is an experiment in one trusted workflow, not a new project/runner default.
+    if env.get("MILES_NATIVE_COMPILATION_CACHE") != "true":
+        return []
+    if (env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or env.get("GITHUB_REPOSITORY") != "duyufansh2008/Goodnotebility"
+            or env.get("GITHUB_WORKFLOW_REF") !=
+            "duyufansh2008/Goodnotebility/.github/workflows/ios-split-pilot.yml@refs/heads/main"
+            or env.get("GITHUB_REF") != "refs/heads/main" or env.get("GITHUB_SHA") != identity["sha"]
+            or identity["xcode"].splitlines()[:1] != ["Xcode 27.1"]):
+        print("Native compilation cache: not a supported manual main pilot; using normal settings.",
+              file=sys.stderr)
+        return []
+    # scratch is private, freshly created for build() and never restored or uploaded.
+    # Do not inherit the runner account's CAS or an optional remote-cache plugin.
+    cas = scratch / "CompilationCache.noindex"
+    cas.mkdir(mode=0o700)
+    print("Native compilation cache: using a fresh job-local store; see Xcode remarks for actual reuse.")
+    return ["COMPILATION_CACHE_ENABLE_CACHING=YES", "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES",
+            "COMPILATION_CACHE_CAS_PATH=" + str(cas), "COMPILATION_CACHE_ENABLE_PLUGIN=NO",
+            "COMPILATION_CACHE_REMOTE_SERVICE_PATH="]
+
+
 def build(args, identity):
     jobs = []
     if args.jobs is not None:
@@ -222,7 +245,7 @@ def build(args, identity):
         before = pins(LOCK)
         subprocess.run(common + ["build-for-testing", "-configuration", "Debug", "-destination",
                        "generic/platform=iOS Simulator", "-onlyUsePackageVersionsFromResolvedFile",
-                       "ARCHS=" + identity["arch"], *jobs], cwd=IOS, check=True)
+                       "ARCHS=" + identity["arch"], *jobs, *native_cache_settings(identity, tmp, os.environ)], cwd=IOS, check=True)
         require(pins(LOCK) == before, "resolved package graph changed during build")
         products = tmp / "DerivedData/Build/Products"
         plans = list(products.glob("*.xctestrun"))
