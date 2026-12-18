@@ -257,7 +257,9 @@ extension BoardSearchIndex {
             }
         }
         try hints.save(book)
-        if InkOptions.enabled { Task(priority: .utility) { await self.warm(book) } }
+        if InkOptions.enabled {
+            Task(priority: LocalWorkScheduler.automaticIndexPriority()) { await self.warm(book) }
+        }
         return before
     }
 }

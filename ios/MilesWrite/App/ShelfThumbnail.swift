@@ -27,16 +27,20 @@ actor ShelfThumbnailWorker {
     func image(for book: Notebook, dark: Bool) throws -> UIImage? {
         try Task.checkCancellation()
         let version = try BoardFileVersion(book)
-        let key = (book.store.url.path + (dark ? "/dark" : "/light")) as NSString
+        let key = (book.store.url.path + "/" + book.id.uuidString + (dark ? "/dark" : "/light")) as NSString
         if let entry = entries.object(forKey: key) {
             if entry.version == version { return entry.image }
-            if let cover = entry.pagedCover, let rendered = entry.image, ShelfCheckpoint.withinBudget(version),
-               NotebookChangeSet.Ledger.shared.unchanged(.pagedCover(cover), book: book,
-                   from: entry.version.journalFiles, through: version.journalFiles),
+            // A renamed notebook has a new sync title digest, not a new cover.
+            // Only a witnessed page projection (including a proven blank) may
+            // cross versions; a failed render is not proof of an empty page.
+            if let cover = entry.pagedCover, ShelfCheckpoint.withinBudget(version),
+               (entry.version.journalFiles == version.journalFiles ||
+                NotebookChangeSet.Ledger.shared.unchanged(.pagedCover(cover), book: book,
+                    from: entry.version.journalFiles, through: version.journalFiles)),
                try BoardFileVersion(book) == version {
-                let cost = rendered.cgImage.map { $0.bytesPerRow * $0.height } ?? 1
-                entries.setObject(Entry(version, rendered, pagedCover: cover), forKey: key, cost: cost)
-                return rendered
+                let cost = entry.image?.cgImage.map { $0.bytesPerRow * $0.height } ?? 1
+                entries.setObject(Entry(version, entry.image, pagedCover: cover), forKey: key, cost: cost)
+                return entry.image
             }
         }
         var cover: CGRect?
@@ -179,6 +183,7 @@ enum ShelfCheckpoint {
         let paper: Paper?
         let assets: [String: String]?
         var objects: [BoardBlock] = []
+        var noStoredBlocks = false
 
         enum Fields: String, CodingKey { case paper, assets, blocks }
         init(from decoder: Decoder) throws {
@@ -191,6 +196,7 @@ enum ShelfCheckpoint {
                   c.contains(.blocks) else { return }
             var list = try c.nestedUnkeyedContainer(forKey: .blocks)
             guard let count = list.count, count <= (portable ? 512 : 10_000) else { throw CocoaError(.fileReadCorruptFile) }
+            noStoredBlocks = count == 0
             while !list.isAtEnd && (portable || objects.count < 12) {
                 try Task.checkCancellation()
                 if let b = try Self.object(list.superDecoder(), in: viewport, portable: portable) {
@@ -303,6 +309,7 @@ enum ShelfCheckpoint {
         guard (1...5).contains(base.version) else { return nil }
         var drawings = [try PKDrawing(data: base.strokes)]
         var zoom = base.zoom, center = base.center
+        var matchingJournal = version.suffix == nil
         if let id = base.baseline, let suffix = version.suffix {
             let bytes = try read(store.url.appendingPathExtension("ink"), bytes: suffix.size, limit: journalLimit)
             let prefix = Data(id.uuidString.utf8)
@@ -314,15 +321,15 @@ enum ShelfCheckpoint {
                 let delta = try decoder.decode(Header.self, from: Data(bytes.dropFirst(prefix.count)))
                 guard delta.version == 2 else { return nil }
                 drawings.append(try PKDrawing(data: delta.strokes))
+                matchingJournal = true
                 center = delta.center
                 zoom = delta.zoom
             }
         }
-        let result = try render(base, drawings: drawings, zoom: zoom, center: center, data: data,
-                                dark: dark, localAssetFolder: store.assetFolder)
-        // A shared attachment is a separate file, not witnessed by the base/suffix pair.
-        if result != nil, base.version == 4, let pages = base.pages { pagedCover(pages.frame(0)) }
-        return result
+        return try render(base, drawings: drawings, zoom: zoom, center: center, data: data,
+                          dark: dark, localAssetFolder: store.assetFolder) { cover in
+            if matchingJournal { pagedCover(cover) }
+        }
     }
 
     /// Portable archive only. No BoardStore.load, journal replay, asset folder,
@@ -373,7 +380,8 @@ enum ShelfCheckpoint {
     }
 
     private static func render(_ base: Header, drawings: [PKDrawing], zoom: CGFloat, center: CGPoint,
-                               data: Data, dark: Bool, localAssetFolder: URL?) throws -> UIImage? {
+                               data: Data, dark: Bool, localAssetFolder: URL?,
+                               pagedCover: (CGRect) -> Void = { _ in }) throws -> UIImage? {
         let decoder = PropertyListDecoder()
         let portable = localAssetFolder == nil
         decoder.userInfo[portableKey] = portable
@@ -498,6 +506,13 @@ enum ShelfCheckpoint {
             }
         }
         try Task.checkCancellation()
+        // Valid, self-contained paged archives alone can certify a cover.
+        // Only an explicitly empty block list and no rendered ink can certify
+        // the placeholder. Failed/unsupported media or a skipped object cannot.
+        if !portable, base.version == 4, base.baseline != nil, content.assets == nil,
+           hasContent || content.noStoredBlocks {
+            pagedCover(world)
+        }
         return hasContent ? image : nil
     }
 }
