@@ -3180,6 +3180,23 @@
         }
       }
     },
+    "已恢复到画板列表": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored to the board list"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已恢復到畫板列表"
+          }
+        }
+      }
+    },
     "画板列表": {
       "extractionState": "manual",
       "localizations": {
