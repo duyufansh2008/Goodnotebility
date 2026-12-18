@@ -381,6 +381,33 @@ extension PencilTests {
         XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [4, 271])
     }
 
+    @MainActor
+    func testDragOriginalFollowsCommittedOrderAndLiveDraftAfterMutations() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "drag-slots.mwpk")
+        let items = (0..<36).map { BoardBlock(id: "item-\($0)", kind: .text, text: "row \($0)") }
+        _ = try BoardStore(url: url).save(Board(blocks: items))
+        let board = makeBoard(url)
+        let last = try XCTUnwrap(items.last)
+        var draft = last
+        draft.title = "live"
+        board.showRecordingDraft(draft)
+        XCTAssertEqual(board.dragOriginal(for: last.id), last)
+        board.change(items[0].id, to: nil)
+        XCTAssertEqual(board.dragOriginal(for: last.id), last) // its old slot shifted
+        var replacement = last
+        replacement.title = "edited"
+        board.change(last.id, to: replacement)
+        XCTAssertEqual(board.dragOriginal(for: last.id), replacement)
+        board.change(last.id, to: nil)
+        XCTAssertEqual(board.dragOriginal(for: last.id), draft)
+        board.showRecordingDraft(nil)
+        XCTAssertNil(board.dragOriginal(for: last.id))
+        board.change(last.id, to: last)
+        XCTAssertEqual(board.dragOriginal(for: last.id), last)
+    }
+
     func testPackedSpatialIndexMatchesLinearScanIncludingOversizedBounds() {
         var boxes = [CGRect]()
         for n in 0..<10_000 {
