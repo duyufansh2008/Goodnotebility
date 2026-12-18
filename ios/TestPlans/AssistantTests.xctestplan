@@ -1,0 +1,31 @@
+{
+  "configurations": [
+    {
+      "id": "53B035B0-9D44-438A-A052-B6D47EDAC3C4",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:MilesWrite.xcodeproj",
+        "identifier": "AD749641845AD9281327D8F7",
+        "name": "MilesWriteTests"
+      },
+      "parallelizable": false,
+      "selectedTests": [
+        "AssistantTests",
+        "TutorContextTests",
+        "TutorPracticeTests",
+        "TutorSourcesTests",
+        "TutorStudioTests/testBoundedReviewSourcesAndPagePlacement()",
+        "TutorStudioTests/testHandoutSectionsBecomeIndependentEditableObjects()",
+        "TutorStudioTests/testNumberedHighlightsAndUnicodeLimits()",
+        "TutorStudioTests/testRecordingCheckpointsAreProviderAndAccountScoped()"
+      ]
+    }
+  ],
+  "version": 1
+}

@@ -8,6 +8,10 @@ on:
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
     inputs:
+      unsigned_ipa:
+        description: 'Save an unsigned IPA artifact instead of verification only (not a release)'
+        type: boolean
+        default: false
       sign:
         description: 'Export an Ad Hoc IPA (main only, requires Apple distribution credentials)'
         type: boolean
@@ -17,8 +21,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}-${{ inputs.sign || false }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' && !inputs.sign }}
+  group: ${{ github.workflow }}-${{ github.ref_type == 'tag' && github.run_id || github.ref }}-${{ inputs.sign && 'adhoc' || inputs.unsigned_ipa && 'unsigned' || 'verify' }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && !inputs.sign && !inputs.unsigned_ipa }}
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
@@ -33,11 +37,14 @@ jobs:
       contents: read
       actions: read
     env:
-      IOS_SUITE: ${{ github.event_name == 'pull_request' && 'smoke' || ((github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')) && 'preview') || 'full' }}
+      IOS_SUITE: ${{ github.event_name == 'pull_request' && 'changed' || ((github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')) && 'preview') || 'full' }}
+      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 2  # Keep both parents of the tested PR merge commit.
       - name: Look for full XCTest on this tagged commit
         id: prior
         if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -77,16 +84,18 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 25
-    env:
-      # A main merge annotated [skip ipa] still runs full simulator tests and checks.
-      HOLD_MAIN_PUSH_IPA: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[skip ipa]') }}
     steps:
-      - name: Check signing request
-        if: inputs.sign && github.ref != 'refs/heads/main'
-        run: echo 'Ad Hoc signing is restricted to main.' >&2; exit 1
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Select device verification or explicitly requested artifact
+        id: device
+        env:
+          REQUEST_UNSIGNED: ${{ inputs.unsigned_ipa || false }}
+          REQUEST_SIGN: ${{ inputs.sign || false }}
+        run: |
+          mode=$(bash ios/ci/device-mode.sh)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - run: xcodebuild -version
       - name: Compare native icons and release history to web sources
         run: |
@@ -105,29 +114,34 @@ jobs:
           node ios/ci/check-diagnostic.mjs "$RUNNER_TEMP/diagnostic-fixture.json"
       - name: Check CI routing and signing validation with fixtures
         run: |
+          python3 ios/ci/test_device_mode.py
           python3 ios/ci/test_signing.py
           python3 ios/ci/test_lanes.py
+          python3 ios/ci/test_pr_tests.py
       - name: Check CocoaPods for device build
         run: pod --version
+      - name: Verify unsigned device build without producing an IPA
+        if: steps.device.outputs.mode == 'verify'
+        run: ios/ci/package.sh verify
       - name: Build and verify unsigned device IPA
-        # Do not produce a new IPA from this group of review-only PRs.
-        if: ${{ !inputs.sign && env.HOLD_MAIN_PUSH_IPA != 'true' && (github.event_name != 'pull_request' || (github.head_ref != 'fix/ios-reliability-20261217' && github.head_ref != 'ci/ios-build-test-streamline' && github.head_ref != 'feat/ios-apple-model-icloud-drive')) }}
+        if: steps.device.outputs.mode == 'unsigned'
         run: ios/ci/package.sh unsigned
       - name: Build and verify signed device IPA
-        if: inputs.sign && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        if: steps.device.outputs.mode == 'adhoc' && inputs.sign && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
           IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
           IOS_ADHOC_PROFILE_BASE64: ${{ secrets.IOS_ADHOC_PROFILE_BASE64 }}
           IOS_WIDGET_ADHOC_PROFILE_BASE64: ${{ secrets.IOS_WIDGET_ADHOC_PROFILE_BASE64 }}
         run: ios/ci/package.sh adhoc
-      - if: ${{ github.event_name != 'pull_request' && env.HOLD_MAIN_PUSH_IPA != 'true' }}
+      - name: Save requested device artifact
+        if: steps.device.outputs.mode == 'unsigned' || steps.device.outputs.mode == 'adhoc'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: MilesWrite-${{ inputs.sign && 'adhoc' || 'unsigned' }}
+          name: MilesWrite-${{ steps.device.outputs.mode }}
           path: |
-            ios/build/MilesWrite-*.ipa
-            ios/build/MilesWrite-*.ipa.sha256
+            ios/build/MilesWrite-${{ steps.device.outputs.mode }}.ipa
+            ios/build/MilesWrite-${{ steps.device.outputs.mode }}.ipa.sha256
           if-no-files-found: error
           retention-days: 14
 
