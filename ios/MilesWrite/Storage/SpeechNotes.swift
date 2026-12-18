@@ -266,8 +266,8 @@ enum SpeechNotes {
             try route.check(account)
             let text = chapter.prompt
             let scope = [route.scope, route.providerID, language, recording, String(index)]
-            let key = await cache.key(scope, text: text)
-            if !refresh, let cached = await cache.read(key), let points = try? chapter.resolve(cached) {
+            let lookup = await cache.lookup(scope, text: text, reuseReply: !refresh)
+            if let cached = lookup.reply, let points = try? chapter.resolve(cached) {
                 result += points
                 continue
             }
@@ -281,7 +281,7 @@ enum SpeechNotes {
             try Task.checkCancellation()
             let points = try chapter.resolve(reply.answer)
             result += points
-            await cache.save(reply.answer, at: key)
+            await cache.save(reply.answer, at: lookup.key)
         }
         try route?.check(account)
         return try RecordingHighlights.combined(result)
