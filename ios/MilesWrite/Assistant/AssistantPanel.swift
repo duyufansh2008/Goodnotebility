@@ -126,7 +126,6 @@ struct AssistantPanel: View {
                 focusActions
                 if localOCR && !textOnly { selectionReview }
             }
-            tutorBar
             transcript
                 .safeAreaInset(edge: .bottom, spacing: 0) { composer }
                 .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf, .image, .plainText, .commaSeparatedText,
@@ -567,22 +566,22 @@ struct AssistantPanel: View {
     }
 
     private var header: some View {
-        HStack(spacing:2) {
-            Button {
-                openCapture()
-            } label: {
-                HStack(spacing:6) {
-                    if !appleSelected, !textOnly, let preview = preview ?? focus?.selectionImage {
+        let isTextScope = textOnly || appleSelected || (!contextRequested && pages.isEmpty &&
+            (TutorWeb.forcedQuery(message, button: explicitWeb) != nil || autoSearchPreview))
+        return HStack(spacing:2) {
+            HStack(spacing:6) {
+                if !isTextScope {
+                    if let preview = preview ?? focus?.selectionImage {
                         Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
-                            .clipShape(RoundedRectangle(cornerRadius:6))
-                    } else if !appleSelected && !textOnly {
-                        Image(systemName: "viewfinder").frame(width: 28, height: 28)
+                            .clipShape(RoundedRectangle(cornerRadius:6)).accessibilityHidden(true)
+                    } else {
+                        Image(systemName: "viewfinder").frame(width: 28, height: 28).accessibilityHidden(true)
                     }
-                    Text(LocalizedStringKey(textOnly || appleSelected || autoSearchPreview ? "仅文字" :
-                        focus == nil ? "本次画面" : "圈选笔迹"))
-                        .font(.subheadline.weight(.medium)).lineLimit(1)
-                }.frame(minHeight:44)
-            }.accessibilityLabel("检查本次画面").accessibilityIdentifier("chat-capture").disabled(request != nil || !ready)
+                }
+                Text(LocalizedStringKey(isTextScope ? "仅文字" : focus == nil ? "本次画面" : "圈选笔迹"))
+                    .font(.subheadline.weight(.medium)).lineLimit(1)
+            }.frame(minHeight:44)
+                .accessibilityElement(children: .combine).accessibilityIdentifier("chat-scope-summary")
             Spacer(minLength:0)
             historyMenu.disabled(request != nil || !ready)
             if let expand {
@@ -600,30 +599,6 @@ struct AssistantPanel: View {
             } label: { DeskIcon("close",size:17).frame(width:44,height:44).contentShape(Rectangle()) }
                 .accessibilityLabel("关闭画布助教").accessibilityIdentifier("chat-close")
         }.padding(.horizontal,12).padding(.top,6).foregroundStyle(.primary)
-    }
-
-    private var tutorBar: some View {
-        ScrollView(.horizontal,showsIndicators:false) {
-            HStack(spacing:16) {
-                if receipt != nil {
-                    Button("撤销助教操作",systemImage:"arrow.uturn.backward",action:undoPlan).disabled(request != nil)
-                }
-                if let openGraph {
-                    Button {
-                        let target = !textOnly && focus == nil && includeBoard ? blocks().first { $0.id == selectedID && $0.mathGraph != nil } : nil
-                        openGraph(GraphLaunch(target:target,sketch:textOnly ? nil : focus.map(permittedFocusImage),
-                            captured:textOnly ? nil : GraphSketch.selection(focus?.ink),prompt:message,assistant:true))
-                    } label: {
-                        Label(LocalizedStringKey(focus == nil ? "数学与经济学作图" : "AI 整理草图"),systemImage:"chart.xyaxis.line")
-                    }.disabled(request != nil)
-                }
-                if let search {
-                    Button("搜索画板",systemImage:"magnifyingglass",action:search).labelStyle(.iconOnly)
-                        .accessibilityIdentifier("chat-search")
-                }
-                Button("AI 模型",systemImage:"cpu") { modelSettings = true }.labelStyle(.iconOnly).disabled(request != nil)
-            }.font(.subheadline.weight(.medium)).frame(minHeight:44).padding(.horizontal,16)
-        }.scrollBounceBehavior(.basedOnSize)
     }
 
     private func clearPreview() {
@@ -685,6 +660,7 @@ struct AssistantPanel: View {
                 }
             }
             Section("学习资料") {
+                if let search { Button("搜索画板", systemImage: "magnifyingglass", action: search) }
                 Button("用笔记做自测", systemImage: "list.clipboard", action: openStudyPlan)
                     .disabled(studySurface() == nil || account.workspaceLocked)
                 if let openQuestions { Button("打开题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
@@ -737,7 +713,7 @@ struct AssistantPanel: View {
                         }
                         Text(LocalizedStringKey(appleSelected
                             ? "仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。"
-                            : "助教按需查阅画板文件与录音转写。点左上角查看提问范围。"))
+                            : "直接提问即可。想查看这次提问会用到哪些资料，可打开「更多助教操作」里的「本次提问资料」。"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(thread.turns) { turn in
@@ -769,6 +745,10 @@ struct AssistantPanel: View {
                                 read:{ speech.read($0,id:turn.id) })
                         }
                         actions(turn)
+                    }
+                    if receipt != nil {
+                        Button("撤销助教操作", systemImage: "arrow.uturn.backward", action: undoPlan)
+                            .disabled(request != nil)
                     }
                     if let outgoing = delivery.pending ?? delivery.retry {
                         VStack(alignment: .trailing, spacing: 6) {

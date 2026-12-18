@@ -10966,19 +10966,19 @@
         }
       }
     },
-    "助教按需查阅画板文件与录音转写。点左上角查看提问范围。": {
+    "直接提问即可。想查看这次提问会用到哪些资料，可打开「更多助教操作」里的「本次提问资料」。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The tutor can read board files and transcripts as needed. Tap the top left to review what is shared."
+            "value": "Just ask a question. To review what the tutor can use, open More tutor actions and choose What This Question Shares."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "助教按需查閱畫板文件與錄音轉寫。點左上角查看提問範圍。"
+            "value": "直接提問即可。想查看這次提問會用到哪些資料，可打開「更多助教操作」裡的「本次提問資料」。"
           }
         }
       }
