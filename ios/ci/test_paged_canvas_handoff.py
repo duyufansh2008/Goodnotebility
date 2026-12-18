@@ -50,6 +50,17 @@ class Handoff(unittest.TestCase):
         self.assertNotIn("removeFromSuperview", GATE)
         self.assertNotIn("Task.sleep", GATE)
 
+    def test_read_only_format_proves_fresh_original_and_cold_content_and_never_writes(self):
+        self.assertIn("head.format == 2 && head.retainedOriginal == revision.source", STORE)
+        self.assertIn("if head.format == 2 { _ = try reconstruct(revision.version, db) }", STORE)
+        self.assertIn("guard unpacked == bytes", STORE)
+        self.assertIn("return WholeRead(bytes: exact, active: active)", STORE)
+        self.assertIn("BoardStore.hasPrefix(strokes, original.drawing)", STORE)
+        self.assertIn("guard old.format == 1, edits.count", STORE)
+        self.assertIn("try manifest(expected.version, db).format != 1", STORE)
+        self.assertIn("try manifest(retained.version, db).format == 1", STORE)
+        self.assertIn("guard window.allowsStagedWrites, let active", STORE)
+
     def test_actual_store_reads_one_version_and_binds_physical_copy(self):
         full = STORE.split("func completeHandoff", 1)[1].split("func recover", 1)[0]
         self.assertIn("transaction(db, snapshot: true)", full)

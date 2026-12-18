@@ -519,6 +519,7 @@ actor PagedRevisionStage {
         let ink: Int
         let objects: Int
         let pages: [Page]
+        let retainedOriginal: String? // Format 2 only: exact portable bytes, never editable from pages.
     }
     private static let maxBytes = 24 * 1024 * 1024
     private static let maxManifest = 2 * 1024 * 1024
@@ -591,7 +592,9 @@ actor PagedRevisionStage {
     private func manifest(_ revision: NotebookChunkLab.Revision, _ db: ChunkDatabase) throws -> Manifest {
         let bytes = try db.bytes(revision.manifest, budget: Self.maxManifest)
         let head = try PropertyListDecoder().decode(Manifest.self, from: bytes)
-        guard head.format == 1, head.owner == owner, (1...1024).contains(head.pages.count),
+        guard (head.format == 1 && head.retainedOriginal == nil) ||
+              (head.format == 2 && head.retainedOriginal == revision.source),
+              head.owner == owner, (1...1024).contains(head.pages.count),
               Set(head.pages.map(\.id)).count == head.pages.count, (0...32_768).contains(head.ink),
               (0...2_048).contains(head.objects) else { throw NotebookChunkLab.Failure.invalid }
         return head
@@ -600,10 +603,26 @@ actor PagedRevisionStage {
     // change B's rank table but is not a reason to write B's immutable payload.
     func stage(complete bytes: Data, over expected: Receipt?) throws -> Result {
         guard let plan = try BoardStore.inspectPortablePageOwnership(bytes) else { throw NotebookChunkLab.Failure.unsupported }
+        return try persist(complete: bytes, plan: plan, over: expected, retainingOriginal: false)
+    }
+
+    /// Isolated compatibility handoff, not a new writable source. Derive a
+    /// verifiable view of the pages, but return the exact retained archive to the
+    /// complete editor. The same stage cannot later promote this into a writer.
+    func retainReadOnlyArchive(complete bytes: Data) throws -> Result {
+        let layout = try BoardStore.portablePageLayout(bytes).get()
+        return try persist(complete: bytes, plan: layout.plan, over: nil, retainingOriginal: true)
+    }
+
+    private func persist(complete bytes: Data, plan: PagedOwnership, over expected: Receipt?,
+                         retainingOriginal: Bool) throws -> Result {
         let input = try BoardStore.readBackup(bytes)
         let db = try open()
         return try transaction(db) {
             try match(expected, db)
+            if let expected, try manifest(expected.version, db).format != 1 {
+                throw NotebookChunkLab.Failure.unsupported
+            }
             var metadata = input
             metadata.drawing = PKDrawing(); metadata.blocks = []
             // Groups belong to the root; a standalone metadata-only Board
@@ -630,15 +649,22 @@ actor PagedRevisionStage {
             let envelope = RootMetadata(board: meta, groups: input.inkGroups)
             let encoder = PropertyListEncoder()
             encoder.outputFormat = .binary
-            let root = Manifest(format: 1, owner: owner, metadata: try blob(encoder.encode(envelope), db).key,
-                                ink: strokes.count, objects: input.blocks.count, pages: pages)
+            let original = retainingOriginal ? try blob(bytes, db).key : nil
+            let root = Manifest(format: retainingOriginal ? 2 : 1, owner: owner,
+                                metadata: try blob(encoder.encode(envelope), db).key,
+                                ink: strokes.count, objects: input.blocks.count, pages: pages,
+                                retainedOriginal: original)
             let encoded = try encoder.encode(root)
             guard encoded.count <= Self.maxManifest else { throw NotebookChunkLab.Failure.unsupported }
             let key = try blob(encoded, db).key
             let row = try db.append(root: key, source: NotebookChunkLab.digest(bytes))
             // Use the cold reader, never compare just IDs or just ink counts.
             let unpacked = try reconstruct(row, db)
-            guard try Self.sameArchive(unpacked, bytes) else { throw NotebookChunkLab.Failure.invalid }
+            if retainingOriginal {
+                guard unpacked == bytes else { throw NotebookChunkLab.Failure.invalid }
+            } else {
+                guard try Self.sameArchive(unpacked, bytes) else { throw NotebookChunkLab.Failure.invalid }
+            }
             return Result(receipt: Receipt(owner: receiptOwner, version: row), newPageBlobs: writes)
         }
     }
@@ -655,7 +681,7 @@ actor PagedRevisionStage {
         return try transaction(db) {
             try match(expected, db)
             let old = try manifest(expected.version, db)
-            guard edits.count <= 32_768 - old.ink else { throw NotebookChunkLab.Failure.unsupported }
+            guard old.format == 1, edits.count <= 32_768 - old.ink else { throw NotebookChunkLab.Failure.unsupported }
             let envelope = try PropertyListDecoder().decode(RootMetadata.self, from: db.bytes(old.metadata, budget: Self.maxManifest))
             let metadata = try BoardStore.readBackup(db.bytes(envelope.board, budget: Self.maxBytes))
             guard let geometry = metadata.pages, geometry.sheets.map(\.id) == old.pages.map(\.id) else {
@@ -703,7 +729,7 @@ actor PagedRevisionStage {
                 updated[index] = Page(id: page.id, ink: page.ink + changes.map { $0.rank }, objects: page.objects, content: stored.key)
             }
             let root = Manifest(format: 1, owner: owner, metadata: old.metadata,
-                                ink: old.ink + edits.count, objects: old.objects, pages: updated)
+                                ink: old.ink + edits.count, objects: old.objects, pages: updated, retainedOriginal: nil)
             let encoder = PropertyListEncoder(); encoder.outputFormat = .binary
             let bytes = try encoder.encode(root)
             guard bytes.count <= Self.maxManifest else { throw NotebookChunkLab.Failure.unsupported }
@@ -722,10 +748,16 @@ actor PagedRevisionStage {
         }
     }
     private struct RootMetadata: Codable { let board: String; let groups: [String: String] }
-    private static func sameArchive(_ lhs: Data, _ rhs: Data) throws -> Bool {
-        guard let a = try PropertyListSerialization.propertyList(from: lhs, format: nil) as? NSDictionary,
-              let b = try PropertyListSerialization.propertyList(from: rhs, format: nil) as? NSDictionary else { return false }
-        return a.isEqual(b) // includes the entire opaque PKDrawing and original solid indices
+    private static func sameArchive(_ lhs: Data, _ rhs: Data, includingNativeBytes: Bool = true) throws -> Bool {
+        guard var a = try PropertyListSerialization.propertyList(from: lhs, format: nil) as? [String: Any],
+              var b = try PropertyListSerialization.propertyList(from: rhs, format: nil) as? [String: Any] else { return false }
+        if !includingNativeBytes {
+            // Safe only for read-only use: the returned archive is the other,
+            // exact authenticated original; no native bytes are rewritten.
+            a.removeValue(forKey: "strokes")
+            b.removeValue(forKey: "strokes")
+        }
+        return NSDictionary(dictionary: a).isEqual(NSDictionary(dictionary: b)) // includes original solid indices
     }
     private struct WholeRead {
         let bytes: Data
@@ -770,6 +802,17 @@ actor PagedRevisionStage {
         board.drawing = PKDrawing(strokes: strokes); board.blocks = objects; board.inkGroups = envelope.groups
         let complete = try BoardStore.encode(board)
         guard complete.count <= Self.maxBytes else { throw NotebookChunkLab.Failure.unsupported }
+        if let retained = head.retainedOriginal {
+            // The whole+page proof must be fresh even when the untouched original is available.
+            // Never return an original while one required cold chunk is missing or changed.
+            let exact = try get(retained)
+            guard exact.count <= Self.maxBytes else { throw NotebookChunkLab.Failure.unsupported }
+            let original = try BoardStore.readBackup(exact)
+            guard try Self.sameArchive(complete, exact, includingNativeBytes: false),
+                  original.drawing.strokes.count == strokes.count,
+                  BoardStore.hasPrefix(strokes, original.drawing) else { throw NotebookChunkLab.Failure.invalid }
+            return WholeRead(bytes: exact, active: active)
+        }
         return WholeRead(bytes: complete, active: active)
     }
     struct ResidentSheet: Sendable {
@@ -782,20 +825,26 @@ actor PagedRevisionStage {
         let revision: Receipt
         let active: UUID
         let sheets: [ResidentSheet]
+        let allowsStagedWrites: Bool
     }
     // Never cache a second window. Replacing this value drops cold page data;
     // the full export path cannot accept Window or ResidentSheet.
     func window(revision: Receipt, active: UUID) throws -> Window {
         let db = try open(.readOnly)
-        try pinned(revision, db)
-        let head = try manifest(revision.version, db)
-        guard let i = head.pages.firstIndex(where: { $0.id == active }) else { throw NotebookChunkLab.Failure.changed }
-        let range = max(0, i - 1)...min(head.pages.count - 1, i + 1)
-        var remaining = 4 * 1024 * 1024
-        let sheets = try range.map { index in
-            try readSheet(index, of: head, db: db, remaining: &remaining)
+        return try transaction(db, snapshot: true) {
+            try pinned(revision, db)
+            let head = try manifest(revision.version, db)
+            // This compatibility-only path never treats a healthy visible page as
+            // proof of a sound archive. No reusable cross-transaction receipt is cached.
+            if head.format == 2 { _ = try reconstruct(revision.version, db) }
+            guard let i = head.pages.firstIndex(where: { $0.id == active }) else { throw NotebookChunkLab.Failure.changed }
+            let range = max(0, i - 1)...min(head.pages.count - 1, i + 1)
+            var remaining = 4 * 1024 * 1024
+            let sheets = try range.map { index in
+                try readSheet(index, of: head, db: db, remaining: &remaining)
+            }
+            return Window(revision: revision, active: active, sheets: sheets, allowsStagedWrites: head.format == 1)
         }
-        return Window(revision: revision, active: active, sheets: sheets)
     }
     private func readSheet(_ index: Int, of head: Manifest, db: ChunkDatabase,
                            remaining: inout Int, limit: Int = .max) throws -> ResidentSheet {
@@ -890,6 +939,8 @@ actor PagedRevisionStage {
         let db = try open()
         return try transaction(db) {
             try match(expected, db); try pinned(retained, db)
+            guard try manifest(expected.version, db).format == 1,
+                  try manifest(retained.version, db).format == 1 else { throw NotebookChunkLab.Failure.unsupported }
             _ = try reconstruct(retained.version, db)
             return try Receipt(owner: receiptOwner, version: db.append(root: retained.version.manifest, source: retained.version.source))
         }
@@ -934,7 +985,7 @@ final class PagedNativeInkGate {
     /// The synthetic host installs its active sheet in world coordinates. No
     /// scroll offset, zoom, predicted stroke, or neighbour is ever written here.
     static func bind(_ surface: PKCanvasView, to window: PagedRevisionStage.Window) -> PagedNativeInkGate? {
-        guard let active = window.sheets.first(where: { $0.id == window.active }) else { return nil }
+        guard window.allowsStagedWrites, let active = window.sheets.first(where: { $0.id == window.active }) else { return nil }
         let actual = surface.drawing
         guard small(actual.strokes), small(active.drawing.strokes),
               actual.strokes.count == active.drawing.strokes.count,

@@ -368,14 +368,22 @@ final class BoardTests: XCTestCase {
         }
     }
 
+    private struct SyntheticStagedHandoff {
+        let receipt: PagedRevisionStage.Receipt
+        // Non-nil only after the strict path independently rejected the original
+        // and the stable test artifact after full reconstruction.
+        let rejectedWritableFixture: Data?
+    }
+
     @MainActor
-    private func strictlyStageSyntheticFixture(_ original: Data, in stage: PagedRevisionStage,
-                                               file: StaticString = #filePath, line: UInt = #line)
-        async throws -> PagedRevisionStage.Result {
-        var fixture = original
+    private func stageSyntheticHandoff(_ original: Data, in stage: PagedRevisionStage,
+                                       file: StaticString = #filePath, line: UInt = #line)
+        async throws -> SyntheticStagedHandoff {
+        var fixture = original, originalWasOpaque = false
         switch try BoardStore.portablePagePreflight(original) {
         case .success: break
         case .failure(.opaqueInkRoundTrip):
+            originalWasOpaque = true
             // This is a separate test artifact. A customer's opaque archive
             // cannot be silently normalized, and strict admission must reject it.
             do {
@@ -408,10 +416,14 @@ final class BoardTests: XCTestCase {
         }
         try requireSupportedPagedFixture(fixture, file: file, line: line)
         do {
-            return try await stage.stage(complete: fixture, over: nil)
+            let writable = try await stage.stage(complete: fixture, over: nil)
+            return SyntheticStagedHandoff(receipt: writable.receipt, rejectedWritableFixture: nil)
+        } catch NotebookChunkLab.Failure.invalid where originalWasOpaque {
+            print("PR119-COMPAT: strict writable assembly rejected; checking only exact read-only fallback and complete-editor handoff")
+            let retained = try await stage.retainReadOnlyArchive(complete: original)
+            return SyntheticStagedHandoff(receipt: retained.receipt, rejectedWritableFixture: fixture)
         } catch {
-            XCTFail("Native archival preflight passed; strict full reconstruction rejected the test fixture: \(error)",
-                    file: file, line: line)
+            XCTFail("Unexpected strict staging error on a synthetic fixture: \(error)", file: file, line: line)
             throw error
         }
     }
@@ -429,8 +441,12 @@ final class BoardTests: XCTestCase {
                               text: "still required when not visible")
         let seed = try BoardStore.encode(Board(blocks: [cold], pages: pages))
         let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
-        let staged = try await strictlyStageSyntheticFixture(seed, in: stage)
-        _ = try await stage.completeHandoff(expecting: staged.receipt, page: active)
+        let staged = try await stageSyntheticHandoff(seed, in: stage)
+        let initialHandoff = try await stage.completeHandoff(expecting: staged.receipt, page: active)
+        if staged.rejectedWritableFixture != nil { XCTAssertEqual(initialHandoff.archive.bytes, seed) }
+        let initialWindow = try await stage.window(revision: staged.receipt, active: active)
+        XCTAssertEqual(initialWindow.sheets.map(\.index), [0, 1])
+        XCTAssertEqual(initialWindow.allowsStagedWrites, staged.rejectedWritableFixture == nil)
         let folders = try fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)
         let file = try XCTUnwrap(folders.first).appendingPathComponent("chunks.sqlite")
         func corruptOnlyCold() throws {
@@ -465,8 +481,12 @@ final class BoardTests: XCTestCase {
             XCTAssertEqual(sqlite3_changes(db), 1)
         }
         try corruptOnlyCold()
-        let stillVisible = try await stage.window(revision: staged.receipt, active: active)
-        XCTAssertEqual(stillVisible.sheets.map(\.index), [0, 1])
+        if staged.rejectedWritableFixture != nil {
+            do {
+                _ = try await stage.window(revision: staged.receipt, active: active)
+                XCTFail("Read-only fallback must authenticate the cold content even on a new window request")
+            } catch NotebookChunkLab.Failure.database { }
+        }
         do {
             _ = try await stage.completeHandoff(expecting: staged.receipt, page: active)
             XCTFail("A healthy active window or an earlier successful read cannot stand in for a cold hash")
@@ -500,10 +520,34 @@ final class BoardTests: XCTestCase {
         let canonical = scratch.appendingPathComponent("Original.mwpk")
         try original.write(to: canonical, options: .atomic)
         let stage = try PagedRevisionStage(scratch: scratch, book: UUID(), workspace: "synthetic")
-        let staged = try await strictlyStageSyntheticFixture(original, in: stage)
+        let staged = try await stageSyntheticHandoff(original, in: stage)
         let handoff = try await stage.completeHandoff(expecting: staged.receipt, page: active)
         XCTAssertEqual(handoff.active.drawing.strokes.count, 1)
         XCTAssertTrue(handoff.active.blocks.isEmpty)
+        if let rejected = staged.rejectedWritableFixture {
+            XCTAssertEqual(handoff.archive.bytes, original)
+            let window = try await stage.window(revision: staged.receipt, active: active)
+            XCTAssertFalse(window.allowsStagedWrites)
+            let native = PKCanvasView()
+            native.drawing = handoff.active.drawing
+            XCTAssertNil(PagedNativeInkGate.bind(native, to: window))
+            let history = PagedUndoCoordinator(stage: stage, revision: staged.receipt)
+            let ticket = try history.prepare(page: active)
+            XCTAssertThrowsError(try history.activate(ticket, window: window))
+            let existingStroke = try XCTUnwrap(handoff.active.drawing.strokes.first)
+            do {
+                _ = try await stage.appendInk([.init(sheet: active, stroke: existingStroke)], over: staged.receipt)
+                XCTFail("A read-only receipt cannot authorize append even on a valid page")
+            } catch NotebookChunkLab.Failure.unsupported { }
+            do {
+                _ = try await stage.restore(staged.receipt, over: staged.receipt)
+                XCTFail("Read-only receipt cannot authorize staged undo or redo")
+            } catch NotebookChunkLab.Failure.unsupported { }
+            do {
+                _ = try await stage.stage(complete: rejected, over: staged.receipt)
+                XCTFail("Valid preflight must not promote an existing read-only root")
+            } catch NotebookChunkLab.Failure.unsupported { }
+        }
         // A closed, test-only boundary: the normal CanvasController receives
         // the proven COMPLETE bytes on an isolated copy, not the active sheet.
         let copy = BoardStore(url: scratch.appendingPathComponent("NativeEditorCopy.mwpk"))

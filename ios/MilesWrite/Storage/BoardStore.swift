@@ -294,8 +294,24 @@ struct BoardStore {
         }
     }
 
-    /// Report only a category, not private metadata or original PencilKit bytes.
+    /// Strict writable preflight. Never accept an opaque archive whose bytes
+    /// change, even if the OS can still render all public stroke fields.
     static func portablePagePreflight(_ data: Data) throws -> Result<PagedOwnership, PagedPreflightRejection> {
+        switch try portablePageLayout(data) {
+        case .success(let layout):
+            return layout.stableNativeBytes ? .success(layout.plan) : .failure(.opaqueInkRoundTrip)
+        case .failure(let reason): return .failure(reason)
+        }
+    }
+
+    struct PortablePageLayout {
+        let plan: PagedOwnership
+        let stableNativeBytes: Bool
+    }
+
+    /// Partitioning proof for the isolated read-only copy. This is not authority
+    /// to re-encode, rewrite, or omit any original native data.
+    static func portablePageLayout(_ data: Data) throws -> Result<PortablePageLayout, PagedPreflightRejection> {
         try Task.checkCancellation()
         guard data.count <= 24 * 1024 * 1024,
               var source = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
@@ -327,13 +343,12 @@ struct BoardStore {
         // A clean PKDrawing round trip is necessary but not sufficient:
         // byte identity disallows opaque tool/frame fields outside the
         // current PencilKit adapter's known property comparisons.
-        guard originalInk == verifiedInk else { return .failure(.opaqueInkRoundTrip) }
         guard let plan = PagedOwnership.plan(pages,
               ink: board.drawing.strokes.map { .init(bounds: $0.renderBounds, key: $0.groupKey) },
               groups: board.inkGroups, blocks: board.blocks.map(\.canvasBounds)) else {
             return .failure(.pageOwnership)
         }
-        return .success(plan)
+        return .success(PortablePageLayout(plan: plan, stableNativeBytes: originalInk == verifiedInk))
     }
 
     static func decode(_ data: Data) throws -> Board {

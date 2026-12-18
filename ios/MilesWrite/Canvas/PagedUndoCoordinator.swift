@@ -65,7 +65,7 @@ final class PagedUndoCoordinator {
 
     /// The host must mount this exact window synchronously on the main actor only after admission.
     func activate(_ ticket: Ticket, window: PagedRevisionStage.Window) throws -> Lease {
-        guard valid, pending == nil, issued?.epoch == ticket.epoch, epoch == ticket.epoch,
+        guard window.allowsStagedWrites, valid, pending == nil, issued?.epoch == ticket.epoch, epoch == ticket.epoch,
               ticket.revision == revision, window.revision == revision, ticket.page == window.active,
               window.sheets.contains(where: { $0.id == window.active }) else { throw Failure.stale }
         let bound = Lease(epoch: epoch, revision: revision, page: window.active)

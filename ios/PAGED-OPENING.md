@@ -96,3 +96,9 @@ xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWrite -configuration 
 没有缓存成功证明：即使回执没变，同一数据库的冷页也可能刚刚被破坏。新增的原生故障用例先成功交接检查，再把同一个冷页块替换为同长度错误数据；活跃窗口仍可读，但新的整本交接必须失败。另有隔离临时副本用例把通过验证的整本字节交给**现有** `CanvasController`，执行产品原来的调页命令、`UndoManager` 撤销/重做和正常保存，核对冷页、笔迹全局排序、原件逐字节不变和工作区未开放时不写入。没有挂到正式编辑器，也未执行这些 Apple 测试；当前 22 项 SQLite/源码与状态检查不替代这些用例。
 
 最窄运行门槛：在可用的 Apple 测试宿主上只运行 `BoardTests/testCompleteHandoffRejectsColdPayloadChangedAtTheSameReceipt` 与 `BoardTests/testVerifiedCompleteHandoffUsesExistingNativePageCommandAndUndoOnACopy`；再在一台支持 Pencil 的 iPad 上实际交替做取消接触与迟到落笔、跨页擦除/套索、锁定和强制退出后重开。旧系统兼容先在最低支持运行时跑上述两个临时副本用例。手势回调顺序、是否在交接时掉笔、真机首笔和内存，不能从静态源码验证。未满足前不安装正式可写分页，不去掉提交后的冷页检查。
+
+### Apple Debug 验证后保留原档的只读交接
+
+[iPad 模拟器验证](https://github.com/duyufansh2008/Goodnotebility/actions/runs/50247217170) 显示，Xcode 27.1 / iPadOS 27.2 上两个合成 v4 文件的元数据和纸页归属不变，但 PencilKit 首次解码后重新编码均增加 22 字节；空画布与两笔墨迹都重现。[独立规范化夹具](https://github.com/duyufansh2008/Goodnotebility/actions/runs/50249644625) 通过了再次读写的原生字节、公开笔迹字段和元数据预检；两项依然在拆页后重建整本的严格校验被拒绝。不能把「现有画板可呈现」等同「分片后保证原样写回」。
+
+因此不改变严格可写准入。独立 Debug 临时库在明确选择只读路径时，可把完整原档保存在绑定修订来源的独立哈希块。第一次读、每次窗口访问及整本交接都重新验证全页、原始绝对笔序、所有公开原生笔迹字段、非笔迹元数据与原档字节；即便当前页健康，冷块缺失或损坏也会拒绝。只读版本不会提升为可写，不可追加墨迹或用于暂存撤销，静态保护覆盖原生写探针绑定。交接得到的是未改写原始完整归档，既有编辑器测试只编辑由它建立的独立完整副本。两项测试的结果仅能证明异常归档拒绝与只读交接，不证明正式分页原地写入、真实 Pencil、锁定、进程恢复或能耗。
