@@ -654,6 +654,7 @@ struct TutorRoute {
     let scope: String
     let personal: TutorProfile?
     var providerID: String { personal?.id.uuidString ?? "managed-admin-v1" }
+    var disclosureReceiver: String { personal?.base.absoluteString ?? "managed:miles.bar:to-tokens:v1" }
 
     @MainActor init(account: CloudAccount) throws {
         guard !account.workspaceLocked else { throw CloudFailure.identity }
@@ -682,7 +683,7 @@ struct TutorRoute {
 
     @MainActor func approve(_ body: TutorJSON, naming: Bool, account: CloudAccount) async throws -> @MainActor () throws -> Void {
         let data = TutorDisclosure.content(body, naming: naming)
-        let receiver = personal?.base.absoluteString ?? "managed:miles.bar:to-tokens:v1"
+        let receiver = disclosureReceiver
         let label = personal?.base.absoluteString ?? "miles.bar → To-Tokens"
         let permissions = TutorPermissions.shared, epoch = TutorPermissions.shared.epoch(scope)
         let validate: @MainActor () throws -> Void = {

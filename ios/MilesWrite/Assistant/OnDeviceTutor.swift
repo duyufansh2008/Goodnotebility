@@ -147,17 +147,21 @@ enum OnDeviceTutor {
                 throw Status.unavailable
             }
             try await validate()
-            let found = await attempt.result
-            let searched = await attempt.used
-            if searched, found?.sources.isEmpty != false {
-                return (String(localized: "未能查到可核对的公开资料。未转用其他服务。"), nil)
-            }
-            let answer = response.tutorTrim.tutorLimit(6000)
-            guard !answer.isEmpty else { throw Status.unavailable }
-            return (answer, found)
+            return try groundedReply(response, evidence: await attempt.result)
         }
         #endif
         throw Status.requiresSystem
+    }
+
+    /// Only used for source-dependent turns. If the model skips its tool, its prose is not
+    /// evidence of live weather or a current deadline.
+    static func groundedReply(_ response: String, evidence: TutorWeb.Result?) throws -> (String, TutorWeb.Result?) {
+        guard let evidence, !evidence.sources.isEmpty else {
+            return (String(localized: "未能查到可核对的公开资料。未转用其他服务。"), nil)
+        }
+        let answer = response.tutorTrim.tutorLimit(6000)
+        guard !answer.isEmpty else { throw Status.unavailable }
+        return (answer, evidence)
     }
 
     private static func respond(_ question: String) async throws -> String {

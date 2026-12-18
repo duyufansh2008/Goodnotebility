@@ -402,6 +402,19 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertTrue(TutorRelayWeb.appleEnabled("workspace2", defaults: defaults))
     }
 
+    func testApplePublicTurnDiscardsUngroundedCurrentAnswer() throws {
+        for missing in [nil, TutorWeb.Result(scope: .web, sources: [])] {
+            let result = try OnDeviceTutor.groundedReply("Unverified forecast fixture", evidence: missing)
+            XCTAssertNil(result.1)
+            XCTAssertFalse(result.0.contains("forecast fixture"))
+        }
+        let row = TutorWeb.Source(title: "Public fixture", url: URL(string: "https://www.hko.gov.hk")!, excerpt: "Fixture")
+        let valid = TutorWeb.Result(scope: .web, sources: [row])
+        let grounded = try OnDeviceTutor.groundedReply("Grounded fixture", evidence: valid)
+        XCTAssertEqual(grounded.0, "Grounded fixture")
+        XCTAssertEqual(grounded.1, valid)
+    }
+
     @MainActor
     func testFirstSearchVerifiesWithSyntheticInputThenSendsOnlyPublicTopic() async throws {
         var profile = try TutorProfile(endpoint: "https://relay.example.com/v1", key: "test-secret", assistant: "demo", naming: "demo")
@@ -415,6 +428,10 @@ final class NativeServicesTests: XCTestCase {
             return .init(status: 200, content: self.relayFixture(search: true, annotations: true))
         }
         let verified = try await TutorRelayWeb.verifiedForSearch(profile, validate: {}, exchange: exchange)
+        XCTAssertNil(profile.searchAccess)
+        XCTAssertEqual(verified.searchAccess?.verification, .responses)
+        XCTAssertTrue(verified.searchAccess?.enabled == true)
+        XCTAssertEqual(TutorRelayWeb.recordingVerification(.unsupported, for: profile).searchAccess?.verification, .unsupported)
         XCTAssertEqual(inputs, [TutorRelayWeb.sample])
         let result = try await TutorRelayWeb.answer(verified, question: query, forced: true, validate: {}, exchange: exchange)
         XCTAssertNotNil(result.evidence)
@@ -438,6 +455,11 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertEqual(TutorPublicTopic.canonical("我在這份筆記寫了機密 A9。香港明日天氣如何？"), "Hong Kong weather forecast tomorrow")
         XCTAssertEqual(TutorPublicTopic.canonical("What's the latest JUPAS deadline? My ID is 123456"), "JUPAS official deadlines")
         XCTAssertNil(TutorPublicTopic.canonical("latest pineapple prices"))
+        for request in ["搜索网页：Stanford tuition", "搜尋網頁：Stanford tuition", "search the web for Stanford tuition"] {
+            XCTAssertEqual(TutorWeb.forcedQuery(request, button: false), request)
+            XCTAssertNil(TutorPublicTopic.query(request, forced: true, originalAuthorized: false))
+            XCTAssertEqual(TutorPublicTopic.query(request, forced: true, originalAuthorized: true), request)
+        }
         for topic in ["HKDSE", "JUPAS", "Apple", "NASA", "James Webb Space Telescope",
                       "International Space Station", "Olympic Games", "United Nations"] {
             for suffix in ["official timetable", "official deadlines", "latest official announcements"] {

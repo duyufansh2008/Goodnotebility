@@ -29881,6 +29881,23 @@
           }
         }
       }
+    },
+    "已找到公开资料。未发送给在线模型整理，以下是原文摘录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Found public sources. They were not sent to an online model for summarization; excerpts appear below."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已找到公開資料。未傳送給網上模型整理，以下是原文摘錄。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

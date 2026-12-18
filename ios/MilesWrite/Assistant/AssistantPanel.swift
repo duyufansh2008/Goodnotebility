@@ -32,7 +32,6 @@ struct AssistantPanel: View {
     var collapse: (() -> Void)? = nil
     var expand: (() -> Void)? = nil
     var expanded = false
-    @State private var mode = "自动"
     @State private var plan: TutorDraft?
     @State private var progressCount = 1
     @State private var receipt: TutorReceipt?
@@ -361,7 +360,6 @@ struct AssistantPanel: View {
         receipt = nil
         course = TutorNotebookStyle()
         styleSheet = false
-        mode = "自动"
         capturedBoard = nil
         capturedArea = nil
         memoryKey = nil
@@ -607,20 +605,6 @@ struct AssistantPanel: View {
     private var tutorBar: some View {
         ScrollView(.horizontal,showsIndicators:false) {
             HStack(spacing:16) {
-                Menu {
-                    Picker("助教模式",selection:$mode) {
-                        ForEach(TutorIntent.modes,id:\.self) { value in
-                            Text(LocalizedStringKey(value)).tag(value)
-                        }
-                    }
-                    Button("助教偏好",systemImage:"slider.horizontal.3") { styleSheet = true }
-                } label: {
-                    HStack(spacing:5) {
-                        Image(systemName:"sparkles")
-                        Text(LocalizedStringKey(mode))
-                        Image(systemName:"chevron.down").font(.caption2)
-                    }
-                }.accessibilityLabel("助教模式").disabled(request != nil)
                 if receipt != nil {
                     Button("撤销助教操作",systemImage:"arrow.uturn.backward",action:undoPlan).disabled(request != nil)
                 }
@@ -684,6 +668,8 @@ struct AssistantPanel: View {
     private var historyMenu: some View {
         Menu {
             Section("对话") {
+                Button("助教偏好", systemImage: "slider.horizontal.3") { styleSheet = true }
+                    .accessibilityIdentifier("chat-preferences")
                 Button("本次提问资料", systemImage: "slider.horizontal.3", action: openCapture)
                 Button("联网查公开资料（仅发送查询）", systemImage: "globe") {
                     contextRequested = false
@@ -711,7 +697,7 @@ struct AssistantPanel: View {
                 Button("学习笔记", systemImage: "bookmark") { openNotes("") }
             }
         } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
-            .accessibilityLabel("更多助教操作")
+            .accessibilityLabel("更多助教操作").accessibilityIdentifier("chat-more")
     }
 
     private func select(_ item: TutorThread) {
@@ -1013,16 +999,18 @@ struct AssistantPanel: View {
         guard !contextRequested, focus == nil, attachment == nil, pages.isEmpty, !pinScreenshot,
               selectedID == nil || textOnly else { return false }
         guard let permit = publicPreviewPermit, TutorPublicTopic.query(message, forced: false, originalAuthorized: permit.originalAuthorized) != nil else { return false }
-        let intent = TutorIntent(message, continuing: false)
-        return !intent.interactive && !intent.hintOnly && intent.route != .plan && intent.route != .graph
+        return publicOnlyIntent(message).permitsPublicOnlyRoute
+    }
+
+    private func publicOnlyIntent(_ text: String) -> TutorIntent {
+        TutorIntent(text, continuing: includeHistory && thread.turns.last?.output?.mathGraph != nil)
     }
 
     private var sharingSummary: [String] {
         // Public-tool routing sends only this question. Never describe the private
         // context switches below as inputs to a search-only request.
         if !contextRequested, pages.isEmpty,
-           (explicitWeb || TutorWeb.command(message) != nil ||
-            autoSearchPreview) {
+           (TutorWeb.forcedQuery(message, button: explicitWeb) != nil || autoSearchPreview) {
             return [String(localized: "仅文字")]
         }
         var items = [String(localized: "提问文字")]
@@ -1071,7 +1059,7 @@ struct AssistantPanel: View {
                         .accessibilityLabel("移除附件")
                 }.disabled(request != nil)
             }
-            if !contextRequested && (explicitWeb || TutorWeb.command(message) != nil || autoSearchPreview) {
+            if !contextRequested && (TutorWeb.forcedQuery(message, button: explicitWeb) != nil || autoSearchPreview) {
                 VStack(alignment: .leading, spacing: 2) {
                     if relayUnsupported {
                         Text("此接口不支持网页搜索；不会转用其他服务。")
@@ -1289,9 +1277,12 @@ struct AssistantPanel: View {
             return
         }
         let canSearch = outgoing.canStartWebLookup(privateContextRequested: contextRequested)
-        let explicit = canSearch && !canvasRequest
-            ? (TutorWeb.command(outgoing.text) ?? (explicitWeb ? outgoing.question : nil)) : nil
-        if let explicit {
+        if !canvasRequest, !outgoing.forbidsWebSearch,
+           let explicit = TutorWeb.forcedQuery(outgoing.text, button: explicitWeb) {
+            guard canSearch else {
+                errorText = String(localized: "联网查询不发送附件或历史。请移除资料后重试。")
+                return
+            }
             guard let intent = lookupIntent(query: explicit, forced: true) else {
                 errorText = String(localized: "这次没有发送。请检查搜索开关；若需用问题原文搜索，请在 AI 模型设置中允许。")
                 return
@@ -1299,18 +1290,12 @@ struct AssistantPanel: View {
             sendLookup(outgoing, intent: intent, fromComposer: input == nil)
             return
         }
-        let turnIntent = TutorIntent(outgoing.text, continuing: false)
-        if provider == .custom && canSearch && edit == nil && turnIntent.route != .graph && turnIntent.route != .plan &&
-            !turnIntent.interactive && !turnIntent.hintOnly &&
+        if provider == .custom && canSearch && edit == nil && publicOnlyIntent(outgoing.text).permitsPublicOnlyRoute &&
             TutorRelayWeb.acceptsPlainTurn(outgoing, canvas: canvasRequest, selection: focus != nil,
                                            attached: attachment != nil || pinScreenshot || (selectedID != nil && !textOnly)),
            TutorPublicTopic.asksForSources(outgoing.text) || TutorPublicTopic.canonical(outgoing.text) != nil {
             if let intent = lookupIntent(query: outgoing.text, forced: false) {
                 sendLookup(outgoing, intent: intent, fromComposer: input == nil)
-                return
-            }
-            if (relayEnabled || (account.inAccountWorkspace && account.isAdmin)) && TutorPublicTopic.explicitRequest(outgoing.text) {
-                errorText = String(localized: "这次没有发送。请检查搜索开关；若需用问题原文搜索，请在 AI 模型设置中允许。")
                 return
             }
         }
@@ -1564,7 +1549,7 @@ struct AssistantPanel: View {
         let applied = includeHistory && searchEnabled ? receipt?.parts.flatMap(\.objects).last { $0.mathGraph != nil } : nil
         let liveGraph = applied.flatMap { item in blocks().first { $0 == item && item.id == thread.turns.last?.output?.id } }
         let sourceGraph = selected ?? liveGraph
-        let intent = TutorIntent(question,continuing:previousGraph != nil || sourceGraph != nil,mode:mode)
+        let intent = TutorIntent(question,continuing:previousGraph != nil || sourceGraph != nil)
         let chosen: TutorIntent.Route = outgoing.previousAnswer.isEmpty ? intent.route : .explain
         let drawingRequest = chosen == .graph
         let wantsTool = drawingRequest || chosen == .plan
@@ -1654,7 +1639,7 @@ struct AssistantPanel: View {
                     !outgoing.pages.isEmpty || currentPage != nil || !catalog.references.isEmpty)
                 var body: TutorJSON = ["question": outgoing.prompt, "language": Tutor.language,
                     "nativeTutor":2, "intent":chosen.rawValue,"interactive":intent.interactive,"collect":summarize,
-                    "tutorMode":intent.hintOnly ? "只给提示" : mode, "retryTools":retryTools,
+                    "tutorMode":intent.style.rawValue, "retryTools":retryTools,
                     "history": useHistory ? thread.history(for: route.providerID) : [], "protocol": "chatkit", "threadId": thread.id.uuidString.lowercased(),
                     "pages": outgoing.pages, "canvasActions": true]
                 if route.personal != nil, let subject = intent.subject { body["tutorSubject"] = subject }
@@ -1704,7 +1689,9 @@ struct AssistantPanel: View {
                 var output: BoardBlock?
                 if let value = reply.proposal {
                     guard !answerFromReads else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
-                    switch value["kind"] as? String {
+                    // A provider (including plain JSON fallback) may return a tool we did not offer.
+                    guard let kind = value["kind"] as? String, chosen.permits(kind) else { throw TutorError() }
+                    switch kind {
                     case "plot_graph", "canvas_plan":
                         guard chosen != .explain, let original else { throw TutorError() }
                         let steps: [TutorStep]
@@ -1790,7 +1777,7 @@ struct AssistantPanel: View {
                 turn.toolName = reply.proposal?["kind"] as? String
                 if let staged {
                     turn.nativeSteps = staged.parts.map(\.step)
-                    progressCount = mode == "逐步板书" ? 1 : staged.parts.count
+                    progressCount = intent.style == .boardSteps ? 1 : staged.parts.count
                     plan = staged
                     showPreview()
                 }

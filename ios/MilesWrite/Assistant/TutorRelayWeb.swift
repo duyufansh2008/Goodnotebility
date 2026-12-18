@@ -180,12 +180,17 @@ enum TutorRelayWeb {
         try Task.checkCancellation()
         guard profile.searchAccess?.enabled != false else { throw unavailable }
         if let saved = profile.searchAccess, saved.verification != .unverified { return profile }
-        var verified = profile
         let result = try await verify(profile, validate: validate, exchange: exchange)
         try await validate?()
         try Task.checkCancellation()
-        verified.searchAccess = .init(enabled: true, verification: result, revision: profile.searchAccess?.revision)
-        return verified
+        return recordingVerification(result, for: profile)
+    }
+
+    static func recordingVerification(_ result: Verification, for profile: TutorProfile) -> TutorProfile {
+        var updated = profile
+        updated.searchAccess = .init(enabled: profile.searchAccess?.enabled ?? true, verification: result,
+                                     revision: profile.searchAccess?.revision)
+        return updated
     }
 
     static func answer(_ profile: TutorProfile, question: String, forced: Bool,

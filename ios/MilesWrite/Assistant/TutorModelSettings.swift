@@ -457,7 +457,7 @@ struct TutorModelSettings: View {
     private func retryWebCheck() {
         guard currentScope == scope, !account.workspaceLocked, provider == .custom, !admin,
               relayWebEnabled, webCheck == nil, secret.isEmpty,
-              let previous = try? TutorVault.read(scope), previous.searchAccess?.enabled == true,
+              let previous = try? TutorVault.read(scope), previous.searchAccess?.enabled != false,
               endpoint == previous.base.absoluteString, selectedAssistant == previous.assistant else { return }
         verifyWeb(previous)
     }
@@ -484,8 +484,7 @@ struct TutorModelSettings: View {
                 result = .unverified
             }
             guard (try? validate()) != nil else { return }
-            var updated = profile
-            updated.searchAccess?.verification = result
+            let updated = TutorRelayWeb.recordingVerification(result, for: profile)
             do {
                 try TutorVault.save(updated, scope: workspace)
                 webVerification = result

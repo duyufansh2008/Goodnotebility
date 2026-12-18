@@ -27,7 +27,7 @@ enum TutorPublicTopic {
     }
     static func asksForSources(_ text: String) -> Bool {
         let q = text.lowercased()
-        return ["最新","公告","日期","截止","时间表","時間表","天气","天氣","预报","預報","官方","查网","查網","上网查","上網查",
+        return explicitRequest(q) || ["最新","公告","日期","截止","时间表","時間表","天气","天氣","预报","預報","官方","查网","查網","上网查","上網查",
                 "联网","聯網","来源","來源","出处","出處","新闻","新聞","weather","forecast","latest","announcement","deadline",
                 "official","sources","look up","search the web","current","news","timetable","release date"].contains { q.contains($0) }
     }
@@ -108,6 +108,12 @@ enum TutorWeb {
               head.lowercased() == "/web" else { return nil }
         return String(trimmed.dropFirst(head.count)).tutorTrim
     }
+    /// A natural request to search is as explicit as the composer shortcut. Decide this before
+    /// ordinary model routing, even when the subject cannot be safely canonicalized.
+    static func forcedQuery(_ text: String, button: Bool) -> String? {
+        command(text) ?? ((button || TutorPublicTopic.explicitRequest(text)) ? text.tutorTrim : nil)
+    }
+
     static func request(query: String, language: String, authenticated: Bool) throws -> URLRequest {
         guard !query.isEmpty, query.utf16.count <= 240, query.rangeOfCharacter(from: .controlCharacters) == nil
         else { throw TutorError("请输入不超过 240 个字符的单行公开查询。") }
@@ -171,6 +177,12 @@ enum TutorWeb {
         let body: TutorJSON = ["question":query, "study":data, "history":[], "pages":[], "webEvidence":true,
                                "language":Tutor.language, "threadId":UUID().uuidString.lowercased(),
                                "protocol":"chatkit","textOnly":true,"canvasActions":false]
+        // Public retrieval already succeeded. Don't ask for another provider's data permission
+        // just to summarize optional public excerpts; the UI always shows those sources.
+        guard TutorPermissions.shared.permits(TutorDisclosure.content(body, naming: false),
+                                              scope: route.scope, receiver: route.disclosureReceiver) else {
+            return String(localized: "已找到公开资料。未发送给在线模型整理，以下是原文摘录。")
+        }
         let reply = try await Tutor.stream(account:account,route:route,body:body,webDispatch:validate) { _ in }
         guard reply.proposal == nil else { throw TutorError() }
         let answer = reply.answer
