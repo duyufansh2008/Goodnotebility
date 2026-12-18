@@ -1137,6 +1137,7 @@ extension CloudTests {
         }
     }
 
+    @MainActor
     func testSnapshotPrefersSegmentsOnlyForMultipleBatches() throws {
         let block = BoardBlock(kind: .text, text: "a")
         let small = Board(blocks: [block])
