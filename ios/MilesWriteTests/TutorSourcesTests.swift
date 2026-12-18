@@ -3,6 +3,40 @@ import XCTest
 @testable import MilesWrite
 
 final class TutorSourcesTests: XCTestCase {
+    func testPDFScanReusesExactTextOrReadsTheWholeOriginalPage() {
+        var plan = TutorPDFScanPlan()
+        let exact = "  e\u{301} 中文　Ａ\n"
+        let long = String(repeating: "页", count: 683) // 2,049 UTF-8 bytes
+        plan.append(11, embedded: exact)
+        plan.append(12, embedded: long)
+        plan.append(13, embedded: nil)
+        plan.append(14, embedded: "")
+        var read = [Int]()
+        let text = plan.pages.map { page in
+            page.embeddedText { index in
+                read.append(index)
+                return index == 12 ? long : "later"
+            }
+        }
+        XCTAssertEqual(text.map { Array($0.utf8) }, [exact, long, "later", ""].map { Array($0.utf8) })
+        XCTAssertEqual(read, [12, 13])
+        XCTAssertEqual(plan.pages.map(\.index), [11, 12, 13, 14])
+    }
+
+    func testPDFScanBudgetFallsBackWithoutBorrowingAnotherSearch() {
+        var plan = TutorPDFScanPlan()
+        let block = String(repeating: "é", count: 1024)
+        for index in 0..<33 { plan.append(index, embedded: block) }
+        var reread = [Int]()
+        for page in plan.pages {
+            XCTAssertEqual(page.embeddedText { index in reread.append(index); return block }, block)
+        }
+        XCTAssertEqual(reread, [32])
+        var other = TutorPDFScanPlan()
+        other.append(0, embedded: nil)
+        XCTAssertEqual(other.pages[0].embeddedText { _ in "另一份资料" }, "另一份资料")
+    }
+
     func testExplicitPagesAndAmbiguity() {
         XCTAssertEqual(TutorSources.requestedPages("有 200 页的 PDF，请解释第五页"), [5])
         XCTAssertEqual(TutorSources.requestedPages("第 37 和 42 页"), [37, 42])
