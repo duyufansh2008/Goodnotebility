@@ -106,6 +106,27 @@ struct Recording: Codable, Equatable {
         return true
     }
 
+    /// The playback cursor stays exactly where the scalar scan would stop.
+    /// A failed block is rescanned in time order, so the first audible peak wins.
+    static func firstAudiblePeak(in peaks: [UInt8], from start: Int) -> Int {
+        let audible: UInt8 = 13
+        guard peaks.indices.contains(start), peaks[start] < audible else { return start }
+        var index = start + 1
+        let lanes = MemoryLayout<SIMD16<UInt8>>.size
+        if peaks.count - index >= lanes {
+            peaks.withUnsafeBytes { bytes in
+                while bytes.count - index >= lanes {
+                    // UInt8 peaks occupy consecutive bytes. No alignment or padding is assumed at the cursor.
+                    let block = bytes.loadUnaligned(fromByteOffset: index, as: SIMD16<UInt8>.self)
+                    guard block.max() < audible else { break }
+                    index += lanes
+                }
+            }
+        }
+        while index < peaks.count && peaks[index] < audible { index += 1 }
+        return index
+    }
+
     static func clock(_ seconds: Double) -> String {
         let t = Int(min(86400, max(0, seconds)))
         return t >= 3600 ? String(format: "%d:%02d:%02d", t/3600, t/60%60, t%60)

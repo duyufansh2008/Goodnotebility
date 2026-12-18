@@ -49,6 +49,32 @@ final class BoardTests: XCTestCase {
         XCTAssertNil(try asset.verified(bytes: size, digest: digest))
     }
 
+    func testSilenceScanKeepsFirstAudiblePeakAtEveryBlockBoundary() {
+        func scalar(_ peaks: [UInt8], _ start: Int) -> Int {
+            var index = start
+            while index < peaks.count && peaks[index] < 13 { index += 1 }
+            return index
+        }
+        // Changes the alignment of the first full block as well as the size of its tail.
+        for count in [0, 1, 15, 16, 17, 31, 32, 33, 48, 65] {
+            var peaks = [UInt8](repeating: 12, count: count)
+            for position in 0...count {
+                // The end sentinel leaves the entire recording silent.
+                if position < count { peaks[position] = position.isMultiple(of: 2) ? 13 : 255 }
+                for start in 0...(count + 1) {
+                    XCTAssertEqual(Recording.firstAudiblePeak(in: peaks, from: start), scalar(peaks, start),
+                                   "count=\(count), position=\(position), start=\(start)")
+                }
+                if position < count { peaks[position] = 12 }
+            }
+        }
+        var peaks = [UInt8](repeating: 0, count: 1_000_000)
+        peaks[peaks.count - 1] = 13
+        XCTAssertEqual(Recording.firstAudiblePeak(in: peaks, from: 3), 999_999)
+        peaks[32] = 13
+        XCTAssertEqual(Recording.firstAudiblePeak(in: peaks, from: 3), 32)
+    }
+
     func testOldRecordingCallbacksCannotFinishAReplacementOrReviveAfterCancellation() {
         var slot = RecordingWorkSlot()
         let original = slot.begin()

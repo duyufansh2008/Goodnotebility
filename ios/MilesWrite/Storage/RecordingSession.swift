@@ -745,8 +745,7 @@ final class RecordingSession: ObservableObject {
         if skipSilence && !note.peaks.isEmpty {
             let scale = Double(note.peaks.count) / note.duration
             let i = Int(elapsed * scale)
-            var j = i
-            while j < note.peaks.count && note.peaks[j] < 13 { j += 1 }
+            let j = Recording.firstAudiblePeak(in: note.peaks, from: i)
             if Double(j-i)/scale > 0.9 { seek(Double(j)/scale - 0.12) }
         }
         guard followInk, let board else { return }
