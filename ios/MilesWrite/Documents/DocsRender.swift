@@ -242,10 +242,13 @@ extension Documents {
         }
     }
 
-    static func tutorTransform(page: Int, in item: BoardBlock) -> CGAffineTransform? {
-        guard let layout = try? PageLayout(item), let frame = layout.frames.first(where: { $0.index == page }),
-              let transform = try? layout.worldToPage(page,frame.rect) else { return nil }
-        return transform.inverted()
+    /// The tutor reads the native page and projects its boxes within one reviewed block.
+    /// Do not reopen the bytes for the geometry or retain this document between steps.
+    static func tutorPDFLayout(page: Int, in item: BoardBlock) -> (document: PDFDocument, toWorld: CGAffineTransform)? {
+        guard item.kind == .pdf, let layout = try? PageLayout(item), let document = layout.pdf,
+              let frame = layout.frames.first(where: { $0.index == page }),
+              let transform = try? layout.worldToPage(page, frame.rect) else { return nil }
+        return (document, transform.inverted())
     }
 
     static func annotationBounds(_ bounds: CGRect, page: Int, in item: BoardBlock) -> CGRect? {
