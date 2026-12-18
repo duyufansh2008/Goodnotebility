@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreGraphics
 import CoreTransferable
 import Darwin
 import Foundation
@@ -139,15 +140,20 @@ enum Documents {
         return try CoordinatedImportSnapshot.make(url, limit: limit, oversized: oversized, textLimit: textLimit)
     }
 
+    enum PDFPageInsertion: Equatable, Sendable {
+        case allowed, unavailable, unverifiedForEncryptedDocument
+    }
+
     /// Presentation-only permissions, read from the same bytes as the block.
     /// The extra information is not part of the notebook's stored format.
     struct ImportCandidate: Sendable {
         let block: BoardBlock
-        let allowsPDFPageInsertion: Bool
+        let pdfPageInsertion: PDFPageInsertion
+        var allowsPDFPageInsertion: Bool { pdfPageInsertion == .allowed }
 
-        fileprivate init(block: BoardBlock, allowsPDFPageInsertion: Bool = false) {
+        fileprivate init(block: BoardBlock, pdfPageInsertion: PDFPageInsertion = .unavailable) {
             self.block = block
-            self.allowsPDFPageInsertion = allowsPDFPageInsertion
+            self.pdfPageInsertion = pdfPageInsertion
         }
     }
 
@@ -272,7 +278,7 @@ enum Documents {
         let pdf = try document(data)
         var block = BoardBlock(kind: .pdf, title: title, data: data, pdfSizes: try pageSizes(pdf))
         block.updatePDFFrame()
-        return ImportCandidate(block: block, allowsPDFPageInsertion: permitsPDFPageInsertion(pdf))
+        return ImportCandidate(block: block, pdfPageInsertion: pageInsertion(for: pdf))
     }
 
     /// Quoted fields may contain line breaks, doubled quotes or the delimiter itself.
@@ -366,7 +372,23 @@ enum Documents {
     }
 
     static func permitsPDFPageInsertion(_ pdf: PDFDocument) -> Bool {
-        permitsPDFExtraction(pdf) && pdf.allowsDocumentAssembly
+        pageInsertion(for: pdf) == .allowed
+    }
+
+    static func pageInsertion(for pdf: PDFDocument) -> PDFPageInsertion {
+        let quartz = pdf.documentRef
+        let encrypted = pdf.isEncrypted || quartz?.isEncrypted == true
+        let denied: PDFPageInsertion = encrypted ? .unverifiedForEncryptedDocument : .unavailable
+        guard permitsPDFExtraction(pdf), pdf.allowsDocumentAssembly, let quartz else { return denied }
+        if !encrypted { return .allowed }
+
+        // Splitting rewrites the source as isolated, unencrypted pages. PDFKit
+        // alone can overreport assembly permission for an encrypted document.
+        // Require both layers to agree on encryption and on the current user grant.
+        guard pdf.isEncrypted, quartz.isEncrypted, pdf.permissionsStatus == .user,
+              quartz.accessPermissions.contains([.allowsContentCopying, .allowsDocumentAssembly])
+        else { return denied }
+        return .allowed
     }
 
     static func extractionPDF(_ data: Data?) throws -> PDFDocument {
@@ -423,7 +445,7 @@ enum Documents {
 // Core Transferable's received URL can disappear when the importing closure returns.
 struct DroppedAttachment: Transferable {
     enum Contents: Sendable {
-        case pdf([CGSize], allowsPageInsertion: Bool)
+        case pdf([CGSize], Documents.PDFPageInsertion)
         case image(CGSize, String)
     }
     let data: Data
@@ -467,8 +489,7 @@ struct DroppedAttachment: Transferable {
         if type == .pdf {
             guard hasPDFHeader(bytes) else { throw DocumentError.pdf }
             let pdf = try Documents.document(bytes)
-            return Self(data: bytes, contents: .pdf(try Documents.pageSizes(pdf),
-                                                    allowsPageInsertion: Documents.permitsPDFPageInsertion(pdf)))
+            return Self(data: bytes, contents: .pdf(try Documents.pageSizes(pdf), Documents.pageInsertion(for: pdf)))
         }
         // Inspect dimensions without caching a decoded full-size image.
         let metadataOptions = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -504,10 +525,10 @@ struct DroppedAttachment: Transferable {
 
     func importCandidate(named suggestion: String?) -> Documents.ImportCandidate {
         switch contents {
-        case let .pdf(sizes, allowsPageInsertion):
+        case let .pdf(sizes, pageInsertion):
             var item = BoardBlock(kind: .pdf, title: Self.filename(suggestion, ext: "pdf"), data: data, pdfSizes: sizes)
             item.updatePDFFrame()
-            return Documents.ImportCandidate(block: item, allowsPDFPageInsertion: allowsPageInsertion)
+            return Documents.ImportCandidate(block: item, pdfPageInsertion: pageInsertion)
         case let .image(size, ext):
             let fit = Documents.fit(size, in: CGSize(width: 520, height: 620))
             let item = BoardBlock(kind: .image, title: Self.filename(suggestion, ext: ext),
