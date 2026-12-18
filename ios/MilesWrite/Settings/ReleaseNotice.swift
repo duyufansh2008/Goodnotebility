@@ -236,7 +236,8 @@ struct ReleaseNoticeFeed: Sendable {
         }.sorted { $0.number > $1.number }
     }
     private func mergedPulls() async throws -> [Pull] {
-        if let cached = await ledger.pulls { return cached }
+        let retained = await ledger.pulls
+        if let retained { return retained }
         // Stable creation order across ALL states. A close/merge cannot shift page offsets.
         // Only actual merge-result SHAs count, not a PR number found in a commit message.
         var merged: [Pull] = [], seen = Set<Int>()
