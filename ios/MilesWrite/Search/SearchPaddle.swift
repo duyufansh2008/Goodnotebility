@@ -115,7 +115,7 @@ final class PaddleSearch {
     }
 
     private func run(_ image: CGImage, region: CGRect, width: Int, height: Int, detect: Bool,
-                     session: NoteOCRSession, padded: Int = 320) throws -> [Float] {
+                     session: NoteOCRSession, padded: Int = 320) throws -> Data {
         try SearchModel.checkPower()
         let tensorWidth = detect ? width : max(padded, width)
         guard width > 0, height > 0, region.width > 0, region.height > 0,
@@ -152,36 +152,52 @@ final class PaddleSearch {
                 vDSP_vsdiv(target, 1, &spread, target, 1, length)
             }
         }
-        let result = try session.run(data, width: tensorWidth, height: height, classes: detect ? 0 : dictionary.count)
-        return result.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        return try session.run(data, width: tensorWidth, height: height, classes: detect ? 0 : dictionary.count)
     }
 
     static func decode(_ values: [Float], dictionary: [String]) throws -> (String, [String]) {
-        let result = try candidate(values, dictionary: dictionary)
+        let result = try values.withUnsafeBufferPointer {
+            try decodeScores(UnsafeRawBufferPointer($0), dictionary: dictionary)
+        }
         return (result.text, result.alternatives)
     }
 
-    private static func candidate(_ values: [Float], dictionary: [String]) throws -> Reading {
+    // NoteOCR returns process-native C Float bytes. Borrow them for this synchronous decode;
+    // no alignment assumption, rebinding, byte-order conversion or pointer outside this call.
+    static func decodeScores(_ bytes: UnsafeRawBufferPointer, dictionary: [String]) throws -> Reading {
+        let floatSize = MemoryLayout<Float>.stride
         let classes = dictionary.count
-        guard classes > 1, values.count % classes == 0 else { throw SearchModelError.invalid }
+        let count = bytes.count / floatSize
+        guard bytes.count % floatSize == 0, classes > 1, count % classes == 0
+        else { throw SearchModelError.invalid }
+        func score(_ index: Int) -> Float {
+            bytes.loadUnaligned(fromByteOffset: index * floatSize, as: Float.self)
+        }
+
         var tokens = [String](), choices = [(Int, String)](), previous = -1
         var sum: Float = 0
-        for offset in stride(from: 0, to: values.count, by: classes) {
+        for offset in stride(from: 0, to: count, by: classes) {
             var best = 0, second = 0
+            var bestScore = score(offset)
+            var secondScore = bestScore
             for index in 1..<classes {
-                if values[offset + index] > values[offset + best] {
+                let value = score(offset + index)
+                if value > bestScore {
                     second = best
+                    secondScore = bestScore
                     best = index
-                } else if second == best || values[offset + index] > values[offset + second] {
+                    bestScore = value
+                } else if second == best || value > secondScore {
                     second = index
+                    secondScore = value
                 }
             }
             if best > 0 && best != previous {
-                if second > 0 && values[offset + second] > 0.12 && choices.count < 4 {
+                if second > 0 && secondScore > 0.12 && choices.count < 4 {
                     choices.append((tokens.count, dictionary[second]))
                 }
                 tokens.append(dictionary[best])
-                sum += values[offset + best]
+                sum += bestScore
             }
             previous = best
         }
@@ -214,7 +230,7 @@ final class PaddleSearch {
         func recognize(_ session: NoteOCRSession, padded: Int = 320) throws -> Reading {
             try autoreleasepool {
                 let scores = try run(image, region: region, width: width, height: 48, detect: false, session: session, padded: padded)
-                return try Self.candidate(scores, dictionary: dictionary)
+                return try scores.withUnsafeBytes { try Self.decodeScores($0, dictionary: dictionary) }
             }
         }
         if Self.canUseCoreML(width: width), let shortLines {
@@ -303,8 +319,10 @@ final class PaddleSearch {
             func dim(_ n: Int) -> Int { max(32, Int((CGFloat(n) * scale / 32).rounded()) * 32) }
             let w = dim(image.width), h = dim(image.height)
             return try autoreleasepool {
-                Self.regions(try self.run(image, region: area, width: w, height: h, detect: true, session: detector),
-                             width: w, height: h, medium: self.model == .quality)
+                // The detector still materializes a mutable map for flood-fill.
+                let scores = try self.run(image, region: area, width: w, height: h, detect: true, session: detector)
+                let map = scores.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+                return Self.regions(map, width: w, height: h, medium: self.model == .quality)
             }
         }
         var output = [BoardSearchIndex.Entry]()
