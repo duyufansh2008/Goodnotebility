@@ -777,7 +777,13 @@ struct AssistantPanel: View {
                         }
                     }
                     if !partial.isEmpty { TutorMarkdown(source: partial, streaming: true) }
-                    if !status.isEmpty { HStack { ProgressView(); Text(LocalizedStringKey(status)).foregroundStyle(.secondary) } }
+                    if !status.isEmpty {
+                        HStack {
+                            ProgressView().accessibilityHidden(true)
+                            Text(LocalizedStringKey(status)).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("chat-progress")
+                        }
+                    }
                     if let edit {
                         GroupBox("待确认的修改") {
                             VStack(alignment: .leading, spacing: 10) {
@@ -1323,7 +1329,7 @@ struct AssistantPanel: View {
             try route.check(account)
             try checkLookup(sent, book: book, threadID: tid)
         }
-        start("正在回答，必要时查找公开资料") {
+        start("正在查找公开资料") {
             let response: TutorRelayWeb.Reply
             do {
                 response = try await TutorRelayWeb.answer(profile, question: query, forced: true, validate: validate)
@@ -1335,6 +1341,7 @@ struct AssistantPanel: View {
                 let body: TutorJSON = ["question": query, "offlineSourceFallback": true, "language": Tutor.language]
                 if !intent.forced && TutorPublicTopic.canonical(query) == nil &&
                     TutorPermissions.shared.permits(TutorDisclosure.content(body, naming: false), scope: route.scope, receiver: route.disclosureReceiver) {
+                    status = "回答中"
                     let reply = try await Tutor.stream(account: account, route: route, body: body, webDispatch: validate) { _ in }
                     guard !reply.answer.tutorTrim.isEmpty else { throw TutorError() }
                     response = .init(answer: TutorWeb.noLiveEvidence + "\n\n" + reply.answer, evidence: nil)
@@ -1434,7 +1441,12 @@ struct AssistantPanel: View {
             let answer: String
             let evidence: TutorWeb.Result?
             if proposal != nil, let req = lookupRequest {
-                (answer, evidence) = try await OnDeviceTutor.withPublicSearch(draft.question, request: req, session: account.session) {
+                guard let runID = taskID else { throw CancellationError() }
+                (answer, evidence) = try await OnDeviceTutor.withPublicSearch(
+                    draft.question, request: req, session: account.session,
+                    onLookup: { searching in status = searching ? "正在查找公开资料" : "正在本机回答" }
+                ) {
+                    guard taskID == runID else { throw CancellationError() }
                     try checkLookup(outgoing, book: book, threadID: threadID)
                 }
             } else {
