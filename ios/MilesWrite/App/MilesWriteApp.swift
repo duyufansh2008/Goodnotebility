@@ -50,6 +50,7 @@ struct MilesWriteApp: App {
         WindowGroup {
             SingleEditor {
                 mainDesk
+                    .modifier(ShelfNavigationHost(workspace: library.workspace, generation: account.generation, locked: account.workspaceLocked))
             }
         }
         WindowGroup("PDF 参考窗口", id: "pdf-reference", for: UUID.self) { ticket in
