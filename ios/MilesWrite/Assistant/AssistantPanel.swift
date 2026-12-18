@@ -35,6 +35,11 @@ struct AssistantPanel: View {
     @State private var plan: TutorDraft?
     @State private var progressCount = 1
     @State private var receipt: TutorReceipt?
+    private struct CopyReceipt: Equatable {
+        let turnID: UUID
+        let event = UUID()
+    }
+    @State private var copyReceipt: CopyReceipt?
     @State private var course = TutorNotebookStyle()
     @State private var styleSheet = false
     @State private var capturedArea: CGRect?
@@ -154,6 +159,13 @@ struct AssistantPanel: View {
                 }
         }
         .deskGlass(radius: 26)
+        .task(id: copyReceipt) { [copyReceipt] in
+            guard let receipt = copyReceipt else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard !Task.isCancelled, self.copyReceipt == receipt else { return }
+            self.copyReceipt = nil
+        }
+        .onDisappear { copyReceipt = nil }
     }
 
     var body: some View {
@@ -163,7 +175,10 @@ struct AssistantPanel: View {
             if !minimized { panel }
         }
         .onChange(of:minimized) { _,hidden in if hidden { dictation.cancel() } }
-        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in dictation.cancel() }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
+            copyReceipt = nil
+            dictation.cancel()
+        }
         .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)) { _ in dictation.cancel() }
         .onChange(of:focus?.id) { _,_ in
             clearPreview()
@@ -359,6 +374,7 @@ struct AssistantPanel: View {
     }
 
     private func resetTools() {
+        copyReceipt = nil
         dictation.cancel()
         clearPreview()
         receipt = nil
@@ -677,6 +693,7 @@ struct AssistantPanel: View {
     }
 
     private func select(_ item: TutorThread) {
+        copyReceipt = nil
         clearPreview()
         receipt = nil
         speech.stop()
@@ -961,11 +978,44 @@ struct AssistantPanel: View {
                         } catch { errorText = error.localizedDescription }
                     }
                 }
-                Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
+                Button("复制", systemImage: "doc.on.doc") { copyAnswer(turn.id) }
+                    .disabled(body.isEmpty)
                 Button("再次提问", systemImage: "arrow.uturn.backward") { message = turn.question }.disabled(request != nil)
                 ShareLink(item: body) { Label("分享回答", systemImage: "square.and.arrow.up") }
-            } label: { Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+            } label: { AnswerMenuLabel(copied: copyReceipt?.turnID == turn.id) }
         }.font(.subheadline).buttonStyle(.bordered)
+    }
+
+    private func copyAnswer(_ turnID: UUID) {
+        guard ready, !account.workspaceLocked, activeWorkspace == library.workspace,
+              activeBook == library.current.id, draftID == boardID,
+              let current = thread.turns.first(where: { $0.id == turnID }) else { return }
+        let answer = TutorAnswer.split(current.answer).body
+        guard !answer.isEmpty else { return }
+        UIPasteboard.general.string = answer
+        copyReceipt = CopyReceipt(turnID: turnID)
+        if UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(notification: .announcement, argument: String(localized: "已复制回答"))
+        }
+    }
+
+    private struct AnswerMenuLabel: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let copied: Bool
+
+        var body: some View {
+            Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: "checkmark.circle.fill").font(.caption)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .foregroundStyle(Color.accentColor).padding(3)
+                        .opacity(copied ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: copied)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .accessibilityValue(copied ? Text("已复制回答") : Text(""))
+        }
     }
 
     private func shareWorkbook(_ block: BoardBlock, excel: Bool) {
