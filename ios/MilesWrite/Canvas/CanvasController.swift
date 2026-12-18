@@ -2975,10 +2975,10 @@ extension CanvasController {
         return blocks.first { $0.id == id }
     }
 
-    func beginCanvasText(at point: CGPoint) {
+    func beginCanvasText(at point: CGPoint, afterViewUpdate: Bool = false) {
         guard ready else { return }
         if let item = hit(point), item.kind == .text {
-            beginCanvasText(item, existing: true, caretAt: point)
+            beginCanvasText(item, existing: true, caretAt: point, afterViewUpdate: afterViewUpdate)
             return
         }
         let page = pages.map { $0.frame($0.index(point.y)) }
@@ -2993,10 +2993,12 @@ extension CanvasController {
             frame.origin.y = max(page.minY, min(frame.minY, page.maxY - height))
         }
         beginCanvasText(BoardBlock(kind: .text, title: "文字", frame: frame,
-                                   color: tools.textColor ?? "#282828", size: size), existing: false)
+                                   color: tools.textColor ?? "#282828", size: size), existing: false,
+                        afterViewUpdate: afterViewUpdate)
     }
 
-    func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil) {
+    func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil,
+                         afterViewUpdate: Bool = false) {
         guard ready, !inkBusy, requested.kind == .text else { return }
         if inlineText?.seed.id == requested.id { return }
         finishCanvasText()
@@ -3050,6 +3052,28 @@ extension CanvasController {
         typingOnCanvas = true
         view.addSubview(input)
         positionObjects()
+        view.keyboardLayoutGuide.followsUndockedKeyboard = true
+        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
+            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        if afterViewUpdate {
+            // A SwiftUI tap arrives during an onChange update. Let that
+            // transaction attach the field before asking UIKit for focus.
+            DispatchQueue.main.async { [weak self, weak s, weak window = view.window] in
+                guard let self, let s, self.inlineText === s else { return }
+                guard let window, window.isKeyWindow, window.windowScene?.activationState == .foregroundActive,
+                      self.viewIfLoaded?.window === window, s.editor.window === window else {
+                    self.finishCanvasText(cancel: true)
+                    return
+                }
+                self.activateCanvasText(s, caretAt: point)
+            }
+        } else {
+            activateCanvasText(s, caretAt: point)
+        }
+    }
+
+    private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
+        let input = s.editor
         guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
         if let point {
             let boardPoint = CGPoint(x: point.x * canvas.zoomScale - worldOffset.x, y: point.y * canvas.zoomScale - worldOffset.y)
@@ -3058,9 +3082,6 @@ extension CanvasController {
             }
         }
         if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .layoutChanged, argument: input) }
-        view.keyboardLayoutGuide.followsUndockedKeyboard = true
-        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
-            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         revealCanvasCaret()
     }
 
