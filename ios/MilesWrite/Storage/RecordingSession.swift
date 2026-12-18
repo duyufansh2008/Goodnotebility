@@ -129,10 +129,7 @@ final class RecordingSession: ObservableObject {
     }
     var displayElapsed: Double { clock.displayed }
     private var peaks = [UInt8]()
-    var livePeaks: [UInt8] {
-        _ = clock.displayed
-        return Array(peaks.suffix(240))
-    }
+    var livePeaks: [UInt8] { Array(peaks.suffix(240)) }
     @Published var marks = [Double]()
     @Published var rate: Float = 1
     @Published var caption = ""

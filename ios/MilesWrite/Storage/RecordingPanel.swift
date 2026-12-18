@@ -42,9 +42,13 @@ struct RecordingBlock: View {
     @ObservedObject var voice: RecordingSession
 
     var body: some View {
+        let capturing = voice.isCapturing(item.id)
+        let active = voice.itemID == item.id
+        // Read in this body before GeometryReader's deferred layout closure.
+        let elapsed = capturing || (active && item.recording != nil) ? voice.displayElapsed : 0
         GeometryReader { geo in
             VStack(spacing: 5) {
-                if voice.isCapturing(item.id) {
+                if capturing {
                     HStack {
                         Image(systemName: "record.circle.fill").foregroundStyle(.red)
                         Text(voice.paused ? String(localized: "已暂停") : String(localized: "正在录音")).fontWeight(.medium)
@@ -60,15 +64,13 @@ struct RecordingBlock: View {
                             .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                     }
                     HStack(spacing: 0) {
-                        Text(Recording.clock(voice.displayElapsed)).monospacedDigit()
+                        Text(Recording.clock(elapsed)).monospacedDigit()
                         Spacer()
                         Image(systemName: "bookmark.fill").frame(width: 60)
                         Image(systemName: voice.paused ? "play.fill" : "pause.fill").frame(width: 60)
                         Image(systemName: "stop.circle.fill").foregroundStyle(.red).frame(width: 46)
                     }.font(.title3).frame(height: 38)
                 } else if let note = item.recording {
-                    let active = voice.itemID == item.id
-                    let elapsed = active ? voice.displayElapsed : 0
                     HStack {
                         Image(systemName: "waveform.circle.fill").foregroundStyle(Color.accentColor)
                         Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -138,10 +140,12 @@ private struct RecordingDocument: View {
     @State private var preparingExport = false
 
     var body: some View {
+        let note = voice.note
+        let position = note == nil ? 0 : voice.displayElapsed
         NavigationStack {
             ViewThatFits(in: .vertical) {
-                contents
-                ScrollView { contents.fixedSize(horizontal: false, vertical: true) }
+                contents(note, at: position)
+                ScrollView { contents(note, at: position).fixedSize(horizontal: false, vertical: true) }
                     .scrollDismissesKeyboard(.interactively)
             }
             .padding(.horizontal)
@@ -188,32 +192,32 @@ private struct RecordingDocument: View {
         .onDisappear { if !voice.expanded { clean() } }
     }
 
-    private var contents: some View {
+    private func contents(_ note: Recording?, at position: Double) -> some View {
         VStack(spacing: 12) {
-            if let data = voice.note {
-                playback(data)
-                document(data).frame(minHeight: 220)
+            if let note {
+                playback(note, at: position)
+                document(note, at: position).frame(minHeight: 220)
             }
             if !voice.error.isEmpty { Text(voice.error).font(.footnote).foregroundStyle(.red) }
         }
     }
 
-    private func playback(_ note: Recording) -> some View {
+    private func playback(_ note: Recording, at position: Double) -> some View {
         VStack(spacing: 3) {
-            AudioWave(peaks: note.peaks, fraction: voice.displayElapsed/note.duration, marks: note.marks, duration: note.duration)
+            AudioWave(peaks: note.peaks, fraction: position/note.duration, marks: note.marks, duration: note.duration)
                 .frame(height: 38).overlay {
                     GeometryReader { proxy in
                         let width = max(1, proxy.size.width)
-                        Capsule().fill(Color.accentColor).frame(width: 2).offset(x: width*voice.displayElapsed/note.duration)
+                        Capsule().fill(Color.accentColor).frame(width: 2).offset(x: width*position/note.duration)
                         Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onEnded {
                             voice.seek($0.location.x / width * note.duration)
                         })
                     }
                 }.accessibilityElement().accessibilityLabel("播放进度")
-                .accessibilityValue(Recording.clock(voice.displayElapsed))
+                .accessibilityValue(Recording.clock(position))
                 .accessibilityAdjustableAction { voice.seek(voice.elapsed + ($0 == .increment ? 5 : -5)) }
             HStack {
-                Text(Recording.clock(voice.displayElapsed)); Spacer(); Text(Recording.clock(note.duration))
+                Text(Recording.clock(position)); Spacer(); Text(Recording.clock(note.duration))
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             HStack(spacing: 0) {
                 Menu {
@@ -282,7 +286,7 @@ private struct RecordingDocument: View {
         else { voice.transcribe() }
     }
 
-    private func document(_ note: Recording) -> some View {
+    private func document(_ note: Recording, at position: Double) -> some View {
         VStack(spacing: 6) {
             Picker("录音文档", selection: $voice.tab) {
                 Text("转写文稿").tag(0)
@@ -349,16 +353,15 @@ private struct RecordingDocument: View {
                             Button("仅在本机摘录") { voice.summarize(using: account, local: true) }
                         }.disabled(voice.locked)
                     }
-                    transcript(rows)
+                    transcript(rows, at: position)
                 }
             }
         }
     }
 
-    private func transcript(_ rows: [Recording.Cue]) -> some View {
+    private func transcript(_ rows: [Recording.Cue], at position: Double) -> some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = term.isEmpty ? rows : matches
-        let position = voice.displayElapsed
         let active = rows.last { $0.time <= position }?.id
         let target = follow && term.isEmpty ? active : nil
         return ScrollViewReader { proxy in
