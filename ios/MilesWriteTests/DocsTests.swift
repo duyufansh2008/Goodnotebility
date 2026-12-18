@@ -1,4 +1,5 @@
 import CoreText
+import ImageIO
 import PDFKit
 import PencilKit
 import XCTest
@@ -1284,6 +1285,42 @@ extension DocsTests {
         XCTAssertEqual(block.title, "Lesson.pdf")
         XCTAssertEqual(block.data, pdf)
         XCTAssertEqual(block.pdfSizes?.count, 1)
+    }
+
+    @MainActor
+    func testInspectedImageSourceMatchesFreshFirstFrameThumbnail() throws {
+        // A 3×2 TIFF rotated by its orientation tag, and a transparent two-frame GIF.
+        let fixtures = [
+            "SUkqAAgAAAALAAABBAABAAAAAwAAAAEBBAABAAAAAgAAAAIBAwADAAAAkgAAAAMBAwABAAAAAQAAAAYBAwABAAAAAgAAABEBBAABAAAAmAAAABIBAwABAAAABgAAABUBAwABAAAAAwAAABYBBAABAAAAAgAAABcBBAABAAAAEgAAABwBAwABAAAAAQAAAAAAAAAIAAgACAD/AAAA/wAAAP/IAQAFCg8CAwQ=",
+            "R0lGODlhAwACAIEAAP8AAAD/AAAAAAAAACH5BAkUAAIALAAAAAADAAIAAAgIAAEEEDAQQEAAIfkECRQAAgAsAAAAAAMAAgCB/wAAAP8AAAAAAAAACAgAAwgAMDBAQAA7"
+        ]
+        for fixture in fixtures {
+            let data = try XCTUnwrap(Data(base64Encoded: fixture))
+            let source = try XCTUnwrap(Documents.imageSource(for: data))
+            XCTAssertNotNil(CGImageSourceGetType(source))
+            let metadataOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+            XCTAssertNotNil(CGImageSourceCopyPropertiesAtIndex(source, 0, metadataOptions))
+            // The old import used a fresh source after inspecting the type/properties.
+            let independent = try XCTUnwrap(CGImageSourceCreateWithData(
+                data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1800,
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            let expected = try XCTUnwrap(CGImageSourceCreateThumbnailAtIndex(independent, 0, options as CFDictionary))
+            let actual = try XCTUnwrap(Documents.thumbnail(from: source, maxPixel: 1800))
+            XCTAssertEqual(try XCTUnwrap(actual.pngData()), try XCTUnwrap(UIImage(cgImage: expected).pngData()))
+
+            let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            try data.write(to: url, options: .withoutOverwriting)
+            let imported = try DroppedAttachment.receive(url, as: .image)
+            XCTAssertEqual(imported.data, data)
+            guard case let .image(size, _) = imported.contents else { return XCTFail("Expected image attachment") }
+            XCTAssertEqual(size, UIImage(cgImage: expected).size)
+        }
     }
 
     func testDroppedAttachmentRejectsLinksArchivesAndLargeFiles() throws {
