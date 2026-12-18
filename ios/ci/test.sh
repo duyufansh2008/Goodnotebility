@@ -31,16 +31,9 @@ case "$suite" in
 smoke|changed)
   # Release-critical and offline: real persistence, readable recovery, touch
   # fidelity, sync conflict, local privacy, and portable notes.
-  methods=(
-    BoardTests/testFirstOpenThenSaveAndReopen
-    BoardTests/testMissingPrimaryIsNotAnEmptyNotebookAndRecoveryPreservesPDFAndInk
-    BoardTests/testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes
-    InkModelTests/testLiftPreservesPreviewFootprintAndTiltAfterReload
-    CloudTests/testSimultaneousEditRequiresBoundExplicitDecision
-    SearchTests/testWarmIndexRespectsRecordingAndArchivePrivacy
-    TutorContextTests/testOverwriteRequiresSeparateConsent
-    InteropTests/testChunkedArchiveRoundTripAndMalformedInput
-  )
+  methods=()
+  while IFS= read -r method; do methods+=("$method"); done < ci/smoke-tests.txt
+  [[ ${#methods[@]} -gt 0 ]] || { echo 'Empty smoke selection' >&2; exit 1; }
   count=${#methods[@]}
   for method in "${methods[@]}"; do
     # A whole-suite selector already includes any core methods in that suite.

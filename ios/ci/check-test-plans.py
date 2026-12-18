@@ -46,7 +46,7 @@ def expand(selectors, inventory):
     return selected
 
 
-def main():
+def partitions():
     primary = ET.parse(SCHEMES / "MilesWrite.xcscheme")
     refs = primary.findall("./TestAction/Testables/TestableReference/BuildableReference")
     targets = {r.get("BlueprintName"): r.get("BlueprintIdentifier") for r in refs}
@@ -61,7 +61,7 @@ def main():
     require(LIVE in unit, "Opt-in OCR selector is stale")
     owners = Counter()
     expected_skips = {LIVE}
-    amounts = {}
+    parts = {}
     for name in PLANS:
         plan = json.loads((IOS / "TestPlans" / f"{name}Tests.xctestplan").read_text())
         require(plan["version"] == 1 and len(plan["configurations"]) == 1
@@ -95,14 +95,28 @@ def main():
             selected = expand(selectors, unit)
         require(selected, f"Empty focused plan: {name}")
         owners.update((bundle, test) for test in selected)
-        amounts[name] = len(selected)
+        def qualified(selector):
+            return f"{bundle}/{selector.removesuffix('()')}"
+        parts[name.lower()] = {
+            # Preserve target-wide discovery for UI and the integration catch-all;
+            # an unexpected runtime case then fails evidence rather than disappearing.
+            "only": sorted(map(qualified, entry["selectedTests"])) if "selectedTests" in entry else [bundle],
+            "skip": sorted(map(qualified, entry.get("skippedTests", []))),
+            "expected": sorted(map(qualified, selected)),
+        }
 
     expected_cases = {("MilesWriteTests", test) for test in unit - {LIVE}}
     expected_cases.update(("MilesWriteUITests", test) for test in ui)
     require(set(owners) == expected_cases and all(n == 1 for n in owners.values()),
             "Each offline XCTest must appear in exactly one plan, never the live OCR test")
+    return parts
+
+
+def main():
+    parts = partitions()
+    amounts = {name: len(parts[name.lower()]["expected"]) for name in PLANS}
     print("Static focused plan selection: " + ", ".join(f"{k}={v}" for k, v in amounts.items()))
-    print(f"{len(owners)} unique offline cases, 1 opt-in live OCR case excluded (not executed).")
+    print(f"{sum(amounts.values())} unique offline cases, 1 opt-in live OCR case excluded (not executed).")
 
 
 if __name__ == "__main__":
