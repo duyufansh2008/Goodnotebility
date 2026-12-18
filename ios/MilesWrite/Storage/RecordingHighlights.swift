@@ -3,12 +3,12 @@ import CryptoKit
 
 /// Numbering is transient and local to one request. Never trust timestamps invented by a model.
 enum RecordingHighlights {
-    struct Line {
-        var time: Double
-        var text: String
+    struct Line: Sendable {
+        let time: Double
+        let text: String
     }
-    struct Chapter {
-        var lines: [Line]
+    struct Chapter: Sendable {
+        let lines: [Line]
         var prompt: String {
             lines.enumerated().map { "[\($0.offset + 1)] \($0.element.text)" }.joined(separator: "\n")
         }
@@ -31,10 +31,13 @@ enum RecordingHighlights {
             return result
         }
 
-        func local() -> [Recording.Cue] {
+        // Same task and priority; only the immutable transcript crosses the executor boundary.
+        @concurrent func local() async throws -> [Recording.Cue] {
+            try Task.checkCancellation()
             let chosen = RecordingHighlights.select(lines.map(\.text), limit: min(4, 1 + lines.count / 12))
-            return chosen.map { index in
-                Recording.Cue(time: lines[index].time, text: RecordingHighlights.excerpt(lines[index].text, limit: 1))
+            return try chosen.map { index in
+                try Task.checkCancellation()
+                return Recording.Cue(time: lines[index].time, text: RecordingHighlights.excerpt(lines[index].text, limit: 1))
             }
         }
     }
@@ -102,9 +105,11 @@ enum RecordingHighlights {
             .prefix(max(0, limit)).map { $0.0 }.sorted()
     }
 
-    static func combined(_ rows: [Recording.Cue]) throws -> [Recording.Cue] {
+    @concurrent static func combined(_ rows: [Recording.Cue]) async throws -> [Recording.Cue] {
+        try Task.checkCancellation()
         var seen = Set<String>()
         let distinct = rows.sorted { $0.time < $1.time }.filter { seen.insert($0.display.lowercased().tutorTrim).inserted }
+        try Task.checkCancellation()
         guard !distinct.isEmpty, distinct.count <= 100_000 else {
             throw RecordingError(String(localized: "没有可定位的要点，请重试或使用本机摘录。"))
         }
@@ -115,8 +120,12 @@ enum RecordingHighlights {
 /// Short-lived, non-synchronised cache. Only numbered replies are persisted, never the audio or transcript.
 actor HighlightCache {
     static let shared = HighlightCache()
-    private let folder = URL.cachesDirectory.appending(path: "VoiceHighlights-1", directoryHint: .isDirectory)
+    private let folder: URL
     private let lifetime: TimeInterval = 3 * 24 * 60 * 60
+
+    init(folder: URL = URL.cachesDirectory.appending(path: "VoiceHighlights-1", directoryHint: .isDirectory)) {
+        self.folder = folder
+    }
 
     func prune() {
         let fm = FileManager.default
@@ -131,13 +140,20 @@ actor HighlightCache {
         for (file, _) in fresh.sorted(by: { $0.1 > $1.1 }).dropFirst(512) { try? fm.removeItem(at: file) }
     }
 
-    func key(_ scope: [String], text: String) -> URL {
+    /// Hashing and reading stay off the caller's actor. A refresh still needs
+    /// the same write destination but must not read the old reply.
+    func lookup(_ scope: [String], text: String, reuseReply: Bool) -> (key: URL, reply: String?) {
+        let target = key(scope, text: text)
+        return (target, reuseReply ? read(target) : nil)
+    }
+
+    private func key(_ scope: [String], text: String) -> URL {
         let serialized = (try? JSONEncoder().encode(scope + [text])) ?? Data(UUID().uuidString.utf8)
         let hash = SHA256.hash(data: serialized).map { String(format: "%02x", $0) }.joined()
         return folder.appending(path: hash + ".txt")
     }
 
-    func read(_ url: URL) -> String? {
+    private func read(_ url: URL) -> String? {
         guard let meta = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
               let time = meta.contentModificationDate, time > Date().addingTimeInterval(-lifetime),
               let size = meta.fileSize, size <= 32_768 else { return nil }
