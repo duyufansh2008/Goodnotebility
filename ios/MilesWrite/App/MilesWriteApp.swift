@@ -294,6 +294,12 @@ struct WritingDesk: View {
     @State var sheetInPlace: BoardBlock?
     @State var graphLaunch: GraphLaunch?
 
+    // No reference command on phones or in scenes that cannot open another window.
+    private var readerReference: ((BoardBlock) -> Void)? {
+        guard multipleWindows, UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+        return { item in openReference(item) }
+    }
+
     private func openReference(_ item: BoardBlock) {
         guard !account.workspaceLocked, library.current.id == book.id, item.kind == .pdf else { return }
         let ticket = ReferenceWindow.offer(item, book: book.id, workspace: library.workspace, generation: account.generation)
@@ -381,7 +387,7 @@ struct WritingDesk: View {
             }
     }
 
-    private var deskWithPanel: some View {
+    private var deskWithSheets: some View {
         deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .onChange(of: account.generation) { _, _ in cancelFileBackup() }
@@ -409,10 +415,6 @@ struct WritingDesk: View {
                     photo = nil
                 }
             }
-    }
-
-    private var deskWithStudyCovers: some View {
-        deskWithPanel
             .fullScreenCover(isPresented: $showQuestions, onDismiss: { questionSeed = nil; questionResume = nil }) {
                 QuestionBoard(library: library, account: account, seed: questionSeed, resume: questionResume,
                               locate: { item, target, card in
@@ -427,52 +429,32 @@ struct WritingDesk: View {
             }
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
-    }
-
-    private var readingDestination: DocumentReader {
-        let reference: ((BoardBlock) -> Void)? =
-            multipleWindows && UIDevice.current.userInterfaceIdiom == .pad ? openReference : nil
-        return DocumentReader(block: $pending, book: book, drawing: PKDrawing(), reference: reference,
-                              commitMarkup: { saved in
-            guard library.current.id == book.id, !account.workspaceLocked else { return }
-            board.endReading(saved)
-            board.save()
-        })
-    }
-
-    private var deskWithReader: some View {
-        deskWithStudyCovers
             .fullScreenCover(isPresented: $reading, onDismiss: {
                 if library.current.id == book.id { board.finishReading(pending) }
-            }) { readingDestination }
-    }
-
-    private var deskPickingPhotos: some View {
-        deskWithReader
+            }) {
+                DocumentReader(block: $pending, book: book, drawing: PKDrawing(),
+                               reference: readerReference,
+                               commitMarkup: { saved in
+                    guard library.current.id == book.id, !account.workspaceLocked else { return }
+                    board.endReading(saved)
+                    board.save()
+                })
+            }
             .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images, preferredItemEncoding: .current)
             .onChange(of: photo) { _, item in
                 if let item { photo = nil; importPhoto(item) }
             }
-    }
-
-    // Type-check this system modifier independently of the opaque presentation
-    // chain. Returning the modified content directly preserves scene routing.
-    private func observingDeskURLs<Content: View>(_ content: Content) -> some View {
-        content.onOpenURL { (url: URL) in handleDeskURL(url) }
-    }
-
-    private var deskWithSheets: some View { observingDeskURLs(deskPickingPhotos) }
-
-    private func handleDeskURL(_ url: URL) {
-        if NativeGoogle.handle(url) { return }
-        if url.scheme == "mileswrite", url.host == "library" { access.send(.library) }
-        if url.scheme == "mileswrite", url.host == "recent", recentTitles,
-           let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
-        if url.isFileURL && !account.workspaceLocked {
-            showLibrary = false
-            if board.canLeaveAfterLoad { load(url) }
-            else { openingFile = url }
-        }
+            .onOpenURL { url in
+                if NativeGoogle.handle(url) { return }
+                if url.scheme == "mileswrite", url.host == "library" { access.send(.library) }
+                if url.scheme == "mileswrite", url.host == "recent", recentTitles,
+                   let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
+                if url.isFileURL && !account.workspaceLocked {
+                    showLibrary = false
+                    if board.canLeaveAfterLoad { load(url) }
+                    else { openingFile = url }
+                }
+            }
     }
 
     private var issuePresented: Binding<Bool> {
