@@ -1,4 +1,4 @@
-name: One isolated passive iPad UI diagnostic
+name: Canvas text ownership for one unchanged iPad journey
 on:
   push:
     branches: ['qa/full-sim-ad3314630']
@@ -7,15 +7,16 @@ permissions:
 env:
   PROD_SHA: 'cb61ce9c2e72f646bf8953714741ac30aaae26ec'
   PROD_TREE: '2706d03ca5164fdcb4336b9759175f78918e67a7'
-  DIAG_SHA: '35fecadb32776a35716f6876c519a6a2d0a2f4f5'
-  DIAG_TREE: '433a162b1a5be0b832c10fd0fa9d49446eee7c36'
-  DIAG_PATHS: 'ios/MilesWrite/App/MilesWriteApp.swift,ios/MilesWrite/Canvas/CanvasController.swift,ios/MilesWrite/Canvas/DeskControls.swift,ios/MilesWrite/Ink/BrushPalette.swift'
-  OLD_CARRIER: '4c87fff29b1d6f4aa51ccd3ab821236b957f746d'
+  DIAG_SHA: '7c9ab6cac55559904fa6d36f57e2c99266c8b1ce'
+  DIAG_TREE: 'f01b0dc3645c1a27779c720478033c89d26df939'
+  DIAG_PATHS: 'ios/MilesWrite/Canvas/CanvasController.swift'
+  TEST_BLOB: 'b099b8893e19e3168e41bc814425b4e1d393d52e'
+  OLD_CARRIER: '61f15aafecbb69c2f5b3d40f0511b04ff83d9371'
   DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
   TEST_RUNNER_MILESWRITE_PREVIEWS: '0'
 jobs:
   observe:
-    if: github.repository == 'duyufansh2008/Goodnotebility' && github.event_name == 'push' && github.run_attempt == '1' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == '4c87fff29b1d6f4aa51ccd3ab821236b957f746d'
+    if: github.repository == 'duyufansh2008/Goodnotebility' && github.event_name == 'push' && github.run_attempt == '1' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == '61f15aafecbb69c2f5b3d40f0511b04ff83d9371'
     runs-on: xcode-27
     timeout-minutes: 65
     steps:
@@ -43,6 +44,7 @@ jobs:
           [[ "$(git rev-parse "$DIAG_SHA^{tree}")" == "$DIAG_TREE" ]]
           [[ "$(git diff --name-status "$DIAG_SHA" HEAD)" == $'A\t.github/workflows/qa-fullsim-once.yml' ]]
           [[ "$(git diff --name-only "$PROD_SHA" "$DIAG_SHA" | paste -sd, -)" == "$DIAG_PATHS" ]]
+          [[ "$(git rev-parse "$DIAG_SHA:ios/MilesWriteUITests/SettingsNavigationTests.swift")" == "$TEST_BLOB" ]]
           git diff --check "$PROD_SHA" "$DIAG_SHA"
           git diff --quiet "$PROD_SHA" "$DIAG_SHA" -- ios/MilesWriteTests ios/MilesWriteUITests ios/MilesWrite.xcodeproj ios/TestPlans ios/ci
           [[ "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" == "$PROD_SHA" ]]
@@ -123,12 +125,12 @@ jobs:
           printf 'PRODUCT_DIGEST=%s\n' "$sum" >> "$GITHUB_ENV"
           python3 - "$sum" <<'PY'
           import json, os, pathlib, sys
-          fields=("GITHUB_REPOSITORY","GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT","GITHUB_SHA","PROD_SHA","PROD_TREE","DIAG_SHA","DIAG_TREE")
+          fields=("GITHUB_REPOSITORY","GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT","GITHUB_SHA","PROD_SHA","PROD_TREE","DIAG_SHA","DIAG_TREE","TEST_BLOB")
           meta={k:os.environ[k] for k in fields}
           meta["debugProductsSHA256"]=sys.argv[1]
           pathlib.Path(os.environ["QA_WORK"],"evidence","provenance.json").write_text(json.dumps(meta,sort_keys=True)+"\n")
           PY
-      - name: Execute three unchanged original cases on that product
+      - name: Execute only the unchanged full Files/Tutorial/Journal journey
         id: run
         shell: bash
         timeout-minutes: 43
@@ -147,9 +149,7 @@ jobs:
           bundle="$QA_WORK/evidence/Test.xcresult"
           set +e
           python3 ios/ci/sim_products.py test --sha "$DIAG_SHA" --artifact "$QA_WORK/products" --digest "$PRODUCT_DIGEST" --device "$device" --result "$bundle" \
-            --only MilesWriteUITests/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard \
-            --only MilesWriteUITests/SettingsNavigationTests/testOpenMinimizeReopenTutorFromToolbar \
-            --only MilesWriteUITests/WritingTests/testFingerDrawUndoAndReopen > "$QA_WORK/evidence/test.log" 2>&1
+            --only MilesWriteUITests/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard > "$QA_WORK/evidence/test.log" 2>&1
           code=$?
           printf '%s\n' "$code" > "$QA_WORK/evidence/xctest.exit"
           if [[ -d "$bundle" ]]; then
@@ -160,7 +160,7 @@ jobs:
           import json, os, pathlib, re, subprocess, sys
           p=pathlib.Path(os.environ["QA_WORK"])/"evidence"
           line=re.compile(r"seq=[1-9][0-9]{0,3} time_us=[0-9]{1,12} stage=[A-Za-z][A-Za-z0-9]{0,59} a=[01-] b=[01-] c=[01-]")
-          allowed=set("armed,overflow,appTextFieldDidBegin,appTextFieldDidEnd,appTextViewDidBegin,appTextViewDidEnd,keyboardWillShow,keyboardDidShow,keyboardWillHide,keyboardDidHide,windowDidBecomeKey,windowDidResignKey,tutorShowApplied,tutorCollapseApplied,tutorCloseApplied,canvasToolChanged,canvasTapTouch,canvasTapShouldBegin,canvasTapRecognized,canvasPointPublished,canvasPointDelivered,canvasTextAtPoint,canvasTextPageValid,canvasTextCandidate,canvasEditorMounted,canvasEditorWindow,canvasFocusAttempt,canvasFocusReturned,canvasFocusPermitArmed,canvasFocusDelegateEnd,canvasFocusPermitResult,canvasFocusRecovery,canvasFocusCompetingResponder,canvasFocusRecoveryReturned,canvasFocusSettledByInput,canvasFocusSettledByKeyboard,canvasTextFinish,canvasTextExitTap,canvasTextExitTool,canvasTextExitAccessory,canvasTextExitEscape,brushFingerChanged,brushDismissRequested,brushPolicyChanged,brushTouchMinimumChanged".split(","))
+          allowed=set("armed,overflow,nativeBegin,nativeBegan,nativeResign,nativeResigned,windowWillMove,windowDidMove,delegateEnd,finish,context,stackFrames,stackAppAndPublic,stackFrameworks,stackPublicExit,stackPublicSubsystem,nearestPencil,nearestSwiftUI,nearestInput,nearestApp,nearestUIKit,nearestUnknown".split(","))
           result={"events":[],"state":"capture_unavailable"}
           try:
               cmd=["xcrun","simctl","spawn",sys.argv[1],"log","show","--last","50m","--style","json","--predicate",'subsystem == "bar.miles.MilesWrite.qa" AND category == "Interaction"']
@@ -170,7 +170,7 @@ jobs:
               else:
                   seen=[x.get("eventMessage","") for x in json.loads(response.stdout)]
                   good=[x for x in seen if line.fullmatch(x) and x.split()[2][6:] in allowed]
-                  if len(seen)>2048:
+                  if len(seen)>64:
                       result["state"]="capture_exceeds_bound"
                   elif len(seen)!=len(good):
                       result["state"]="event_format_rejected"
@@ -178,6 +178,9 @@ jobs:
                       result["state"]="no_arm_marker"
                   elif any(" stage=overflow " in x for x in good):
                       result={"events":good,"state":"capture_overflow"}
+                  elif ([int(x.split()[0][4:]) for x in good] != list(range(1,len(good)+1))
+                        or sum(" stage=armed " in x for x in good)!=1):
+                      result["state"]="invalid_sequence"
                   else:
                       result={"events":good,"state":"captured"}
           except (OSError, ValueError, subprocess.SubprocessError, TypeError, AttributeError):
@@ -191,21 +194,40 @@ jobs:
           import collections,json,os,pathlib
           p=pathlib.Path(os.environ["QA_WORK"])/"evidence"
           raw=json.loads((p/"tests.json").read_text())
-          need={"SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard()","SettingsNavigationTests/testOpenMinimizeReopenTutorFromToolbar()","WritingTests/testFingerDrawUndoAndReopen()"}
+          need={"SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard()"}
           actual=collections.defaultdict(list)
           def visit(node):
               if node.get("nodeType")=="Test Case": actual[node.get("nodeIdentifier")].append(node.get("result"))
               for child in node.get("children",[]): visit(child)
           for parent in raw["testNodes"]: visit(parent)
-          (p/"named-results.json").write_text(json.dumps(actual,sort_keys=True)+"\n")
           assert set(actual)==need and all(len(v)==1 for v in actual.values()), "Wrong or incomplete original XCTest set."
-          for key,status in sorted(actual.items()): print(key,status[0])
+          key=next(iter(need))
+          result=actual[key][0]
+          assert result in ("Passed","Failed"), "No conclusive XCTest result."
+          summary=json.loads((p/"summary.json").read_text())
+          assert (summary["totalTestCount"]==1 and summary["skippedTests"]==0
+                  and summary["passedTests"]==int(result=="Passed")
+                  and summary["failedTests"]==int(result=="Failed"))
+          assert (int((p/"xctest.exit").read_text())==0)==(result=="Passed"), "XCTest exit disagrees with structured result"
+          # Never export XCTest hierarchy/screenshots, system diagnostics, raw console or dynamic identifiers.
+          location=None
+          if result=="Failed":
+              location="otherOrUnavailable"
+              with (p/"test.log").open(errors="replace") as stream:
+                  for row in stream:
+                      if ("SettingsNavigationTests.swift:30: error:" in row
+                          and "testFilesTutorialAndJournalReturnToBoard" in row):
+                          location="originalEditorWaitLine30"
+                          break
+          (p/"named-results.json").write_text(json.dumps({"original":key,"result":result,
+              "failureLocation":location},sort_keys=True)+"\n")
+          print("Original journey:",result,"category:",location or "none")
           PY
           names=$?
           set -e
           if [[ "$trace" != 0 || "$names" != 0 ]]; then echo "Diagnostic evidence incomplete"; exit 2; fi
           exit "$code"
-      - name: Retain original synthetic xcresult and allowlisted trace only
+      - name: Retain allowlisted provenance, trace and anonymous original test receipt only
         if: ${{ !cancelled() && steps.preflight.outcome == 'success' && steps.compile.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
@@ -213,12 +235,8 @@ jobs:
           path: |
             ${{ env.QA_WORK }}/evidence/target.json
             ${{ env.QA_WORK }}/evidence/provenance.json
-            ${{ env.QA_WORK }}/evidence/test.log
             ${{ env.QA_WORK }}/evidence/xctest.exit
-            ${{ env.QA_WORK }}/evidence/summary.json
-            ${{ env.QA_WORK }}/evidence/tests.json
             ${{ env.QA_WORK }}/evidence/trace.json
             ${{ env.QA_WORK }}/evidence/named-results.json
-            ${{ env.QA_WORK }}/evidence/Test.xcresult
           retention-days: 1
           if-no-files-found: error

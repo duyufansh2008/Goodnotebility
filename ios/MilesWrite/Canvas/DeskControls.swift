@@ -347,9 +347,6 @@ extension WritingDesk {
     private func collapseTutor() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
         tutorCollapsed = true
-        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
-        QAInteractionTrace.emit(.tutorCollapseApplied)
-        #endif
     }
 
     func showTutor(auto: Bool, focus: TutorFocus? = nil) {
@@ -359,9 +356,6 @@ extension WritingDesk {
         board.summonCenter = nil
         tutorCollapsed = false
         tutorVisible = true
-        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
-        QAInteractionTrace.emit(.tutorShowApplied)
-        #endif
     }
 
     private func tutor(in layout: DeskLayout) -> some View {
@@ -390,12 +384,7 @@ extension WritingDesk {
                                   }
                                   return TutorStudySurface(canvas: library.canvasID, pageID: nil, paper: nil)
                               },
-                              summoned: tutorAuto, close: {
-                                  tutorVisible = false
-                                  #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
-                                  QAInteractionTrace.emit(.tutorCloseApplied)
-                                  #endif
-                              },
+                              summoned: tutorAuto, close: { tutorVisible = false },
                               search: { if saveCurrent() { panel = .search } },
                               locate: { id, page, seconds in
                                   guard let block = board.allBlocks.first(where: { $0.id == id }) else { return }

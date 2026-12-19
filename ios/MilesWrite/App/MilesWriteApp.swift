@@ -7,9 +7,6 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 import VisionKit
-#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
-import OSLog
-#endif
 
 @main
 struct MilesWriteApp: App {
@@ -25,9 +22,6 @@ struct MilesWriteApp: App {
     @State private var studyReturn: StudyReturn?
 
     init() {
-        #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
-        QAInteractionTrace.arm()
-        #endif
         // Classify before the default Library is created or a launch is recorded.
         let defaults = UserDefaults.standard
         let support = URL.applicationSupportDirectory
@@ -568,13 +562,7 @@ struct WritingDesk: View {
                 if open { board.openSelected = false; openBlock() }
             }
             .onChange(of: board.textPoint) { _, point in
-                if let point {
-                    #if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
-                    QAInteractionTrace.emit(.canvasPointDelivered)
-                    #endif
-                    beginText(at: point)
-                    board.textPoint = nil
-                }
+                if let point { beginText(at: point); board.textPoint = nil }
             }
             .onChange(of: board.ask) { _, go in
                 if go { board.ask = false; showTutor(auto: summon && gesture) }
@@ -710,97 +698,3 @@ extension View {
         }
     }
 }
-
-#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
-/// Simulator-only telemetry. Fixed stages and booleans; never reads editor text or accessibility.
-@MainActor
-enum QAInteractionTrace {
-    enum Stage: String, Sendable {
-        case armed
-        case overflow
-        case appTextFieldDidBegin
-        case appTextFieldDidEnd
-        case appTextViewDidBegin
-        case appTextViewDidEnd
-        case keyboardWillShow
-        case keyboardDidShow
-        case keyboardWillHide
-        case keyboardDidHide
-        case windowDidBecomeKey
-        case windowDidResignKey
-        case tutorShowApplied
-        case tutorCollapseApplied
-        case tutorCloseApplied
-        case canvasToolChanged
-        case canvasTapTouch
-        case canvasTapShouldBegin
-        case canvasTapRecognized
-        case canvasPointPublished
-        case canvasPointDelivered
-        case canvasTextAtPoint
-        case canvasTextPageValid
-        case canvasTextCandidate
-        case canvasEditorMounted
-        case canvasEditorWindow
-        case canvasFocusAttempt
-        case canvasFocusReturned
-        case canvasFocusPermitArmed
-        case canvasFocusDelegateEnd
-        case canvasFocusPermitResult
-        case canvasFocusRecovery
-        case canvasFocusCompetingResponder
-        case canvasFocusRecoveryReturned
-        case canvasFocusSettledByInput
-        case canvasFocusSettledByKeyboard
-        case canvasTextFinish
-        case canvasTextExitTap
-        case canvasTextExitTool
-        case canvasTextExitAccessory
-        case canvasTextExitEscape
-        case brushFingerChanged
-        case brushDismissRequested
-        case brushPolicyChanged
-        case brushTouchMinimumChanged
-    }
-
-    private static let log = Logger(subsystem: "bar.miles.MilesWrite.qa", category: "Interaction")
-    private static var observers: [NSObjectProtocol] = []
-    private static var sequence: UInt64 = 0
-
-    static func arm() {
-        guard observers.isEmpty else { return }
-        let events: [(Notification.Name, Stage)] = [
-            (UITextField.textDidBeginEditingNotification, .appTextFieldDidBegin),
-            (UITextField.textDidEndEditingNotification, .appTextFieldDidEnd),
-            (UITextView.textDidBeginEditingNotification, .appTextViewDidBegin),
-            (UITextView.textDidEndEditingNotification, .appTextViewDidEnd),
-            (UIResponder.keyboardWillShowNotification, .keyboardWillShow),
-            (UIResponder.keyboardDidShowNotification, .keyboardDidShow),
-            (UIResponder.keyboardWillHideNotification, .keyboardWillHide),
-            (UIResponder.keyboardDidHideNotification, .keyboardDidHide),
-            (UIWindow.didBecomeKeyNotification, .windowDidBecomeKey),
-            (UIWindow.didResignKeyNotification, .windowDidResignKey)
-        ]
-        let center = NotificationCenter.default
-        observers = events.map { name, stage in
-            center.addObserver(forName: name, object: nil, queue: nil) { _ in
-                // Observe UIKit's main-thread events without scheduling a new hop.
-                guard Thread.isMainThread else { return }
-                MainActor.assumeIsolated { QAInteractionTrace.emit(stage) }
-            }
-        }
-        emit(.armed)
-    }
-
-    static func emit(_ stage: Stage, _ a: Bool? = nil, _ b: Bool? = nil, _ c: Bool? = nil) {
-        guard sequence <= 512 else { return }
-        sequence += 1
-        let overflow = sequence == 513
-        let recorded: Stage = overflow ? .overflow : stage
-        func bit(_ value: Bool?) -> String { value.map { $0 ? "1" : "0" } ?? "-" }
-        let timeUs = UInt64(ProcessInfo.processInfo.systemUptime * 1_000_000)
-        let line = "seq=\(sequence) time_us=\(timeUs) stage=\(recorded.rawValue) a=\(bit(overflow ? nil : a)) b=\(bit(overflow ? nil : b)) c=\(bit(overflow ? nil : c))"
-        log.notice("\(line, privacy: .public)")
-    }
-}
-#endif
