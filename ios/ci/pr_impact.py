@@ -6,6 +6,7 @@ by merely living next to a reviewed file. Cross-domain edits always use full.
 
 # Stems of existing files reviewed for this route (not glob patterns).
 SOURCES = {
+    "App": frozenset(("HomeCopy", "HomeView", "ShelfThumbnail")),
     "Assistant": frozenset((
         "AssistantBlocks AssistantInteractive AssistantPanel AssistantService "
         "AssistantTools AssistantWorkbook OnDeviceTutor QuestionBoard QuestionIntake "
