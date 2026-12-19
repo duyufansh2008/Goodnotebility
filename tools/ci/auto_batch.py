@@ -109,6 +109,12 @@ def run(base, selected, *, backlog=None):
         record = {"plan": plan, "tests": result, "device_verified": True}
         (evidence / (sha + ".json")).write_text(json.dumps(record, indent=2))
         summary(f"{group} 完整离线用例和未签名设备验证通过。")
+        if not backlog and group == numbers:
+            try:
+                subprocess.run(["python3", "-B", "ios/ci/offline_gate.py", "record-batch", str(out)],
+                               input=json.dumps(plan), text=True, timeout=45, check=True)
+            except (OSError, subprocess.SubprocessError):
+                summary("未生成精确批次回执，主线须重新执行全量；已完成的本批验收不受影响。")
         return tree
 
     numbers = [m["pr"] for m in selected]

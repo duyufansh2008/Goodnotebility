@@ -119,6 +119,14 @@ jobs:
           path: ${{ runner.temp }}/batch-evidence/*.json
           if-no-files-found: warn
           retention-days: 3
+      - name: Upload exact full auto-batch receipt
+        if: steps.tests.outcome == 'success' && steps.tests.outputs.offline_batch == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: offline-auto-batch-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/offline-batch-receipt.json
+          if-no-files-found: error
+          retention-days: 3
       - if: always() && env.MILES_OUTPUT_LEDGER != ''
         run: bash tools/ci/mac-cache.sh cleanup
 

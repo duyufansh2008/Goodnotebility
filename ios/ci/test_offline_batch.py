@@ -1,0 +1,167 @@
+"""Synthetic provenance checks: no GitHub, Xcode or runner required by these unit cases."""
+import io
+import json
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import offline_gate as gate
+
+
+BASE, MID, HEAD, TESTED, TREE = ("a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40)
+STEPS = [gate.BATCH_TEST_STEP, gate.BATCH_UPLOAD_STEP]
+REPO = dict(full_name=gate.REPO, private=True)
+RUN = dict(id=30, run_attempt=2, head_sha=BASE, head_branch="main", event="schedule",
+           path=f".github/workflows/{gate.BATCH_WORKFLOW}", status="completed", conclusion="success",
+           repository=REPO, head_repository=REPO, actor=dict(login=gate.OWNER), triggering_actor=dict(login=gate.OWNER))
+MEMBERS = [dict(pr=12, head="1" * 40), dict(pr=13, head="2" * 40)]
+
+
+def fixture(edit=None, *, job_steps=STEPS, artifact=True, mode=stat.S_IFREG, member_order=MEMBERS):
+    proof = dict(version=2, kind="auto-batch", base=BASE, merge=TESTED, run=30, attempt=2,
+                 inputs=dict(tree=TREE, packages="same"), members=MEMBERS, skipped=[])
+    if edit:
+        proof.update(edit)
+
+    def get(path, binary=False):
+        if path.startswith("actions/workflows/"):
+            return dict(workflow_runs=[RUN])
+        if path == "actions/runs/30/attempts/2/jobs?per_page=100":
+            return dict(jobs=[dict(name="native", run_id=30, run_attempt=2, head_sha=BASE, status="completed",
+                conclusion="success", steps=[dict(name=s, conclusion="success") for s in job_steps])])
+        if path == f"actions/runs/30/artifacts?name={gate.BATCH_ARTIFACT}-2":
+            return dict(artifacts=[dict(name=f"{gate.BATCH_ARTIFACT}-2", id=7,
+                                        expired=False, size_in_bytes=500)] if artifact else [])
+        if path == "actions/artifacts/7/zip" and binary:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as archive:
+                entry = zipfile.ZipInfo(gate.BATCH_FILE)
+                entry.create_system = 3
+                entry.external_attr = (mode | 0o644) << 16
+                archive.writestr(entry, json.dumps(proof))
+            return buf.getvalue()
+        for sha, member in zip((MID, HEAD), member_order):
+            if path == f"commits/{sha}/pulls":
+                return [dict(merged_at="now", number=member["pr"], merge_commit_sha=sha,
+                             base=dict(ref="main", repo=REPO), head=dict(sha=member["head"], repo=REPO))]
+        raise AssertionError(path)
+
+    return get, proof
+
+
+class BatchReceipts(unittest.TestCase):
+    def test_only_exact_ordered_final_composition_is_promoted(self):
+        get, proof = fixture()
+        deltas = []
+        self.assertEqual(gate.find_batch([HEAD, MID, BASE], TREE, get,
+                                       lambda base, head: deltas.append((base, head))), proof)
+        self.assertEqual(deltas, [(MID, HEAD), (BASE, MID)])
+        for chain, tree, checked_get in [
+            ([HEAD, MID, BASE], "f" * 40, get),
+            ([MID, BASE], TREE, get),
+            ([HEAD, MID, "9" * 40], TREE, get),
+            ([HEAD, MID, BASE], TREE, fixture(member_order=list(reversed(MEMBERS)))[0]),
+        ]:
+            with self.subTest(chain=chain, tree=tree), self.assertRaises(ValueError):
+                gate.find_batch(chain, tree, checked_get, lambda *_: None)
+
+    def test_failed_missing_partial_skipped_and_symlink_receipts_are_not_reused(self):
+        cases = [
+            fixture(artifact=False)[0],
+            fixture(job_steps=[gate.BATCH_TEST_STEP])[0],
+            fixture(edit=dict(skipped=["MilesWriteUITests/Anything/testMissing"]))[0],
+            fixture(edit=dict(attempt=1))[0],
+            fixture(edit=dict(members=MEMBERS[:1]))[0],
+            fixture(mode=stat.S_IFLNK)[0],
+        ]
+        for get in cases:
+            with self.subTest(get=get), self.assertRaises(ValueError):
+                gate.find_batch([HEAD, MID, BASE], TREE, get, lambda *_: None)
+        get, _ = fixture()
+        for run in [dict(RUN, conclusion="failure"), dict(RUN, status="in_progress"),
+                    dict(RUN, head_repository=dict(REPO, full_name="outside/other")),
+                    dict(RUN, triggering_actor=dict(login="outside")),
+                    dict(RUN, path=".github/workflows/another.yml")]:
+            with self.subTest(run=run), self.assertRaises(ValueError):
+                gate.batch_receipt(run, [HEAD, MID, BASE], TREE, get, lambda *_: None)
+
+    def test_tests_infrastructure_dependencies_and_nonregular_paths_fail_closed(self):
+        product = b":100644 100644 old new M\0ios/MilesWrite/App/HomeView.swift\0"
+        with patch.object(gate.subprocess, "check_output", return_value=product):
+            gate.product_delta(BASE, HEAD)
+        for raw in [
+            product + b":100644 100644 old new M\0ios/MilesWriteUITests/HomeTests.swift\0",
+            product + b":100644 100644 old new M\0.github/workflows/ios.yml\0",
+            product + b":100644 100644 old new M\0ios/Package.resolved\0",
+            product + b":100644 120000 old new M\0ios/MilesWrite/App/Other.swift\0",
+            b":100644 100644 old new M\0CHANGELOG.md\0",
+        ]:
+            with self.subTest(raw=raw), patch.object(gate.subprocess, "check_output", return_value=raw):
+                with self.assertRaises(ValueError):
+                    gate.product_delta(BASE, HEAD)
+
+    def test_producer_needs_real_original_full_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = dict(base=BASE, combined_commit=TESTED, combined_tree=TREE, ordered_members=MEMBERS,
+                        repository=gate.REPO)
+            output = root / "step-output"
+            expected = "MilesWriteTests/SettingsTests/testExample"
+            environment = dict(GITHUB_REF="refs/heads/main", GITHUB_SHA=BASE, GITHUB_REPOSITORY=gate.REPO,
+                               GITHUB_WORKFLOW_REF=f"{gate.REPO}/.github/workflows/{gate.BATCH_WORKFLOW}@refs/heads/main",
+                               GITHUB_RUN_ID="30", GITHUB_RUN_ATTEMPT="2", RUNNER_TEMP=temporary, MILES_BATCH="true",
+                               MILES_ADAPTIVE="true", MILES_SIMULATOR_CACHE=temporary, GITHUB_OUTPUT=str(output))
+            (root / "summary.json").write_text(json.dumps(dict(result="Passed", passedTests=1, failedTests=0,
+                                                              skippedTests=0, totalTestCount=1, expectedFailures=0)))
+            log = root / "xcodebuild.log"
+            line = "Test Case '-[MilesWriteTests.SettingsTests testExample]' passed (0.1 seconds).\n"
+            receipt = root / gate.BATCH_FILE
+            with patch.dict(gate.os.environ, environment, clear=True), patch.object(gate, "product_delta"), \
+                 patch.object(gate, "inventory", return_value={expected}), \
+                 patch.object(gate, "inputs", return_value={"tree": TREE}) as inputs:
+                log.write_text("")
+                gate.batch_record(root, plan)
+                self.assertFalse(receipt.exists())
+                log.write_text(line)
+                (root / "reused-run").write_text("29")
+                gate.batch_record(root, plan)
+                self.assertFalse(receipt.exists())
+                (root / "reused-run").unlink()
+                inputs.return_value = {"tree": "f" * 40}
+                gate.batch_record(root, plan)
+                self.assertFalse(receipt.exists())
+                inputs.return_value = {"tree": TREE}
+                gate.batch_record(root, plan)
+                self.assertEqual(json.loads(receipt.read_text())["members"], MEMBERS)
+                self.assertEqual(output.read_text(), "offline_batch=true\n")
+
+    def test_receipt_archive_cannot_hide_a_second_entry(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            archive.writestr(gate.BATCH_FILE, "{}")
+            archive.writestr("also-not-a-receipt.json", "{}")
+        with self.assertRaises(ValueError):
+            gate.read_receipt(buf.getvalue(), gate.BATCH_FILE)
+
+    def test_checked_out_environment_still_has_to_match(self):
+        _, proof = fixture()
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = Path(temporary) / "prior-31.json"
+            receipt.write_text(json.dumps(proof))
+            environment = dict(GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main", GITHUB_REPOSITORY=gate.REPO,
+                               GITHUB_RUN_ID="31", RUNNER_TEMP=temporary, MILES_PRIOR_RECEIPT=str(receipt))
+            with patch.dict(gate.os.environ, environment, clear=True), patch.object(gate, "inventory", return_value={"case"}), \
+                 patch.object(gate, "sample", return_value={"case"}), patch.object(gate, "inputs") as inputs:
+                inputs.return_value = proof["inputs"]
+                self.assertEqual(gate.promotion(), 30)
+                inputs.return_value = dict(proof["inputs"], packages="changed")
+                self.assertIsNone(gate.promotion())
+                with patch.dict(gate.os.environ, {"GITHUB_REF": "refs/tags/ios-v9.9.9"}):
+                    self.assertIsNone(gate.promotion())
+
+
+if __name__ == "__main__":
+    unittest.main()
