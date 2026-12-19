@@ -245,7 +245,7 @@ private struct NotebookReferenceReader: View {
                 VStack(spacing: 6) {
                     Text(verbatim: book.name).font(.headline).lineLimit(2)
                     if readingText, case .pages(let renderer) = contents {
-                        ReferencePageReading(blocks: renderer.scene.blocks, pages: renderer.pages, index: page,
+                        ReferencePageReading(blocks: renderer.referenceBlocks(on: page), pages: renderer.pages, index: page,
                                              authorized: authorized)
                             .id(page)
                     } else {
@@ -267,10 +267,13 @@ private struct NotebookReferenceReader: View {
                         Button {
                             readingText.toggle()
                         } label: {
-                            if readingText { Label("查看本页快照", systemImage: "photo") }
-                            else { Label("阅读本页文字", systemImage: "text.alignleft") }
+                            Group {
+                                if readingText { Label("查看本页快照", systemImage: "photo") }
+                                else { Label("阅读本页文字", systemImage: "text.alignleft") }
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .frame(minHeight: 44)
                         .accessibilityIdentifier("reference-page-reading-mode")
                     } else {
                         Text("白板对照显示上次保存的视野").font(.footnote).foregroundStyle(.secondary)
@@ -422,10 +425,19 @@ struct ReferencePageTranscript: Sendable {
         let paper = pages.frame(index)
         var result = Self(), remaining = 24_000, byteBudget = 24 * 1024 * 1024
         func append(_ source: String) {
-            let limited = source.prefix(remaining + 1)
-            if limited.count > remaining { result.partial = true }
-            let piece = String(limited.prefix(remaining)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !piece.isEmpty { result.passages.append(piece); remaining -= piece.count }
+            // Character count does not bound work: one grapheme can contain
+            // thousands of combining scalars. Never copy/trim more than the
+            // remaining byte budget, and never introduce a replacement scalar.
+            let bytes = source.utf8
+            var end = bytes.index(bytes.startIndex, offsetBy: remaining, limitedBy: bytes.endIndex) ?? bytes.endIndex
+            if end != bytes.endIndex {
+                result.partial = true
+                while end > bytes.startIndex, bytes[end] & 0xC0 == 0x80 { bytes.formIndex(before: &end) }
+            }
+            let slice = bytes[..<end]
+            remaining -= slice.count
+            let piece = String(decoding: slice, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !piece.isEmpty { result.passages.append(piece) }
         }
         for block in blocks {
             try Task.checkCancellation()

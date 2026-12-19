@@ -77,7 +77,17 @@ extension NotebookMirrorTests {
     func testReferenceReadingBoundsLongPages() throws {
         let block = BoardBlock(kind: .text, text: String(repeating: "a", count: 24_010))
         let result = try ReferencePageTranscript.load([block], pages: .init(), index: 0)
-        XCTAssertEqual(result.passages.first?.count, 24_000)
+        XCTAssertEqual(result.passages.first?.utf8.count, 24_000)
         XCTAssertTrue(result.partial)
+        let oneGrapheme = "x" + String(repeating: "\u{0301}", count: 30_000)
+        let clustered = BoardBlock(kind: .text, text: oneGrapheme)
+        let bounded = try ReferencePageTranscript.load([clustered], pages: .init(), index: 0)
+        let excerpt = try XCTUnwrap(bounded.passages.first)
+        XCTAssertLessThanOrEqual(excerpt.utf8.count, 24_000)
+        XCTAssertFalse(excerpt.unicodeScalars.contains("\u{FFFD}"))
+        XCTAssertTrue(bounded.partial)
+        let emojiTail = String(repeating: "a", count: 23_999) + "🙂"
+        let scalarCut = try ReferencePageTranscript.load([BoardBlock(kind: .text, text: emojiTail)], pages: .init(), index: 0)
+        XCTAssertEqual(scalarCut.passages, [String(repeating: "a", count: 23_999)])
     }
 }
