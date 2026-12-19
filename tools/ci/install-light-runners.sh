@@ -29,8 +29,9 @@ if [[ "$1" == download ]]; then exit 0; fi
 
 registration=$LIGHT_REGISTRATION
 unset LIGHT_REGISTRATION
-case "${RUNNER_SETUP:-install}" in
-  install) slots=(1 2) ;;
+case "${RUNNER_SETUP:-}" in
+  install) slots=(1 2 3 4) ;;
+  expand) slots=(3 4) ;;
   install-simulator) slots=(simulator) ;;
   *) exit 2 ;;
 esac
@@ -45,7 +46,9 @@ for slot in "${slots[@]}"; do
     [[ "$(stat -f %Lp "$gate")" == 700 ]]
   else
     name="Goodnotebility-Light-$slot"
-    labels="miles-light,miles-light-$slot"
+    # During expansion, keep new services out of the live pool until verified.
+    labels="miles-light-$slot"
+    if [[ "$RUNNER_SETUP" == install ]]; then labels="miles-light,$labels"; fi
   fi
   root="$volume/$name"
   echo "准备运行器 $name"

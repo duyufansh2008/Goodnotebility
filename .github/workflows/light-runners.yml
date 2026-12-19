@@ -3,11 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: 安装或核对轻量运行器，或单独配置第二个模拟器运行器
+        description: 初装四个轻量运行器、仅增设三四号（expand）、核对轻量池或管理第二个模拟器运行器
         required: true
         type: choice
         default: verify
-        options: [verify, install, install-simulator, verify-simulator]
+        options: [verify, install, expand, install-simulator, verify-simulator]
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ env:
 
 jobs:
   install:
-    if: (inputs.operation == 'install' || inputs.operation == 'install-simulator') && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: (inputs.operation == 'install' || inputs.operation == 'expand' || inputs.operation == 'install-simulator') && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: [self-hosted, macOS, ARM64, miles-web]
     environment: mac-light-setup
     timeout-minutes: 12
@@ -56,8 +56,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        slot: [1, 2]
-    runs-on: [self-hosted, macOS, ARM64, miles-light, "miles-light-${{ matrix.slot }}"]
+        slot: [1, 2, 3, 4]
+    # New listeners can be checked before they receive the shared label.
+    runs-on: [self-hosted, macOS, ARM64, "miles-light-${{ matrix.slot }}"]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -71,6 +72,7 @@ jobs:
           SLOT: ${{ matrix.slot }}
         run: |
           set -euo pipefail
+          [[ "$RUNNER_NAME" == "Goodnotebility-Light-$SLOT" ]]
           root="/Volumes/CI-Storage/Goodnotebility-Light-$SLOT/_work"
           for path in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE"; do
             [[ $(cd "$path" && pwd -P) == "$root/"* ]] || exit 1
@@ -84,6 +86,7 @@ jobs:
           python3 -B ios/ci/check-test-plans.py
           python3 -B -m unittest discover -s tools/ci -p 'test_check_pr.py'
           python3 -B -m unittest discover -s tools/ci -p 'test_pr_scope.py'
+          python3 -B -m unittest discover -s tools/ci -p 'test_light_routes.py'
           echo "轻量运行器 $SLOT 已核对独立工作目录、临时目录、工具目录、测试计划与调度规则。" >> "$GITHUB_STEP_SUMMARY"
 
   simulator:
