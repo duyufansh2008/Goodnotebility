@@ -76,6 +76,8 @@ def main():
                    "-configuration", "Debug", "-destination", "generic/platform=iOS Simulator",
                    "-derivedDataPath", str(scratch / "DerivedData"), "CODE_SIGNING_ALLOWED=NO",
                    "build-for-testing"]
+        if cache := os.getenv("MILES_PACKAGE_CACHE_PATH"):
+            command[1:1] = ["-packageCachePath", cache]
         with log.open("w") as stream:
             code = subprocess.run(command, cwd=root, stdout=stream, stderr=subprocess.STDOUT).returncode
         with log.open(errors="replace") as stream:
