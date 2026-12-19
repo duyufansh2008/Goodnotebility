@@ -303,13 +303,26 @@ extension WritingTests {
 
 extension WritingTests {
     @MainActor
+    func testIndependentLocalFilesPDFSelectCancelInsertAndReopenInTheSameNotebook() throws {
+        try verifyLocalFilesPDFJourney(bootstrapID: UUID())
+    }
+
+    @MainActor
     func testLocalFilesPDFSelectCancelInsertAndReopenInTheSameNotebook() throws {
+        // The written two-page notebook must still export through the real Share action and native Files.
+        try verifyLocalFilesPDFJourney(bootstrapID: nil)
+    }
+
+    @MainActor private func verifyLocalFilesPDFJourney(bootstrapID: UUID?) throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_UDID"] != nil,
                           "The PDF fixture is made entirely inside a disposable iPad simulator.")
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
-        app.launchEnvironment["GOODNOTEBILITY_FILES_LIFECYCLE_UI_TEST"] = "1"
+        if let bootstrapID {
+            app.launchEnvironment["GOODNOTEBILITY_FILES_LIFECYCLE_UI_TEST"] = "1"
+            app.launchEnvironment["GOODNOTEBILITY_FILES_FIXTURE_UUID"] = bootstrapID.uuidString
+        }
         app.launch()
 
         func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -356,33 +369,46 @@ extension WritingTests {
             start.press(forDuration: 0.10, thenDragTo: end)
         }
 
-        let nonce = String(UUID().uuidString.prefix(12)), sourceTag = "F02S-" + nonce
-        tap(button("library-create"))
-        let sourceTitle = try name(sourceTag)
-        enableFingerInk()
-        page(1, of: 2); draw(0.38); equals("1", on: ink)
-        tap(button("tool-file")); tap(button("页面操作")); tap(button("在下方插入空白页"))
-        page(2, of: 3); draw(0.48); equals("2", on: ink)
-        tap(button("tool-file")); tap(button("分享整本 PDF · 2 页"))
-        // Match the system activity cell, not its duplicate label or an app control.
-        let saveLabels = ["Save to Files", "保存到“文件”", "存储到“文件”", "存储到「文件」", "儲存到「檔案」"]
-        let nativeShare = app.collectionViews["activityCollectionView"].firstMatch
-        let shareAction = nativeShare.cells.matching(NSPredicate(
-            format: "(identifier == %@ AND label IN %@) OR identifier == %@",
-            "actionGroupCell", saveLabels, "com.apple.DocumentManagerUICore.SaveToFiles"
-        )).firstMatch
-        tap(shareAction)
-        let saveRoot = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
-        let save = saveRoot.buttons["DOCPicker.actionButton"].firstMatch
-        XCTAssertTrue(save.becomesHittable(within: 10))
-        XCTAssertTrue(["Save", "存储", "儲存", "保存"].contains(save.label))
-        tap(save)
-        XCTAssertTrue(save.waitForNonExistence(timeout: 12))
-        addTeardownBlock {
-            await WritingTests.removeSyntheticPDFImportFile(fromLocalFiles: sourceTitle, nonce: nonce)
+        let nonce = String((bootstrapID ?? UUID()).uuidString.prefix(12)), sourceTag = "F02S-" + nonce
+        let sourceTitle: String
+        func saveToLocalFiles(title: String, acceptsCopyAction: Bool) throws {
+            let saveRoot = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
+            let save = saveRoot.buttons["DOCPicker.actionButton"].firstMatch
+            XCTAssertTrue(save.becomesHittable(within: 10))
+            let labels = ["Save", "存储", "儲存", "保存"] + (acceptsCopyAction ? ["Copy", "复制", "複製", "拷贝", "拷貝"] : [])
+            XCTAssertTrue(labels.contains(save.label))
+            tap(save)
+            XCTAssertTrue(save.waitForNonExistence(timeout: 12))
+            addTeardownBlock {
+                await WritingTests.removeSyntheticPDFImportFile(fromLocalFiles: title, nonce: nonce)
+            }
         }
-        if shareAction.isHittable { tap(button("关闭")) }
-        tap(button("go-home"))
+
+        if bootstrapID != nil {
+            sourceTitle = sourceTag
+            tap(button("ui-test-files-fixture-export"))
+            try saveToLocalFiles(title: sourceTitle, acceptsCopyAction: true)
+            tap(button("ui-test-files-fixture-continue"))
+        } else {
+            tap(button("library-create"))
+            sourceTitle = try name(sourceTag)
+            enableFingerInk()
+            page(1, of: 2); draw(0.38); equals("1", on: ink)
+            tap(button("tool-file")); tap(button("页面操作")); tap(button("在下方插入空白页"))
+            page(2, of: 3); draw(0.48); equals("2", on: ink)
+            tap(button("tool-file")); tap(button("分享整本 PDF · 2 页"))
+            // Match the system activity cell, not its duplicate label or an app control.
+            let saveLabels = ["Save to Files", "保存到“文件”", "存储到“文件”", "存储到「文件」", "儲存到「檔案」"]
+            let nativeShare = app.collectionViews["activityCollectionView"].firstMatch
+            let shareAction = nativeShare.cells.matching(NSPredicate(
+                format: "(identifier == %@ AND label IN %@) OR identifier == %@",
+                "actionGroupCell", saveLabels, "com.apple.DocumentManagerUICore.SaveToFiles"
+            )).firstMatch
+            tap(shareAction)
+            try saveToLocalFiles(title: sourceTitle, acceptsCopyAction: false)
+            if shareAction.isHittable { tap(button("关闭")) }
+            tap(button("go-home"))
+        }
 
         tap(button("library-create"))
         let destination = try name("F02D-" + nonce)
@@ -401,7 +427,7 @@ extension WritingTests {
             let open = root.buttons["DOCPicker.actionButton"].firstMatch
             if open.isHittable && ["Open", "打开", "開啟"].contains(open.label) { tap(open) }
             let splitVisible = split.becomesHittable(within: 12)
-            if !splitVisible {
+            if !splitVisible, bootstrapID != nil {
                 let trace = app.descendants(matching: .any)["ui-test-native-file-import-trace"].firstMatch
                 let allowed: Set<String> = [
                     "began", "callbackEmpty", "callbackPicked", "callbackStale", "callbackPanelClosed", "callbackAccepted",
@@ -448,6 +474,7 @@ extension WritingTests {
         XCTAssertTrue(note.becomesHittable(within: 10))
         let id = note.identifier
         app.terminate()
+        app.launchEnvironment.removeValue(forKey: "GOODNOTEBILITY_FILES_FIXTURE_UUID")
         app.launch()
         tap(button(id)); equals(destination, on: picker); equals("1", on: ink)
         let count = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ENDSWITH %@", "共 4 页"),

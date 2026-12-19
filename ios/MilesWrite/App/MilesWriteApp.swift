@@ -7,6 +7,9 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 import VisionKit
+#if DEBUG && targetEnvironment(simulator)
+import PDFKit
+#endif
 
 @main
 struct MilesWriteApp: App {
@@ -35,17 +38,31 @@ struct MilesWriteApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
-            SingleEditor {
-                mainDesk
-                    .modifier(ShelfNavigationHost(workspace: library.workspace, generation: account.generation, locked: account.workspaceLocked))
-            }
-        }
+        WindowGroup { primaryWindow }
         WindowGroup("PDF 参考窗口", id: "pdf-reference", for: UUID.self) { ticket in
             ReferenceWindow(ticket: ticket.wrappedValue, library: library, account: account)
         }
         WindowGroup("笔记对照", id: NotebookReferenceRoute.group, for: NotebookReferenceRoute.self) { route in
             NotebookReferenceWindow(route: route.wrappedValue, library: library, account: account)
+        }
+    }
+
+    @ViewBuilder private var primaryWindow: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if let id = NativeFilesPDFFixture.requestedID {
+            NativeFilesPDFFixtureHost(id: id) { normalPrimaryWindow }
+        } else {
+            normalPrimaryWindow
+        }
+        #else
+        normalPrimaryWindow
+        #endif
+    }
+
+    private var normalPrimaryWindow: some View {
+        SingleEditor {
+            mainDesk
+                .modifier(ShelfNavigationHost(workspace: library.workspace, generation: account.generation, locked: account.workspaceLocked))
         }
     }
 
@@ -110,6 +127,99 @@ struct MilesWriteApp: App {
             }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// Temporary, simulator-only setup for a deterministically independent native Files import receipt.
+@MainActor private struct NativeFilesPDFFixture: Identifiable {
+    let id: UUID
+    let url: URL
+
+    static var requestedID: UUID? {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["GOODNOTEBILITY_FILES_LIFECYCLE_UI_TEST"] == "1",
+              let raw = environment["GOODNOTEBILITY_FILES_FIXTURE_UUID"],
+              let id = UUID(uuidString: raw), raw == id.uuidString else { return nil }
+        return id
+    }
+
+    static func prepare(_ id: UUID) throws -> Self {
+        let directory = URL.temporaryDirectory.appending(path: "F02Fixture-" + UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let url = directory.appending(path: "F02S-" + String(id.uuidString.prefix(12)) + ".pdf")
+        let bounds = CGRect(x: 0, y: 0, width: 360, height: 480)
+        let markers = ["Synthetic lecture A", "Synthetic lecture B"]
+        do {
+            let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+                for (index, marker) in markers.enumerated() {
+                    context.beginPage()
+                    (marker as NSString).draw(at: CGPoint(x: 40, y: 80 + CGFloat(index * 60)),
+                                             withAttributes: [.font: UIFont.systemFont(ofSize: 30)])
+                }
+            }
+            guard let pdf = PDFDocument(data: data), pdf.pageCount == markers.count,
+                  markers.enumerated().allSatisfy({ pdf.page(at: $0.offset)?.string?.contains($0.element) == true })
+            else { throw CocoaError(.fileWriteUnknown) }
+            try data.write(to: url, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+            return Self(id: id, url: url)
+        } catch {
+            try? FileManager.default.removeItem(at: directory) // Exclusive scratch directory created above.
+            throw error
+        }
+    }
+}
+
+@MainActor private struct NativeFilesPDFFixtureHost<Content: View>: View {
+    let id: UUID
+    @ViewBuilder let content: () -> Content
+    @State private var fixture: NativeFilesPDFFixture?
+    @State private var exportClosed = false
+    @State private var failed = false
+    @State private var finished = false
+
+    var body: some View {
+        if finished { content() }
+        else {
+            VStack(spacing: 20) {
+                Button("Save synthetic PDF to Files") {
+                    do { fixture = try NativeFilesPDFFixture.prepare(id) }
+                    catch { failed = true }
+                }
+                .accessibilityIdentifier("ui-test-files-fixture-export")
+                .disabled(exportClosed || failed)
+                Button("Open the notebook app") { finished = true }
+                    .accessibilityIdentifier("ui-test-files-fixture-continue")
+                    .disabled(!exportClosed)
+                if failed { Text("Synthetic PDF setup failed") }
+            }
+            .sheet(item: $fixture, onDismiss: { exportClosed = true }) { fixture in
+                NativeFilesPDFFixtureExport(url: fixture.url) { self.fixture = nil }
+            }
+        }
+    }
+}
+
+@MainActor private struct NativeFilesPDFFixtureExport: UIViewControllerRepresentable {
+    let url: URL
+    let dismissed: () -> Void
+
+    func makeCoordinator() -> Delegate { Delegate(dismissed) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Delegate: NSObject, UIDocumentPickerDelegate {
+        private let dismissed: () -> Void
+        init(_ dismissed: @escaping () -> Void) { self.dismissed = dismissed }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { dismissed() }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { dismissed() }
+    }
+}
+#endif
 
 // Multiple iPad scenes share a Library and CloudAccount. Only the original
 // editor may attach a sync source, restore drafts or save a live canvas.
