@@ -83,7 +83,7 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic):
     initial = read(repo, numbers)
     base, members = initial
     need(len({m["head"] for m in members}) == len(members), "duplicate head")
-    need([m["pr"] for m in members] == numbers, "wrong member order")
+    need([m["pr"] for m in members] == list(numbers), "wrong member order")
     # The trusted clone supplies immutable objects only. The scratch bare repo has no
     # checkout, hooks, configured merge drivers or remote, and never writes to the clone.
     with tempfile.TemporaryDirectory(prefix="goodnote-batch-") as scratch:
