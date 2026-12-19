@@ -29,6 +29,20 @@ struct SearchResume {
     var resultFormula: GraphFormulaLocation?
     var resultCue: RecordingLocation?
 
+    static func route(_ row: SearchHit, bounds: CGRect?, query: String, area: BoardSearchScope,
+                      source: BoardSearchIndex.Source, current: UUID?, document: String?, page: Int?,
+                      books: [Notebook]) -> (Destination, SearchResume)? {
+        guard books.contains(where: { $0.id == row.book.id && $0.directory == row.book.directory &&
+                                      area.includes($0, currentID: current) }) else { return nil }
+        let point = row.block == nil ? (bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? row.point) : row.point
+        let target = Destination(point: point, block: row.block, page: row.page,
+            bounds: bounds, pageCoordinates: row.block != nil && row.bounds != nil,
+            recording: row.recording, graphFormula: row.graphFormula)
+        return (target, SearchResume(query: query, area: area, source: source, current: current,
+            documentID: document, documentPage: page, resultBook: row.book.id, resultBlock: row.block,
+            resultPage: row.page, resultPoint: row.point, resultFormula: row.graphFormula, resultCue: row.recording))
+    }
+
     func matches(_ hit: SearchHit) -> Bool {
         guard hit.book.id == resultBook, hit.block == resultBlock, hit.page == resultPage,
               hit.graphFormula == resultFormula, hit.recording == resultCue else { return false }
@@ -75,7 +89,8 @@ struct BoardSearch: View {
     @State private var opening: UUID?
     @State private var revision = 0
 
-    private struct Request: Equatable {
+    struct Request: Equatable {
+        let directory: URL?
         let text: String
         let semantic: Bool
         let recognize: Bool
@@ -88,7 +103,7 @@ struct BoardSearch: View {
         let images: Bool
     }
     private var request: Request {
-        Request(text: query, semantic: semantic, recognize: recognize, active: phase == .active,
+        Request(directory: current?.directory ?? books.first?.directory, text: query, semantic: semantic, recognize: recognize, active: phase == .active,
                 paused: scheduler.systemRestricted || lowPower || scheduler.busy, revision: revision, ready: (recognize || images) && documents.ready,
                 area: area, source: source, images: images)
     }
@@ -225,12 +240,9 @@ struct BoardSearch: View {
                     bounds = await BoardSearchIndex.refine(row, query: query) ?? bounds
                 }
                 guard !Task.isCancelled, self.opening == opening, key == request else { return }
-                let point = row.block == nil ? (bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? row.point) : row.point
-                navigate(row.book, Destination(point: point, block: row.block, page: row.page,
-                                               bounds: bounds, pageCoordinates: row.block != nil && row.bounds != nil, recording: row.recording, graphFormula: row.graphFormula),
-                         SearchResume(query: query, area: area, source: source, current: scopeBook, documentID: scopeDocument,
-                                      documentPage: scopePage, resultBook: row.book.id, resultBlock: row.block,
-                                      resultPage: row.page, resultPoint: row.point, resultFormula: row.graphFormula, resultCue: row.recording))
+                guard let (target, resume) = SearchResume.route(row, bounds: bounds, query: query, area: area,
+                    source: source, current: scopeBook, document: scopeDocument, page: scopePage, books: books) else { return }
+                navigate(row.book, target, resume)
                 dismiss()
             }
             .onReceive(NotificationCenter.default.publisher(for: .inkIndexReady).receive(on: RunLoop.main)) { notice in
@@ -381,7 +393,7 @@ struct BoardSearch: View {
                 }
             }
         }
-        if !Task.isCancelled { progress = "" }
+        if !Task.isCancelled, key == request { progress = "" }
     }
 }
 

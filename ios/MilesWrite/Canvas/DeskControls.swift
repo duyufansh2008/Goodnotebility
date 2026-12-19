@@ -269,6 +269,9 @@ extension WritingDesk {
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
             }.accessibilityLabel("返回书架").accessibilityIdentifier("go-home")
+            #if DEBUG && targetEnvironment(simulator)
+            .accessibilityValue(Text(verbatim: book.id.uuidString))
+            #endif
             boardPicker(width: layout.boardPickerWidth)
             if board.isFocused { exitFocusButton(width: layout.focusButtonWidth) }
         }
@@ -723,6 +726,9 @@ extension WritingDesk {
                     .frame(width:toolbarEdge.horizontal ? step : 48,height:toolbarEdge.horizontal ? 48 : step)
                     .contentShape(Rectangle())
             }.accessibilityLabel("数学").accessibilityIdentifier("graph-tool").disabled(!board.ready)
+            #if DEBUG && targetEnvironment(simulator)
+            .accessibilityValue(Text(verbatim: String(board.blocks.filter { $0.mathArchive != nil }.count)))
+            #endif
             dockButton("file", "文件", step, filesOpen) {
                 board.palette = false
                 filesOpen.toggle()
