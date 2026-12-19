@@ -19,7 +19,7 @@ SDK_BUILD = ("/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-build-ver
 
 
 class HostPreflightTests(unittest.TestCase):
-    def run_fixture(self, *, values=None, disk=64, system="Darwin", arch="arm64",
+    def run_fixture(self, *, values=None, disk=20, system="Darwin", arch="arm64",
                     directory=True, extra=(), error=None):
         probes = {CPU: "4", RAM: str(16 * preflight.GIB), XCODE: "Xcode 27.3\nBuild version 18B42",
                   SDK: "27.3", SDK_BUILD: "24B63"}
@@ -52,7 +52,7 @@ class HostPreflightTests(unittest.TestCase):
         cases = [
             ({"values": {CPU: "3"}}, "physical CPU"),
             ({"values": {RAM: str(16 * preflight.GIB - 1)}}, "memory"),
-            ({"disk": 63}, "job volume"),
+            ({"disk": 19}, "job volume"),
             ({"extra": ["--host-job-slots", "2"]}, "concurrent CI job"),
             ({"values": {XCODE: "Xcode 27.0\nBuild version 18B42"}}, "Xcode"),
             ({"values": {XCODE: "Xcode 27.3\nBuild version 18B43"}}, "Xcode"),

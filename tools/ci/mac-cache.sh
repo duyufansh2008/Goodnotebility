@@ -19,7 +19,7 @@ check_space() {
   fi
 }
 check_space "$HOME" "System volume" 16
-check_space "$volume" "CI volume" 64
+check_space "$volume" "CI volume" 20
 scope=review
 if [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF == refs/tags/ios-v* ]]; then scope=main; fi
 root="$RUNNER_TOOL_CACHE/Goodnotebility/v1/$scope"

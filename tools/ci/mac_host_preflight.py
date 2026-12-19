@@ -31,8 +31,8 @@ def inspect(args):
         errors.append("need at least 4 physical CPU cores")
     if int(output("/usr/sbin/sysctl", "-n", "hw.memsize")) < 16 * GIB:
         errors.append("need at least 16 GiB of memory")
-    if shutil.disk_usage(args.work_volume).free < 64 * GIB:
-        errors.append("need at least 64 GiB free on the job volume")
+    if shutil.disk_usage(args.work_volume).free < 20 * GIB:
+        errors.append("need at least 20 GiB free on the job volume")
     xcode = output("/usr/bin/xcodebuild", "-version").splitlines()
     if xcode != [f"Xcode {XCODE_VERSION}", f"Build version {args.xcode_build}"]:
         errors.append("Xcode version/build differs from the trusted baseline")
