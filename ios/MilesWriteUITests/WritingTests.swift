@@ -363,11 +363,13 @@ extension WritingTests {
         tap(button("tool-file")); tap(button("页面操作")); tap(button("在下方插入空白页"))
         page(2, of: 3); draw(0.48); equals("2", on: ink)
         tap(button("tool-file")); tap(button("分享整本 PDF · 2 页"))
-        let saveLabels = ["Save to Files", "存储到“文件”", "存储到「文件」", "儲存到「檔案」",
-                          "com.apple.DocumentManagerUICore.SaveToFiles"]
-        let shareAction = app.descendants(matching: .any).matching(
-            NSPredicate(format: "label IN %@ OR identifier IN %@", saveLabels, saveLabels)
-        ).firstMatch
+        // Match the system activity cell, not its duplicate label or an app control.
+        let saveLabels = ["Save to Files", "保存到“文件”", "存储到“文件”", "存储到「文件」", "儲存到「檔案」"]
+        let nativeShare = app.collectionViews["activityCollectionView"].firstMatch
+        let shareAction = nativeShare.cells.matching(NSPredicate(
+            format: "(identifier == %@ AND label IN %@) OR identifier == %@",
+            "actionGroupCell", saveLabels, "com.apple.DocumentManagerUICore.SaveToFiles"
+        )).firstMatch
         tap(shareAction)
         let saveRoot = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
         let save = saveRoot.buttons["DOCPicker.actionButton"].firstMatch
