@@ -17,7 +17,7 @@
 | A12、A13、A19 | HomeTests、WritingTests | 核对试写前后的笔迹数和新建空本。题目本按唯一题干找回并续写。白板同时核对最近排序、稳定 ID、缩放和笔迹。 |
 | A14–A16 | SearchTests、SettingsTests、ICloudAutoBackupTests | 删除重复模型断言。纸张用例按图案和参数定位失败。云备份共用搭建步骤，每项独立清理。 |
 | A18 | BoardTests 中的 NotebookChunkLab | 五项实验存储验证仍纳入全量。正式历史恢复单独查看 SettingsNavigationTests。 |
-| A20、A21 | PencilTests、ci/parallel_gate.py | 空闲停表及重新激活与工具类型分开。核对方法集合、结果包与跳过项。 |
+| A20、A21 | PencilTests、ci/parallel_gate.py | 空闲停表及重新激活与工具类型分开。全量、选测与预览的离线清单逐一核对方法、结果包与跳过项。串行和自动调度使用同一个校验器。 |
 | B04、B05 | BoardTests、ICloudAutoBackupTests | 合成短音频恢复失败保留草稿。保存后清理前崩溃不重复追加。云端加载期间换号、换空间或取消均不写入。 |
 | B08、B09 | SettingsNavigationTests、SearchTests、NotebookMirrorTests | 重做纸上文字后从书架搜索、打开结果再返回，核对查询和结果。另用同词命中检查页码、录音小数秒和返回位置。过期查询与目录隔离。服务器已确认时只补本地回执，换版不采纳。 |
 
