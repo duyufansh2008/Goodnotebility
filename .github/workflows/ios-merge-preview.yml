@@ -26,8 +26,10 @@ jobs:
     concurrency:
       group: ios-combined-${{ github.event_name == 'push' && 'personal-main' || github.sha }}
       queue: max
-    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 60
+    env:
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         env:

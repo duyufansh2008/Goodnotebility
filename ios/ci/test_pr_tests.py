@@ -1,5 +1,6 @@
 """Offline fixtures for exact-merge PR routing; no Apple SDK, compilation or simulator."""
 from pathlib import Path
+import json
 import os
 import plistlib
 import re
@@ -221,7 +222,9 @@ class PRRouting(unittest.TestCase):
         verdicts += [f"Test Case '-[{g.replace('/', '.')} testSpecialty]' passed (0.01 seconds)." for g in groups]
         f.stub("xcodebuild", 'printf "%s\\n" "$@" > "$TRACE"; cat "$TEST_LOG"')
         log = root / "fixture.log"; log.write_text("\n".join(verdicts))
-        env = dict(PR_BASE_SHA=base, PR_HEAD_SHA=head, TEST_LOG=str(log), PASSES="123")
+        methods = ["MilesWriteTests/" + m for m in CORE] + [g + "/testSpecialty" for g in groups]
+        env = dict(PR_BASE_SHA=base, PR_HEAD_SHA=head, TEST_LOG=str(log), PASSES=str(len(verdicts)),
+                   FIXTURE_METHODS=json.dumps(methods))
         run = f.lane("changed", **env)
         self.assertEqual(run.returncode, 0, run.stdout)
         args = f.trace.read_text().splitlines()
@@ -229,6 +232,7 @@ class PRRouting(unittest.TestCase):
         self.assertIn("-skip-testing:MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse", args)
         log.write_text("\n".join(verdicts[1:]))
         self.assertNotEqual(f.lane("changed", **env).returncode, 0)
+        log.write_text("\n".join(verdicts))
         run = f.lane("changed", **{**env, "PR_BASE_SHA": head})
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertNotIn("-only-testing", f.trace.read_text())

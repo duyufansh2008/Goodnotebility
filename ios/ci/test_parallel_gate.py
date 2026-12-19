@@ -28,28 +28,17 @@ def summary(count, skipped=0):
 
 
 class Gates(unittest.TestCase):
-    def test_full_and_selected_shards_have_exact_union(self):
+    def test_one_device_runs_the_exact_selection(self):
         cases = gate.inventory()
         self.assertTrue(gate.sample() <= cases)
         self.assertNotIn(gate.LIVE, cases)
         for only in [[], ["MilesWriteUITests/WritingTests", UNIT], [UNIT]]:
             filters = ["-only-testing:" + c for c in only] + [LIVE_SKIP]
-            halves = parallel.partition_cases(filters, cases, {})
             expected = {c for c in cases if not only or any(c == v or c.startswith(v + "/") for v in only)}
-            total = []
-            for args, group in halves:
-                if not group:
-                    continue
-                include = [v.split(":", 1)[1] for v in args if v.startswith("-only-testing:")]
-                exclude = [v.split(":", 1)[1] for v in args if v.startswith("-skip-testing:")]
-                seen = {c for c in cases | {gate.LIVE} if c not in exclude and
-                        (not include or any(c == v or c.startswith(v + "/") for v in include))}
-                self.assertEqual(seen, group)
-                total.extend(group)
-            self.assertEqual(sorted(total), sorted(expected))
+            self.assertEqual(parallel.selected_cases(filters, cases), expected)
         for invalid in ([], ["-only-testing:unknown", LIVE_SKIP], [LIVE_SKIP, LIVE_SKIP]):
             with self.assertRaises(ValueError):
-                parallel.partition_cases(invalid, cases, {})
+                parallel.selected_cases(invalid, cases)
 
     def test_exact_outcomes_no_duplicate_or_new_skip(self):
         passed = [line(UNIT), line(UI)]
@@ -58,18 +47,17 @@ class Gates(unittest.TestCase):
         self.assertEqual(gate.validate(summary(3, 1), passed + [line(gate.WIDGET, "skipped")],
                                        cases | {gate.WIDGET}), [gate.WIDGET])
         for info, lines in [(summary(2), passed[:1]), (summary(2), passed + passed),
+                            (summary(2), [line(UNIT), line(gate.WIDGET)]),
+                            (summary(3), passed + [line(gate.WIDGET)]),
                             (summary(2, 1), [line(UI, "skipped"), line(UNIT)]),
                             (summary(1), passed), (dict(summary(2), failedTests=1), passed),
                             (dict(summary(2), expectedFailures=1), passed)]:
             with self.assertRaises(ValueError):
                 gate.validate(info, lines, cases)
 
-    def test_memory_disk_and_load_limit_workers(self):
-        self.assertEqual(parallel.resources(10, 16, 36, 100, 1, 2), (2, False))
-        self.assertEqual(parallel.resources(10, 24, 36, 100, 1, 2), (2, True))
-        for values in [(8, 16, 15, 90, 1, 2), (8, 24, 40, 70, 2, 1),
-                       (8, 24, 40, 30, 1, 1), (8, 24, 40, 80, 1, 9)]:
-            self.assertEqual(parallel.resources(*values), (1, False))
+    def test_no_extra_device_compiler_when_two_runners_enabled(self):
+        with patch.dict(os.environ, MILES_SIM_POOL="true"):
+            self.assertFalse(parallel.device_capacity((36, 100)))
 
     def test_branch_paths_are_bounded_and_stable(self):
         self.assertTrue(all(0 <= mac_slots.slot(str(i)) < 4 for i in range(100)))
@@ -83,16 +71,6 @@ class Gates(unittest.TestCase):
                 self.assertEqual(p, mac_slots.select(root, dict(GITHUB_REF="refs/heads/topic/test")))
                 usage.return_value.free = 30 * parallel.GIB
                 self.assertEqual(mac_slots.select(root, dict(GITHUB_HEAD_REF="topic/test")), root)
-
-    def test_failed_boot_falls_back_before_tests_and_removes_only_owned_device(self):
-        owned = "AAAAAAAA-ABCD-1234-1234-123456789012"
-        with patch.dict(os.environ, MILES_IPAD_KIND="ipad"), patch.object(
-                parallel.subprocess, "check_output", return_value=owned), patch.object(
-                parallel.subprocess, "run", side_effect=[OSError(), None, None]) as run:
-            with parallel.extra_ipad("primary", True, lambda _: None) as other:
-                self.assertIsNone(other)
-            self.assertEqual([c.args[0][2:4] for c in run.call_args_list],
-                             [["bootstatus", owned], ["shutdown", owned], ["delete", owned]])
 
     def test_receipt_non_transitive_and_bound_to_pr_merge(self):
         repo = dict(full_name=gate.REPO)
