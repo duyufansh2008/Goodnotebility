@@ -17,7 +17,7 @@ def jobs(name):
 
 class LightRouting(unittest.TestCase):
     def test_routes_are_bounded(self):
-        for workflow, light in {"ios": {"plan"}, "ios-recheck": {"plan"},
+        for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish"}, "ios-recheck": {"plan"},
                                 "ios-split-pilot": {"authorize", "plan", "static", "verdict"},
                                 "checks": {"static"}, "pr-description": {"check"}}.items():
             tasks = jobs(workflow)
