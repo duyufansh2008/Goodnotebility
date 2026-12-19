@@ -200,6 +200,14 @@ def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
         require(pr["merged_at"] and pr["merge_commit_sha"] == commit and pr["number"] == member["pr"]
                 and pr["head"]["sha"] == member["head"] and pr["base"]["ref"] == "main"
                 and all(pr[k]["repo"]["full_name"] == REPO for k in ("base", "head")), "batch member not merged as tested")
+    # A rerun may have started while reading the attempt-specific job/artifact.
+    # Recheck the authoritative run at the end, not its old successful attempt.
+    newest = get(f"actions/runs/{rid}")
+    require(all(newest[k] == run[k] for k in (
+                "id", "run_attempt", "head_sha", "head_branch", "event", "path", "status", "conclusion"))
+            and all(newest[k]["full_name"] == REPO and newest[k]["private"] is True
+                    for k in ("repository", "head_repository"))
+            and all(newest[k]["login"] == OWNER for k in ("actor", "triggering_actor")), "batch attempt changed")
     return proof
 
 

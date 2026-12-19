@@ -20,7 +20,7 @@ RUN = dict(id=30, run_attempt=2, head_sha=BASE, head_branch="main", event="sched
 MEMBERS = [dict(pr=12, head="1" * 40), dict(pr=13, head="2" * 40)]
 
 
-def fixture(edit=None, *, job_steps=STEPS, artifact=True, mode=stat.S_IFREG, member_order=MEMBERS):
+def fixture(edit=None, *, job_steps=STEPS, artifact=True, mode=stat.S_IFREG, member_order=MEMBERS, latest=RUN):
     proof = dict(version=2, kind="auto-batch", base=BASE, merge=TESTED, run=30, attempt=2,
                  inputs=dict(tree=TREE, packages="same"), members=MEMBERS, skipped=[])
     if edit:
@@ -29,6 +29,8 @@ def fixture(edit=None, *, job_steps=STEPS, artifact=True, mode=stat.S_IFREG, mem
     def get(path, binary=False):
         if path.startswith("actions/workflows/"):
             return dict(workflow_runs=[RUN])
+        if path == "actions/runs/30":
+            return latest
         if path == "actions/runs/30/attempts/2/jobs?per_page=100":
             return dict(jobs=[dict(name="native", run_id=30, run_attempt=2, head_sha=BASE, status="completed",
                 conclusion="success", steps=[dict(name=s, conclusion="success") for s in job_steps])])
@@ -92,6 +94,7 @@ class BatchReceipts(unittest.TestCase):
             fixture(job_steps=[gate.BATCH_TEST_STEP])[0],
             fixture(edit=dict(skipped=["MilesWriteUITests/Anything/testMissing"]))[0],
             fixture(edit=dict(attempt=1))[0],
+            fixture(latest=dict(RUN, run_attempt=3, status="in_progress", conclusion=None))[0],
             fixture(edit=dict(members=MEMBERS[:1]))[0],
             fixture(mode=stat.S_IFLNK)[0],
         ]
