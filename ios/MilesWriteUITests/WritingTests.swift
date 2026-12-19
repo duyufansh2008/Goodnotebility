@@ -2,6 +2,37 @@ import XCTest
 
 final class WritingTests: XCTestCase {
     @MainActor
+    func testNativeCommandUndoAndRedoStayInTheActiveInlineEditor() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        create.tap()
+        let textTool = app.buttons["tool-text"].firstMatch
+        XCTAssertTrue(textTool.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        textTool.tap()
+        let paper = app.descendants(matching: .any)["writing-surface"].firstMatch
+        XCTAssertTrue(paper.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+        let editor = app.textViews["canvas-editor"].firstMatch
+        XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        let originalText = editor.value as? String
+        editor.typeText("x")
+        XCTAssertEqual(editor.value as? String, "x")
+        app.typeKey("z", modifierFlags: .command)
+        let originalValue = originalText.map { NSPredicate(format: "value == %@", $0) } ?? NSPredicate(format: "value == nil")
+        let removed = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 4), .completed)
+        XCTAssertTrue(editor.isHittable)
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "x"), object: editor)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 4), .completed)
+        XCTAssertTrue(editor.isHittable)
+    }
+
+    @MainActor
     func testLeadingControlsStayFixedWhileMovingToolbarAndChangingBrushes() {
         continueAfterFailure = false
         let app = XCUIApplication()

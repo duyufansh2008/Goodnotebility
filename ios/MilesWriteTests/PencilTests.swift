@@ -72,6 +72,51 @@ final class PencilTests: XCTestCase {
     }
 
     @MainActor
+    func testHistoryAvailabilityAndBlockedInputNeverConsumeOrQueueAnUndo() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let destination = BoardStore(url: dir.appending(path: "synthetic.mwpk"))
+        try destination.save(Board())
+        let board = makeBoard(destination.url)
+        let block = BoardBlock(kind: .text, text: "Keep this edit")
+        board.apply(block)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertTrue(board.inkControls.canUndo)
+        board.voice.preparing = true // Closed synthetic lock; never request the microphone.
+        XCTAssertEqual(board.inkControls.historyBarrier, .recording)
+        XCTAssertFalse(board.inkControls.canUndo)
+        board.undo(); board.redo()
+        XCTAssertTrue(board.allBlocks.contains { $0.id == block.id })
+        board.voice.preparing = false
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertTrue(board.inkControls.canUndo)
+        XCTAssertTrue(board.allBlocks.contains { $0.id == block.id }, "Refused input must not replay later.")
+        board.undo()
+        XCTAssertFalse(board.allBlocks.contains { $0.id == block.id })
+    }
+
+    @MainActor
+    func testHistoryBarriersPreserveIndependentUndoAndRedoEdges() {
+        let state = CanvasInkControlState()
+        state.updateHistory(undo: true, redo: true)
+        for barrier: CanvasInkControlState.HistoryBarrier in [.zoom, .object, .transaction] {
+            state.updateLayoutBarrier(barrier)
+            XCTAssertEqual(state.historyBarrier, barrier)
+            XCTAssertFalse(state.canUndo); XCTAssertFalse(state.canRedo)
+        }
+        state.updateBusy(true); state.updateRecordingLock(true)
+        XCTAssertEqual(state.historyBarrier, .ink)
+        state.updateBusy(false); XCTAssertEqual(state.historyBarrier, .recording)
+        state.updateLayoutBarrier(nil); state.updateRecordingLock(false)
+        XCTAssertTrue(state.canUndo); XCTAssertTrue(state.canRedo)
+    }
+
+    @MainActor
     func testBackupAvailabilityTracksOnlyActualRecordingLockChanges() {
         let c = CanvasController(store: BoardStore(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
         var edges = [Bool]()
