@@ -8,6 +8,18 @@ mount | grep -F " on $volume (" >/dev/null
 for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE"; do
   [[ "$(cd "$dir" && pwd -P)" == "$volume/"* ]] || { echo 'CI volume required' >&2; exit 1; }
 done
+# Keep room for system updates and the per-job CoreSimulator device. Never prune user data.
+check_space() {
+  local free
+  free=$(df -Pk "$1" | awk 'NR == 2 {print int($4/1024/1024)}')
+  echo "$2 has $free GiB free"
+  if [[ ! $free =~ ^[0-9]+$ || $free -lt $3 ]]; then
+    echo "::error::$2 needs at least $3 GiB free to start this job."
+    exit 1
+  fi
+}
+check_space "$HOME" "System volume" 16
+check_space "$volume" "CI volume" 64
 scope=review
 if [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF == refs/tags/ios-v* ]]; then scope=main; fi
 root="$RUNNER_TOOL_CACHE/Goodnotebility/v1/$scope"
@@ -20,7 +32,8 @@ case "$1" in
     python3 tools/ci/mac_host_preflight.py --work-volume "$root" --host-job-slots 1 \
       --xcode-build 27C47 --sdk-version 27.3 --sdk-build 24C60
     xcode="$root/Xcode-27C47"
-    mkdir -p "$xcode/packages"
+    mkdir -p "$xcode/packages" "$xcode/modules"
+    echo "CLANG_MODULE_CACHE_PATH=$xcode/modules" >> "$GITHUB_ENV"
     echo "MILES_PACKAGE_CACHE_PATH=$xcode/packages" >> "$GITHUB_ENV"
     if [[ $1 == device ]]; then
       echo "CP_HOME_DIR=$root/cocoapods" >> "$GITHUB_ENV"

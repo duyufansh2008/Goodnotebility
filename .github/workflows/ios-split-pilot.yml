@@ -203,6 +203,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - run: bash tools/ci/mac-cache.sh split
       - name: Require this exact attempt's product and plan
         id: setup
         env:
