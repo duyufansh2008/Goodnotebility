@@ -204,3 +204,146 @@ extension SettingsNavigationTests {
         XCTAssertTrue(button("tool-pencil").isHittable)
     }
 }
+
+extension SettingsNavigationTests {
+    @MainActor
+    func testLocalHistoryRestoresAnIndependentCopyWithoutOverwritingTheNotebook() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_UDID"] != nil,
+                          "History recovery uses a synthetic notebook in a disposable iPad simulator.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+
+        func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 12),
+                          "Missing or obstructed control: \(control)", file: file, line: line)
+            control.tap()
+        }
+        func button(_ identifier: String) -> XCUIElement { app.buttons[identifier].firstMatch }
+        func containsText(_ fragment: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+        }
+        let shelf = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+        let pencil = button("tool-pencil"), accounts = button("settings-page-person")
+        let history = app.navigationBars["历史版本"].firstMatch
+        let surface = app.descendants(matching: .any)["writing-surface"].firstMatch
+        func ink(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+            let result = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", String(count)), object: surface)
+            XCTAssertEqual(XCTWaiter.wait(for: [result], timeout: 10), .completed,
+                           "Expected \(count) stored pencil strokes.", file: file, line: line)
+        }
+        func draw(from start: CGVector, to end: CGVector) {
+            app.coordinate(withNormalizedOffset: start).press(forDuration: 0.10,
+                thenDragTo: app.coordinate(withNormalizedOffset: end))
+        }
+        func openHistory() {
+            tap(button("tool-settings"))
+            if !accounts.isHittable {
+                let horizontal = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
+                for _ in 0..<4 where horizontal.exists && !accounts.isHittable { horizontal.swipeLeft() }
+            }
+            tap(accounts)
+            let entry = button("board-history")
+            let content = app.scrollViews.containing(.switch, identifier: "icloud-auto-backup").firstMatch
+            for _ in 0..<2 where content.exists && !entry.isHittable { content.swipeUp() }
+            tap(entry)
+            XCTAssertTrue(history.waitForExistence(timeout: 10))
+        }
+        func closeHistoryAndSettings() {
+            tap(history.buttons["完成"].firstMatch)
+            XCTAssertTrue(history.waitForNonExistence(timeout: 8))
+            tap(button("settings-close"))
+            XCTAssertTrue(pencil.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        }
+
+        tap(button("library-create"))
+        ink(0)
+        tap(button("board-picker")); tap(button("重命名"))
+        let rename = app.alerts["重命名画板"].firstMatch
+        let name = rename.textFields.firstMatch, suffix = "F24-" + String(UUID().uuidString.prefix(12))
+        tap(name); name.typeText(suffix)
+        let title = try XCTUnwrap(name.value as? String)
+        XCTAssertTrue(title.contains(suffix))
+        tap(rename.buttons["保存"].firstMatch)
+
+        // Follow the same finger-input interaction used by the writing tests.
+        XCTAssertTrue(pencil.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        if !pencil.isSelected { tap(pencil) }
+        tap(pencil)
+        let finger = app.switches["finger-input"].firstMatch
+        XCTAssertTrue(finger.waitForExistence(timeout: 8))
+        if finger.value as? String == "1" { tap(pencil) }
+        else { finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap() }
+        XCTAssertTrue(finger.waitForNonExistence(timeout: 6))
+        draw(from: .init(dx: 0.38, dy: 0.39), to: .init(dx: 0.55, dy: 0.46))
+        ink(1)
+
+        let manual = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier CONTAINS %@",
+                                                        "history-version-", "_manual_"))
+        openHistory()
+        // Finishing the first stroke can already create an automatic version.
+        // Require a loaded history (not an error) without assuming it is empty.
+        let listing = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label CONTAINS %@",
+                                                     "尚无历史版本", "这本笔记的版本文件合计")).firstMatch
+        XCTAssertTrue(listing.waitForExistence(timeout: 8))
+        XCTAssertEqual(manual.count, 0)
+        XCTAssertFalse(app.buttons["history-list-retry"].exists)
+        tap(button("保存当前版本"))
+        XCTAssertTrue(app.staticTexts["当前版本已保存在本机。"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(containsText("这本笔记的版本文件合计").waitForExistence(timeout: 8))
+        XCTAssertTrue(containsText("手动 1 个").waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["尚无历史版本"].exists)
+        closeHistoryAndSettings()
+
+        draw(from: .init(dx: 0.38, dy: 0.51), to: .init(dx: 0.55, dy: 0.58))
+        ink(2)
+        openHistory()
+        XCTAssertTrue(manual.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(manual.count, 1, "Only the intentionally created manual snapshot should be offered.")
+        tap(manual.firstMatch)
+        let preview = app.navigationBars["版本预览"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        let restore = preview.buttons["history-preview-restore"].firstMatch
+        XCTAssertTrue(restore.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        tap(restore)
+        XCTAssertTrue(containsText("另存到当前空间？").waitForExistence(timeout: 8))
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@",
+                                                         "恢复为本机副本", "history-preview-restore")).firstMatch
+        tap(confirm)
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(containsText("已另存为本机恢复副本。当前画板保持不变。").waitForExistence(timeout: 8))
+        closeHistoryAndSettings()
+        ink(2) // Restore must not replace or switch the visible original.
+        tap(button("go-home"))
+
+        let original = shelf.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        let copy = shelf.matching(NSPredicate(format: "label == %@", "恢复副本 · " + title)).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 10))
+        let originalID = original.identifier
+        // The restored copy is appended, not moved into the current notebook's
+        // slot. Reveal that exact tile even after other UI tests add notebooks.
+        let grid = app.scrollViews.containing(.button, identifier: "library-create").firstMatch
+        func reveal(_ tile: XCUIElement, towardEnd: Bool, file: StaticString = #filePath, line: UInt = #line) {
+            for _ in 0..<6 where !tile.isHittable && grid.isHittable {
+                if towardEnd { grid.swipeUp() } else { grid.swipeDown() }
+            }
+            XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                          "The named notebook did not appear in the shelf.", file: file, line: line)
+        }
+        reveal(copy, towardEnd: true)
+        let copyID = copy.identifier
+        XCTAssertNotEqual(originalID, copyID)
+
+        // Reopen through the normal shelf after termination; these are persisted
+        // notebook contents, not a rendered preview or a shared drawing object.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(button("library-create").waitForExistence(timeout: 15))
+        reveal(button(copyID), towardEnd: true)
+        tap(button(copyID)); ink(1)
+        tap(button("go-home"))
+        reveal(button(originalID), towardEnd: false)
+        tap(button(originalID)); ink(2)
+    }
+}

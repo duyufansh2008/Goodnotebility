@@ -2126,6 +2126,108 @@
         }
       }
     },
+    "暂时无法读取这本笔记的历史版本。原笔记未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The version history for this notebook couldn’t be read. Your original notebook hasn’t changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法讀取這本筆記的歷史版本。原筆記未更改。"
+          }
+        }
+      }
+    },
+    "重新读取历史版本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload Version History"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新讀取歷史版本"
+          }
+        }
+      }
+    },
+    "暂时无法估算": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimate unavailable"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法估算"
+          }
+        }
+      }
+    },
+    "这本笔记的版本文件合计": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total size of this notebook’s version files"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這本筆記的版本檔案合計"
+          }
+        }
+      }
+    },
+    "自动 %lld 个，手动 %lld 个，其他保留版本 %lld 个。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic: %1$lld. Manual: %2$lld. Other retained versions: %3$lld."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動 %1$lld 個，手動 %2$lld 個，其他保留版本 %3$lld 個。"
+          }
+        }
+      }
+    },
+    "只合计列出的版本文件。它们可能共享内容，此数值不代表设备实际占用或可释放的空间。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This total counts only the listed version files. They may share data, so this is not the storage used on your device or the space you could free."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只合計列出的版本檔案。它們可能共享內容，此數值不代表裝置實際佔用或可釋放的空間。"
+          }
+        }
+      }
+    },
     "屏幕最高刷新率": {
       "extractionState": "manual",
       "localizations": {
