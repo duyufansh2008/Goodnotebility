@@ -331,19 +331,9 @@ extension WritingTests {
         }
         let saveToFiles = element(["Save to Files", "存储到“文件”", "存储到「文件」", "儲存到「檔案」",
                                    "com.apple.DocumentManagerUICore.SaveToFiles"])
-        let localLocations = ["On My iPad", "我的 iPad", "在我的 iPad 上", "在我的 iPad"]
-        let localBar = app.navigationBars.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", localLocations, localLocations)).firstMatch
         func chooseLocalVolume() {
-            if !localBar.exists {
-                let location = element(localLocations)
-                if !location.isHittable {
-                    let browse = element(["Browse", "浏览", "瀏覽"])
-                    if browse.isHittable { tap(browse) }
-                }
-                tap(location)
-            }
-            // Do not save into a remembered iCloud/Drive location, even if a Save button exists.
-            XCTAssertTrue(localBar.waitForExistence(timeout: 8), "The system picker did not confirm its local volume.")
+            XCTAssertTrue(WritingTests.confirmLocalFilesRoot(in: app),
+                          "The system picker did not confirm the On My iPad provider root.")
         }
 
         func renameFixture(_ tag: String) throws -> String {
@@ -444,6 +434,39 @@ extension WritingTests {
         twoPageActions()
     }
 
+    /// Provider identity and its matching top-level title are both required.
+    /// A toolbar title, selected sidebar label or a same-named folder alone
+    /// is not proof that the system is browsing the iPad's local volume.
+    @MainActor
+    private static func confirmLocalFilesRoot(in app: XCUIApplication) -> Bool {
+        let titles = ["On My iPad", "我的iPad", "我的 iPad", "在我的 iPad 上", "在我的 iPad", "我的 iPad 上"]
+        let prefix = "DOC.browsingRoot Source: com.apple.FileProvider.LocalStorage, Title: "
+        let roots = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN %@", titles.map { prefix + $0 })
+        )
+        func showsLocalRoot(timeout: TimeInterval) -> Bool {
+            let root = roots.firstMatch
+            guard timeout == 0 ? root.exists : root.waitForExistence(timeout: timeout),
+                  roots.count == 1 else { return false }
+            let identifier = root.identifier
+            guard let title = titles.first(where: { identifier == prefix + $0 }) else { return false }
+            let titleMatch = NSPredicate(format: "label == %@", title)
+            let namedBar = root.navigationBars.matching(titleMatch).firstMatch
+            let childTitle = root.navigationBars.staticTexts.matching(titleMatch).firstMatch
+            return namedBar.exists || childTitle.exists
+        }
+        if showsLocalRoot(timeout: 0) { return true }
+        let location = app.cells.matching(
+            NSPredicate(format: "identifier IN %@", titles.map { "DOC.sidebar.item." + $0 })
+        ).firstMatch
+        if !location.isHittable {
+            let browse = app.buttons.matching(NSPredicate(format: "label IN %@", ["Browse", "浏览", "瀏覽"])).firstMatch
+            if browse.isHittable { browse.tap() }
+        }
+        if location.wait(for: \.isHittable, toEqual: true, timeout: 6) { location.tap() }
+        return showsLocalRoot(timeout: 8)
+    }
+
     @MainActor
     private static func removeLocalExportFixture(title: String, ext: String, nonce: String) {
         // Never use Recents, trash contents, another provider, a reduced-uniqueness
@@ -453,17 +476,7 @@ extension WritingTests {
         }
         let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
         files.activate()
-        let labels = ["On My iPad", "我的 iPad", "在我的 iPad 上", "在我的 iPad"]
-        let predicate = NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
-        let localBar = files.navigationBars.matching(predicate).firstMatch
-        if !localBar.exists {
-            let browse = files.buttons.matching(NSPredicate(format: "label IN %@", ["Browse", "浏览", "瀏覽"])).firstMatch
-            if browse.isHittable { browse.tap() }
-            let volume = files.descendants(matching: .any).matching(predicate).firstMatch
-            guard volume.wait(for: \.isHittable, toEqual: true, timeout: 6) else { return XCTFail("Local volume unavailable for cleanup.") }
-            volume.tap()
-        }
-        guard localBar.waitForExistence(timeout: 6) else { return XCTFail("No verified local volume for cleanup.") }
+        guard confirmLocalFilesRoot(in: files) else { return XCTFail("No verified local volume for cleanup.") }
         let name = title + "." + ext
         let rows = files.cells.matching(NSPredicate(format: "label IN %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
             [title, name], name + ",", title + ","))
