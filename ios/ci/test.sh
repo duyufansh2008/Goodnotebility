@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 # No implicit branch-dependent test selection when reproducing a run locally.
 suite=${1:-full}
-case "$suite" in changed|smoke|full|preview|ocr) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr]" >&2; exit 2;; esac
+case "$suite" in changed|smoke|full|preview|ocr|focused) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr|focused]" >&2; exit 2;; esac
 mkdir -p build
 out=$(mktemp -d build/Tests.XXXXXXXX)
 # "changed" is fail-closed: missing/unrecognized provenance or paths use
@@ -13,15 +13,16 @@ if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py > "$out/pr-suites.txt"
   if grep -qx full "$out/pr-suites.txt"; then suite=full; fi
   echo "PR test selection:"; cat "$out/pr-suites.txt"
+elif [[ "$suite" == focused ]]; then
+  python3 -B ci/recheck.py "${RECHECK_SUITE:?}" > "$out/focus.txt"
+  [[ -s "$out/focus.txt" ]] || exit 1
 fi
 bundle="$out/Test.xcresult"
 printf 'XCTest %s: %s\n' "$suite" "$out"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'dir=ios/%s\n' "$out" >> "$GITHUB_OUTPUT"; fi
 
-driver=(xcodebuild)
 derived=build/TestData
 if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
-  driver=(python3 ci/cached_xcodebuild.py)
   derived="$MILES_SIMULATOR_CACHE/DerivedData"
   mkdir -p "$derived"
   if [[ -d "$derived/Build" ]]; then echo 'Reusing simulator DerivedData'; fi
@@ -32,7 +33,7 @@ if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
   kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
     'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
   device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$kind" "$runtime")
-  [[ "$device" =~ ^[A-Fa-f0-9-]{36}$ ]] || exit 1
+  [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
   cleanup_device() {
     xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
     xcrun simctl delete "$device"
@@ -50,6 +51,10 @@ checks=()
 count=0
 live_ocr=MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse
 case "$suite" in
+focused)
+  while IFS= read -r group; do checks+=("-only-testing:$group"); done < "$out/focus.txt"
+  [[ ${#checks[@]} -gt 0 ]] || exit 1
+  ;;
 smoke|changed)
   # Release-critical and offline: real persistence, readable recovery, touch
   # fidelity, sync conflict, local privacy, and portable notes.
@@ -80,12 +85,28 @@ full|preview)
 esac
 export TEST_RUNNER_MILESWRITE_PREVIEWS=0
 if [[ "$suite" == preview ]]; then export TEST_RUNNER_MILESWRITE_PREVIEWS=1; fi
-if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then
-  checks+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH")
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  printf '本次 XCTest 范围为 `%s`，受测提交为 `%s`。\n' "$suite" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+  if [[ "$suite" == changed ]]; then
+    echo "保留核心冒烟测试，追加以下套件。" >> "$GITHUB_STEP_SUMMARY"
+    sed 's/^/- /' "$out/pr-suites.txt" >> "$GITHUB_STEP_SUMMARY"
+  elif [[ "$suite" == focused ]]; then
+    sed 's/^/- /' "$out/focus.txt" >> "$GITHUB_STEP_SUMMARY"
+  fi
 fi
-"${driver[@]}" test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
-  -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-  -derivedDataPath "$derived" -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
+if [[ -n ${MILES_SIMULATOR_CACHE:-} && ( "$suite" == full || "$suite" == changed || "$suite" == focused ) ]]; then
+  mode=--simulator
+  if [[ "$suite" == focused ]]; then mode=--focused; fi
+  python3 -B ci/cached_xcodebuild.py "$mode" "$device" "$derived" "$bundle" "${checks[@]}" \
+    2>&1 | tee "$out/xcodebuild.log"
+else
+  driver=(xcodebuild)
+  if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then driver=(python3 -B ci/cached_xcodebuild.py); fi
+  if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then checks+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH"); fi
+  "${driver[@]}" test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
+    -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+    -derivedDataPath "$derived" -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
+fi
 
 # A stale selector or empty test plan must not silently produce a green check.
 xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
@@ -98,6 +119,8 @@ if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"
 elif [[ "$suite" == full ]]; then
   python3 ci/full-test-evidence.py "$out"
+elif [[ "$suite" == focused ]]; then
+  python3 -B ci/recheck.py "$RECHECK_SUITE" "$out"
 fi
 
 if [[ "$suite" == preview ]]; then

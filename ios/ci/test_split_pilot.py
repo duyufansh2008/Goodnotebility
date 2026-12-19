@@ -416,6 +416,14 @@ class PilotTests(unittest.TestCase):
         for forbidden in ("pull_request_target", "continue-on-error", "secrets."):
             self.assertNotIn(forbidden, workflow)
 
+    def test_manual_compile_comparison_limits(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn("options: ['4', '5', '6', '8']", workflow)
+        self.assertIn('--jobs "$COMPILE_JOBS"', workflow)
+        self.assertIn("sysctl -n hw.physicalcpu", workflow)
+        self.assertLess(workflow.index('case "$COMPILE_JOBS"'), workflow.index("sim_products.py build"))
+        self.assertEqual(workflow.count("-ge 40"), 2)
+
     def test_real_workflow_authorizes_only_exact_current_main_and_this_attempt(self):
         text = WORKFLOW.read_text()
         auth = text.split("  authorize:\n", 1)[1].split("\n  plan:", 1)[0]

@@ -23,6 +23,7 @@ DOMAINS = {
     "Ink": ("InkModelTests", "PencilTests", "BoardTests", "WebInkTests", "WritingTests"),
     "Documents": ("DocsTests", "InteropTests", "BoardTests", "TutorSourcesTests",
                   "SettingsNavigationTests"),
+    "Journal": ("JournalTests", "SettingsTests", "SettingsNavigationTests", "NativeServicesTests"),
     "Settings": ("SettingsTests", "SettingsNavigationTests", "WritingTests"),
     "Sync": ("CloudTests", "DriveV2ReplayTests", "ICloudAutoBackupTests",
              "NativeServicesTests", "NotebookMirrorTests", "InteropTests"),
@@ -63,9 +64,13 @@ def select(paths):
             tests.add(name)
         else:
             return None
-    if (sources and not tests <= sources) or (not sources and len(tests) > 1):
+    if (sources and not tests <= sources) or (not sources and len(tests) > 1 and not tests <= UI_SUITES):
         return None  # Test edits outside the declared impact require offline full.
     suites = sources | tests
+    # HomeTests.swift also contains the shared XCTestCase and XCUIElement helpers.
+    # For changes to multiple UI files, keep every UI case as well.
+    if "HomeTests" in tests or (not sources and len(tests) > 1):
+        suites.update(UI_SUITES)
     if "SearchTests" in suites:
         # Never combine a whole-class inclusion with a nested exclusion of
         # live OCR. The full offline lane uses only the exclusion.

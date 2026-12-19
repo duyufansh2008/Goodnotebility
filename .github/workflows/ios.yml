@@ -44,14 +44,15 @@ env:
 jobs:
   plan:
     if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    # Git, plutil and the static XCTest inventory need no Xcode slot.
+    runs-on: [self-hosted, macOS, ARM64, miles-web]
     timeout-minutes: 10
     outputs:
       simulator: ${{ steps.route.outputs.simulator }}
       device: ${{ steps.route.outputs.device }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         env: &checkout-auth
           GIT_CONFIG_COUNT: '2'
           GIT_CONFIG_KEY_0: credential.helper
@@ -67,8 +68,9 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || ( "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ) ]]; then
             python3 -B tools/ci/pr_scope.py native
             python3 -B ios/ci/check-test-plans.py
           else

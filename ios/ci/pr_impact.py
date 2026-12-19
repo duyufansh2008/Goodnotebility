@@ -24,6 +24,7 @@ SOURCES = {
     "Documents": frozenset((
         "DocsImport DocsPackage DocsReader DocsRender Notability"
     ).split()),
+    "Journal": frozenset(("JournalCanvas", "JournalModel", "JournalView")),
     "Settings": frozenset((
         "DeviceReport DiagnosticSamples PerformanceDiagnostics ReleaseNotice "
         "SettingsScreen SettingsTutorial VersionSettings"
