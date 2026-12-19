@@ -5,7 +5,7 @@ final class SettingsNavigationTests: XCTestCase {
     func testCanvasTextCommitsAndUndoesFromPaper() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES", "--trace-text-input"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.appears(within: 15))
@@ -35,11 +35,11 @@ final class SettingsNavigationTests: XCTestCase {
         let offset = CGVector(dx: point.x - paper.frame.minX, dy: point.y - paper.frame.minY)
         paper.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
-        guard editor.becomesHittable(within: 6) else {
+        guard editor.wait(for: \.isHittable, toEqual: true, timeout: 6) else {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "First text tap"
             add(screenshot)
-            XCTFail("Text tap \(point), stage=\(paper.label), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists)\n\(app.debugDescription)")
+            XCTFail("Text tap \(point), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists)\n\(app.debugDescription)")
             return
         }
         XCTAssertFalse(app.buttons["text-done"].exists)

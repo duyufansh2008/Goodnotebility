@@ -839,8 +839,11 @@ extension BoardTests {
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
         startup.begin(at: now)
-        XCTAssertNotNil(startup.consumeEarlyLoss(empty: true, at: now))
-        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+        let loss = now.advanced(by: .milliseconds(920))
+        let handoff = startup.consumeEarlyLoss(empty: true, at: loss)
+        XCTAssertEqual(handoff, loss.advanced(by: .seconds(2)))
+        XCTAssertTrue(handoff.map { now.advanced(by: .milliseconds(1500)) < $0 } == true)
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: loss))
 
         startup.begin(at: now)
         startup.settle() // a visible keyboard or a change reached the active editor
@@ -851,7 +854,7 @@ extension BoardTests {
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
         startup.begin(at: now)
-        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now.advanced(by: .seconds(2))))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now.advanced(by: .seconds(1))))
     }
 
     @MainActor
@@ -974,6 +977,26 @@ extension BoardTests {
         XCTAssertFalse(lost.isFirstResponder)
         XCTAssertNil(lost.superview)
         XCTAssertFalse(board.typingOnCanvas)
+
+        let (interrupted, _) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(interrupted.isFirstResponder)
+        XCTAssertTrue(board.canvas.becomeFirstResponder())
+        await nextViewUpdate()
+        XCTAssertTrue(interrupted.isFirstResponder)
+        board.finishCanvasText()
+
+        let (yielding, _) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(yielding.isFirstResponder)
+        let embedded = UITextField(frame: CGRect(x: 16, y: 16, width: 120, height: 44))
+        board.canvas.addSubview(embedded)
+        XCTAssertTrue(embedded.becomeFirstResponder())
+        await nextViewUpdate()
+        XCTAssertTrue(embedded.isFirstResponder)
+        XCTAssertFalse(board.typingOnCanvas)
+        embedded.resignFirstResponder()
+        embedded.removeFromSuperview()
 
         let (dismissed, button) = try beginWithoutSoftwareKeyboard()
         await nextViewUpdate()

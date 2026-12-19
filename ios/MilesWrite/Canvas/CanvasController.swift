@@ -1918,7 +1918,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             return gestureRecognizer === pinch // UIKit owns selection; two fingers may still zoom the paper.
         }
         if gestureRecognizer === typeTap {
-            traceTextEntry("touch")
             guard instrument == .text, let hit = touch.view else { return false }
             return hit === canvas || hit.isDescendant(of: canvas)
         }
@@ -1952,14 +1951,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             ? String(localized: "直尺已打开") : String(localized: "直尺已关闭"))
     }
 
-    private func traceTextEntry(_ stage: String) {
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--trace-text-input") {
-            canvas.accessibilityLabel = stage
-        }
-        #endif
-    }
-
     @objc private func tap(_ gesture: UITapGestureRecognizer) {
         finishCanvasText()
         let position = point(gesture)
@@ -1991,11 +1982,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             } else { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
             return
         }
-        if gesture === typeTap {
-            traceTextEntry("tap")
-            textPoint = position
-            return
-        }
+        if gesture === typeTap { textPoint = position; return }
         if gesture === pick, voice.tapInk(position) { return }
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
@@ -2994,7 +2981,10 @@ struct CanvasTextFocusStartup {
         -> ContinuousClock.Instant? {
         defer { settle() }
         guard empty, let deadline, now < deadline else { return nil }
-        return deadline
+        // Eligibility is measured when UIKit reports the loss. A cold keyboard
+        // can keep the main queue busy past that deadline before the next turn.
+        // Only this already-consumed handoff gets a separate bounded lifetime.
+        return now.advanced(by: .seconds(2))
     }
 }
 
@@ -3043,7 +3033,6 @@ extension CanvasController {
     }
 
     func beginCanvasText(at point: CGPoint, afterViewUpdate: Bool = false) {
-        traceTextEntry("locate page")
         guard ready else { return }
         if let item = hit(point), item.kind == .text {
             beginCanvasText(item, existing: true, caretAt: point, afterViewUpdate: afterViewUpdate)
@@ -3067,7 +3056,6 @@ extension CanvasController {
 
     func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil,
                          afterViewUpdate: Bool = false) {
-        traceTextEntry("validate block")
         guard ready, !inkBusy, requested.kind == .text else { return }
         if inlineText?.seed.id == requested.id { return }
         finishCanvasText()
@@ -3124,7 +3112,6 @@ extension CanvasController {
         inlineText = s
         typingOnCanvas = true
         view.addSubview(input)
-        traceTextEntry("editor mounted")
         positionObjects()
         view.keyboardLayoutGuide.followsUndockedKeyboard = true
         NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
@@ -3135,7 +3122,6 @@ extension CanvasController {
             DispatchQueue.main.async { [weak self, weak s, weak window = view.window] in
                 guard let self, let s, self.inlineText === s else { return }
                 guard let window, self.isCanvasTextWindow(window, session: s) else {
-                    self.traceTextEntry("window not ready")
                     self.finishCanvasText(cancel: true)
                     return
                 }
@@ -3154,7 +3140,6 @@ extension CanvasController {
     }
 
     private func canvasTextFocusEnded(_ s: CanvasTextSession) {
-        traceTextEntry("editing ended")
         // UIKit's delegate also reports an aborted initial keyboard attachment
         // as ordinary editing end. Keep just that empty draft through one
         // handoff, and never take focus from another control.
@@ -3166,7 +3151,7 @@ extension CanvasController {
         DispatchQueue.main.async { [weak self, weak s, weak window] in
             guard let self, let s, self.inlineText === s else { return }
             guard let window, ContinuousClock.now < deadline, self.instrument == .text,
-                  self.isCanvasTextWindow(window, session: s), !Self.hasCompetingCanvasTextResponder(s.editor),
+                  self.isCanvasTextWindow(window, session: s), !self.hasCompetingCanvasTextResponder(s.editor),
                   s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
                 self.finishCanvasText()
                 return
@@ -3179,22 +3164,25 @@ extension CanvasController {
         }
     }
 
-    private static func hasCompetingCanvasTextResponder(_ editor: UITextView) -> Bool {
+    private func hasCompetingCanvasTextResponder(_ editor: UITextView) -> Bool {
         // A nil action target follows UIKit's real responder chain, including
         // controllers that are not in the window's UIView descendants.
         let probe = CanvasTextResponderProbe()
         UIApplication.shared.sendAction(#selector(UIResponder.milesWriteCanvasCurrentResponder(_:)),
                                         to: nil, from: probe, for: nil)
-        guard let current = probe.responder else { return false }
-        return current !== editor && current.isFirstResponder
+        guard let current = probe.responder, current !== editor, current.isFirstResponder else { return false }
+        // PencilKit can restore focus to its own drawing surface during the
+        // first keyboard attachment. Only yield that passive canvas responder.
+        guard let surface = current as? UIView, surface === canvas || surface.isDescendant(of: canvas) else {
+            return true
+        }
+        return surface is UIControl || surface is UITextInput
     }
 
     private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
         let input = s.editor
-        traceTextEntry("requesting focus")
         guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
         guard inlineText === s else { return }
-        traceTextEntry("focused")
         if s.startupWindow != nil { s.focusStartup.begin() }
         if let point {
             let boardPoint = CGPoint(x: point.x * canvas.zoomScale - worldOffset.x, y: point.y * canvas.zoomScale - worldOffset.y)
