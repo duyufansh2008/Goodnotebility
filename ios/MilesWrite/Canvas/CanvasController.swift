@@ -2981,7 +2981,10 @@ struct CanvasTextFocusStartup {
         -> ContinuousClock.Instant? {
         defer { settle() }
         guard empty, let deadline, now < deadline else { return nil }
-        return deadline
+        // Eligibility is measured when UIKit reports the loss. A cold keyboard
+        // can keep the main queue busy past that deadline before the next turn.
+        // Only this already-consumed handoff gets a separate bounded lifetime.
+        return now.advanced(by: .seconds(2))
     }
 }
 
@@ -3148,7 +3151,7 @@ extension CanvasController {
         DispatchQueue.main.async { [weak self, weak s, weak window] in
             guard let self, let s, self.inlineText === s else { return }
             guard let window, ContinuousClock.now < deadline, self.instrument == .text,
-                  self.isCanvasTextWindow(window, session: s), !Self.hasCompetingCanvasTextResponder(s.editor),
+                  self.isCanvasTextWindow(window, session: s), !self.hasCompetingCanvasTextResponder(s.editor),
                   s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
                 self.finishCanvasText()
                 return
@@ -3161,14 +3164,19 @@ extension CanvasController {
         }
     }
 
-    private static func hasCompetingCanvasTextResponder(_ editor: UITextView) -> Bool {
+    private func hasCompetingCanvasTextResponder(_ editor: UITextView) -> Bool {
         // A nil action target follows UIKit's real responder chain, including
         // controllers that are not in the window's UIView descendants.
         let probe = CanvasTextResponderProbe()
         UIApplication.shared.sendAction(#selector(UIResponder.milesWriteCanvasCurrentResponder(_:)),
                                         to: nil, from: probe, for: nil)
-        guard let current = probe.responder else { return false }
-        return current !== editor && current.isFirstResponder
+        guard let current = probe.responder, current !== editor, current.isFirstResponder else { return false }
+        // PencilKit can restore focus to its own drawing surface during the
+        // first keyboard attachment. Only yield that passive canvas responder.
+        guard let surface = current as? UIView, surface === canvas || surface.isDescendant(of: canvas) else {
+            return true
+        }
+        return surface is UIControl || surface is UITextInput
     }
 
     private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {

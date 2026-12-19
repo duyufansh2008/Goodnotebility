@@ -65,6 +65,12 @@ class HostPreflightTests(unittest.TestCase):
                 self.assertEqual(status, 1)
                 self.assertIn(expected, stderr)
 
+    def test_two_runners_require_one_device_each_and_eight_cores(self):
+        args = ["--host-job-slots", "2", "--simulators-per-runner", "1"]
+        self.assertEqual(self.run_fixture(values={CPU: "8"}, extra=args)[0], 0)
+        self.assertEqual(self.run_fixture(values={CPU: "6"}, extra=args)[0], 1)
+        self.assertEqual(self.run_fixture(values={CPU: "8"}, extra=args + ["--host-job-slots", "3"])[0], 1)
+
     def test_probe_failure_times_out_closed(self):
         status, stdout, stderr, _ = self.run_fixture(error=subprocess.TimeoutExpired("fixture", 30))
         self.assertEqual(status, 1)

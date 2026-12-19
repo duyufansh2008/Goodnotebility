@@ -477,6 +477,7 @@ private struct HomeDemoCanvas: UIViewRepresentable {
         var seeded = false
         init(_ parent: HomeDemoCanvas) { self.parent = parent }
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            canvasView.accessibilityValue = String(canvasView.drawing.strokes.count)
             DispatchQueue.main.async { [weak self] in
                 self?.parent.undo = canvasView.undoManager?.canUndo ?? false
                 self?.parent.redo = canvasView.undoManager?.canRedo ?? false
@@ -503,6 +504,7 @@ private struct HomeDemoCanvas: UIViewRepresentable {
         if !context.coordinator.seeded, size.width > 1, size.height > 1 {
             context.coordinator.seeded = true
             canvas.drawing = Self.seed(size)
+            canvas.accessibilityValue = String(canvas.drawing.strokes.count)
         }
         guard context.coordinator.current != index else { return }
         context.coordinator.current = index

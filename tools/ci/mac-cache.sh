@@ -53,6 +53,7 @@ case "$1" in
 esac
 scope=review
 if [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF == refs/tags/ios-v* ]]; then scope=main; fi
+if [[ ${MILES_BATCH:-} == true ]]; then scope=review; fi
 root="$RUNNER_TOOL_CACHE/Goodnotebility/v1/$scope"
 mkdir -p "$root"
 [[ "$(cd "$root" && pwd -P)" == "$volume/"* ]] || exit 1
@@ -60,17 +61,24 @@ echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
 case "$1" in
   simulator|device|inventory|split)
-    python3 tools/ci/mac_host_preflight.py --work-volume "$root" --host-job-slots 1 \
+    slots=1
+    if [[ "$1" == simulator && ${MILES_SIM_POOL:-} == true ]]; then slots=2; fi
+    python3 tools/ci/mac_host_preflight.py --work-volume "$root" --host-job-slots "$slots" --simulators-per-runner 1 \
       --xcode-build 27C47 --sdk-version 27.3 --sdk-build 24C60
     xcode="$root/Xcode-27C47"
     mkdir -p "$xcode/packages" "$xcode/modules"
     echo "CLANG_MODULE_CACHE_PATH=$xcode/modules" >> "$GITHUB_ENV"
     echo "MILES_PACKAGE_CACHE_PATH=$xcode/packages" >> "$GITHUB_ENV"
-    if [[ $1 == device ]]; then
+    device_root="$xcode"
+    if [[ $1 == simulator && $scope == review && ( -n ${GITHUB_HEAD_REF:-} || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ) && -f ios/ci/mac_slots.py ]]; then
+      xcode=$(python3 -B ios/ci/mac_slots.py "$xcode")
+    fi
+    if [[ $1 == device || ( $1 == simulator && ${MILES_OVERLAP:-} == true ) ]]; then
       echo "CP_HOME_DIR=$root/cocoapods" >> "$GITHUB_ENV"
       echo "CP_CACHE_DIR=$root/pod-downloads" >> "$GITHUB_ENV"
-      echo "MILES_DEVICE_CACHE=$xcode/device" >> "$GITHUB_ENV"
-    elif [[ $1 == simulator ]]; then
+      echo "MILES_DEVICE_CACHE=$device_root/device" >> "$GITHUB_ENV"
+    fi
+    if [[ $1 == simulator ]]; then
       echo "MILES_SIMULATOR_CACHE=$xcode/simulator" >> "$GITHUB_ENV"
     fi
     ;;
