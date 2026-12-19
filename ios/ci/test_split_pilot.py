@@ -84,12 +84,12 @@ class PilotTests(unittest.TestCase):
                         pilot.collect(BASE, source, root / "bad")
 
     def test_runtime_matches_sdk_and_ipad_without_reusing_udid(self):
-        key = "com.apple.CoreSimulator.SimRuntime.iOS-27-1"
+        key = "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
         kind = "com.apple.CoreSimulator.SimDeviceType.iPad-Pro"
-        runtimes = {"runtimes": [{"identifier": key, "isAvailable": True, "version": "27.1.1", "buildversion": "TEST"}]}
+        runtimes = {"runtimes": [{"identifier": key, "isAvailable": True, "version": "27.3.1", "buildversion": "TEST"}]}
         devices = {"devices": {key: [{"deviceTypeIdentifier": kind, "isAvailable": True, "udid": "existing"}]}}
-        self.assertEqual(pilot.select_simulator(devices, runtimes, "27.1"), {"runtime": key, "build": "TEST", "type": kind})
-        for bad, sdk in ((devices, "26.1"), ({"devices": {}}, "27.1")):
+        self.assertEqual(pilot.select_simulator(devices, runtimes, "27.3"), {"runtime": key, "build": "TEST", "type": kind})
+        for bad, sdk in ((devices, "26.1"), ({"devices": {}}, "27.3")):
             with self.assertRaises(ValueError):
                 pilot.select_simulator(bad, runtimes, sdk)
 
@@ -98,8 +98,8 @@ class PilotTests(unittest.TestCase):
         """Actual planner, receipt, collection and verdict, but NO Xcode/simulator."""
         base = ["python3", str(pilot.CI / "test_shards.py")]
         plan = json.loads(subprocess.check_output([*base, "plan", "--mode", "full"]))
-        sdk = "27.1"
-        rt = "com.apple.CoreSimulator.SimRuntime.iOS-27-1"
+        sdk = "27.3"
+        rt = "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
         kind = "com.apple.CoreSimulator.SimDeviceType.iPad-Pro"
         sims = {"devices": {rt: [{"deviceTypeIdentifier": kind, "isAvailable": True}]}}
         runtimes = {"runtimes": [{"identifier": rt, "isAvailable": True, "version": sdk, "buildversion": "T"}]}

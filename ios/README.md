@@ -126,7 +126,7 @@ iOS 26 及以上可从普通图片的更多菜单进入「图片批注」。第�
 
 ## 开始使用
 
-用 Xcode 27.1 打开 `ios/MilesWrite.xcodeproj`，选择 MilesWrite scheme。支持 iOS 和 iPadOS 17 及以上版本。SwiftUI、UIKit 和 PencilKit 负责工作区，未嵌入网页。Swift Package Manager 按项目中的固定提交拉取 [SwiftMath](https://github.com/mgriebling/SwiftMath) 和 [ZIPFoundation](https://github.com/weichsel/ZIPFoundation)，分别用于本地公式排版和 Office 容器读写。
+用 Xcode 27.3 打开 `ios/MilesWrite.xcodeproj`，选择 MilesWrite scheme。支持 iOS 和 iPadOS 17 及以上版本。SwiftUI、UIKit 和 PencilKit 负责工作区，未嵌入网页。Swift Package Manager 按项目中的固定提交拉取 [SwiftMath](https://github.com/mgriebling/SwiftMath) 和 [ZIPFoundation](https://github.com/weichsel/ZIPFoundation)，分别用于本地公式排版和 Office 容器读写。
 
 - 启动直接显示「我的画板」。游客可离线使用。左上角品牌菜单可以回到介绍和试写页。更新后，旧版画板都留在游客目录。登录后需要原有画板时，从账号面板选择复制，原件保留。切换账号会保存当前画板，新账号的画板独立存放。共用设备的其他使用者仍可进入游客目录。
 - 默认 Apple Pencil 落笔，单指平移。再次点铅笔可开启手指书写，随后双指平移和捏合。再次点当前工具调整粗细和颜色。停笔约 0.45 秒出现整形建议，点按确认替换原笔，支持撤销。工具栏箭头切换到对象选择和移动，双击对象打开。
@@ -190,7 +190,7 @@ iOS 26 及以上可从普通图片的更多菜单进入「图片批注」。第�
 
 ## 验证
 
-在带 iPad 模拟器的 macOS 上从仓库根目录运行以下命令。CI 使用 xcode-27 和 Xcode 27.1，模拟器选择脚本需要 jq。
+在带 iPad 模拟器的 macOS 上从仓库根目录运行以下命令。CI 使用 xcode-27 和 Xcode 27.3，模拟器选择脚本需要 jq。
 
 ```sh
 ios/ci/test.sh smoke   # 8 个防止丢数据、隐私泄露或格式不兼容的 XCTest

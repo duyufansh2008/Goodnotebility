@@ -13,7 +13,7 @@ GitHub [不建议在公开仓库使用自托管运行器](https://docs.github.co
 先从**已知可信的基线机器**记录版本；不能在候选机上读取后原样填回。切换仅作用于当前命令环境，不调用全局 `xcode-select`：
 
 ```sh
-export DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer
+export DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer
 /usr/bin/xcodebuild -version
 /usr/bin/xcrun --sdk iphonesimulator --show-sdk-version
 /usr/bin/xcrun --sdk iphonesimulator --show-sdk-build-version
@@ -27,7 +27,7 @@ python3 tools/ci/mac_host_preflight.py \
   --sdk-build "$BASELINE_SIM_SDK_BUILD" --work-volume "$JOB_WORKSPACE" --host-job-slots 1
 ```
 
-预检要求原生 arm64 macOS、固定路径 Xcode 27.1、与基线完全一致的模拟器 SDK、至少 4 个物理核心、16 GiB RAM、工作卷至少 64 GiB 可用。这些是**本试点的初始预算，不是 Apple 最低要求或性能保证**；工作目录、DerivedData 与产物都放在所检查的卷上。每台物理 Mac 同时只允许一个任务（包括它的所有 VM）；参数只是核对规划，**不是锁**，私有调度器仍须统一限制。需要更多并行度时优先加独立主机，不能把分片数直接当成单机承载能力。
+预检要求原生 arm64 macOS、固定路径 Xcode 27.3、与基线完全一致的模拟器 SDK、至少 4 个物理核心、16 GiB RAM、工作卷至少 64 GiB 可用。这些是**本试点的初始预算，不是 Apple 最低要求或性能保证**；工作目录、DerivedData 与产物都放在所检查的卷上。每台物理 Mac 同时只允许一个任务（包括它的所有 VM）；参数只是核对规划，**不是锁**，私有调度器仍须统一限制。需要更多并行度时优先加独立主机，不能把分片数直接当成单机承载能力。
 
 返回 0 仅表示上述条件满足；非零则保留现有路径。预检不注册机器、不拉代码、不编译、不启动模拟器。它不证明安装了指定 iPad runtime、业务测试通过或隔离生效。将来第一次验证要单独核对 runtime/设备类型、依赖安装和 VM 销毁策略，再用获准的同一 main SHA 对比现有通道的发现/通过用例数、排队与运行时间；证据相符前不作为必需检查，不用于签名或发布。
 

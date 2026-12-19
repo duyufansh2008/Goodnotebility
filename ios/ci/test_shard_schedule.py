@@ -13,7 +13,7 @@ class Schedule(unittest.TestCase):
     def setUpClass(cls):
         cls.plan = test_shards.checkout_plan("full")
         cls.rows = sched.rows_for(cls.plan)
-        cls.identity = {"xcode": "Xcode 27.1\nBuild version A", "sdk": "B", "arch": "arm64", "config": "Debug"}
+        cls.identity = {"xcode": "Xcode 27.3\nBuild version A", "sdk": "B", "arch": "arm64", "config": "Debug"}
         cls.sim = {"type": "iPad-T", "runtime": "iOS-R", "build": "C"}
         cls.device = sched.profile(cls.identity, cls.sim)
         cls.env = dict(GITHUB_REPOSITORY=sched.REPO, GITHUB_EVENT_NAME="workflow_dispatch",

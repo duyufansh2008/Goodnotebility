@@ -120,7 +120,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     outputs:
       id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.build.outputs.products_sha256 }}
@@ -172,7 +172,7 @@ jobs:
       max-parallel: 2
       matrix: ${{ fromJSON(needs.plan.outputs.orders)[needs.products.outputs.profile] || fromJSON(needs.plan.outputs.matrix) }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       SHARD: ${{ matrix.id }}
       SIM_SPEC: ${{ needs.products.outputs.simulator }}
       MILES_PREWARM_SIMULATOR: ${{ inputs.prewarm_simulator && 'true' || 'false' }}
