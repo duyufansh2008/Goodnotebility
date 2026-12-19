@@ -1,4 +1,4 @@
-"""Offline real-Git fixtures for the manual pilot's Linux-only matrix checkout."""
+"""Offline real-Git fixtures for the manual pilot's matrix checkout."""
 import os
 from pathlib import Path
 import shutil
@@ -98,7 +98,7 @@ class PlanCheckoutTests(unittest.TestCase):
         self.assertFalse(self.ok())
 
     def test_actual_opt_in_step_and_fallback(self):
-        # Run only the planner checkout step, substituting a local public remote:
+        # Run only the planner checkout step, substituting a local remote:
         # no token, GitHub connection, Xcode process or workflow dispatch.
         from textwrap import dedent
         workflow = (ROOT / ".github/workflows/ios-split-pilot.yml").read_text()
@@ -109,15 +109,16 @@ class PlanCheckoutTests(unittest.TestCase):
             with self.subTest(sha=sha), tempfile.TemporaryDirectory() as checkout:
                 out = Path(checkout) / "out"
                 out.touch()
-                env = dict(os.environ, GITHUB_SHA=sha, GITHUB_OUTPUT=str(out),
-                           GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="url." + self.w.as_uri() + ".insteadOf",
-                           GIT_CONFIG_VALUE_0=remote, GIT_TERMINAL_PROMPT="0")
+                config = Path(checkout) / "gitconfig"
+                self.cmd("git", "config", "--file", str(config), "url."+self.w.as_uri()+".insteadOf", remote)
+                env = dict(os.environ, GITHUB_SHA=sha, GITHUB_OUTPUT=str(out), RUNNER_TEMP=checkout,
+                           GIT_CONFIG_GLOBAL=str(config), GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0")
                 subprocess.run(["bash", "-c", shell], cwd=checkout, env=env, check=True,
                                capture_output=True)
                 self.assertEqual(out.read_text(), "verified=true\n" if accepts else "")
         self.assertIn("if: steps.narrow.outputs.verified != 'true'", plan)
         self.assertIn("ref: ${{ github.sha }}\n          path: full-plan", plan)
-        self.assertIn("steps.narrow.outputs.verified == 'true' && 'narrow-plan' || 'full-plan'", plan)
+        self.assertIn("steps.narrow.outputs.verified == 'true' && format('{0}/narrow-plan', runner.temp) || 'full-plan'", plan)
 
     def test_committed_symlink_in_scope_rejects(self):
         (self.w / "ios/MilesWriteTests/Future.swift").symlink_to("../App/unused")

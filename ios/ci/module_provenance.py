@@ -98,7 +98,14 @@ def inputs(root, revision):
                     and isinstance(state.get("revision"), str) and re.fullmatch(SHA, state["revision"]),
                     "unresolved or duplicate package pin")
             names.add(name)
-        require("onnxruntime-libs" in names, "NoteOCR binary package is not pinned")
+        if "onnxruntime-libs" not in names:
+            # Recent projects bind the exact iOS binary in the committed module tree.
+            manifest = git(root, "show", f"{revision}:{MODULE}/Package.swift")
+            require(re.search(rb'\.binaryTarget\(\s*name: "OnnxruntimeIOS",\s*url: "https://github\.com/'
+                              rb'csukuangfj/onnxruntime-libs/releases/download/v1\.28\.2/'
+                              rb'onnxruntime-ios-static-xcframework-1\.28\.2\.xcframework\.zip",\s*'
+                              rb'checksum: "2c2299acbb461d26d4bac4bc85985d40e7c7177ed6072703ae0846d88b0b4599"\s*\)',
+                              manifest), "NoteOCR binary package is not pinned")
         fields["committed_lock_sha256"] = digest(raw)
     return fields, missing
 
