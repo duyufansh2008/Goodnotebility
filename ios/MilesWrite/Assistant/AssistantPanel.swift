@@ -846,7 +846,10 @@ struct AssistantPanel: View {
                             }
                         }
                     }
-                    if !errorText.isEmpty { Text(errorText).foregroundStyle(.red).font(.callout) }
+                    if !errorText.isEmpty {
+                        Text(errorText).foregroundStyle(.red).font(.callout)
+                            .accessibilityIdentifier("chat-send-feedback")
+                    }
                     Color.clear.frame(height: 1).id("latest")
                 }.padding()
             }
@@ -1150,6 +1153,7 @@ struct AssistantPanel: View {
             } else if case .blocked(let reason) = plan.mode {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: blockedSend(reason))
+                        .accessibilityIdentifier("chat-blocked-preview")
                     if explicitWeb { Button("取消") { explicitWeb = false } }
                 }.font(.caption).foregroundStyle(.secondary)
             } else if !contextRequested && TutorPublicTopic.asksForSources(message) {
