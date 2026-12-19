@@ -3,7 +3,6 @@ from datetime import datetime
 import os
 import re
 import subprocess
-import time
 
 
 def idle_cpu():
@@ -32,31 +31,6 @@ def pressure_level():
         ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"], text=True, timeout=5))
 
 
-def recovered(report, settle):
-    # High CPU idle and quiet swap did not predict enough memory for a second
-    # iPad on the 16 GiB host. Require normal pressure before booting it.
-    deadline = time.monotonic() + settle
-    report(f"编译结束后重新采样，最多等待 {settle} 秒")
-    try:
-        _, previous = memory_sample()
-        while time.monotonic() < deadline:
-            time.sleep(3)
-            idle = idle_cpu()
-            pressure = pressure_level()
-            cache, swapped = memory_sample()
-            delta = swapped - previous
-            previous = swapped
-            report(f"压力等级 {pressure}，CPU 空闲 {idle:.1f}%，空闲页与文件页合计 {cache // 2**20} MiB，"
-                   f"本次采样换出 {delta / 2**20:.1f} MiB")
-            if pressure == 1 and idle >= 50 and 0 <= delta <= 4 * 2**20:
-                return True
-            if pressure not in (1, 2):
-                break
-    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
-        report(f"无法确认当前负载（{type(error).__name__}）")
-    return False
-
-
 def interval(path):
     # XCTest timestamps are from the same host. Process overlap alone is insufficient.
     pattern = re.compile(r"Test Suite 'MilesWriteUITests\.xctest' (started|passed) at (.+)\.")
@@ -65,11 +39,3 @@ def interval(path):
     if [state for state, _ in times] != ["started", "passed"]:
         raise ValueError("Cannot confirm UI execution times")
     return tuple(datetime.fromisoformat(stamp) for _, stamp in times)
-
-
-def check_overlap(logs, report, *, required):
-    times = [interval(path) for path in logs]
-    overlap = (min(t[1] for t in times) - max(t[0] for t in times)).total_seconds()
-    report(f"两组界面测试实际重叠 {max(0, overlap):.1f} 秒")
-    if overlap <= 0 and required:
-        raise ValueError("双机自检没有观测到界面测试同时执行")

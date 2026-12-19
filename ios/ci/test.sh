@@ -5,6 +5,9 @@ cd "$(dirname "$0")/.."
 # No implicit branch-dependent test selection when reproducing a run locally.
 suite=${1:-full}
 case "$suite" in changed|smoke|full|preview|ocr|focused) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr|focused]" >&2; exit 2;; esac
+if [[ ${MILES_SIM_POOL:-} == true && -n ${MILES_SIMULATOR_CACHE:-} && ${MILES_GATE_HELD:-} != 1 ]]; then
+  exec python3 -B ci/native_slot.py "$suite"
+fi
 mkdir -p build
 out=$(mktemp -d build/Tests.XXXXXXXX)
 # "changed" is fail-closed: missing/unrecognized provenance or paths use
@@ -32,8 +35,7 @@ if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
     '.runtimes[] | select(.identifier == $rt and .buildversion == "24C64" and .isAvailable)' >/dev/null
   kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
     'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
-  export MILES_IPAD_KIND="$kind"
-  device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$kind" "$runtime")
+  device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${RECHECK_PART:-0}" "$kind" "$runtime")
   [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
   cleanup_device() {
     xcrun simctl shutdown "$device" >/dev/null 2>&1 || true

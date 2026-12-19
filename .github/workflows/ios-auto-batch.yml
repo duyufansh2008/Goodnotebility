@@ -82,14 +82,15 @@ jobs:
   native:
     needs: select
     if: needs.select.outputs.batch != '' && vars.MILES_AUTO_BATCH == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.inspect)
-    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 100
     outputs:
       result: ${{ steps.tests.outputs.result }}
     env:
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       MILES_BATCH: 'true'
-      MILES_SERIAL: ${{ vars.MILES_SERIAL }}
+      MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
       BATCH: ${{ needs.select.outputs.batch }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -107,8 +108,8 @@ jobs:
       - name: 验证临时组合，按需定位失败
         id: tests
         env:
-          MILES_ADAPTIVE: ${{ vars.MILES_SERIAL != 'true' }}
-          MILES_CAS: ${{ vars.MILES_SERIAL != 'true' && vars.MILES_DISABLE_CAS != 'true' }}
+          MILES_ADAPTIVE: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') }}
+          MILES_CAS: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && vars.MILES_DISABLE_CAS != 'true' }}
         run: python3 -B tools/ci/auto_batch.py run
       - name: 保留实际测试组合与回归计数
         if: always() && steps.tests.outcome != 'skipped'
