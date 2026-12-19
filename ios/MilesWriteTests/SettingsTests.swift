@@ -4,6 +4,45 @@ import SwiftUI
 
 final class SettingsTests: XCTestCase {
     @MainActor
+    func testExplicitWebRejectionReplacesLastSuccessWithoutGrantingPermissionOrErasingChatSettings() async throws {
+        typealias Evidence = TutorModelSettings.WebEvidence
+        let profile = try TutorProfile(endpoint: "https://setup.invalid/v1", key: "synthetic-search-key",
+                                       assistant: "test-tutor", naming: "test-tutor")
+        // Round-trip through the actual vault representation, but never touch a real keychain or origin.
+        var stored = Data()
+        let store: (TutorProfile) throws -> Void = { stored = try JSONEncoder().encode($0.checked()) }
+        XCTAssertTrue(try Evidence.record(.responses, for: profile, persist: store))
+        let off = try JSONDecoder().decode(TutorProfile.self, from: stored)
+        XCTAssertEqual(Evidence(access: off.searchAccess, allowed: false), .verifiedButOff)
+        let rejection = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
+        let result = try await TutorRelayWeb.verify(off, exchange: { _ in .init(status: 400, content: rejection) })
+        XCTAssertEqual(result, .unsupported)
+        XCTAssertFalse(try Evidence.record(result, for: off, persist: store))
+        let reopened = try JSONDecoder().decode(TutorProfile.self, from: stored)
+        XCTAssertEqual(Evidence(access: reopened.searchAccess, allowed: false), .unsupported)
+        XCTAssertFalse(TutorRelayWeb.ready(reopened))
+        XCTAssertEqual(reopened.id, profile.id)
+        XCTAssertEqual(reopened.assistant, profile.assistant)
+        XCTAssertEqual(reopened.base, profile.base)
+        let prior = stored
+        XCTAssertFalse(try Evidence.record(.unverified, for: off, persist: store))
+        XCTAssertEqual(stored, prior)
+    }
+
+    @MainActor
+    func testSavedSearchStatusSeparatesKnownCapabilityFromUserPermission() {
+        typealias Evidence = TutorModelSettings.WebEvidence
+        XCTAssertEqual(Evidence(access: nil, allowed: true), .unverified)
+        XCTAssertEqual(Evidence(access: .init(enabled: true, verification: .unverified), allowed: true), .unverified)
+        XCTAssertEqual(Evidence(access: .init(enabled: false, verification: .unsupported), allowed: false), .unsupported)
+        for verified: TutorRelayWeb.Verification in [.responses, .preview] {
+            XCTAssertEqual(Evidence(access: .init(enabled: false, verification: verified), allowed: true), .verifiedButOff)
+            XCTAssertEqual(Evidence(access: .init(enabled: true, verification: verified), allowed: false), .verifiedButOff)
+            XCTAssertEqual(Evidence(access: .init(enabled: true, verification: verified), allowed: true), .enabled)
+        }
+    }
+
+    @MainActor
     func testTutorModelSetupRequiresAnActualPlainTextReplyAndOnlySendsTheFixedSample() async throws {
         let profile = try TutorProfile(endpoint: "https://setup.invalid/v1", key: "synthetic-setup-key",
                                        assistant: "test-tutor", naming: "test-tutor")

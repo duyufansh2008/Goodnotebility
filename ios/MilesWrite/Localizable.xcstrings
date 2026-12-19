@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "网页搜索尚未验证，目前未开启": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search hasn’t been verified and is off."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未驗證網頁搜尋，目前未開啟。"
+          }
+        }
+      }
+    },
+    "上次检查：此模型不支持网页搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last check: this model didn’t support web search."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次檢查：此模型不支援網頁搜尋。"
+          }
+        }
+      }
+    },
+    "上次已验证可搜索，目前未开启": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search worked at the last check. It is off now."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次已驗證可搜尋，目前未開啟。"
+          }
+        }
+      }
+    },
     "更早的备份": {
       "extractionState": "manual",
       "localizations": {

@@ -25,6 +25,7 @@ struct TutorModelSettings: View {
     @State private var openedProfileID: UUID?
     @State private var savedProfileID: UUID?
     @State private var savedRelaySearch: SavedRelaySearch?
+    @State private var displayedWebEvidence = WebEvidence.unverified
     @State private var shareOriginal = false
     @State private var appleWebEnabled = false
     @State private var managedWebEnabled = false
@@ -67,6 +68,39 @@ struct TutorModelSettings: View {
 
     private enum TextCheck: Equatable {
         case unverified, passed(TextProof), notConfirmed
+    }
+
+    /// Presentation only. Evidence for a saved profile is never a grant to send a query.
+    enum WebEvidence: Equatable {
+        case unverified, unsupported, verifiedButOff, enabled
+
+        init(access: TutorRelayWeb.Access?, allowed: Bool) {
+            guard let access else { self = .unverified; return }
+            guard access.verification.method != nil else {
+                self = access.verification == .unsupported ? .unsupported : .unverified
+                return
+            }
+            self = access.enabled && allowed ? .enabled : .verifiedButOff
+        }
+
+        /// Reach this point only after a definitive, scope-validated provider response.
+        /// Transport errors, bad credentials and limits throw before any existing record is changed.
+        @MainActor
+        static func record(_ result: TutorRelayWeb.Verification, for profile: TutorProfile,
+                           persist: (TutorProfile) throws -> Void) throws -> Bool {
+            guard result != .unverified else { return false }
+            try persist(TutorRelayWeb.recordingVerification(result, for: profile))
+            return result.method != nil
+        }
+
+        var label: LocalizedStringKey {
+            switch self {
+            case .unverified: "网页搜索尚未验证，目前未开启"
+            case .unsupported: "上次检查：此模型不支持网页搜索"
+            case .verifiedButOff: "上次已验证可搜索，目前未开启"
+            case .enabled: "网页搜索已验证并开启"
+            }
+        }
     }
 
     private struct SavedRelaySearch: Equatable {
@@ -322,9 +356,10 @@ struct TutorModelSettings: View {
                 Toggle("按需查找公开资料", isOn: Binding(get: { savedRelaySearch != nil }, set: setWeb))
                     .disabled(webCheck != nil || discovery != nil)
                     .accessibilityIdentifier("tutor-relay-web")
-                if webCheck == nil {
-                    Text(LocalizedStringKey(savedRelaySearch == nil ? "网页搜索未开启" : "网页搜索已验证并开启"))
+                if webCheck == nil && webMessage.isEmpty {
+                    Text(displayedWebEvidence.label)
                         .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("tutor-saved-search-evidence")
                 }
                 webStatus
                 if let savedRelaySearch { originalSwitch(for: savedRelaySearch) }
@@ -682,6 +717,7 @@ struct TutorModelSettings: View {
         savedRelaySearch = profile.flatMap {
             TutorRelayWeb.ready($0) && webPermit($0.base) != nil ? SavedRelaySearch($0) : nil
         }
+        displayedWebEvidence = WebEvidence(access: profile?.searchAccess, allowed: savedRelaySearch != nil)
         shareOriginal = settingsReceiver.flatMap { permissions.confirmedWeb(scope: scope, receiver: $0) }?.originalAuthorized == true
     }
 
@@ -742,11 +778,14 @@ struct TutorModelSettings: View {
                 if let profile {
                     let result = try await TutorRelayWeb.verify(profile, validate: validate)
                     try validate()
-                    guard result.method != nil else {
-                        webMessage = String(localized: "此模型接口明确不支持兼容网页搜索。")
-                        return
+                    let supported = try WebEvidence.record(result, for: profile) {
+                        try TutorVault.save($0, scope: workspace)
                     }
-                    try TutorVault.save(TutorRelayWeb.recordingVerification(result, for: profile), scope: workspace)
+                    guard supported else {
+                        refreshWebConsent()
+                        webMessage = String(localized: "此模型接口明确不支持兼容网页搜索。")
+                        return // Saving a definitive negative capability never grants web permission.
+                    }
                 } else {
                     // The public service is independent of the on-device model; never send a student's content or cookies.
                     let req = try TutorWeb.request(query: "Hong Kong Observatory", language: "en", authenticated: false)
