@@ -74,9 +74,16 @@ def plan(repo, numbers, checkout, read=snapshot, *, materialize=False):
     need(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo), "invalid repository")
     need(2 <= len(numbers) <= 4 and len(set(numbers)) == len(numbers) and
          all(type(n) is int and n > 0 for n in numbers), "supply 2–4 distinct PR numbers, in order")
+    return compose(repo, numbers, checkout, read, materialize=materialize, automatic=False)
+
+
+def compose(repo, numbers, checkout, read, *, materialize, automatic):
+    """Only the automatic test lane can take one member. It grants no merge authority."""
+    need(1 <= len(numbers) <= 4 and len(numbers) == len(set(numbers)), "invalid batch size")
     initial = read(repo, numbers)
     base, members = initial
     need(len({m["head"] for m in members}) == len(members), "duplicate head")
+    need([m["pr"] for m in members] == list(numbers), "wrong member order")
     # The trusted clone supplies immutable objects only. The scratch bare repo has no
     # checkout, hooks, configured merge drivers or remote, and never writes to the clone.
     with tempfile.TemporaryDirectory(prefix="goodnote-batch-") as scratch:
@@ -104,14 +111,32 @@ def plan(repo, numbers, checkout, read=snapshot, *, materialize=False):
         # can reconcile it; changes to any shared source, tests or configuration stay separate.
         notes = {b"CHANGELOG.md", b"ios/CHANGELOG.md"}
         current, used = base, set()
+        attributes = Path(scratch) / "info/attributes"
+        notes_only_added = True
         for m in members:
+            attributes.unlink(missing_ok=True)
             head = m["head"]
             single = tree(base, head)
             need(single == m["individual_tree"], f"#{m['pr']}: local tree differs from GitHub preview")
             paths = set(run("diff", "--no-renames", "--no-ext-diff", "--name-only", "-z",
                             base, single, "--").split(b"\0")) - {b""}
             need(paths and not (paths.intersection(used) - notes), f"#{m['pr']}: empty or overlapping changes")
-            if materialize:
+            if automatic:
+                from batch_rules import policy
+                # The trusted coordinator stays on main. Recheck actual source paths
+                # and regular-file modes, independent of the API's list of changed files.
+                need(policy(os.fsdecode(p) for p in paths) == "batch", "unexpected automatic batch delta")
+                for name in paths:
+                    entry = run("ls-tree", "-z", single, "--", os.fsdecode(name))
+                    need(entry.startswith(b"100644 blob "), "unexpected file type or deletion")
+                for line in run("diff", "--numstat", base, single, "--", "CHANGELOG.md", "ios/CHANGELOG.md").splitlines():
+                    notes_only_added &= line.split(b"\t")[1] == b"0"
+                # Agents normally add bullets at the same point in both logs. Union only
+                # these additive markdown edits inside this temporary bare repository.
+                if notes_only_added and current != base:
+                    attributes.parent.mkdir(exist_ok=True)
+                    attributes.write_text("CHANGELOG.md merge=union\nios/CHANGELOG.md merge=union\n")
+            elif materialize:
                 # The workflow coordinator must remain byte-for-byte the trusted
                 # main copy. Only reviewed native sources and notes enter a batch.
                 need(all(re.fullmatch(rb"ios/(?:MilesWrite|MilesWriteTests|MilesWriteUITests)/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.swift", p)
@@ -130,7 +155,7 @@ def plan(repo, numbers, checkout, read=snapshot, *, materialize=False):
                 return run("diff", "--raw", "--no-abbrev", "--no-renames", "-z", left, right, *args)
             need(delta(current, combined) == delta(base, single), f"#{m['pr']}: changed source delta")
             current = oid(run("commit-tree", combined, "-p", current, "-p", head,
-                              data=f"reviewed batch step #{m['pr']}\n".encode()).decode().strip())
+                              data=f"{'test' if automatic else 'reviewed'} batch step #{m['pr']}\n".encode()).decode().strip())
         if materialize:
             run("update-ref", "refs/heads/combined", current)
             git(checkout, env, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
