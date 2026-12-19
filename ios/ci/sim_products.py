@@ -267,7 +267,7 @@ def native_cache_settings(identity, scratch, env):
             or env.get("GITHUB_WORKFLOW_REF") !=
             "duyufansh2008/Goodnotebility/.github/workflows/ios-split-pilot.yml@refs/heads/main"
             or env.get("GITHUB_REF") != "refs/heads/main" or env.get("GITHUB_SHA") != identity["sha"]
-            or identity["xcode"].splitlines()[:1] != ["Xcode 27.1"]):
+            or identity["xcode"].splitlines()[:1] != ["Xcode 27.3"]):
         print("Native compilation cache: not a supported manual main pilot; using normal settings.",
               file=sys.stderr)
         return []
@@ -348,8 +348,8 @@ def parallel_settings(args, identity, env):
             and env.get("SHARD") == "core", "parallel Core is restricted to its manual main pilot")
     require(env.get("RUNNER_ENVIRONMENT") == "github-hosted" or env.get("MILES_DISPOSABLE_MAC") == "true",
             "parallel Core needs a disposable Mac; never leave Xcode worker clones on a shared runner")
-    require(identity["xcode"].splitlines()[:1] == ["Xcode 27.1"] and (os.cpu_count() or 1) >= 2,
-            "parallel Core requires the pinned Xcode 27.1 and two logical CPUs")
+    require(identity["xcode"].splitlines()[:1] == ["Xcode 27.3"] and (os.cpu_count() or 1) >= 2,
+            "parallel Core requires the pinned Xcode 27.3 and two logical CPUs")
     require(not args.skip and len(args.only) == len(PARALLEL_CORE) and set(args.only) == PARALLEL_CORE,
             "parallel Core requires all and only the explicitly audited individual methods")
     # Check this installation, not just its advertised version number.
