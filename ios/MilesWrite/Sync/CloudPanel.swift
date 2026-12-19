@@ -594,6 +594,7 @@ private struct BoardHistoryPanel: View {
                                 } else { Text(historyReason(entry.reason)).font(.caption).foregroundStyle(.secondary) }
                             }
                         }
+                        .accessibilityIdentifier("history-version-\(entry.id)")
                     }
                 }
             }
@@ -636,6 +637,7 @@ private struct BoardHistoryPanel: View {
                     ToolbarItem(placement: .cancellationAction) { Button("关闭") { selected = nil } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("恢复为本机副本") { confirming = true }.disabled(preview == nil)
+                            .accessibilityIdentifier("history-preview-restore")
                     }
                 }
                 .confirmationDialog("另存到当前空间？", isPresented: $confirming, titleVisibility: .visible) {

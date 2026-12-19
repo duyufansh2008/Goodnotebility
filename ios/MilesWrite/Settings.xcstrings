@@ -5967,6 +5967,40 @@
           }
         }
       }
+    },
+    "重新读取备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload Backups"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新讀取備份"
+          }
+        }
+      }
+    },
+    "列表读取时间": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "List last read"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "列表讀取時間"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

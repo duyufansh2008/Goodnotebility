@@ -11,20 +11,32 @@ permissions:
   contents: read
   pull-requests: read
 
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
 jobs:
   verify:
     name: Combined iPad XCTest
-    if: github.event_name != 'push' || (github.event.created && !github.event.deleted)
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && (github.event_name == 'merge_group' || (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.created && !github.event.deleted))
     # The personal preview lane is serial. A native queue owns its own group membership.
     concurrency:
       group: ios-combined-${{ github.event_name == 'push' && 'personal-main' || github.sha }}
       queue: max
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 60
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -35,7 +47,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
           case "$GITHUB_EVENT_NAME" in
             merge_group)
               jq -e --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" '
@@ -43,13 +55,14 @@ jobs:
                 .merge_group.head_sha == $sha and .merge_group.head_ref == $ref
               ' "$GITHUB_EVENT_PATH" >/dev/null ;;
             push)
-              [[ "$GITHUB_REF_NAME" =~ ^ci/merge-preview/pr-([1-9][0-9]*)/([0-9a-f]{40})$ ]]
+              [[ "$GITHUB_REF_NAME" =~ ^ci/merge-preview/pr-([1-9][0-9]*)/([0-9a-f]{40})$ ]] || exit 1
               number="${BASH_REMATCH[1]}"
-              [[ "${BASH_REMATCH[2]}" == "$GITHUB_SHA" ]]
+              [[ "${BASH_REMATCH[2]}" == "$GITHUB_SHA" ]] || exit 1
               python3 ios/ci/merge_candidate.py verify --pr "$number" --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
               echo "pr=$number" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
+      - run: bash tools/ci/mac-cache.sh simulator
       - name: Test exact combined commit
         run: ios/ci/test.sh full
       - name: Confirm preview still matches main and the approved PR head
@@ -58,3 +71,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.candidate.outputs.pr }}
         run: python3 ios/ci/merge_candidate.py verify --pr "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+      - name: Release this job's generated files after collecting evidence
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup

@@ -25,6 +25,7 @@ class TestLanes(unittest.TestCase):
         self.unit = "Test Case '-[MilesWriteTests.AssistantTests testOne]' passed (0.006 seconds)."
         self.ui = "Test Case '-[MilesWriteUITests.HomeTests testOpen]' passed (48.705 seconds)."
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
+                        MILES_SIMULATOR_CACHE="", MILES_PACKAGE_CACHE_PATH="",
                         GITHUB_OUTPUT=str(self.output), TRACE=str(self.trace), TEST_LOG=f"{self.unit}\n{self.ui}",
                         GITHUB_REPOSITORY="test/app", COMMIT="a" * 40)
         self.stub("git", '''printf '%s\\n' "$COMMIT"''')

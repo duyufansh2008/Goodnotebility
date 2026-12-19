@@ -718,6 +718,44 @@ private struct PersonalShelf: View {
     }
 
     var body: some View {
+        editableShelf
+            .alert("画板分类", isPresented: Binding(get: { categorizing != nil }, set: { if !$0 { categorizing = nil } }),
+                   presenting: categorizing) { item in
+                TextField("输入学科或用途", text: $categoryName)
+                Button("保存") { assign(item, categoryName) }
+                    .disabled(categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || categoryName.count > 32)
+                Button("取消", role: .cancel) {}
+            }
+            .alert("Goodnotebility", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("好") { failure = nil }
+            } message: { Text(failure ?? "") }
+    }
+
+    private var editableShelf: some View {
+        shelfLayout
+            .alert("删除画板？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                   presenting: removing) { item in
+                Button("删除画板", role: .destructive) {
+                    do { try remove(item) } catch { failure = error.localizedDescription }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { item in
+                Text(verbatim: item.name + "\n" + String(localized: "可在设置的「最近移除」中恢复。不会删除云端副本。"))
+            }
+            .alert("重命名画板", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                   presenting: renaming) { item in
+                TextField("名称", text: $proposedName)
+                Button("保存") {
+                    do { try library.rename(item, to: proposedName) }
+                    catch { failure = error.localizedDescription }
+                }.disabled(proposedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || proposedName.count > 100)
+                Button("取消", role: .cancel) {}
+            } message: { _ in
+                Text("画板名称最多 100 个字符")
+            }
+    }
+
+    private var shelfLayout: some View {
         GeometryReader { frame in
             let width = frame.size.width
             let inventory = ShelfInventory(library.books, selected: filter)
@@ -734,6 +772,7 @@ private struct PersonalShelf: View {
                     VStack(alignment: .leading, spacing: 16) {
                         if !showsSidebar { header(compact: width <= 570) }
                         shelfHeading(compact: width <= 570)
+                        if !account.workspaceLocked { TutorialShelfOffer() }
                         if !showsSidebar {
                             questionButton
                             if !inventory.categories.isEmpty { filters(inventory) }
@@ -760,36 +799,6 @@ private struct PersonalShelf: View {
                 self.filter = nil
             }
         }
-        .alert("删除画板？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-               presenting: removing) { item in
-            Button("删除画板", role: .destructive) {
-                do { try remove(item) } catch { failure = error.localizedDescription }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { item in
-            Text(verbatim: item.name + "\n" + String(localized: "可在设置的「最近移除」中恢复。不会删除云端副本。"))
-        }
-        .alert("重命名画板", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
-               presenting: renaming) { item in
-            TextField("名称", text: $proposedName)
-            Button("保存") {
-                do { try library.rename(item, to: proposedName) }
-                catch { failure = error.localizedDescription }
-            }.disabled(proposedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || proposedName.count > 100)
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("画板名称最多 100 个字符")
-        }
-        .alert("画板分类", isPresented: Binding(get: { categorizing != nil }, set: { if !$0 { categorizing = nil } }),
-               presenting: categorizing) { item in
-            TextField("输入学科或用途", text: $categoryName)
-            Button("保存") { assign(item, categoryName) }
-                .disabled(categoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || categoryName.count > 32)
-            Button("取消", role: .cancel) {}
-        }
-        .alert("Goodnotebility", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("好") { failure = nil }
-        } message: { Text(failure ?? "") }
     }
 
     private func shelfHeading(compact: Bool) -> some View {

@@ -192,7 +192,7 @@ extension WritingTests {
         let formula = app.buttons["graph-formula"].firstMatch
         XCTAssertTrue(formula.waitForExistence(timeout: 6))
         formula.tap()
-        let pad = app.descendants(matching: .any)["formula-ink"].firstMatch
+        let pad = app.scrollViews["formula-ink"].firstMatch
         XCTAssertTrue(pad.waitForExistence(timeout: 8))
         func drag(_ start: CGVector, _ end: CGVector) {
             pad.coordinate(withNormalizedOffset: start).press(forDuration: 0.15,

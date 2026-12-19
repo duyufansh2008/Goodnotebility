@@ -1,4 +1,5 @@
 """Offline routing/evidence fixtures, never an XCTest or measured build result."""
+from collections import Counter
 import json
 from pathlib import Path
 import tempfile
@@ -47,27 +48,21 @@ class Shards(unittest.TestCase):
         for unknown in [None, [], ["MilesWriteTests/NewSharedTests"]]:
             self.assertEqual(self.plan("changed", unknown)["shards"], self.parts)
 
-    @staticmethod
-    def record(case):
-        target, suite, method = case.split("/")
-        return f"Test Case '-[{target}.{suite} {method}]' passed (0.010 seconds)."
-
     def test_exact_evidence_not_bundle_names_nonzero_totals_or_retries(self):
         plan = self.plan()
         cases = plan["shards"]["core"]["expected"]
-        log = [self.record(c) for c in cases]
-        summary = dict(result="Passed", passedTests=len(cases), skippedTests=0, failedTests=0)
-        proof = shard.receipt(plan, "core", log, summary)
+        summary = dict(result="Passed", totalTestCount=len(cases), expectedFailures=0,
+                       passedTests=len(cases), skippedTests=0, failedTests=0)
+        proof = shard.attest(plan, "core", Counter(cases), summary)
         self.assertEqual(proof["distinctPasses"], len(cases))
-        for bad in [[], log[:-1], log[:-1] + log[:1], log + log[:1], ["prefix " + l for l in log],
-                    log[:-1] + [log[-1].replace(" passed ", " skipped ")],
-                    log + [self.record("MilesWriteUITests/HomeTests/testUnexpected")]]:
+        for bad in [[], cases[:-1], cases[:-1] + cases[:1], cases + cases[:1],
+                    cases + ["MilesWriteUITests/HomeTests/testUnexpected"]]:
             with self.assertRaises(ValueError):
-                shard.receipt(plan, "core", bad, summary)
+                shard.attest(plan, "core", Counter(bad), summary)
         for patch in [dict(result="Failed"), dict(failedTests=1), dict(skippedTests=1),
                       dict(passedTests=0), dict(passedTests=True)]:
             with self.assertRaises(ValueError):
-                shard.receipt(plan, "core", log, {**summary, **patch})
+                shard.attest(plan, "core", Counter(cases), {**summary, **patch})
 
     def test_mixed_missing_extra_duplicate_or_old_attempt_fails_fan_in(self):
         plan = self.plan()
