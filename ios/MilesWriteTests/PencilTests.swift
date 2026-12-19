@@ -1234,6 +1234,44 @@ extension PencilTests {
     }
 
     @MainActor
+    func testRefusedPageActionsKeepTheSameNativeEditorAndMarkedTextWithoutPageUndo() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try BoardStore(url: url).save(Board.notebook())
+        let c = makeBoard(url)
+        let pages = try XCTUnwrap(c.pages)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = c
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        c.instrument = .text
+        c.beginCanvasText(at: CGPoint(x: pages.frame(0).midX, y: pages.frame(0).midY))
+        let input = try XCTUnwrap(c.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+        XCTAssertTrue(input.isFirstResponder)
+        c.undoManager?.removeAllActions()
+        // No composition yet: an invalid ID or last-page deletion must not remove the empty field.
+        XCTAssertFalse(c.applyPageListAction(.insertAfter(UUID())))
+        XCTAssertFalse(c.applyPageListAction(.delete(pages.sheets[0].id)))
+        XCTAssertTrue(input.superview === c.view)
+        XCTAssertTrue(input.isFirstResponder)
+        // A legitimate row target is not permission to end active keyboard composition.
+        input.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0))
+        XCTAssertNotNil(input.markedTextRange)
+        XCTAssertFalse(c.applyPageListAction(.insertAfter(pages.sheets[0].id)))
+        XCTAssertNotNil(input.markedTextRange)
+        XCTAssertTrue(input.superview === c.view)
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertTrue(c.typingOnCanvas)
+        XCTAssertEqual(c.pages, pages)
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
+        c.finishCanvasText(cancel: true)
+    }
+
+    @MainActor
     func testPageMenuRefusesMissingMovedOrBusyTargetsWithoutUndoOrQueuedMutation() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

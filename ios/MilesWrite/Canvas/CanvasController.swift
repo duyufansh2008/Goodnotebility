@@ -2820,37 +2820,52 @@ extension CanvasController {
         case insertAfter(UUID?) // nil means the current page, including the trailing writing surface
         case move(UUID, by: Int, across: UUID)
         case delete(UUID)
+
+        func indices(in sheets: [NotePages.Sheet], current: Int) -> (source: Int, target: Int)? {
+            guard !sheets.isEmpty else { return nil }
+            switch self {
+            case let .insertAfter(id):
+                guard sheets.count < NotePages.limit else { return nil }
+                let source: Int
+                if let id {
+                    guard let i = sheets.firstIndex(where: { $0.id == id }) else { return nil }
+                    source = i
+                } else {
+                    source = min(max(0, current), sheets.count - 1)
+                }
+                return (source, source + 1)
+            case let .move(id, delta, adjacent):
+                guard delta == -1 || delta == 1, let i = sheets.firstIndex(where: { $0.id == id }),
+                      sheets.indices.contains(i + delta), sheets[i + delta].id == adjacent else { return nil }
+                return (i, i + delta)
+            case let .delete(id):
+                guard sheets.count > 1, let i = sheets.firstIndex(where: { $0.id == id }) else { return nil }
+                return (i, min(i, sheets.count - 2))
+            }
+        }
     }
 
     /// Resolve a menu action against today's sheets, not the SwiftUI row's old
-    /// index. Finishing in-place text may materialize a previously virtual page.
+    /// index. A refused menu action must not commit a draft or its IME composition.
     func applyPageListAction(_ action: PageListAction) -> Bool {
-        guard canEditPages, !committingNotebookEdit else { return false }
-        finishCanvasText()
-        guard canEditPages, !committingNotebookEdit, let pages, !pages.sheets.isEmpty else { return false }
+        guard canEditPages, !committingNotebookEdit, let before = pages else { return false }
+        if case .insertAfter = action, before.sheets.count >= NotePages.limit {
+            issue = String(localized: "页数或对象数量超过上限。")
+            return false
+        }
+        if let session = inlineText {
+            guard session.editor.markedTextRange == nil,
+                  action.indices(in: before.sheets, current: currentPage) != nil else { return false }
+            finishCanvasText()
+        }
+        // A completed text edit may have materialized the trailing virtual sheet.
+        guard canEditPages, !committingNotebookEdit, let pages,
+              let (source, target) = action.indices(in: pages.sheets, current: currentPage) else { return false }
         var sheets = pages.sheets
-        let target: Int
         switch action {
-        case let .insertAfter(id):
-            let source: Int
-            if let id {
-                guard let matched = sheets.firstIndex(where: { $0.id == id }) else { return false }
-                source = matched
-            } else {
-                source = min(max(0, currentPage), sheets.count - 1)
-            }
-            target = source + 1
-            sheets.insert(.init(pattern: sheets[source].pattern), at: target)
-        case let .move(id, delta, adjacent):
-            guard delta == -1 || delta == 1,
-                  let index = sheets.firstIndex(where: { $0.id == id }) else { return false }
-            target = index + delta
-            guard sheets.indices.contains(target), sheets[target].id == adjacent else { return false }
-            sheets.swapAt(index, target)
-        case let .delete(id):
-            guard sheets.count > 1, let index = sheets.firstIndex(where: { $0.id == id }) else { return false }
-            sheets.remove(at: index)
-            target = min(index, sheets.count - 1)
+        case .insertAfter: sheets.insert(.init(pattern: sheets[source].pattern), at: target)
+        case .move: sheets.swapAt(source, target)
+        case .delete: sheets.remove(at: source)
         }
         // commitPages checks again after native ink capture and creates one undo transaction.
         return commitPages(sheets, focus: target, additions: [], replacing: pages)
