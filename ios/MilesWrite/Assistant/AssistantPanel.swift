@@ -169,7 +169,7 @@ struct AssistantPanel: View {
         .onDisappear { copyReceipt = nil }
     }
 
-    var body: some View {
+    private var presentedPanel: some View {
         // A minimized panel keeps its session and requests, but no hidden
         // controls, keyboard or transcript need to remain in the view tree.
         ZStack {
@@ -222,6 +222,10 @@ struct AssistantPanel: View {
         .sheet(isPresented: Binding(get: { memoryKey != nil }, set: { if !$0 { memoryKey = nil } })) {
             if let memoryKey { TutorMemoryEditor(key: memoryKey, destination: destination, workspace: library.workspace) }
         }
+    }
+
+    var body: some View {
+        presentedPanel
         .confirmationDialog("要将公式替换为固定值吗？", isPresented: $confirmFormula, presenting: formulaProposal) { id in
             Button("替换公式", role: .destructive) { accept(id, confirmed: true) }
             Button("取消", role: .cancel) { formulaProposal = nil }
@@ -238,62 +242,7 @@ struct AssistantPanel: View {
                 }
             }
         }
-        .task(id: boardID) {
-            studySession = nil
-            ready = false
-            cancel()
-            resetTools()
-            history = []
-            thread = TutorThread()
-            partial = ""
-            errorText = ""
-            edit = nil
-            preview = nil
-            source = nil
-            message = ""
-            pages = []
-            delivery = TutorDelivery()
-            activeWorkspace = library.workspace
-            activeBook = library.current.id
-            course = TutorNotebookStyle.load(boardID)
-            refreshDestination()
-            do {
-                history = try TutorThread.load(boardID)
-                thread = history.first ?? TutorThread()
-                draftID = boardID
-                if focus == nil, let cached = TutorDraftCache.takeState(boardID) {
-                    if let draft = cached.draft {
-                        message = draft.text
-                        fileName = draft.name
-                        pages = draft.pages
-                        contextRequested = draft.forbidsWebSearch
-                    }
-                    delivery.retry = cached.routedRetry
-                }
-                // drawHierarchy(afterScreenUpdates: true) forces another
-                // layout during history restoration. Capture only on demand.
-                ready = true
-                #if DEBUG && targetEnvironment(simulator)
-                if ProcessInfo.processInfo.arguments.contains("--fixture-formula"), !account.inAccountWorkspace,
-                   blocks().isEmpty, !summoned, focus == nil {
-                    var sheet = BoardBlock(kind: .sheet, rows: [["1", "2"]])
-                    sheet.numberCells = [0: 1, 1: 2]
-                    sheet.formulaCells = [1: "=A1*2"]
-                    apply(sheet)
-                    if let inserted = blocks().first(where: { $0.id == sheet.id }) {
-                        edit = try Tutor.edit(inserted, change: ["action": "cells",
-                            "cells": [["row": 1, "column": 2, "value": 9]]])
-                    }
-                }
-                #endif
-                if focus != nil { thread = TutorThread() }
-                if summoned && !didSummon {
-                    didSummon = true
-                    thread = TutorThread()
-                    send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")), canvasRequest: true)
-                }
-            } catch { errorText = "无法读取此画板的对话，原记录已保留。" }
-        }
+        .task(id: boardID) { loadConversation() }
         .onReceive(NotificationCenter.default.publisher(for: TutorModelChoice.changed)) { change in
             guard (change.object as? String) == providerScope, (provider == .apple) != appleSelected else { return }
             studySession = nil
@@ -356,33 +305,92 @@ struct AssistantPanel: View {
         .onChange(of: inspect) { _, enabled in
             if !enabled && delivery.pending != nil { cancel() }
         }
-        .onDisappear {
-            dictation.cancel()
-            clearPreview()
-            cancel()
-            let wasFocused = focus != nil
-            focus = nil
-            speech.stop()
-            if !wasFocused, ready, draftID == boardID, activeWorkspace == library.workspace,
-               activeBook == library.current.id {
-                let composer = TutorInput(text: message, name: fileName, pages: pages)
-                let draft = contextRequested ? composer.withoutWebSearch() : composer
-                let routedRetry = delivery.retry?.keepsRetryMode == true ? delivery.retry : nil
-                let canSearch = draft.canStartWebLookup(privateContextRequested: contextRequested)
-                let notYetSent = canSearch && (explicitWeb || TutorWeb.command(draft.text) != nil) &&
-                    !draft.isEmpty ? lookupIntent(query: TutorWeb.command(draft.text) ?? draft.question, forced: true) : nil
-                if let notYetSent {
-                    TutorDraftCache.put(nil, boardID: draftID, routedRetry: routedRetry ?? draft.forPublicLookup(notYetSent))
-                } else if canSearch && explicitWeb && !draft.isEmpty {
-                    // Preserve the typed text, but never restore it as a normal canvas question.
-                    let blocked = TutorLookupIntent(query: draft.question, forced: true, destination: .unavailable,
-                                                    scope: providerScope, generation: account.generation,
-                                                    providerRevision: TutorModelChoice.revision(providerScope))
-                    TutorDraftCache.put(nil, boardID: draftID, routedRetry: routedRetry ?? draft.forPublicLookup(blocked))
-                } else {
-                    let composer = draft.isEmpty && routedRetry == nil ? delivery.retry : draft
-                    TutorDraftCache.put(composer, boardID: draftID, routedRetry: routedRetry)
+        .onDisappear { leaveConversation() }
+    }
+
+    private func loadConversation() {
+        studySession = nil
+        ready = false
+        cancel()
+        resetTools()
+        history = []
+        thread = TutorThread()
+        partial = ""
+        errorText = ""
+        edit = nil
+        preview = nil
+        source = nil
+        message = ""
+        pages = []
+        delivery = TutorDelivery()
+        activeWorkspace = library.workspace
+        activeBook = library.current.id
+        course = TutorNotebookStyle.load(boardID)
+        refreshDestination()
+        do {
+            history = try TutorThread.load(boardID)
+            thread = history.first ?? TutorThread()
+            draftID = boardID
+            if focus == nil, let cached = TutorDraftCache.takeState(boardID) {
+                if let draft = cached.draft {
+                    message = draft.text
+                    fileName = draft.name
+                    pages = draft.pages
+                    contextRequested = draft.forbidsWebSearch
                 }
+                delivery.retry = cached.routedRetry
+            }
+            // drawHierarchy(afterScreenUpdates: true) forces another
+            // layout during history restoration. Capture only on demand.
+            ready = true
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--fixture-formula"), !account.inAccountWorkspace,
+               blocks().isEmpty, !summoned, focus == nil {
+                var sheet = BoardBlock(kind: .sheet, rows: [["1", "2"]])
+                sheet.numberCells = [0: 1, 1: 2]
+                sheet.formulaCells = [1: "=A1*2"]
+                apply(sheet)
+                if let inserted = blocks().first(where: { $0.id == sheet.id }) {
+                    edit = try Tutor.edit(inserted, change: ["action": "cells",
+                        "cells": [["row": 1, "column": 2, "value": 9]]])
+                }
+            }
+            #endif
+            if focus != nil { thread = TutorThread() }
+            if summoned && !didSummon {
+                didSummon = true
+                thread = TutorThread()
+                send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")), canvasRequest: true)
+            }
+        } catch { errorText = "无法读取此画板的对话，原记录已保留。" }
+    }
+
+    private func leaveConversation() {
+        dictation.cancel()
+        clearPreview()
+        cancel()
+        let wasFocused = focus != nil
+        focus = nil
+        speech.stop()
+        if !wasFocused, ready, draftID == boardID, activeWorkspace == library.workspace,
+           activeBook == library.current.id {
+            let composer = TutorInput(text: message, name: fileName, pages: pages)
+            let draft = contextRequested ? composer.withoutWebSearch() : composer
+            let routedRetry: TutorInput? = delivery.retry?.keepsRetryMode == true ? delivery.retry : nil
+            let canSearch = draft.canStartWebLookup(privateContextRequested: contextRequested)
+            let notYetSent: TutorLookupIntent? = canSearch && (explicitWeb || TutorWeb.command(draft.text) != nil) &&
+                !draft.isEmpty ? lookupIntent(query: TutorWeb.command(draft.text) ?? draft.question, forced: true) : nil
+            if let notYetSent {
+                TutorDraftCache.put(nil, boardID: draftID, routedRetry: routedRetry ?? draft.forPublicLookup(notYetSent))
+            } else if canSearch && explicitWeb && !draft.isEmpty {
+                // Preserve the typed text, but never restore it as a normal canvas question.
+                let blocked = TutorLookupIntent(query: draft.question, forced: true, destination: .unavailable,
+                                                scope: providerScope, generation: account.generation,
+                                                providerRevision: TutorModelChoice.revision(providerScope))
+                TutorDraftCache.put(nil, boardID: draftID, routedRetry: routedRetry ?? draft.forPublicLookup(blocked))
+            } else {
+                let composer = draft.isEmpty && routedRetry == nil ? delivery.retry : draft
+                TutorDraftCache.put(composer, boardID: draftID, routedRetry: routedRetry)
             }
         }
     }
