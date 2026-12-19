@@ -329,7 +329,7 @@ extension WritingTests {
             equals("第 \(current) 页，共 \(total) 页", on: button("note-page-count"))
         }
         func name(_ suffix: String) throws -> String {
-            tap(picker); tap(button("重命名"))
+            tap(button("note-title"))
             let rename = app.alerts["重命名画板"].firstMatch
             let field = rename.textFields.firstMatch
             tap(field); field.typeText(suffix)

@@ -80,10 +80,6 @@ extension WritingDesk {
     }
 
     func saveCurrent() -> Bool {
-        saveCurrent(failureMessage: "画板还没有保存，已取消切换。请检查设备剩余空间。")
-    }
-
-    func saveCurrent(failureMessage: String) -> Bool {
         guard !board.committingNotebookEdit else { return false }
         board.finishCanvasText()
         board.voice.cancelPendingStart()
@@ -93,7 +89,7 @@ extension WritingDesk {
         let prior = board.savedContentRevision
         board.save()
         if board.status == .failed {
-            board.issue = failureMessage
+            board.issue = board.saveFailure.guidance
             return false
         }
         if prior != board.savedContentRevision { account.didSave() }
