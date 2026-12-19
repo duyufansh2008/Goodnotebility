@@ -14,8 +14,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(try Evidence.record(.responses, for: profile, persist: store))
         let off = try JSONDecoder().decode(TutorProfile.self, from: stored)
         XCTAssertEqual(Evidence(access: off.searchAccess, allowed: false), .verifiedButOff)
-        let rejection = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
-        let result = try await TutorRelayWeb.verify(off, exchange: { _ in .init(status: 400, content: rejection) })
+        let result = try await Self.definitiveWebRejection(for: off)
         XCTAssertEqual(result, .unsupported)
         XCTAssertFalse(try Evidence.record(result, for: off, persist: store))
         let reopened = try JSONDecoder().decode(TutorProfile.self, from: stored)
@@ -27,6 +26,13 @@ final class SettingsTests: XCTestCase {
         let prior = stored
         XCTAssertFalse(try Evidence.record(.unverified, for: off, persist: store))
         XCTAssertEqual(stored, prior)
+    }
+
+    /// Build the fake transport where the nonisolated verifier consumes it, rather than
+    /// sending an implicitly main-actor-isolated test closure across the isolation boundary.
+    private nonisolated static func definitiveWebRejection(for profile: TutorProfile) async throws -> TutorRelayWeb.Verification {
+        let rejection = Data(#"{"error":{"code":"unsupported_value","param":"tools[0].type","message":"web_search not supported"}}"#.utf8)
+        return try await TutorRelayWeb.verify(profile, exchange: { _ in .init(status: 400, content: rejection) })
     }
 
     @MainActor
