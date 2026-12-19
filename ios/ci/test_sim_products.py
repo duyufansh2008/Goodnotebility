@@ -84,7 +84,9 @@ class ProductsTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        # Match build() on macOS, where the default temporary directory may
+        # use /var while resolve() on the contained bundle returns /private/var.
+        self.root = Path(self.temporary.name).resolve(strict=True)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.script = self.root / "ios/ci/sim_products.py"
@@ -211,6 +213,19 @@ class ProductsTests(unittest.TestCase):
         self.invoke("build")
         self.consume("--only", "OtherTarget/OtherTest", ok=False)
         self.assertFalse(any("test-without-building" in c for c in self.commands()))
+
+    def test_bundle_root_cannot_point_outside_products(self):
+        products_root = self.root / "products"
+        base = products_root / products.PRODUCTS
+        base.mkdir(parents=True)
+        outside = self.root / "outside"
+        outside.mkdir()
+        (base / "MilesWrite.app").symlink_to(outside, target_is_directory=True)
+        plan, meta = self.root / "plan", self.root / "stamp"
+        plan.touch()
+        meta.touch()
+        with self.assertRaisesRegex(ValueError, "invalid simulator bundle root"):
+            products.write_tar(self.root / "rejected.tar", products_root, plan, meta)
 
     def test_only_equal_large_framework_bodies_share_archive_storage(self):
         base = self.root / products.PRODUCTS

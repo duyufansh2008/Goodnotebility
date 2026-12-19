@@ -48,13 +48,15 @@ class CachedBuild(unittest.TestCase):
         driver.run(self.args)
         self.assertNotIn("-skipPackageUpdates", self.Popen.call_args.args[0])
 
-    def test_low_space_stops_only_our_build(self):
+    @patch("builtins.print")
+    def test_low_space_stops_only_our_build(self, output):
         for free in ((9, 30), (20, 7)):
             self.disk_usage.side_effect = [SimpleNamespace(free=n * driver.GIB) for n in (30, 30, 30, 30, *free)]
             self.child.wait.side_effect = [subprocess.TimeoutExpired("xcodebuild", 10), 0]
             self.assertEqual(driver.run(self.args), 1)
             self.assertFalse(self.stamp.exists())
         self.assertEqual(self.child.terminate.call_count, 2)
+        self.assertTrue(any(call.args[0].startswith("::error::") for call in output.call_args_list))
 
     def test_concurrency_is_bounded_by_the_host_and_both_volumes(self):
         self.assertEqual(driver.compile_jobs(10, 16, 16, 24), 5)
