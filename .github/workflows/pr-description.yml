@@ -19,10 +19,17 @@ concurrency:
   group: pr-description-${{ github.event.pull_request.number || inputs.number }}
   cancel-in-progress: false
 
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
 jobs:
   check:
     name: 核对六项说明
-    runs-on: ubuntu-24.04
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 3
     steps:
       - name: 读取最新说明并标记待检查的提交
@@ -31,22 +38,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number || inputs.number }}
         run: |
-          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]]
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || exit 1
           gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/pr.json"
           sha=$(jq -er '.head.sha' "$RUNNER_TEMP/pr.json")
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" --silent \
             -f context='简体中文说明检查' -f state=pending -f description='正在核对标题和六项说明'
-      # 只运行默认分支的脚本。外部提交的标题和正文始终作为数据读取。
+      # 只从 main 读取受信任的单文件脚本，不在网页任务的检出目录里切换分支。
       - name: 读取主分支检查工具
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: |
-            tools/ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          gh api --header 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/tools/ci/check_pr.py?ref=main" > check_pr.py
+          test -s check_pr.py
       - name: 检查标题和正文
-        run: python3 tools/ci/check_pr.py --json "$RUNNER_TEMP/pr.json"
+        working-directory: ${{ runner.temp }}
+        run: python3 -I check_pr.py --json pr.json
       - name: 将结果写入对应提交
         if: always() && steps.pr.outputs.sha != ''
         env:
