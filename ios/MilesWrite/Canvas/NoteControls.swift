@@ -12,7 +12,7 @@ extension WritingDesk {
                 rename = true
             }
             VStack(spacing: 0) {
-                Button { board.showPage(board.currentPage - 1) } label: {
+                Button { board.showPage(board.currentPage - 1, explicit: true) } label: {
                     Image(systemName: "chevron.up").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(board.currentPage == 0).accessibilityLabel("上一页")
                 Button { panel = .pages } label: {
@@ -24,7 +24,7 @@ extension WritingDesk {
                 }.accessibilityLabel("页面缩略图")
                     .accessibilityValue(Text("第 \(board.currentPage + 1) 页，共 \(pages.count) 页"))
                     .accessibilityIdentifier("note-page-count")
-                Button { board.showPage(board.currentPage + 1) } label: {
+                Button { board.showPage(board.currentPage + 1, explicit: true) } label: {
                     Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(board.currentPage + 1 >= pages.count).accessibilityLabel("下一页")
             }
@@ -150,7 +150,7 @@ struct NotePageList: View {
                                     complete(false)
                                     return
                                 }
-                                complete(board.showPage(live.sheets.count))
+                                complete(board.showPage(live.sheets.count, explicit: true))
                             }
                             .accessibilityAddTraits(board.currentPage == pages.sheets.count ? .isSelected : [])
                             .accessibilityFocused($focusedPage, equals: .reserve)
@@ -210,7 +210,7 @@ struct NotePageList: View {
         return HStack(spacing: 16) {
             Button {
                 let live = board.pages?.sheets.firstIndex { $0.id == sheet.id }
-                complete(live.map { board.showPage($0) } ?? false)
+                complete(live.map { board.showPage($0, explicit: true) } ?? false)
             } label: {
                 layout {
                     PagePreview(index: index, renderer: renderer)

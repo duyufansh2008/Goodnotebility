@@ -1225,12 +1225,47 @@ extension PencilTests {
         XCTAssertEqual(c.blocks, original.blocks)
         c.redo()
         XCTAssertEqual(c.pages, next)
-        XCTAssertTrue(c.showPage(next.sheets.count)) // virtual trailing writing surface
+        XCTAssertTrue(c.showPage(next.sheets.count, explicit: true)) // virtual trailing writing surface
         XCTAssertEqual(c.currentPage, next.sheets.count)
         XCTAssertTrue(c.applyPageListAction(.insertAfter(nil)))
         XCTAssertEqual(c.pages?.sheets.last?.pattern, .grid)
         c.setPattern(.blank)
         XCTAssertEqual(c.pages?.sheets.last?.pattern, .blank)
+    }
+
+    @MainActor
+    func testTallSplitWindowKeepsTheChosenMiddleAndReservePageWithoutChangingZoom() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets += [.init(pattern: .grid), .init(pattern: .lines), .init(pattern: .dots)]
+        board.pages = pages
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        c.view.frame = CGRect(x: 0, y: 0, width: 320, height: 1180)
+        c.view.setNeedsLayout()
+        c.view.layoutIfNeeded()
+        let fit = NotePages.fit(c.canvas.bounds.size)
+        c.setZoom(fit)
+        XCTAssertEqual(c.canvas.zoomScale, fit, accuracy: 0.001)
+        for index in [1, 0, pages.sheets.count] {
+            XCTAssertTrue(c.showPage(index, explicit: true))
+            XCTAssertEqual(c.currentPage, index)
+            XCTAssertTrue(c.visible.intersects(pages.frame(index)))
+            c.view.setNeedsLayout()
+            c.view.layoutIfNeeded()
+            XCTAssertEqual(c.currentPage, index)
+            XCTAssertEqual(c.canvas.zoomScale, fit, accuracy: 0.001)
+        }
+        XCTAssertTrue(c.applyPageListAction(.insertAfter(nil)))
+        XCTAssertEqual(c.pages?.sheets.last?.pattern, .dots)
+        XCTAssertEqual(c.currentPage, pages.sheets.count)
+        // Scrolling, rather than selecting another row, returns to viewport-based ownership.
+        c.canvas.setContentOffset(CGPoint(x: c.canvas.contentOffset.x, y: 100), animated: false)
+        c.scrollViewDidScroll(c.canvas)
+        let live = try XCTUnwrap(c.pages)
+        XCTAssertEqual(c.currentPage, live.index(c.visible.midY))
     }
 
     @MainActor
