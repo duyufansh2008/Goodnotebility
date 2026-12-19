@@ -261,12 +261,15 @@ final class ICloudAutoBackup: ObservableObject {
         } else { refreshAccount() }
     }
 
-    func backups() async throws -> [ICloudBackupEntry] {
+    func backups(for expectedOwner: ICloudBackupOwner) async throws -> [ICloudBackupEntry] {
         guard let backend, let context, current == context else { throw ICloudBackupFailure.unconfigured }
+        if let owner, owner != expectedOwner { throw ICloudBackupFailure.accountChanged }
         let tag = identityVersion
         let found = try await backend.currentOwner()
         try check(context, tag)
-        if let owner, owner != found { throw ICloudBackupFailure.accountChanged }
+        // A lost network connection may briefly clear owner. Re-establish the account
+        // that opened this sheet, never enumerate another account or modify its consent.
+        guard found == expectedOwner, owner == nil || owner == found else { throw ICloudBackupFailure.accountChanged }
         accept(found, context)
         let entries = try await backend.list(owner: found, scope: context.scope)
         try Task.checkCancellation()
