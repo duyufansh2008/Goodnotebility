@@ -117,17 +117,29 @@ def simulator(device, derived_path, result, *selectors, focused=False):
     status = watched(["xcrun", "simctl", "bootstatus", device], derived, "编译后等待 iPad 就绪", timeout=180)
     if status:
         return status
+    if focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings"}:
+        import recheck_pair
+        paired = recheck_pair.attempt(device, derived, Path(result), plan, free_space, report)
+        if paired is not None:
+            if plan is None and paired in (0, 65):
+                remember_products(derived)
+            return paired
     # The normal gate always uses this job's build. Diagnostics still require
     # a fresh device, test invocation and result bundle even on a cache hit.
     status = watched(["xcodebuild", "test-without-building", *arguments,
                       "-parallel-testing-enabled", "NO", "-resultBundlePath", result, *selectors],
                      derived, "执行 XCTest")
     if plan is None and (status == 65 or (focused and status == 0)):
-        try:
-            recheck_products.remember(derived)
-        except Exception as error:
-            report(f"无法登记专项复测产物（{type(error).__name__}），保留原测试结果")
+        remember_products(derived)
     return status
+
+
+def remember_products(derived):
+    import recheck_products
+    try:
+        recheck_products.remember(derived)
+    except Exception as error:
+        report(f"无法登记专项复测产物（{type(error).__name__}），保留原测试结果")
 
 
 if __name__ == "__main__":

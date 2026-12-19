@@ -7,7 +7,7 @@ on:
         description: 只运行所选分组，不作为完整回归证明
         type: choice
         required: true
-        options: [smoke, editor, home, settings, writing, ink, assistant, sync, documents]
+        options: [smoke, editor, home, settings, writing, ink, assistant, sync, documents, pair]
         default: smoke
 
 permissions:
@@ -57,6 +57,7 @@ jobs:
       contents: read
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      MILES_SERIAL: ${{ vars.MILES_SERIAL }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         env: *checkout-auth

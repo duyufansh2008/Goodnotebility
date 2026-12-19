@@ -22,6 +22,7 @@ MAINTENANCE = {
     "tools/ci/pr_scope.py", "tools/ci/prove_plan_checkout.py", "tools/ci/recheck_queue.py",
     "ios/ci/cached_xcodebuild.py", "ios/ci/pr_tests.py", "ios/ci/pr_impact.py",
     "ios/ci/native_membership.py", "ios/ci/test.sh", "ios/ci/recheck.py", "ios/ci/recheck_products.py",
+    "ios/ci/recheck_pair.py",
 }
 
 

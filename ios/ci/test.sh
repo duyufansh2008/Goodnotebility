@@ -96,7 +96,10 @@ if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
 fi
 if [[ -n ${MILES_SIMULATOR_CACHE:-} && ( "$suite" == full || "$suite" == changed || "$suite" == focused ) ]]; then
   mode=--simulator
-  if [[ "$suite" == focused ]]; then mode=--focused; fi
+  if [[ "$suite" == focused ]]; then
+    mode=--focused
+    export MILES_RECHECK_KIND="$kind"
+  fi
   python3 -B ci/cached_xcodebuild.py "$mode" "$device" "$derived" "$bundle" "${checks[@]}" \
     2>&1 | tee "$out/xcodebuild.log"
 else
