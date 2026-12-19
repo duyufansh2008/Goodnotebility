@@ -37,6 +37,43 @@ final class SearchTests: XCTestCase {
         XCTAssertNil(notice(.all))
     }
 
+    @MainActor
+    func testSearchPresentationDoesNotReportNoMatchesForAnUnfinishedOrPreviousRequest() {
+        func request(_ query: String = "F20-B", _ source: BoardSearchIndex.Source = .body, active: Bool = true,
+                     revision: Int = 0) -> BoardSearch.Request {
+            BoardSearch.Request(directory: nil, text: query, semantic: false, recognize: false,
+                                active: active, paused: false, revision: revision, ready: false,
+                                area: .all, source: source, images: source == .image)
+        }
+        let typed = request()
+        let scan = request("F20-B", .image)
+        let retry = request("F20-B", .image, revision: 1)
+        typealias State = SearchRequestPresentation<BoardSearch.Request>
+        XCTAssertFalse(State.none.didFinish(typed))
+        XCTAssertTrue(State.searching(typed).owns(typed))
+        XCTAssertFalse(State.searching(typed).didFinish(typed))
+        XCTAssertTrue(State.settled(typed).didFinish(typed))
+        for different in [scan, retry, request("F20-A"), request(active: false)] {
+            XCTAssertFalse(State.settled(typed).owns(different))
+            XCTAssertFalse(State.settled(typed).didFinish(different))
+        }
+        XCTAssertTrue(State.settled(scan).didFinish(scan))
+        XCTAssertFalse(State.settled(scan).didFinish(retry))
+
+        // The same synthetic lecture query is limited until the scanned page
+        // has completed OCR. A finished lookup against an incomplete index
+        // is not a completed search of that page.
+        func coverage(partial: Bool) -> SearchRecognitionCoverage? {
+            SearchRecognitionCoverage.notice(source: .image, handwriting: false, images: true,
+                imageModelReady: false, imageModelFailed: false, partialImageCache: partial, missingIndex: false, paused: false)
+        }
+        XCTAssertEqual(coverage(partial: true), .imageModelUnavailable)
+        XCTAssertNil(coverage(partial: false))
+        XCTAssertFalse(State.settled(scan).canReportNoMatches(for: scan, limitedCoverage: coverage(partial: true) != nil))
+        XCTAssertTrue(State.settled(scan).canReportNoMatches(for: scan, limitedCoverage: coverage(partial: false) != nil))
+        XCTAssertFalse(State.settled(scan).canReportNoMatches(for: retry, limitedCoverage: false))
+    }
+
     func testCurrentSearchCacheDistinguishesPartialImagesFromCompleteAndStale() throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -63,6 +63,27 @@ enum SearchRecognitionCoverage: Equatable {
     }
 }
 
+/// Results and coverage snapshots only describe the request which produced them.
+enum SearchRequestPresentation<Identity: Equatable> {
+    case none, searching(Identity), settled(Identity)
+
+    func owns(_ request: Identity) -> Bool {
+        switch self {
+        case .none: return false
+        case .searching(let key), .settled(let key): return key == request
+        }
+    }
+
+    func didFinish(_ request: Identity) -> Bool {
+        if case .settled(let key) = self { return key == request }
+        return false
+    }
+
+    func canReportNoMatches(for request: Identity, limitedCoverage: Bool) -> Bool {
+        didFinish(request) && !limitedCoverage
+    }
+}
+
 struct SearchResume {
     let query: String
     let area: BoardSearchScope
@@ -135,6 +156,7 @@ struct BoardSearch: View {
     @State private var hits: [SearchHit] = []
     @State private var progress = ""
     @State private var incomplete = false
+    @State private var presentation: SearchRequestPresentation<Request> = .none
     @State private var opening: UUID?
     @State private var revision = 0
 
@@ -166,10 +188,15 @@ struct BoardSearch: View {
 
     var body: some View {
         let choices = categories
-        let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let coverage = hasQuery ? SearchRecognitionCoverage.notice(source: source, handwriting: recognize, images: images,
-            imageModelReady: documents.ready, imageModelFailed: documents.error != nil, partialImageCache: partialImageCache, missingIndex: pendingInk,
-            paused: request.paused) : nil
+        let key = request
+        let hasQuery = !key.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showsCurrent = hasQuery && key.active && presentation.owns(key)
+        let visibleHits = showsCurrent ? hits : []
+        let hasReadError = showsCurrent && incomplete
+        let searchProgress = hasQuery && key.active ? (showsCurrent ? progress : searchText("正在搜索")) : ""
+        let coverage = hasQuery ? SearchRecognitionCoverage.notice(source: key.source, handwriting: key.recognize, images: key.images,
+            imageModelReady: documents.ready, imageModelFailed: documents.error != nil,
+            partialImageCache: showsCurrent && partialImageCache, missingIndex: showsCurrent && pendingInk, paused: key.paused) : nil
         NavigationStack {
             ScrollViewReader { scroll in
             List {
@@ -205,48 +232,42 @@ struct BoardSearch: View {
                         }
                     }
                 }
-                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    actions
-                }
-                if !progress.isEmpty {
+                if !hasQuery { actions }
+                if !searchProgress.isEmpty {
                     HStack(spacing: 12) {
                         ProgressView()
-                        Text(progress).font(.subheadline).lineLimit(2)
+                        Text(searchProgress).font(.subheadline).lineLimit(2)
                     }
                     .accessibilityElement(children: .combine)
                 }
-                if !hits.isEmpty {
+                if !visibleHits.isEmpty {
                     Section {
-                        ForEach(hits) { row in
+                        ForEach(visibleHits) { row in
                             SearchResultRow(row: row, opening: row.id == opening) {
                                 opening = row.id
                             }.id(row.id)
                         }
                     } header: {
-                        Text(hits.count >= BoardSearchIndex.resultLimit ? searchText("仅显示前 100 条结果") : searchText("找到 %d 条", hits.count))
+                        Text(visibleHits.count >= BoardSearchIndex.resultLimit ? searchText("仅显示前 100 条结果") : searchText("找到 %d 条", visibleHits.count))
                     }
-                } else if progress.isEmpty && !incomplete {
-                    if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        ContentUnavailableView("搜索所有未归档画板", systemImage: "doc.text.magnifyingglass",
-                                               description: Text("试试搜课程名称或「机会成本」，查找笔记或讲义。"))
-                    } else {
-                        if coverage == nil {
-                            ContentUnavailableView.search(text: query)
-                            if !recognize && (source == .all || source == .annotation) {
-                                Button("启用手写搜索") { recognize = true }
-                            }
+                } else if !hasQuery {
+                    ContentUnavailableView("搜索所有未归档画板", systemImage: "doc.text.magnifyingglass",
+                                           description: Text("试试搜课程名称或「机会成本」，查找笔记或讲义。"))
+                } else if showsCurrent && presentation.didFinish(key) && !hasReadError {
+                    if presentation.canReportNoMatches(for: key, limitedCoverage: coverage != nil) {
+                        ContentUnavailableView.search(text: query)
+                        if !recognize && (source == .all || source == .annotation) {
+                            Button("启用手写搜索") { recognize = true }
                         }
-                        if area != .all || source != .all {
-                            Button("改查整个书架") { area = .all; source = .all }
-                        }
+                    }
+                    if area != .all || source != .all {
+                        Button("改查整个书架") { area = .all; source = .all }
                     }
                 }
-                if incomplete {
+                if hasReadError {
                     Button("部分资料未能读取，重新搜索") { revision += 1 }
                 }
-                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    actions
-                }
+                if hasQuery { actions }
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("搜索画板")
@@ -267,7 +288,8 @@ struct BoardSearch: View {
                 }
             }
             .onChange(of: hits.map(\.id)) { _, _ in
-                guard !restoredResult, let resume, query == resume.query, let row = hits.first(where: resume.matches) else { return }
+                guard request.active, presentation.owns(request),
+                      !restoredResult, let resume, query == resume.query, let row = hits.first(where: resume.matches) else { return }
                 restoredResult = true
                 scroll.scrollTo(row.id, anchor: .center)
             }
@@ -296,8 +318,9 @@ struct BoardSearch: View {
                 }
             }
             .task(id: opening) {
-                guard let opening, let row = hits.first(where: { $0.id == opening }) else { return }
                 let key = request
+                guard key.active, presentation.owns(key),
+                      let opening, let row = hits.first(where: { $0.id == opening }) else { return }
                 var bounds = row.bounds
                 if #available(iOS 27.0, *), !key.paused, row.relevance == nil, bounds != nil {
                     bounds = await BoardSearchIndex.refine(row, query: query) ?? bounds
@@ -313,10 +336,11 @@ struct BoardSearch: View {
             }
             .task(id: request) { await run(request) }
             .task(id: missingInk, priority: .utility) {
-                guard !missingInk.isEmpty, !request.paused, request.active else { return }
+                let key = request
+                guard !missingInk.isEmpty, key.active, !key.paused, presentation.owns(key) else { return }
                 do { try await Task.sleep(for: .seconds(InkOptions.interval)) } catch { return }
                 for book in missingInk {
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, key == request else { return }
                     await BoardSearchIndex.shared.warm(book)
                 }
             }
@@ -395,7 +419,8 @@ struct BoardSearch: View {
         engineError = nil
         progress = ""
         let text = String(key.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(96))
-        guard !text.isEmpty, key.active else { return }
+        guard !text.isEmpty, key.active else { presentation = .none; return }
+        presentation = .searching(key)
         progress = searchText("正在搜索")
         do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
         var active = books.filter { key.area.includes($0, currentID: scopeBook) }
@@ -469,7 +494,10 @@ struct BoardSearch: View {
                 }
             }
         }
-        if !Task.isCancelled, key == request { progress = "" }
+        if !Task.isCancelled, key == request {
+            progress = ""
+            presentation = .settled(key)
+        }
     }
 }
 
