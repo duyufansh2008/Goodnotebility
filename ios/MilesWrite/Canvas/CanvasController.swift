@@ -3192,7 +3192,13 @@ extension CanvasController {
                                         to: nil, from: probe, for: nil)
         guard let current = probe.responder else { traceTextEntry("no responder"); return false }
         traceTextEntry("responder \(type(of: current)) active \(current.isFirstResponder)")
-        return current !== editor && current.isFirstResponder
+        guard current !== editor && current.isFirstResponder else { return false }
+        // PencilKit can restore focus to its own drawing surface during the
+        // first keyboard attachment. Only yield that passive canvas responder.
+        guard let surface = current as? UIView, surface === canvas || surface.isDescendant(of: canvas) else {
+            return true
+        }
+        return surface is UIControl || surface is UITextInput
     }
 
     private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
