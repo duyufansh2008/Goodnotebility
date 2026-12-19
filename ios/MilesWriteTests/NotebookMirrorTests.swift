@@ -23,3 +23,38 @@ final class NotebookMirrorTests: XCTestCase {
         XCTAssertThrowsError(try MirrorScope(owner: alice, workspace: "../sibling"))
     }
 }
+
+extension NotebookMirrorTests {
+    func testAcknowledgedWriteRepairsLostReceiptAndRejectsChangedPreview() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let book = Notebook(id: UUID(), name: "Mirror", filename: "note.mwpk", directory: root)
+        try book.store.save(Board(blocks: [BoardBlock(kind: .text, text: "original")]))
+        let stamp = try XCTUnwrap(ICloudBackupSnapshot.stamp(book))
+        let snap = try ICloudBackupSnapshot.fromDisk(book, stamp: stamp)
+        let remote = MirrorHead(id: book.id, name: snap.title, hash: snap.digest, bytes: snap.data.count,
+                                tag: "new", date: Date())
+        var receipts = [MirrorHead]()
+        let repaired = try await MirrorReceipt.reconcile(remote, previous: "older", snapshot: snap,
+            verify: {}, persist: { receipts.append($0) })
+        XCTAssertTrue(repaired)
+        XCTAssertEqual(receipts, [remote])
+        do {
+            _ = try await MirrorReceipt.reconcile(remote, previous: nil, snapshot: snap,
+                verify: { throw MirrorFailure.unavailable }, persist: { receipts.append($0) })
+            XCTFail("Stale identity")
+        } catch MirrorFailure.unavailable {}
+        let changed = MirrorHead(id: book.id, name: "changed", hash: snap.digest, bytes: snap.data.count,
+                                 tag: "newer", date: Date())
+        do {
+            _ = try await MirrorReceipt.reconcile(changed, previous: "new", snapshot: snap,
+                verify: {}, persist: { receipts.append($0) })
+            XCTFail("Concurrent write")
+        } catch MirrorFailure.conflict {}
+        XCTAssertEqual(receipts, [remote])
+        try MirrorReceipt.requireCurrent(remote, latest: remote)
+        XCTAssertThrowsError(try MirrorReceipt.requireCurrent(remote, latest: changed))
+        XCTAssertThrowsError(try MirrorReceipt.requireCurrent(remote, latest: nil))
+        XCTAssertEqual(try ICloudBackupSnapshot.stamp(book), stamp)
+    }
+}

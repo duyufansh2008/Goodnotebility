@@ -16,9 +16,7 @@ struct MilesWriteApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var target: NotebookDestination?
     @State private var showLibrary = true
-    @AppStorage("nativePrivacyNoticeSeen") private var privacyNoticeSeen = false
 
-    @State private var showWelcome: Bool
     @State private var studyReturn: StudyReturn?
 
     init() {
@@ -26,7 +24,6 @@ struct MilesWriteApp: App {
         let defaults = UserDefaults.standard
         let support = URL.applicationSupportDirectory
         let offer = TutorialLaunch.prepare(defaults: defaults, root: support)
-        _showWelcome = State(initialValue: offer == .pending)
         TutorialLaunch.configureInitialInput(offer: offer, isPhone: UIDevice.current.userInterfaceIdiom == .phone,
                                              defaults: defaults, root: support, domain: Bundle.main.bundleIdentifier)
         _library = StateObject(wrappedValue: Library())
@@ -107,24 +104,6 @@ struct MilesWriteApp: App {
             .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                 Button("知道了") {}
             } message: { Text(library.problem ?? "") }
-            .sheet(isPresented: $showWelcome) {
-                SettingsTutorial(firstVisit: true)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
-                    .onAppear {
-                        TutorialLaunch.didShow(defaults: .standard)
-                        // This records display only. It never grants external AI consent.
-                        privacyNoticeSeen = true
-                    }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Established installations go straight to their shelf. If upgrading
-                // from before the privacy notice, show it without blocking editing.
-                if showLibrary && !showWelcome && !privacyNoticeSeen && !account.workspaceLocked {
-                    TutorialPrivacyNotice(acknowledge: { privacyNoticeSeen = true })
-                        .frame(maxWidth: 560).padding(.horizontal)
-                }
-            }
             .task {
                 try? await account.refresh()
                 if !Task.isCancelled { StudyAccess.shared.activateRequests(in: library.workspace) }
