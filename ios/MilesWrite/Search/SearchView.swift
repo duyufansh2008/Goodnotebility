@@ -19,11 +19,21 @@ enum BoardSearchScope: Hashable {
 enum SearchRecognitionCoverage: Equatable {
     case handwritingOff, imagesOff, imageModelUnavailable, imageModelPaused, imageModelFailed, pending, paused
 
+    static func includesRecognition(_ source: BoardSearchIndex.Source, handwriting: Bool, images: Bool) -> Bool {
+        switch source {
+        case .all: return handwriting || images
+        case .ink, .annotation: return handwriting
+        case .image: return images
+        case .body, .formula, .voice: return false
+        }
+    }
+
     static func notice(source: BoardSearchIndex.Source, handwriting: Bool, images: Bool,
                        imageModelReady: Bool, imageModelFailed: Bool, partialImageCache: Bool, missingIndex: Bool,
                        paused: Bool) -> Self? {
         if source == .ink && !handwriting { return .handwritingOff }
         if source == .image && !images { return .imagesOff }
+        guard includesRecognition(source, handwriting: handwriting, images: images) else { return nil }
         let searchesImages = images && (source == .image || source == .all)
         guard missingIndex || (partialImageCache && searchesImages) else { return nil }
         if searchesImages && !imageModelReady {
@@ -380,11 +390,7 @@ struct BoardSearch: View {
         if let i = active.firstIndex(where: { $0.id == current?.id }) { active.swapAt(0, i) }
         let term = BoardSearchIndex.fold(text)
         // An explicit handwriting/image search must not schedule the other source's index.
-        let includeRecognition = switch key.source {
-        case .ink: key.recognize
-        case .image: key.images
-        default: key.recognize || key.images
-        }
+        let includeRecognition = SearchRecognitionCoverage.includesRecognition(key.source, handwriting: key.recognize, images: key.images)
         let modes = includeRecognition ? [false, true] : [false]
         let worker = BoardSearchIndex.shared
         var direct = [SearchHit](), recognized = [SearchHit]()

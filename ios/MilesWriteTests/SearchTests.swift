@@ -13,6 +13,16 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(notice(.image, images: false, ready: false, missing: true), .imagesOff)
         XCTAssertEqual(notice(.ink, ink: false, missing: true), .handwritingOff)
         XCTAssertNil(notice(.body, images: false, ready: false))
+        // Text annotations are searchable without any recognition, and image OCR cannot
+        // generate the anchored handwriting rows an annotation search accepts.
+        XCTAssertFalse(Coverage.includesRecognition(.annotation, handwriting: false, images: true))
+        XCTAssertTrue(Coverage.includesRecognition(.annotation, handwriting: true, images: false))
+        XCTAssertNil(notice(.annotation, ink: false, images: true, missing: true))
+        XCTAssertEqual(notice(.annotation, ink: true, images: false, missing: true), .pending)
+        for source in [BoardSearchIndex.Source.body, .formula, .voice] {
+            XCTAssertFalse(Coverage.includesRecognition(source, handwriting: true, images: true))
+            XCTAssertNil(notice(source, missing: true))
+        }
         XCTAssertNil(notice(.image, ink: false))
         XCTAssertEqual(notice(.image, ready: false, partial: true), .imageModelUnavailable)
         XCTAssertEqual(notice(.image, ready: false, failed: true, missing: true), .imageModelFailed)
