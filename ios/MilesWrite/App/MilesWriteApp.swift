@@ -206,7 +206,7 @@ struct DeskCanvas: UIViewControllerRepresentable {
 
 enum DeskPanel: String, Identifiable {
     case pages, importFile, backupFolder, restoreBackup, restoreLegacyBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
-    case previewBackup, driveV2Backup
+    case previewBackup, driveV2Backup, searchCurrentBook
     var id: String { rawValue }
 }
 

@@ -840,6 +840,46 @@ extension SettingsTests {
     }
 
     @MainActor
+    func testSpotlightBookLookupIsSingleUseAndNeverCrossesAChangedOwnerOrCanvas() throws {
+        let access = StudyAccess(), book = Notebook(id: UUID(), name: "Synthetic", filename: "sample.mwpk")
+        let other = Notebook(id: UUID(), name: "Other", filename: "other.mwpk")
+        let scope = "synthetic-student", canvas = "first"
+        let link = StudyAccess.SpotlightLink(owner: StudyAccess.SpotlightLink.ownerKey(scope), bookID: book.id)
+        access.activateRequests(in: scope)
+        func issue() throws -> StudyAccess.SpotlightLanding {
+            access.rememberOpenedSpotlightItem(link, workspace: scope, canvas: canvas, generation: 3)
+            return try XCTUnwrap(access.spotlightLanding)
+        }
+        let first = try issue()
+        func matches(_ book: Notebook, workspace: String = "synthetic-student", canvas: String = "first",
+                     generation: UInt64 = 3, enabled: Bool = true, locked: Bool = false) -> Bool {
+            first.matches(book, workspace: workspace, canvas: canvas, generation: generation, enabled: enabled, locked: locked)
+        }
+        XCTAssertTrue(matches(book))
+        XCTAssertFalse(matches(other))
+        XCTAssertFalse(matches(book, workspace: "other"))
+        XCTAssertFalse(matches(book, canvas: "reloaded"))
+        XCTAssertFalse(matches(book, generation: 4))
+        XCTAssertFalse(matches(book, enabled: false))
+        XCTAssertFalse(matches(book, locked: true))
+        var archived = book; archived.archived = true
+        XCTAssertFalse(matches(archived))
+        let second = try issue()
+        access.clearLanding(first.id)
+        XCTAssertEqual(access.spotlightLanding?.id, second.id)
+        access.clearLanding(second.id)
+        XCTAssertNil(access.spotlightLanding)
+        _ = try issue()
+        access.send(.library)
+        XCTAssertNil(access.spotlightLanding)
+        _ = try issue()
+        access.updateRequestWorkspace("another-owner")
+        XCTAssertNil(access.spotlightLanding)
+        access.rememberOpenedSpotlightItem(link, workspace: "another-owner", canvas: canvas, generation: 3)
+        XCTAssertNil(access.spotlightLanding)
+    }
+
+    @MainActor
     func testSpotlightContinuationUsesOnlyABoundedNonemptySearchTerm() {
         XCTAssertNil(StudyAccess.continuationText("  \n "))
         XCTAssertEqual(StudyAccess.continuationText("  機會成本 opportunity cost\n"), "機會成本 opportunity cost")
