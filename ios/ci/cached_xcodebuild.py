@@ -82,7 +82,8 @@ def run(args):
     return status
 
 
-def simulator(device, derived_path, result, *selectors):
+def simulator(device, derived_path, result, *selectors, focused=False):
+    import recheck_products
     # test.sh has just created this destination and owns its cleanup. Request
     # boot once; let CoreSimulator finish setup during the incremental build.
     derived = Path(derived_path).resolve()
@@ -94,21 +95,42 @@ def simulator(device, derived_path, result, *selectors):
     status = watched(["xcrun", "simctl", "boot", device], derived, "启动临时 iPad", timeout=120)
     if status:
         return status
-    status = run(["build-for-testing", *common])
-    if status:
-        return status
+    plan = None
+    if focused:
+        try:
+            plan = recheck_products.lookup(derived)
+        except Exception as error:
+            report(f"无法核验本机产物，重新编译（{type(error).__name__}）")
+    if plan is None:
+        (derived / recheck_products.INDEX).unlink(missing_ok=True)
+        settings = []
+        if focused:
+            settings = recheck_products.compilation_cache(derived, *free_space(derived))
+            report("专项复测使用本机 Xcode 编译缓存，实际命中见编译诊断" if settings else "专项复测使用常规增量编译")
+        status = run(["build-for-testing", *common, *settings])
+        if status:
+            return status
+        arguments = [*common, "-skipPackageUpdates"]
+    else:
+        report("专项复测已核对本次提交、依赖以及本机测试包，省去编译")
+        arguments = ["-xctestrun", str(plan), "-destination", "platform=iOS Simulator,id=" + device]
     status = watched(["xcrun", "simctl", "bootstatus", device], derived, "编译后等待 iPad 就绪", timeout=180)
     if status:
         return status
-    # Same job, checkout, scheme, destination and DerivedData. Use the scheme
-    # instead of picking a possibly stale .xctestrun by glob or timestamp.
-    # Keep all selected groups in one session with one fresh result bundle.
-    return watched(["xcodebuild", "test-without-building", *common, "-skipPackageUpdates",
-                    "-parallel-testing-enabled", "NO", "-resultBundlePath", result, *selectors],
-                   derived, "执行 XCTest")
+    # The normal gate always uses this job's build. Diagnostics still require
+    # a fresh device, test invocation and result bundle even on a cache hit.
+    status = watched(["xcodebuild", "test-without-building", *arguments,
+                      "-parallel-testing-enabled", "NO", "-resultBundlePath", result, *selectors],
+                     derived, "执行 XCTest")
+    if plan is None and (status == 65 or (focused and status == 0)):
+        try:
+            recheck_products.remember(derived)
+        except Exception as error:
+            report(f"无法登记专项复测产物（{type(error).__name__}），保留原测试结果")
+    return status
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--simulator":
-        sys.exit(simulator(*sys.argv[2:]))
+    if sys.argv[1] in {"--simulator", "--focused"}:
+        sys.exit(simulator(*sys.argv[2:], focused=sys.argv[1] == "--focused"))
     sys.exit(run(sys.argv[1:]))

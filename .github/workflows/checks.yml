@@ -63,6 +63,7 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: python3 -B tools/ci/pr_scope.py web
       - name: 验证合并请求模板与检查规则
         run: python3 -B -m unittest discover -s tools/ci -p 'test_check_pr.py'
@@ -108,6 +109,10 @@ jobs:
       - name: Verify CI scripts with isolated fixtures
         if: steps.route.outputs.ci == 'true' || (github.event_name == 'workflow_dispatch' && inputs.extra_suite == 'ci')
         run: |
+          export TMPDIR
+          TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)
+          [[ "$TMPDIR" == /Volumes/CI-Storage/* ]] || exit 1
+          bash -n ios/ci/test.sh
           python3 -B -m unittest discover -s tools/ci -p 'test_*.py' &
           tools=$!
           python3 -B -m unittest discover -s ios/ci -p 'test_*.py'

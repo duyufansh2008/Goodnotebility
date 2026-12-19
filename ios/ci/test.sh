@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 # No implicit branch-dependent test selection when reproducing a run locally.
 suite=${1:-full}
-case "$suite" in changed|smoke|full|preview|ocr) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr]" >&2; exit 2;; esac
+case "$suite" in changed|smoke|full|preview|ocr|focused) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr|focused]" >&2; exit 2;; esac
 mkdir -p build
 out=$(mktemp -d build/Tests.XXXXXXXX)
 # "changed" is fail-closed: missing/unrecognized provenance or paths use
@@ -13,6 +13,9 @@ if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py > "$out/pr-suites.txt"
   if grep -qx full "$out/pr-suites.txt"; then suite=full; fi
   echo "PR test selection:"; cat "$out/pr-suites.txt"
+elif [[ "$suite" == focused ]]; then
+  python3 -B ci/recheck.py "${RECHECK_SUITE:?}" > "$out/focus.txt"
+  [[ -s "$out/focus.txt" ]] || exit 1
 fi
 bundle="$out/Test.xcresult"
 printf 'XCTest %s: %s\n' "$suite" "$out"
@@ -48,6 +51,10 @@ checks=()
 count=0
 live_ocr=MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse
 case "$suite" in
+focused)
+  while IFS= read -r group; do checks+=("-only-testing:$group"); done < "$out/focus.txt"
+  [[ ${#checks[@]} -gt 0 ]] || exit 1
+  ;;
 smoke|changed)
   # Release-critical and offline: real persistence, readable recovery, touch
   # fidelity, sync conflict, local privacy, and portable notes.
@@ -83,10 +90,14 @@ if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
   if [[ "$suite" == changed ]]; then
     echo "保留核心冒烟测试，追加以下套件。" >> "$GITHUB_STEP_SUMMARY"
     sed 's/^/- /' "$out/pr-suites.txt" >> "$GITHUB_STEP_SUMMARY"
+  elif [[ "$suite" == focused ]]; then
+    sed 's/^/- /' "$out/focus.txt" >> "$GITHUB_STEP_SUMMARY"
   fi
 fi
-if [[ -n ${MILES_SIMULATOR_CACHE:-} && ( "$suite" == full || "$suite" == changed ) ]]; then
-  python3 -B ci/cached_xcodebuild.py --simulator "$device" "$derived" "$bundle" "${checks[@]}" \
+if [[ -n ${MILES_SIMULATOR_CACHE:-} && ( "$suite" == full || "$suite" == changed || "$suite" == focused ) ]]; then
+  mode=--simulator
+  if [[ "$suite" == focused ]]; then mode=--focused; fi
+  python3 -B ci/cached_xcodebuild.py "$mode" "$device" "$derived" "$bundle" "${checks[@]}" \
     2>&1 | tee "$out/xcodebuild.log"
 else
   driver=(xcodebuild)
@@ -108,6 +119,8 @@ if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"
 elif [[ "$suite" == full ]]; then
   python3 ci/full-test-evidence.py "$out"
+elif [[ "$suite" == focused ]]; then
+  python3 -B ci/recheck.py "$RECHECK_SUITE" "$out"
 fi
 
 if [[ "$suite" == preview ]]; then

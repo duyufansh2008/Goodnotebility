@@ -94,6 +94,26 @@ class CachedBuild(unittest.TestCase):
         self.assertEqual(driver.simulator("owned", self.derived, "new.xcresult"), 1)
         self.Popen.assert_not_called()
 
+    def test_only_manual_diagnostics_can_consume_a_matching_product_index(self):
+        with patch("recheck_products.lookup", return_value="verified.xctestrun") as cached:
+            self.assertEqual(driver.simulator("owned", self.derived, "fresh.xcresult"), 0)
+            cached.assert_not_called()
+            self.Popen.reset_mock()
+            self.assertEqual(driver.simulator("new", self.derived, "new.xcresult", "-only-testing:example",
+                                              focused=True), 0)
+            commands = [call.args[0] for call in self.Popen.call_args_list]
+            self.assertEqual([command[1] for command in commands], ["simctl", "simctl", "test-without-building"])
+            self.assertIn("verified.xctestrun", commands[-1])
+            self.assertIn("new.xcresult", commands[-1])
+            self.assertIn("platform=iOS Simulator,id=new", commands[-1])
+            self.assertIn("-only-testing:example", commands[-1])
+            cached.side_effect = ValueError("stale index")
+            self.Popen.reset_mock()
+            with patch("recheck_products.remember") as remember, patch("recheck_products.compilation_cache", return_value=[]):
+                self.assertEqual(driver.simulator("other", self.derived, "third.xcresult", focused=True), 0)
+                self.assertEqual(self.Popen.call_args_list[1].args[0][1], "build-for-testing")
+                remember.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

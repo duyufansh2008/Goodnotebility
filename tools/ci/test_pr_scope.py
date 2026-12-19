@@ -86,3 +86,51 @@ class Scope(unittest.TestCase):
             self.assertFalse(route.narrow_sources([("M", src)], "a" * 40))
         self.assertFalse(route.narrow_sources([("A", src)], "a" * 40))
         self.assertFalse(route.narrow_sources([("M", "ios/Podfile")], "a" * 40))
+
+    def test_only_explicit_ci_maintenance_can_use_the_fast_path(self):
+        valid = [("M", "tools/ci/pr_scope.py"), ("M", ".github/workflows/ios.yml"),
+                 ("A", ".github/workflows/ios-recheck.yml"), ("M", "ios/ci/test.sh"),
+                 ("M", "CHANGELOG.md"), ("A", "tools/ci/test_recheck_queue.py")]
+        self.assertTrue(route.maintenance_only(valid))
+        for diff in (None, [], [("M", "README.md")]):
+            self.assertFalse(route.maintenance_only(diff))
+        for extra in [("M", "ios/MilesWrite/App/HomeCopy.swift"), ("M", "ios/ci/package.sh"),
+                      ("M", "ios/MilesWriteUITests/HomeTests.swift"), ("M", "ios/ci/test_shards.py"),
+                      ("M", "ios/TestPlans/CoreTests.xctestplan"), ("M", "ios/ci/main-test-proof.sh"),
+                      ("M", "src/main.ts"), ("M", "server/foo"), ("M", "tools/ci/unknown.py"),
+                      ("M", "shared/tutor-prompts.json"), ("M", "docs/foo\n.md"),
+                      ("D", "ios/ci/test.sh"), ("T", "tools/ci/pr_scope.py")]:
+            with self.subTest(extra=extra):
+                self.assertFalse(route.maintenance_only(valid + [extra]))
+
+    def test_verified_push_uses_only_the_actual_first_parent(self):
+        base, sha, head = "a" * 40, "b" * 40, "c" * 40
+        for parents in ([base], [base, head], [head, base], [], [base, head, base]):
+            with patch.object(route, "git", side_effect=[
+                " ".join([sha] + parents).encode(), b"M\0ios/ci/test.sh\0"]):
+                diff = route.changes(base, "", sha, push=True)
+                self.assertEqual(route.maintenance_only(diff), parents in ([base], [base, head]))
+
+    def test_fast_output_is_never_used_for_tags_manual_or_unknown_revisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            for event, ref, verified in [
+                ("push", "refs/heads/main", True), ("pull_request", "refs/pull/2/merge", True),
+                ("push", "refs/heads/main", False), ("push", "refs/tags/ios-v1", True),
+                ("workflow_dispatch", "refs/heads/main", True), ("merge_group", "refs/heads/main", True),
+            ]:
+                env = dict(GITHUB_EVENT_NAME=event, GITHUB_REF=ref, GITHUB_SHA="a" * 40,
+                           GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(Path(tmp) / "summary"))
+                for mode in ("web", "native"):
+                    output.unlink(missing_ok=True)
+                    with patch.dict(os.environ, env), patch.object(route.sys, "argv", ["pr_scope.py", mode]), \
+                         patch.object(route, "changes", return_value=[("M", "ios/ci/test.sh")] if verified else None):
+                        route.main()
+                    selected = {line.split("=")[0] for line in output.read_text().splitlines() if line.endswith("=true")}
+                    fast = verified and (event == "pull_request" or (event == "push" and ref == "refs/heads/main"))
+                    if mode == "native":
+                        self.assertEqual(selected, set() if fast else route.NATIVE)
+                    elif fast:
+                        self.assertEqual(selected, {"ci"})
+                    else:
+                        self.assertTrue(route.WEB_CHECKS <= selected)
