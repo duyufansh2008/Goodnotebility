@@ -36,7 +36,7 @@ elif name == "xcrun":
         [{"udid":"12345678-1234-1234-1234-123456789abc","name":"private-shard",
           "deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB"}]}}))
 elif args == ["-version"]:
-    print("Xcode 27.1\nBuild version " + os.environ.get("XCB", "18B1"))
+    print("Xcode 27.3\nBuild version " + os.environ.get("XCB", "18B1"))
 elif args == ["-help"]:
     print(os.environ.get("CLI_HELP", "  -parallel-testing-enabled YES|NO   -parallel-testing-worker-count NUMBER"))
 elif "-resolvePackageDependencies" in args:
@@ -182,7 +182,7 @@ class ProductsTests(unittest.TestCase):
 
     def test_cache_opt_out_and_unknown_context_preserve_normal_settings(self):
         context = self.pilot_env()
-        identity = {"xcode": "Xcode 27.1\nBuild version test", "sha": SHA}
+        identity = {"xcode": "Xcode 27.3\nBuild version test", "sha": SHA}
         for key, bad in [("MILES_NATIVE_COMPILATION_CACHE", None), ("MILES_NATIVE_COMPILATION_CACHE", "false"),
                          ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_EVENT_NAME", "push"),
                          ("GITHUB_REPOSITORY", "other/fork"), ("GITHUB_WORKFLOW_REF", "other/workflow"),
