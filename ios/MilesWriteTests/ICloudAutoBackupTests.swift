@@ -265,3 +265,38 @@ final class ICloudAutoBackupTests: XCTestCase {
         XCTAssertFalse(backup.enabled)
     }
 }
+
+extension ICloudAutoBackupTests {
+    @MainActor
+    func testHistoryListCanRetryFailureWithoutDisplayingAnUnverifiedEmptyList() {
+        var read = ICloudHistoryRead()
+        let old = read.request
+        read.receive(.failed(.offline), for: old, belongsToCurrentIdentity: true)
+        XCTAssertEqual(read.phase, .failed(.offline))
+        read.retry()
+        let current = read.request
+        XCTAssertNotEqual(old, current)
+        read.retry() // A second tap during a read cannot start a second request.
+        XCTAssertEqual(read.request, current)
+        read.receive(.failed(.restricted), for: old, belongsToCurrentIdentity: true)
+        XCTAssertEqual(read.phase, .loading)
+        let now = Date(timeIntervalSince1970: 123)
+        read.receive(.ready([], now), for: current, belongsToCurrentIdentity: true)
+        XCTAssertEqual(read.phase, .ready([], now))
+    }
+
+    @MainActor
+    func testHistoryRefreshHidesOldRowsAndIgnoresAnAccountChangeDuringTheRead() {
+        let entry = ICloudBackupEntry(id: "fixture", book: UUID(), title: "Synthetic notebook",
+                                     date: Date(timeIntervalSince1970: 1), digest: "test", bytes: 1)
+        var read = ICloudHistoryRead()
+        read.receive(.ready([entry], entry.date), for: read.request, belongsToCurrentIdentity: true)
+        XCTAssertEqual(read.phase, .ready([entry], entry.date))
+        read.retry()
+        XCTAssertEqual(read.phase, .loading)
+        read.receive(.ready([entry], entry.date), for: read.request, belongsToCurrentIdentity: false)
+        XCTAssertEqual(read.phase, .loading)
+        read.receive(.failed(nil), for: read.request, belongsToCurrentIdentity: true)
+        XCTAssertEqual(read.phase, .failed(nil))
+    }
+}
