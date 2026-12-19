@@ -3,9 +3,18 @@ on:
   push:
     branches: [main, feature/write-ios, 'release/ios-*']
     tags: ['ios-v*']
-    paths: ['ios/**', '.github/workflows/ios.yml', 'tools/ci/mac-cache.sh', 'tools/ci/mac_host_preflight.py']
+    paths: &native-paths
+      - 'ios/**'
+      - '!ios/*.md'
+      - '!ios/ci/*.md'
+      - '!ios/NoteOCR/**/*.md'
+      - 'shared/tutor-prompts.json'
+      - '.github/workflows/ios.yml'
+      - 'tools/ci/pr_scope.py'
+      - 'tools/ci/mac-cache.sh'
+      - 'tools/ci/mac_host_preflight.py'
   pull_request:
-    paths: ['ios/**', '.github/workflows/ios.yml', 'tools/ci/mac-cache.sh', 'tools/ci/mac_host_preflight.py']
+    paths: *native-paths
   workflow_dispatch:
     inputs:
       unsigned_ipa:
@@ -33,9 +42,44 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
 jobs:
+  plan:
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    timeout-minutes: 10
+    outputs:
+      simulator: ${{ steps.route.outputs.simulator }}
+      device: ${{ steps.route.outputs.device }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request'
+        env: &checkout-auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select native checks for this merge
+        id: route
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python3 -B tools/ci/pr_scope.py native
+            python3 -B ios/ci/check-test-plans.py
+          else
+            echo 'simulator=true' >> "$GITHUB_OUTPUT"
+            echo 'device=true' >> "$GITHUB_OUTPUT"
+          fi
+
   simulator:
     # Never check out a fork PR on the repository's Xcode runner.
-    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: plan
+    if: needs.plan.outputs.simulator == 'true'
     runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 45
     permissions:
@@ -47,13 +91,7 @@ jobs:
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        env: &checkout-auth
-          GIT_CONFIG_COUNT: '2'
-          GIT_CONFIG_KEY_0: credential.helper
-          GIT_CONFIG_VALUE_0: ''
-          GIT_CONFIG_KEY_1: credential.https://github.com.helper
-          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
-          GH_TOKEN: ${{ github.token }}
+        env: *checkout-auth
         with:
           persist-credentials: false
           fetch-depth: 2  # Keep both parents of the tested PR merge commit.
@@ -112,7 +150,8 @@ jobs:
       group: ios-device-${{ github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main' && 'sign-main' || github.run_id }}
       queue: max
     # The Xcode runner only accepts PRs from branches in this repository.
-    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: plan
+    if: needs.plan.outputs.device == 'true'
     runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 25
     steps:

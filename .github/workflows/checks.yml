@@ -1,8 +1,21 @@
 name: Web, server and shared resources
 on:
   pull_request:
+    paths-ignore: &skip-web
+      - 'docs/**'
+      - '*.md'
+      - '.agents/**'
+      - 'ios/*.md'
+      - 'ios/ci/*.md'
+      - 'ios/MilesWrite/**/*.swift'
+      - 'ios/MilesWriteTests/**'
+      - 'ios/MilesWriteUITests/**'
+      - 'ios/StudyWidget/**/*.swift'
+      - 'src/AGENTS.md'
+      - 'server/AGENTS.md'
   push:
     branches: [main]
+    paths-ignore: *skip-web
   workflow_dispatch:
     inputs:
       extra_suite:
@@ -42,53 +55,69 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Select Web, server, resource and CI checks
+        id: route
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -B tools/ci/pr_scope.py web
       - name: 验证合并请求模板与检查规则
         run: python3 -B -m unittest discover -s tools/ci -p 'test_check_pr.py'
       - name: Check native test-plan coverage without an SDK
         run: python3 ios/ci/check-test-plans.py
       - name: Prepare persistent Web dependencies on the CI volume
+        if: steps.route.outputs.shared == 'true'
         run: bash tools/ci/mac-cache.sh web
       - name: Check the current and previous renderers in parallel
+        if: steps.route.outputs.web == 'true'
         run: |
           bun run check &
           current=$!
           bun run check:previous
           wait "$current"
-      - name: Verify shared resources alongside the server checks
+      - name: Verify shared resources
+        if: steps.route.outputs.shared == 'true'
+        run: bun run check:shared
+      - name: Verify the server and native assistant contract
+        if: steps.route.outputs.server == 'true'
         run: |
-          bun run check:shared &
-          shared=$!
           bun run build:server
           bun run test:server
-          wait "$shared"
+          node tests/assistant/ipad-tutor.mjs
       - name: Verify file and ink compatibility
+        if: steps.route.outputs.web == 'true'
         run: |
           bun tests/documents/segmented-backup.ts
           bun tests/canvas/history.ts
           bun tests/canvas/navigation.ts
           node tests/ink/ink-stability.mjs
-          node tests/assistant/ipad-tutor.mjs
       - name: Build Web assets while preparing the browsers
+        if: steps.route.outputs.web == 'true'
         run: |
           bun run playwright install chromium webkit &
           browsers=$!
           bun run build
           wait "$browsers"
       - run: bun run test:smoke
+        if: steps.route.outputs.web == 'true'
       - run: node tests/ui/board-home.mjs
+        if: steps.route.outputs.web == 'true'
+      - name: Verify CI scripts with isolated fixtures
+        if: steps.route.outputs.ci == 'true' || (github.event_name == 'workflow_dispatch' && inputs.extra_suite == 'ci')
+        run: |
+          python3 -B -m unittest discover -s tools/ci -p 'test_*.py' &
+          tools=$!
+          python3 -B -m unittest discover -s ios/ci -p 'test_*.py'
+          wait "$tools"
+          python3 -B .github/actions/ios-package-archive-cache/test_archive.py
       - name: Run the requested additional test group
-        if: github.event_name == 'workflow_dispatch' && inputs.extra_suite != 'standard'
+        if: github.event_name == 'workflow_dispatch' && inputs.extra_suite != 'standard' && inputs.extra_suite != 'ci'
         env:
           SUITE: ${{ inputs.extra_suite }}
         run: |
           case "$SUITE" in
             ink|canvas|documents|assistant|sync|search|render|ui|all) node scripts/test.mjs "$SUITE" ;;
-            ci)
-              python3 -B -m unittest discover -s tools/ci -p 'test_*.py' &
-              tools=$!
-              python3 -B -m unittest discover -s ios/ci -p 'test_*.py'
-              wait "$tools"
-              ;;
             *) exit 2 ;;
           esac
       - name: Release this job's generated files after collecting evidence

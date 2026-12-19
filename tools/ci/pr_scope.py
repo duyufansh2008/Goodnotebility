@@ -1,0 +1,126 @@
+"""Choose work for the checked-out PR merge. Emit only fixed boolean outputs."""
+from pathlib import Path
+import os
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+ALL = frozenset({"web", "server", "shared", "ci", "simulator", "device"})
+NATIVE = {"simulator", "device"}
+BROWSER = {"web", "shared"}
+SERVER = {"server", "shared"}
+WEB_CHECKS = BROWSER | SERVER
+DEVICE_FILES = {"ios/Podfile", "ios/Podfile.lock", "ios/ci/device-mode.sh", "ios/ci/sign.sh",
+                "ios/ci/archive-store.sh", "ios/ci/package.sh"}
+STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios/ci/check-ink-model.ts",
+              "ios/ci/check-test-plans.py"}
+CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(ROOT), *args], stderr=subprocess.DEVNULL)
+
+
+def changes(base, head, sha):
+    if not all(re.fullmatch("[a-f0-9]{40}", s) for s in (base, head, sha)):
+        return None
+    try:
+        if git("show", "-s", "--format=%H %P", "HEAD").decode().split() != [sha, base, head]:
+            return None
+        data = git("diff", "--name-status", "--no-renames", "-z", base, sha, "--")
+        if not data.endswith(b"\0"):
+            return None
+        parts = data[:-1].decode().split("\0")
+        if len(parts) % 2 or not all(s in ("A", "M", "D") for s in parts[::2]):
+            return None
+        return list(zip(parts[::2], parts[1::2]))
+    except (OSError, UnicodeError, subprocess.CalledProcessError):
+        return None
+
+
+def scope(diff):
+    if not diff:
+        return ALL
+    lanes = set()
+    for status, p in diff:
+        if not p or any(ord(c) < 32 for c in p) or status not in ("A", "M", "D"):
+            return ALL
+        if p.startswith(("docs/", ".agents/")) or re.fullmatch(r"(?:ios/|server/|src/|ios/ci/)?[^/]+\.md", p):
+            continue
+        if p in DEVICE_FILES:
+            lanes |= {"device", "ci"}
+        elif p.startswith("ios/MilesWrite/Assets.xcassets/"):
+            lanes |= {"device", "shared"}
+        elif p in STATIC_IOS:
+            lanes |= {"shared", "ci"}
+        elif CI_TEST.fullmatch(p) and p not in {"ios/ci/test_shards.py", "ios/ci/test_main_simulator.py"}:
+            lanes.add("ci")
+        elif p.startswith(("ios/MilesWriteTests/", "ios/MilesWriteUITests/", "ios/TestPlans/")):
+            lanes.add("simulator")
+        elif p.startswith("ios/"):
+            lanes |= NATIVE
+            if p.startswith("ios/ci/"):
+                lanes.add("ci")
+            if p.endswith((".json", ".xcstrings")):
+                lanes.add("shared")
+        elif p in {"tools/ci/pr_scope.py", "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py"}:
+            return ALL
+        elif p.startswith((".github/workflows/ios", ".github/actions/ios")):
+            lanes |= NATIVE | {"ci"}
+        elif p == ".github/workflows/checks.yml":
+            lanes |= WEB_CHECKS | {"ci"}
+        elif p.startswith(("tools/ci/", ".github/")):
+            lanes.add("ci")
+        elif p == "shared/tutor-prompts.json":
+            lanes |= NATIVE | WEB_CHECKS
+        elif p.startswith(("server/", "tests/server/")):
+            lanes |= SERVER
+        elif p.startswith(("shared/", "src/ink/", "src/locales/", "tests/fixtures/", "scripts/")):
+            lanes |= WEB_CHECKS
+        elif p.startswith(("src/", "tests/", "assets/", "compat/", "public/")):
+            lanes |= BROWSER
+        else:
+            lanes |= WEB_CHECKS
+    return lanes
+
+
+def main():
+    env = os.environ
+    pr = env["GITHUB_EVENT_NAME"] == "pull_request"
+    diff = changes(env.get("PR_BASE_SHA", ""), env.get("PR_HEAD_SHA", ""), env["GITHUB_SHA"]) if pr else None
+    lanes = scope(diff) if pr else NATIVE | WEB_CHECKS
+    if pr and sys.argv[1] == "native" and lanes & NATIVE:
+        # Omit the duplicate Release build only for reviewed, ordinary Swift edits.
+        # The simulator still builds the application, then runs smoke + impacted suites.
+        sys.path.insert(0, str(ROOT / "ios/ci"))
+        from pr_tests import from_merge
+        if diff and "device" in lanes and "simulator" in lanes and narrow_sources(diff, env["PR_BASE_SHA"]):
+            if from_merge(ROOT, env["PR_BASE_SHA"], env["PR_HEAD_SHA"]):
+                lanes = lanes - {"device"}
+    selected = lanes & (NATIVE if sys.argv[1] == "native" else ALL - NATIVE)
+    message = "本次检查范围为 " + (", ".join(sorted(selected)) or "基础校验")
+    if pr and not diff:
+        message += "（无法验证合并快照，执行完整检查）"
+    print(message)
+    with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
+        print(message, file=summary)
+    with open(env["GITHUB_OUTPUT"], "a") as output:
+        for lane in sorted(ALL):
+            print(f"{lane}={str(lane in selected).lower()}", file=output)
+
+
+def narrow_sources(diff, base):
+    candidates = [p for _, p in diff if p.startswith("ios/MilesWrite/")]
+    if not candidates or any(status != "M" for status, p in diff if p in candidates):
+        return False
+    try:
+        return all(re.fullmatch(r"ios/MilesWrite/[A-Za-z]+/[A-Za-z0-9_]+\.swift", p)
+                   and b"#if" not in git("show", base + ":" + p)
+                   and b"#if" not in git("show", "HEAD:" + p) for p in candidates)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+if __name__ == "__main__":
+    main()
