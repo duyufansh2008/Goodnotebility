@@ -5,6 +5,7 @@ import PDFKit
 import PencilKit
 import XCTest
 import UniformTypeIdentifiers
+import ZIPFoundation
 @testable import MilesWrite
 
 final class DocsTests: XCTestCase {
@@ -411,18 +412,58 @@ final class DocsTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testInvalidFileFailsWithoutSaving() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        let store = BoardStore(url: folder.appending(path: "original.mwpk"))
+        let original = BoardBlock(kind: .text, text: "unchanged")
+        try store.save(Board(blocks: [original]))
+        let files = try store.journalFiles()
+        let board = CanvasController(store: store)
+        board.view.frame = CGRect(x: 0, y: 0, width: 740, height: 560)
+        board.view.layoutIfNeeded()
+        if !board.ready { board.restore() }
+        XCTAssertTrue(board.ready)
         for ext in ["pdf", "xlsx", "png", "epub", "pptx", "docx", "unknown"] {
             let url = folder.appending(path: "test." + ext)
-            try Data("bad".utf8).write(to: url)
+            let bytes = Data("bad".utf8)
+            try bytes.write(to: url)
             do {
-                _ = try await Documents.load(url)
+                let item = try await Documents.loadForPlacement(url)
+                _ = board.placeStagedBlock(item.block, centerNew: true)
                 XCTFail("Invalid " + ext + " file accepted")
-            } catch { }
+            } catch let error as DocumentError {
+                let expected: DocumentError = ext == "pdf" ? .pdf : (ext == "unknown" ? .unsupported : .invalid)
+                XCTAssertEqual(error, expected, ext)
+            } catch is Archive.ArchiveError {
+                XCTAssertTrue(["xlsx", "epub", "pptx", "docx"].contains(ext), ext)
+            }
+            XCTAssertEqual(try Data(contentsOf: url), bytes)
+            XCTAssertEqual(board.blocks, [original])
+            XCTAssertEqual(try store.journalFiles(), files)
+            XCTAssertFalse(board.undoManager?.canUndo == true)
         }
+        let pdf = folder.appending(path: "test.pdf")
+        let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 300))
+            .pdfData { context in context.beginPage(); context.beginPage() }
+        try bytes.write(to: pdf)
+        let context = NotebookBackupTicket(book: UUID(), workspace: "guest", generation: 1)
+        var selection = DeskFileImportSelection(context: context, canvas: "original")
+        let picker = selection.id
+        XCTAssertTrue(selection.receive(pdf, id: picker))
+        let item = try await Documents.loadForPlacement(pdf)
+        XCTAssertFalse(selection.receive(pdf, id: picker))
+        XCTAssertFalse(selection.ownsDestination(context, canvas: "reopened"))
+        XCTAssertTrue(selection.ownsDestination(context, canvas: "original"))
+        XCTAssertEqual(Documents.pageCount(item.block), 2)
+        XCTAssertTrue(board.placeStagedBlock(item.block, centerNew: true))
+        XCTAssertEqual(board.blocks.map(\.id), [original.id, item.block.id])
+        board.undo()
+        board.save()
+        XCTAssertEqual(try store.load().blocks, [original])
+        XCTAssertEqual(try Data(contentsOf: pdf), bytes)
     }
 }
 

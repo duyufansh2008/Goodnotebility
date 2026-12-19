@@ -585,7 +585,10 @@ final class BoardTests: XCTestCase {
         XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
     }
 
-    // Exercises the opt-in development store, not a migration or an autosave.
+}
+
+// MARK: - Experimental NotebookChunkLab (independent of production history recovery)
+extension BoardTests {
     func testChunkLabRetainsUnchangedInkAndLeavesBaseAndJournalUntouched() async throws {
         let root = store.url.deletingLastPathComponent()
         let id = UUID()
@@ -732,6 +735,9 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(try book.store.load().blocks.first?.recording?.clips.first?.audio, bytes)
     }
 
+}
+
+extension BoardTests {
     func testClampAtBoardEdges() {
         let board = Board(zoom: 0.25, center: CGPoint(x: -500, y: 9000))
         XCTAssertEqual(board.offset(in: CGSize(width: 800, height: 600)), CGPoint(x: 0, y: 1448))
@@ -1134,10 +1140,14 @@ final class BoardTests: XCTestCase {
 
     @MainActor
     func testSaveBeforeSwitchWinsAgainstQueuedSnapshot() async throws {
+        let writes = OSAllocatedUnfairLock(initialState: 0)
+        store.beforeWrite = { _ in writes.withLock { $0 += 1 } }
         let c = openBoard()
         c.canvas.drawing = sample()
         c.canvasViewDrawingDidChange(c.canvas)
-        try await Task.sleep(for: .milliseconds(470))
+        // The writer is serial. Keep MainActor occupied until the second save
+        // commits so the first completion is guaranteed to arrive stale.
+        c.saveForInactivity()
         c.canvas.drawing = PKDrawing()
         c.canvas.zoomScale = 1.5
         c.canvasViewDrawingDidChange(c.canvas)
@@ -1146,7 +1156,14 @@ final class BoardTests: XCTestCase {
         let file = try store.load()
         XCTAssertEqual(file.zoom, 1.5, accuracy: 0.01)
         XCTAssertTrue(file.drawing.strokes.isEmpty)
-        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertEqual(writes.withLock { $0 }, 2)
+        let committed = try store.journalFiles()
+        await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { next.resume() }
+        }
+        XCTAssertEqual(c.status, .saved)
+        XCTAssertEqual(try store.journalFiles(), committed)
+        XCTAssertEqual(try store.load().zoom, 1.5, accuracy: 0.01)
         XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
     }
 
@@ -2007,5 +2024,125 @@ extension BoardTests {
         XCTAssertNotEqual(copy.id, original.id)
         XCTAssertEqual(try copy.store.load().blocks.first?.text, "Original fixture")
         XCTAssertEqual(try original.store.load().blocks.first?.text, "Original fixture")
+    }
+}
+
+extension BoardTests {
+    @MainActor
+    func testFailedCheckpointOrJournalKeepsTheSavedCopyAndRetryCommitsOnce() async throws {
+        for code in [CocoaError.Code.fileWriteOutOfSpace, .fileWriteNoPermission] {
+            for point in [BoardStore.WritePoint.checkpoint, .journal] {
+                store = BoardStore(url: store.url.deletingLastPathComponent().appending(path: UUID().uuidString))
+                let block = BoardBlock(kind: .text, text: "before")
+                try store.save(Board(drawing: sample(), blocks: [block]))
+                let old = try store.journalFiles()
+                let fail = OSAllocatedUnfairLock(initialState: true)
+                let attempts = OSAllocatedUnfairLock(initialState: 0)
+                store.beforeWrite = { actual in
+                    guard actual == point, fail.withLock({ $0 }) else { return }
+                    attempts.withLock { $0 += 1 }
+                    throw CocoaError(code)
+                }
+                let editor = openBoard()
+                if !editor.ready { editor.restore() }
+                if point == .checkpoint {
+                    var edited = block
+                    edited.text = "after"
+                    editor.apply(edited)
+                    editor.save()
+                } else {
+                    // Same append path as the native incremental drawing test.
+                    editor.canvasViewDidBeginUsingTool(editor.canvas)
+                    var drawing = editor.canvas.drawing
+                    let origin = editor.inkOrigin
+                    drawing.strokes.append(sample().transformed(using: .init(translationX: origin.x + 32,
+                                                                              y: origin.y)).strokes[0])
+                    editor.canvas.drawing = drawing
+                    editor.canvasViewDrawingDidChange(editor.canvas)
+                    editor.canvasViewDidEndUsingTool(editor.canvas)
+                    let deadline = ContinuousClock.now + .seconds(5)
+                    while editor.status == .pending && ContinuousClock.now < deadline {
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                }
+                XCTAssertEqual(editor.status, .failed)
+                XCTAssertEqual(attempts.withLock { $0 }, 1)
+                XCTAssertEqual(try store.journalFiles(), old)
+                XCTAssertEqual(try store.load().drawing.strokes.count, 1)
+                XCTAssertEqual(try store.load().blocks.map(\.text), ["before"])
+                let text = point == .checkpoint ? "after" : "before"
+                let count = point == .journal ? 2 : 1
+                XCTAssertEqual(editor.blocks.map(\.text), [text])
+                XCTAssertEqual(editor.drawing.strokes.count, count)
+                fail.withLock { $0 = false }
+                editor.save()
+                XCTAssertEqual(editor.status, .saved)
+                let saved = try store.load()
+                XCTAssertEqual(saved.blocks.map(\.text), [text])
+                XCTAssertEqual(saved.drawing.strokes.count, count)
+            }
+        }
+    }
+
+    @MainActor
+    func testCompletedAudioRecoversOnceAcrossFailedSaveAndInterruptedCleanup() throws {
+        let fm = FileManager.default
+        let folder = store.url.appendingPathExtension("voice")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "00000.m4a")
+        func writeClip() throws {
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000]
+            let writer = try AVAudioFile(forWriting: url, settings: settings)
+            let audio = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: 22050))
+            audio.frameLength = audio.frameCapacity
+            let samples = try XCTUnwrap(audio.floatChannelData)[0]
+            for n in 0..<Int(audio.frameLength) { samples[n] = 0.1 * sin(Float(n) * 0.0627) }
+            try writer.write(from: audio)
+        }
+        try writeClip()
+        let clip = try XCTUnwrap(AudioCapture.clips(in: folder).first)
+        XCTAssertGreaterThan(clip.duration, 0.2)
+        let id = UUID().uuidString
+        var initial = Recording()
+        initial.clips = [clip]
+        let original = BoardBlock(kind: .recording, recording: initial)
+        try store.save(Board(blocks: [original]))
+        let draft = RecordingSession.Draft(id: id, append: original.id, point: .zero,
+            ink: ["fixture": 0.1], marks: [0.2], peaks: [24], placement: nil, angle: nil)
+        let manifest = try PropertyListEncoder().encode(draft)
+        func publishDraft() throws {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try clip.audio.write(to: url)
+            try manifest.write(to: folder.appending(path: "draft.plist"))
+        }
+        try publishDraft()
+        store.beforeWrite = { _ in throw CocoaError(.fileWriteOutOfSpace) }
+        func launch() -> CanvasController {
+            let board = openBoard()
+            if !board.ready { board.restore() }
+            board.voice.cancelTask()
+            return board
+        }
+        let failed = launch()
+        XCTAssertEqual(failed.status, .failed)
+        XCTAssertEqual(try store.load().blocks.first?.recording?.clips.count, 1)
+        XCTAssertEqual(try Data(contentsOf: url), clip.audio)
+        store.beforeWrite = nil
+        let retry = launch()
+        XCTAssertEqual(retry.status, .saved)
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        // Recreate the exact crash window after writing and before retiring the draft.
+        try publishDraft()
+        let reopened = launch()
+        XCTAssertEqual(reopened.status, .saved)
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        let blocks = try store.load().blocks
+        XCTAssertEqual(blocks.map(\.id), [original.id])
+        let recording = try XCTUnwrap(blocks.first?.recording)
+        XCTAssertEqual(recording.take, id)
+        XCTAssertEqual(recording.clips.map(\.audio), [clip.audio, clip.audio])
+        XCTAssertEqual(recording.marks, [clip.duration + 0.2])
+        XCTAssertEqual(recording.ink["fixture"], clip.duration + 0.1)
     }
 }

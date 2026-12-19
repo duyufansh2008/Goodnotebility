@@ -222,7 +222,10 @@ def run(device, derived, result, selectors, common, free, report):
                 ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(bundle)]))
             (out / f"lane-{i}.json").write_text(json.dumps(summary))
             with commands[i][2].open(errors="replace") as lines:
-                validate(summary, lines, cases)
+                skipped = validate(summary, lines, cases)
+                report(f"iPad {i + 1} 核对 {len(cases)} 项，通过 {summary['passedTests']} 项，跳过 {len(skipped)} 项")
+                for case in skipped:
+                    report(f"独立文件保护探测未通过，跳过 {case}")
             summaries.append(summary)
         aggregate = {k: sum(row[k] for row in summaries) for k in
                      ("totalTestCount", "passedTests", "skippedTests", "failedTests", "expectedFailures")}

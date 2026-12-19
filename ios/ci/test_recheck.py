@@ -35,7 +35,7 @@ class Recheck(unittest.TestCase):
             filters, expected = recheck.selection(suite)
             self.assertTrue(filters and expected)
             self.assertFalse(any("testLivePaddle" in case for case in expected))
-        self.assertEqual(recheck.selection("editor")[1], {recheck.EDITOR})
+        self.assertEqual(recheck.selection("editor")[1], {recheck.EDITOR, recheck.TEXT_EDITOR})
         self.assertEqual(len(recheck.selection("smoke")[1]), 8)
         self.assertEqual(recheck.selection("writing")[0], ["MilesWriteUITests/WritingTests"])
         for invalid in ("", "ocr", "full", "-only-testing:foo"):

@@ -8,6 +8,7 @@ from pr_tests import DOMAINS, UI, UI_SUITES, UNIT
 from test_shards import partition
 
 EDITOR = f"{UI}/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard"
+TEXT_EDITOR = f"{UI}/SettingsNavigationTests/testCanvasTextCommitsAndUndoesFromPaper"
 UI_GROUPS = {"writing": "WritingTests", "settings": "SettingsNavigationTests", "home": "HomeTests"}
 FEATURES = {"ink": "Ink", "assistant": "Assistant", "sync": "Sync", "documents": "Documents"}
 SMOKE = Path(__file__).with_name("smoke-tests.txt")
@@ -17,7 +18,7 @@ def selection(suite):
     if suite == "smoke":
         filters = [f"{UNIT}/{method}" for method in SMOKE.read_text().splitlines()]
     elif suite == "editor":
-        filters = [EDITOR]
+        filters = [EDITOR, TEXT_EDITOR]
     elif suite in UI_GROUPS:
         filters = [f"{UI}/{UI_GROUPS[suite]}"]
     elif suite in FEATURES:

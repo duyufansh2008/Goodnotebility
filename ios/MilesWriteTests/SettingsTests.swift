@@ -99,14 +99,12 @@ final class SettingsTests: XCTestCase {
     }
 
     @MainActor
-    func testPagedDotsMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
-        try assertPagedPatternMatchesOriginalPixels(.dots)
-    }
-
-    @MainActor
-    func testPagedLinesAndGridMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
-        try assertPagedPatternMatchesOriginalPixels(.lines)
-        try assertPagedPatternMatchesOriginalPixels(.grid)
+    func testPagedPatternsMatchOriginalPixelsAcrossZoomPanAndAppearance() throws {
+        for pattern in [Paper.Pattern.dots, .lines, .grid] {
+            try XCTContext.runActivity(named: "Paper \(pattern)") { _ in
+                try assertPagedPatternMatchesOriginalPixels(pattern)
+            }
+        }
     }
 
     @MainActor
@@ -631,11 +629,17 @@ extension SettingsTests {
             access.publishRecent(books, enabled: true, workspace: workspace, file: file,
                                  allowReuse: reuse) { reloads += 1 }
         }
+        // Probe independently. A product regression must never turn into a capability skip.
+        let probe = file.appendingPathExtension("probe")
+        defer { try? FileManager.default.removeItem(at: probe) }
+        try Data([1]).write(to: probe, options: [.atomic, .completeFileProtection])
+        func complete(_ url: URL) throws -> Bool {
+            let raw = try FileManager.default.attributesOfItem(atPath: url.path)[.protectionKey]
+            return raw as? FileProtectionType == .complete || raw as? String == FileProtectionType.complete.rawValue
+        }
+        try XCTSkipUnless(try complete(probe), "Independent volume probe lacks complete file protection")
         publish(rows, reuse: false)
-        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
-        try XCTSkipUnless(attributes[.protectionKey] as? FileProtectionType == .complete ||
-                          attributes[.protectionKey] as? String == FileProtectionType.complete.rawValue,
-                          "The test volume must support complete file protection")
+        XCTAssertTrue(try complete(file))
         let unchanged = try Data(contentsOf: file)
         publish(Array(rows.prefix(3)) + [StudyAccess.Item(id: UUID(), title: "Changed fourth")])
         XCTAssertEqual(reloads, 1)
@@ -845,5 +849,47 @@ extension SettingsTests {
         XCTAssertEqual(StudyAccess.continuationText("  機會成本 opportunity cost\n"), "機會成本 opportunity cost")
         let long = String(repeating: "問", count: 150)
         XCTAssertEqual(StudyAccess.continuationText(long), String(long.prefix(96)))
+    }
+}
+
+extension SettingsTests {
+    @MainActor
+    func testWidgetReuseRechecksScopeProtectionAndCurrentFileEvenOnSimulator() throws {
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let rows = ["A", "B", "C", "D"].map { StudyAccess.Item(id: UUID(), title: $0) }
+        let access = StudyAccess()
+        var reloads = 0
+        func publish(_ books: [StudyAccess.Item], _ scope: String = "one",
+                     protection: FileProtectionType? = .complete, enabled: Bool = true) {
+            access.publishRecent(books, enabled: enabled, workspace: scope, file: file, allowReuse: true,
+                attributesAt: { path in
+                    guard let protection else { throw CocoaError(.fileReadNoPermission) }
+                    var attrs = try FileManager.default.attributesOfItem(atPath: path)
+                    attrs[.protectionKey] = protection
+                    return attrs
+                }) { reloads += 1 }
+        }
+        publish(rows)
+        publish(Array(rows.prefix(3)) + [.init(id: UUID(), title: "Other fourth")])
+        XCTAssertEqual(reloads, 1)
+        let bytes = try Data(contentsOf: file)
+        publish(rows, protection: nil)
+        XCTAssertEqual(reloads, 2)
+        publish(rows, protection: .completeUntilFirstUserAuthentication)
+        XCTAssertEqual(reloads, 3)
+        try Data(repeating: 32, count: bytes.count).write(to: file, options: .atomic)
+        publish(rows)
+        XCTAssertEqual(reloads, 4)
+        XCTAssertEqual(try JSONDecoder().decode([StudyAccess.Item].self, from: Data(contentsOf: file)), Array(rows.prefix(3)))
+        publish(rows, "two")
+        XCTAssertEqual(reloads, 5)
+        publish([rows[1], rows[0]], "two")
+        XCTAssertEqual(reloads, 6)
+        XCTAssertEqual(try JSONDecoder().decode([StudyAccess.Item].self, from: Data(contentsOf: file)), [rows[1], rows[0]])
+        publish(rows, "two", enabled: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        publish(rows, "two")
+        XCTAssertEqual(reloads, 8)
     }
 }

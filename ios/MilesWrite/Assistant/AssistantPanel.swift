@@ -115,6 +115,7 @@ struct AssistantPanel: View {
     @State private var includePractice = true
     @State private var pinScreenshot = false
     @State private var confirmFormula = false
+    @State private var formulaProposal: UUID?
     @State private var following = true
     @State private var interrupted = ""
     @State private var partialCitations = TutorCitationHistory()
@@ -221,9 +222,9 @@ struct AssistantPanel: View {
         .sheet(isPresented: Binding(get: { memoryKey != nil }, set: { if !$0 { memoryKey = nil } })) {
             if let memoryKey { TutorMemoryEditor(key: memoryKey, destination: destination, workspace: library.workspace) }
         }
-        .confirmationDialog("要将公式替换为固定值吗？", isPresented: $confirmFormula) {
-            Button("替换公式", role: .destructive) { if let edit { accept(edit) } }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog("要将公式替换为固定值吗？", isPresented: $confirmFormula, presenting: formulaProposal) { id in
+            Button("替换公式", role: .destructive) { accept(id, confirmed: true) }
+            Button("取消", role: .cancel) { formulaProposal = nil }
         }
         .sheet(isPresented: Binding(get: { noteProvider != nil }, set: { if !$0 { noteProvider = nil } })) {
             if let provider = noteProvider {
@@ -272,6 +273,19 @@ struct AssistantPanel: View {
                 // drawHierarchy(afterScreenUpdates: true) forces another
                 // layout during history restoration. Capture only on demand.
                 ready = true
+                #if DEBUG && targetEnvironment(simulator)
+                if ProcessInfo.processInfo.arguments.contains("--fixture-formula"), !account.inAccountWorkspace,
+                   blocks().isEmpty, !summoned, focus == nil {
+                    var sheet = BoardBlock(kind: .sheet, rows: [["1", "2"]])
+                    sheet.numberCells = [0: 1, 1: 2]
+                    sheet.formulaCells = [1: "=A1*2"]
+                    apply(sheet)
+                    if let inserted = blocks().first(where: { $0.id == sheet.id }) {
+                        edit = try Tutor.edit(inserted, change: ["action": "cells",
+                            "cells": [["row": 1, "column": 2, "value": 9]]])
+                    }
+                }
+                #endif
                 if focus != nil { thread = TutorThread() }
                 if summoned && !didSummon {
                     didSummon = true
@@ -807,7 +821,12 @@ struct AssistantPanel: View {
                                 Text(edit.summary)
                                 HStack {
                                     Button("放弃") { self.edit = nil }
-                                    Button("应用修改") { if edit.overwritesFormula { confirmFormula = true } else { accept(edit) } }.buttonStyle(.borderedProminent)
+                                    Button("应用修改") {
+                                        if edit.overwritesFormula {
+                                            formulaProposal = edit.id
+                                            confirmFormula = true
+                                        } else { accept(edit.id, confirmed: false) }
+                                    }.buttonStyle(.borderedProminent)
                                 }
                             }
                         }
@@ -1225,13 +1244,14 @@ struct AssistantPanel: View {
         if count > 1 { showingPages = true }
     }
 
-    private func accept(_ edit: TutorEdit) {
-        defer { self.edit = nil }
-        guard blocks().contains(edit.original) else {
-            errorText = "画板内容已变化，未应用修改。"
-            return
-        }
-        apply(edit.result)
+    private func accept(_ proposal: UUID, confirmed: Bool) {
+        guard activeWorkspace == library.workspace, activeBook == library.current.id,
+              !account.workspaceLocked else { return }
+        do {
+            if let result = try TutorEdit.consume(&edit, proposal: proposal, confirmed: confirmed, current: blocks()) {
+                apply(result)
+            }
+        } catch { errorText = "画板内容已变化，未应用修改。" }
     }
 
     private func cancel() {

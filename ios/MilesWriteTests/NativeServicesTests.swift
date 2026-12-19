@@ -405,17 +405,41 @@ final class NativeServicesTests: XCTestCase {
     func testRelayCancellationDoesNotPublishSuccessOrTryAnotherProtocol() async throws {
         let profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
         let response = relayFixture(search: true, annotations: true)
+        let ledger = RelayRequestLedger()
+        // Non-throwing stream intentionally lets a late successful reply through after cancellation.
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (replies, release) = AsyncStream<Void>.makeStream()
+        defer { signal.finish(); release.finish() }
         let task = Task {
-            try await TutorRelayWeb.verify(profile, exchange: { _ in
-                try await Task.sleep(for: .seconds(2))
+            defer { signal.finish() }
+            return try await TutorRelayWeb.verify(profile, exchange: { request in
+                await ledger.record(request)
+                signal.yield(())
+                for await _ in replies { break }
                 return .init(status: 200, content: response)
             })
         }
+        var first = started.makeAsyncIterator()
+        let received = await first.next()
+        XCTAssertNotNil(received)
         task.cancel()
+        release.finish()
         do {
             _ = try await task.value
             XCTFail("Canceled configuration should not verify")
         } catch is CancellationError {}
+        let requests = await ledger.requests
+        XCTAssertEqual(requests.count, 1)
+
+        do {
+            _ = try await TutorRelayWeb.verify(profile, validate: { throw CancellationError() }, exchange: { request in
+                await ledger.record(request)
+                return .init(status: 200, content: response)
+            })
+            XCTFail("Validation canceled before dispatch")
+        } catch is CancellationError {}
+        let final = await ledger.requests
+        XCTAssertEqual(final.count, 1)
     }
 
     func testApplePublicLookupAllowsOnlyOneAttempt() async throws {
@@ -779,7 +803,17 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertEqual(url.deletingLastPathComponent().standardizedFileURL.path, root.standardizedFileURL.path)
         XCTAssertThrowsError(try NotebookBackup.write(Data([0]), to: root, title: "../Test/📓", date: date, id: id))
         XCTAssertEqual(try Data(contentsOf: url), archive)
-        let second = try NotebookBackup.write(archive, to: root, title: "../Test/📓", date: date)
+        let before = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+        let retryID = UUID()
+        XCTAssertThrowsError(try NotebookBackup.write(archive, to: root, title: "../Test/📓", date: date, id: retryID,
+            stageWrite: { data, stage in
+                try data.prefix(data.count / 2).write(to: stage)
+                throw CocoaError(.fileWriteOutOfSpace)
+            })) { XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteOutOfSpace) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted(), before)
+        XCTAssertEqual(try Data(contentsOf: url), archive)
+        let second = try NotebookBackup.write(archive, to: root, title: "../Test/📓", date: date, id: retryID)
+        XCTAssertEqual(try NotebookBackup.read(second).blocks.first?.recording, note)
         XCTAssertNotEqual(url, second)
         let restored = try NotebookBackup.read(url)
         XCTAssertEqual(restored.blocks.first?.recording?.clips.first?.audio, audio)

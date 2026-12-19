@@ -2,7 +2,7 @@ import XCTest
 
 final class HomeTests: XCTestCase {
     @MainActor
-    func testNativeDemoAndOpenLocalBoard() {
+    func testNativeDemoAndOpenLocalBoard() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -50,9 +50,12 @@ final class HomeTests: XCTestCase {
         XCTAssertGreaterThan(demo.frame.height, 300)
         attachPreview(app, "Home intro")
 
+        let seeded = try XCTUnwrap(Int(demo.value as? String ?? ""))
+        XCTAssertGreaterThan(seeded, 0)
         let from = demo.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.52))
         let to = demo.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.72))
         from.press(forDuration: 0.10, thenDragTo: to)
+        XCTAssertTrue(demo.hasValue(String(seeded + 1), within: 5))
         attachPreview(app, "Home handwriting")
         start.tap()
 
@@ -67,10 +70,14 @@ final class HomeTests: XCTestCase {
         XCTAssertEqual(pencil.frame.midX, microphone.frame.midX, accuracy: 2)
         XCTAssertFalse(app.buttons["view-zoom"].firstMatch.frame.intersects(app.buttons["redo-action"].firstMatch.frame))
         attachPreview(app, "Home to local canvas")
+        app.buttons["go-home"].firstMatch.tap()
+        XCTAssertTrue(create.becomesHittable(within: 8))
+        create.tap()
+        XCTAssertTrue(app.scrollViews["writing-surface"].firstMatch.hasValue("0", within: 8))
     }
 
     @MainActor
-    func testQuestionBoardEntryAndPersistence() {
+    func testQuestionBoardEntryAndPersistence() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -85,7 +92,8 @@ final class HomeTests: XCTestCase {
         let field = app.descendants(matching: .any)["questions-prompt"].firstMatch
         XCTAssertTrue(field.appears(within: 8))
         field.tap()
-        field.typeText("Solve 2x + 5 = 17")
+        let question = "Solve \(Int.random(in: 100000...999999))x + 5 = 17"
+        field.typeText(question)
         app.buttons["questions-save"].firstMatch.tap()
         let close = app.buttons["questions-close"].firstMatch
         XCTAssertTrue(close.becomesHittable(within: 8))
@@ -96,17 +104,23 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(finger.becomesHittable(within: 6))
         XCTAssertGreaterThan(finger.frame.midY, app.frame.height * 0.85)
         attachPreview(app, "Question selected")
-        finger.tap()
+        if !finger.isSelected { finger.tap() }
+        let surface = app.scrollViews["writing-surface"].firstMatch
+        XCTAssertTrue(surface.appears(within: 6))
+        let initial = try XCTUnwrap(Int(surface.value as? String ?? ""))
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.69))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.72))
         start.press(forDuration: 0.08, thenDragTo: end)
         let undo = app.buttons["questions-undo"].firstMatch
         let redo = app.buttons["questions-redo"].firstMatch
         XCTAssertTrue(undo.becomesEnabled(within: 5))
+        XCTAssertTrue(surface.hasValue(String(initial + 1), within: 5))
         undo.tap()
+        XCTAssertTrue(surface.hasValue(String(initial), within: 5))
         XCTAssertTrue(redo.becomesEnabled(within: 5))
         redo.tap()
         XCTAssertTrue(undo.becomesEnabled(within: 5))
+        XCTAssertTrue(surface.hasValue(String(initial + 1), within: 5))
         finger.tap()
         attachPreview(app, "Question board")
         close.tap()
@@ -115,8 +129,17 @@ final class HomeTests: XCTestCase {
         let search = app.buttons["questions-index"].firstMatch
         XCTAssertTrue(search.becomesHittable(within: 10))
         search.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "2x + 5")).firstMatch.appears(within: 8))
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", question)).firstMatch
+        XCTAssertTrue(saved.becomesHittable(within: 8))
         attachPreview(app, "Question index")
+        saved.tap()
+        XCTAssertTrue(finger.becomesHittable(within: 6))
+        XCTAssertTrue(surface.hasValue(String(initial + 1), within: 6))
+        if !finger.isSelected { finger.tap() }
+        app.coordinate(withNormalizedOffset: .init(dx: 0.38, dy: 0.77)).press(forDuration: 0.08,
+            thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.63, dy: 0.78)))
+        XCTAssertTrue(surface.hasValue(String(initial + 2), within: 5))
+        finger.tap()
     }
 
 }
@@ -136,6 +159,13 @@ extension XCTestCase {
 // Probe positive states immediately, then let XCTest synchronize transitions.
 // Keep disappearance checks and gesture completion waits independent.
 extension XCUIElement {
+    @MainActor
+    func hasValue(_ expected: String, within timeout: TimeInterval) -> Bool {
+        if exists, value as? String == expected { return true }
+        let check = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: self)
+        return XCTWaiter.wait(for: [check], timeout: timeout) == .completed
+    }
+
     @MainActor
     func appears(within timeout: TimeInterval) -> Bool {
         exists || waitForExistence(timeout: timeout)

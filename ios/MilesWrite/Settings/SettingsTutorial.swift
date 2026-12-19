@@ -6,6 +6,13 @@ enum TutorialLaunch {
     enum State: String { case pending, seen, established }
 
     static func prepare(defaults: UserDefaults, root: URL) -> State {
+        #if DEBUG && targetEnvironment(simulator)
+        // Set the persistent domain once. An argument-domain override would hide didShow's write.
+        if defaults === UserDefaults.standard, ProcessInfo.processInfo.arguments.contains("--reset-tutorial-offer") {
+            defaults.set(State.pending.rawValue, forKey: key)
+            defaults.removeObject(forKey: TutorialBookmark.key)
+        }
+        #endif
         if let raw = defaults.string(forKey: key), let saved = State(rawValue: raw) { return saved }
         // The index is written even for an older, empty install. Never open a notebook
         // or enumerate an account folder just to decide whether to offer help.

@@ -2,7 +2,7 @@ import XCTest
 
 final class SettingsNavigationTests: XCTestCase {
     @MainActor
-    func testFilesTutorialAndJournalReturnToBoard() {
+    func testCanvasTextCommitsAndUndoesFromPaper() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -35,7 +35,7 @@ final class SettingsNavigationTests: XCTestCase {
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(dx: point.x - app.frame.minX, dy: point.y - app.frame.minY)).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
-        guard editor.wait(for: \.isHittable, toEqual: true, timeout: 6) else {
+        guard editor.becomesHittable(within: 6) else {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "First text tap"
             add(screenshot)
@@ -56,12 +56,27 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertTrue(redo.becomesEnabled(within: 4))
         redo.tap()
         XCTAssertTrue(undo.becomesEnabled(within: 4))
-        button("tool-search").tap()
-        XCTAssertTrue(button("chat-close").isHittable)
-        capture("Canvas assistant")
-        let chatClose = button("chat-close")
-        chatClose.tap()
-        XCTAssertTrue(chatClose.waitForNonExistence(timeout: 4), app.debugDescription)
+    }
+
+    @MainActor
+    func testFilesTutorialAndJournalReturnToBoard() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.appears(within: 15))
+        create.tap()
+
+        func button(_ id: String) -> XCUIElement {
+            let control = app.buttons[id].firstMatch
+            XCTAssertTrue(control.appears(within: 10), "Missing button: \(id)")
+            return control
+        }
+        func capture(_ name: String) {
+            attachPreview(app, name)
+        }
+
         button("tool-file").tap()
         XCTAssertTrue(button("file-import").isHittable)
         XCTAssertTrue(button("photo-import").isHittable)
@@ -106,15 +121,31 @@ final class SettingsNavigationTests: XCTestCase {
 
 extension SettingsNavigationTests {
     @MainActor
-    func testFirstVisitCanSkipOrFinishWithoutAnotherPrompt() {
+    func testFirstVisitCanSkipOrFinishWithoutAnotherPrompt() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         let base = ["-AppleLanguages", "(zh-Hans)"]
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        func writeStroke(y: CGFloat, count: Int) {
+            let pencil = app.buttons["tool-pencil"].firstMatch
+            XCTAssertTrue(pencil.becomesHittable(within: 8))
+            if !pencil.isSelected { pencil.tap() }
+            pencil.tap()
+            let finger = app.switches["finger-input"].firstMatch
+            XCTAssertTrue(finger.appears(within: 6))
+            if finger.value as? String == "1" { pencil.tap() }
+            else { finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap() }
+            XCTAssertTrue(finger.waitForNonExistence(timeout: 6))
+            app.coordinate(withNormalizedOffset: .init(dx: 0.38, dy: y)).press(forDuration: 0.10,
+                thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.55, dy: y + 0.07)))
+            XCTAssertTrue(paper.hasValue(String(count), within: 8))
+        }
         // Direct writing, deliberately skipping an opened guide, and finishing all
         // five lessons are independent first-visit paths.
         for path in ["write", "close", "finish"] {
             // Simulate a fresh, still-pending offer without deleting anybody's boards.
-            app.launchArguments = base + ["-nativeTutorial.firstOffer", "pending"]
+            app.launchArguments = base + ["--reset-tutorial-offer"]
+            var writtenID: UUID?
             app.launch()
             let close = app.buttons["tutorial-close"].firstMatch
             let create = app.buttons["library-create"].firstMatch
@@ -128,6 +159,11 @@ extension SettingsNavigationTests {
                 create.tap()
                 XCTAssertTrue(app.buttons["tool-pencil"].firstMatch.becomesHittable(within: 8))
                 XCTAssertFalse(close.exists)
+                let id = app.buttons["go-home"].firstMatch.value as? String
+                writtenID = try XCTUnwrap(UUID(uuidString: id ?? ""))
+                XCTAssertTrue(paper.hasValue("0", within: 6))
+                writeStroke(y: 0.39, count: 1)
+                XCUIDevice.shared.press(.home)
             } else {
                 offer.tap()
                 XCTAssertTrue(close.becomesHittable(within: 8))
@@ -148,8 +184,47 @@ extension SettingsNavigationTests {
             XCTAssertTrue(create.becomesHittable(within: 8))
             XCTAssertFalse(close.exists)
             XCTAssertFalse(offer.exists, "Returning students can replay from Settings; do not prompt again.")
+            if let writtenID {
+                let saved = app.buttons["library-board-\(writtenID)"].firstMatch
+                XCTAssertTrue(saved.becomesHittable(within: 8))
+                saved.tap()
+                XCTAssertTrue(paper.hasValue("1", within: 8))
+                writeStroke(y: 0.51, count: 2)
+            }
             app.terminate()
         }
+    }
+
+    @MainActor
+    func testFormulaOverwriteCanBeDismissedThenExplicitlyAccepted() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES", "--fixture-formula"]
+        app.launch()
+        func tap(_ name: String) {
+            let button = app.buttons[name].firstMatch
+            XCTAssertTrue(button.becomesHittable(within: 12), name)
+            button.tap()
+        }
+        tap("library-create")
+        tap("tool-search")
+        tap("应用修改")
+        let replace = app.buttons["替换公式"].firstMatch
+        XCTAssertTrue(replace.becomesHittable(within: 6))
+        // Regular-width iPad shows a popover and can omit the cancel row.
+        let cancel = app.buttons["取消"].firstMatch
+        if cancel.exists && cancel.isHittable { cancel.tap() }
+        else { app.coordinate(withNormalizedOffset: .init(dx: 0.08, dy: 0.12)).tap() }
+        XCTAssertTrue(replace.waitForNonExistence(timeout: 6))
+        tap("应用修改")
+        tap("替换公式")
+        XCTAssertTrue(app.buttons["应用修改"].waitForNonExistence(timeout: 6))
+        tap("chat-close")
+        tap("undo-action")
+        XCTAssertTrue(app.buttons["undo-action"].firstMatch.becomesEnabled(within: 6),
+                      "Undoing the replacement must leave the inserted sheet")
+        tap("redo-action")
     }
 
     @MainActor
@@ -164,43 +239,43 @@ extension SettingsNavigationTests {
             return control
         }
         button("library-create").tap()
-        for round in 0..<2 {
-            button("tool-search").tap()
-            let close = button("chat-close")
-            XCTAssertTrue(close.isHittable)
-            XCTAssertFalse(app.buttons["助教模式"].exists)
-            if round == 0 {
-                button("chat-more").tap()
-                // The native iPad menu exposes this row by its localized
-                // label, not the SwiftUI identifier attached to the action.
-                let preferences = button("助教偏好")
-                XCTAssertTrue(preferences.isHittable)
-                preferences.tap()
-                let sheet = app.navigationBars["助教偏好"]
-                XCTAssertTrue(sheet.appears(within: 6))
-                button("取消").tap()
-                XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
-            }
-            if round == 1 {
-                XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.exists)
-                for manual in ["数学与经济学作图", "AI 整理草图", "AI 模型", "搜索画板", "chat-capture"] {
-                    XCTAssertFalse(app.buttons[manual].firstMatch.exists, "Unexpected front-row control: \(manual)")
-                }
-                button("chat-more").tap()
-                XCTAssertTrue(button("搜索画板").exists)
-                button("本次提问资料").tap()
-                XCTAssertTrue(app.images["chat-review-image"].firstMatch.appears(within: 8))
-                button("chat-review-done").tap()
-            }
-            let minimize = button("chat-minimize")
-            XCTAssertTrue(minimize.isHittable)
-            minimize.tap()
-            XCTAssertTrue(app.buttons["chat-minimize"].waitForNonExistence(timeout: 6))
-            XCTAssertEqual(app.state, .runningForeground)
-            button("tool-search").tap()
-            button("chat-close").tap()
-            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        button("tool-search").tap()
+        let close = button("chat-close")
+        XCTAssertTrue(close.isHittable)
+        XCTAssertFalse(app.buttons["助教模式"].exists)
+        attachPreview(app, "Canvas assistant")
+        button("chat-more").tap()
+        // The native iPad menu exposes this row by its localized
+        // label, not the SwiftUI identifier attached to the action.
+        let preferences = button("助教偏好")
+        XCTAssertTrue(preferences.isHittable)
+        preferences.tap()
+        let sheet = app.navigationBars["助教偏好"]
+        XCTAssertTrue(sheet.appears(within: 6))
+        button("取消").tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
+        let minimize = button("chat-minimize")
+        XCTAssertTrue(minimize.isHittable)
+        minimize.tap()
+        XCTAssertTrue(app.buttons["chat-minimize"].waitForNonExistence(timeout: 6))
+        XCTAssertEqual(app.state, .runningForeground)
+        button("tool-search").tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.exists)
+        for manual in ["数学与经济学作图", "AI 整理草图", "AI 模型", "搜索画板", "chat-capture"] {
+            XCTAssertFalse(app.buttons[manual].firstMatch.exists, "Unexpected front-row control: \(manual)")
         }
+        button("chat-more").tap()
+        XCTAssertTrue(button("搜索画板").exists)
+        button("本次提问资料").tap()
+        XCTAssertTrue(app.images["chat-review-image"].firstMatch.appears(within: 8))
+        button("chat-review-done").tap()
+        button("chat-close").tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        button("tool-search").tap()
+        XCTAssertTrue(button("chat-minimize").isHittable)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.exists)
+        button("chat-close").tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(button("tool-pencil").isHittable)
     }
 }
@@ -216,7 +291,7 @@ extension SettingsNavigationTests {
         app.launch()
 
         func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-            XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 12),
+            XCTAssertTrue(control.becomesHittable(within: 12),
                           "Missing or obstructed control: \(control)", file: file, line: line)
             control.tap()
         }
@@ -229,8 +304,7 @@ extension SettingsNavigationTests {
         let history = app.navigationBars["历史版本"].firstMatch
         let surface = app.descendants(matching: .any)["writing-surface"].firstMatch
         func ink(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
-            let result = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", String(count)), object: surface)
-            XCTAssertEqual(XCTWaiter.wait(for: [result], timeout: 10), .completed,
+            XCTAssertTrue(surface.hasValue(String(count), within: 10),
                            "Expected \(count) stored pencil strokes.", file: file, line: line)
         }
         func draw(from start: CGVector, to end: CGVector) {
@@ -248,13 +322,13 @@ extension SettingsNavigationTests {
             let content = app.scrollViews.containing(.switch, identifier: "icloud-auto-backup").firstMatch
             for _ in 0..<2 where content.exists && !entry.isHittable { content.swipeUp() }
             tap(entry)
-            XCTAssertTrue(history.waitForExistence(timeout: 10))
+            XCTAssertTrue(history.appears(within: 10))
         }
         func closeHistoryAndSettings() {
             tap(history.buttons["完成"].firstMatch)
             XCTAssertTrue(history.waitForNonExistence(timeout: 8))
             tap(button("settings-close"))
-            XCTAssertTrue(pencil.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(pencil.becomesHittable(within: 10))
         }
 
         tap(button("library-create"))
@@ -268,11 +342,11 @@ extension SettingsNavigationTests {
         tap(rename.buttons["保存"].firstMatch)
 
         // Follow the same finger-input interaction used by the writing tests.
-        XCTAssertTrue(pencil.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(pencil.becomesHittable(within: 10))
         if !pencil.isSelected { tap(pencil) }
         tap(pencil)
         let finger = app.switches["finger-input"].firstMatch
-        XCTAssertTrue(finger.waitForExistence(timeout: 8))
+        XCTAssertTrue(finger.appears(within: 8))
         if finger.value as? String == "1" { tap(pencil) }
         else { finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap() }
         XCTAssertTrue(finger.waitForNonExistence(timeout: 6))
@@ -286,40 +360,40 @@ extension SettingsNavigationTests {
         // Require a loaded history (not an error) without assuming it is empty.
         let listing = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label CONTAINS %@",
                                                      "尚无历史版本", "这本笔记的版本文件合计")).firstMatch
-        XCTAssertTrue(listing.waitForExistence(timeout: 8))
+        XCTAssertTrue(listing.appears(within: 8))
         XCTAssertEqual(manual.count, 0)
         XCTAssertFalse(app.buttons["history-list-retry"].exists)
         tap(button("保存当前版本"))
-        XCTAssertTrue(app.staticTexts["当前版本已保存在本机。"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertTrue(containsText("这本笔记的版本文件合计").waitForExistence(timeout: 8))
-        XCTAssertTrue(containsText("手动 1 个").waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["当前版本已保存在本机。"].firstMatch.appears(within: 8))
+        XCTAssertTrue(containsText("这本笔记的版本文件合计").appears(within: 8))
+        XCTAssertTrue(containsText("手动 1 个").appears(within: 8))
         XCTAssertFalse(app.staticTexts["尚无历史版本"].exists)
         closeHistoryAndSettings()
 
         draw(from: .init(dx: 0.38, dy: 0.51), to: .init(dx: 0.55, dy: 0.58))
         ink(2)
         openHistory()
-        XCTAssertTrue(manual.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(manual.firstMatch.appears(within: 8))
         XCTAssertEqual(manual.count, 1, "Only the intentionally created manual snapshot should be offered.")
         tap(manual.firstMatch)
         let preview = app.navigationBars["版本预览"].firstMatch
-        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        XCTAssertTrue(preview.appears(within: 8))
         let restore = preview.buttons["history-preview-restore"].firstMatch
         XCTAssertTrue(restore.wait(for: \.isEnabled, toEqual: true, timeout: 12))
         tap(restore)
-        XCTAssertTrue(containsText("另存到当前空间？").waitForExistence(timeout: 8))
+        XCTAssertTrue(containsText("另存到当前空间？").appears(within: 8))
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@",
                                                          "恢复为本机副本", "history-preview-restore")).firstMatch
         tap(confirm)
         XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
-        XCTAssertTrue(containsText("已另存为本机恢复副本。当前画板保持不变。").waitForExistence(timeout: 8))
+        XCTAssertTrue(containsText("已另存为本机恢复副本。当前画板保持不变。").appears(within: 8))
         closeHistoryAndSettings()
         ink(2) // Restore must not replace or switch the visible original.
         tap(button("go-home"))
 
         let original = shelf.matching(NSPredicate(format: "label == %@", title)).firstMatch
         let copy = shelf.matching(NSPredicate(format: "label == %@", "恢复副本 · " + title)).firstMatch
-        XCTAssertTrue(original.waitForExistence(timeout: 10))
+        XCTAssertTrue(original.appears(within: 10))
         let originalID = original.identifier
         // The restored copy is appended, not moved into the current notebook's
         // slot. Reveal that exact tile even after other UI tests add notebooks.
@@ -328,7 +402,7 @@ extension SettingsNavigationTests {
             for _ in 0..<6 where !tile.isHittable && grid.isHittable {
                 if towardEnd { grid.swipeUp() } else { grid.swipeDown() }
             }
-            XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 10),
+            XCTAssertTrue(tile.becomesHittable(within: 10),
                           "The named notebook did not appear in the shelf.", file: file, line: line)
         }
         reveal(copy, towardEnd: true)
@@ -339,7 +413,7 @@ extension SettingsNavigationTests {
         // notebook contents, not a rendered preview or a shared drawing object.
         app.terminate()
         app.launch()
-        XCTAssertTrue(button("library-create").waitForExistence(timeout: 15))
+        XCTAssertTrue(button("library-create").appears(within: 15))
         reveal(button(copyID), towardEnd: true)
         tap(button(copyID)); ink(1)
         tap(button("go-home"))
