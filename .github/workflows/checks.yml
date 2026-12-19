@@ -42,13 +42,17 @@ env:
   PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
 jobs:
-  verify:
+  static:
     if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64, miles-web]
-    timeout-minutes: 25
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 10
+    outputs:
+      web: ${{ steps.route.outputs.web }}
+      server: ${{ steps.route.outputs.server }}
+      shared: ${{ steps.route.outputs.shared }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        env:
+        env: &checkout-auth
           GIT_CONFIG_COUNT: '2'
           GIT_CONFIG_KEY_0: credential.helper
           GIT_CONFIG_VALUE_0: ''
@@ -69,43 +73,6 @@ jobs:
         run: python3 -B -m unittest discover -s tools/ci -p 'test_check_pr.py'
       - name: Check native test-plan coverage without an SDK
         run: python3 ios/ci/check-test-plans.py
-      - name: Prepare persistent Web dependencies on the CI volume
-        if: steps.route.outputs.shared == 'true'
-        run: bash tools/ci/mac-cache.sh web
-      - name: Check the current and previous renderers in parallel
-        if: steps.route.outputs.web == 'true'
-        run: |
-          bun run check &
-          current=$!
-          bun run check:previous
-          wait "$current"
-      - name: Verify shared resources
-        if: steps.route.outputs.shared == 'true'
-        run: bun run check:shared
-      - name: Verify the server and native assistant contract
-        if: steps.route.outputs.server == 'true'
-        run: |
-          bun run build:server
-          bun run test:server
-          node tests/assistant/ipad-tutor.mjs
-      - name: Verify file and ink compatibility
-        if: steps.route.outputs.web == 'true'
-        run: |
-          bun tests/documents/segmented-backup.ts
-          bun tests/canvas/history.ts
-          bun tests/canvas/navigation.ts
-          node tests/ink/ink-stability.mjs
-      - name: Build Web assets while preparing the browsers
-        if: steps.route.outputs.web == 'true'
-        run: |
-          bun run playwright install chromium webkit &
-          browsers=$!
-          bun run build
-          wait "$browsers"
-      - run: bun run test:smoke
-        if: steps.route.outputs.web == 'true'
-      - run: node tests/ui/board-home.mjs
-        if: steps.route.outputs.web == 'true'
       - name: Verify CI scripts with isolated fixtures
         if: steps.route.outputs.ci == 'true' || (github.event_name == 'workflow_dispatch' && inputs.extra_suite == 'ci')
         run: |
@@ -113,11 +80,61 @@ jobs:
           TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)
           [[ "$TMPDIR" == /Volumes/CI-Storage/* ]] || exit 1
           bash -n ios/ci/test.sh
+          bash -n tools/ci/install-light-runners.sh
           python3 -B -m unittest discover -s tools/ci -p 'test_*.py' &
           tools=$!
           python3 -B -m unittest discover -s ios/ci -p 'test_*.py'
           wait "$tools"
           python3 -B .github/actions/ios-package-archive-cache/test_archive.py
+
+  verify:
+    needs: static
+    if: needs.static.outputs.shared == 'true' || needs.static.outputs.web == 'true' || needs.static.outputs.server == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, macOS, ARM64, miles-web]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Prepare persistent Web dependencies on the CI volume
+        if: needs.static.outputs.shared == 'true'
+        run: bash tools/ci/mac-cache.sh web
+      - name: Check the current and previous renderers in parallel
+        if: needs.static.outputs.web == 'true'
+        run: |
+          bun run check &
+          current=$!
+          bun run check:previous
+          wait "$current"
+      - name: Verify shared resources
+        if: needs.static.outputs.shared == 'true'
+        run: bun run check:shared
+      - name: Verify the server and native assistant contract
+        if: needs.static.outputs.server == 'true'
+        run: |
+          bun run build:server
+          bun run test:server
+          node tests/assistant/ipad-tutor.mjs
+      - name: Verify file and ink compatibility
+        if: needs.static.outputs.web == 'true'
+        run: |
+          bun tests/documents/segmented-backup.ts
+          bun tests/canvas/history.ts
+          bun tests/canvas/navigation.ts
+          node tests/ink/ink-stability.mjs
+      - name: Build Web assets while preparing the browsers
+        if: needs.static.outputs.web == 'true'
+        run: |
+          bun run playwright install chromium webkit &
+          browsers=$!
+          bun run build
+          wait "$browsers"
+      - run: bun run test:smoke
+        if: needs.static.outputs.web == 'true'
+      - run: node tests/ui/board-home.mjs
+        if: needs.static.outputs.web == 'true'
       - name: Run the requested additional test group
         if: github.event_name == 'workflow_dispatch' && inputs.extra_suite != 'standard' && inputs.extra_suite != 'ci'
         env:

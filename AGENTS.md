@@ -10,7 +10,7 @@
 - 减少重复提交。相同 PR 的更新会替代旧验证。重跑只针对确实失败的任务，分片试点须重新运行整组。
 - 仅维护已登记的 CI 脚本时先看轻量检查摘要。单独复现原生失败可用 `gh workflow run ios-recheck.yml --ref <分支> -f suite=editor`，其他固定范围见[专项复测](docs/macos-runner.md#专项复测)。结果只属于所选分支和用例，不替代完整合并检查。
 
-专用 Mac 上的 `miles-ci` 执行 Xcode 27.3 和模拟器任务，`miles-web` 执行网页、服务端及说明检查。工作流只使用 `[self-hosted, macOS, ARM64, 对应标签]`。不要为个人分支单独引入其他执行平台。
+专用 Mac 上的 `miles-ci` 执行 Xcode 27.3 和模拟器任务，`miles-web` 执行网页、浏览器和服务端任务。两套 `miles-light` 执行 PR 说明、静态检查、差异分析和测试规划。未启用轻量池时这些任务由 `miles-web` 执行。工作流只使用 `[self-hosted, macOS, ARM64, 对应标签]`。不要为个人分支单独引入其他执行平台。
 
 ## 工作流程
 
