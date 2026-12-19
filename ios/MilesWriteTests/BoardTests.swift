@@ -2308,3 +2308,66 @@ extension BoardTests {
         XCTAssertEqual(try Data(contentsOf: sourceAudio), bytes)
     }
 }
+
+extension BoardTests {
+    func testRecoveryPublicationNeverUnlinksAReplacedOrPreexistingItem() throws {
+        let fm = FileManager.default, root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let stagedFolder = root.appending(path: "private-staging")
+        try fm.createDirectory(at: stagedFolder, withIntermediateDirectories: true)
+        let id = UUID(), filename = id.uuidString + ".mwpk"
+        let candidate = BoardStore(url: root.appending(path: filename), bookID: id)
+        let staged = BoardStore(url: stagedFolder.appending(path: filename), bookID: id)
+        let destAudio = candidate.url.appendingPathExtension("audio")
+        let other = root.appending(path: "other")
+        try fm.createDirectory(at: other, withIntermediateDirectories: false)
+        let witness = other.appending(path: "do-not-touch")
+        try Data([21]).write(to: witness, options: .withoutOverwriting)
+        let bytes = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 2, count: 32)
+        let clip = Recording.Clip(duration: 1, audio: bytes)
+        let edited = Board(blocks: [.init(kind: .recording, recording: Recording(clips: [clip]))])
+        try staged.save(edited, sharePDF: false)
+        try fm.createSymbolicLink(at: destAudio, withDestinationURL: other)
+        XCTAssertThrowsError(try candidate.publishFreshRecovery(from: staged, clipDigests: [clip.digest]) {
+            XCTFail("Never adopt an existing link.")
+        })
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: destAudio.path), other.path)
+        try fm.removeItem(at: destAudio) // remove only the fixture's verified link
+        // A pre-existing archive blocks the final name *after* publishing
+        // the audio. Only the transaction's earlier links may be rolled back.
+        try Data([23]).write(to: candidate.url, options: .withoutOverwriting)
+        XCTAssertThrowsError(try candidate.publishFreshRecovery(from: staged, clipDigests: [clip.digest]) {
+            XCTFail("Never replace an existing archive.")
+        })
+        XCTAssertEqual(try Data(contentsOf: candidate.url), Data([23]))
+        XCTAssertFalse(fm.fileExists(atPath: destAudio.path))
+        try fm.removeItem(at: candidate.url) // our [23] sentinel, in this temporary root only
+        // Missing attachment: fail before publishing the main checkpoint or
+        // invoking the shelf commit. The temporary donor remains a valid fixture.
+        let stagedAudio = staged.url.appendingPathExtension("audio").appending(path: clip.digest + ".m4a")
+        let unavailable = stagedFolder.appending(path: "unavailable-audio-fixture")
+        try fm.moveItem(at: stagedAudio, to: unavailable)
+        XCTAssertThrowsError(try candidate.publishFreshRecovery(from: staged, clipDigests: [clip.digest]) {
+            XCTFail("Cannot publish an incomplete copy.")
+        })
+        XCTAssertFalse(fm.fileExists(atPath: destAudio.path))
+        XCTAssertFalse(fm.fileExists(atPath: candidate.url.path))
+        XCTAssertEqual(try Data(contentsOf: unavailable), bytes)
+        try fm.moveItem(at: unavailable, to: stagedAudio)
+        let unknown = destAudio.appending(path: "not-ours")
+        let replaced = destAudio.appending(path: clip.digest + ".m4a")
+        XCTAssertThrowsError(try candidate.publishFreshRecovery(from: staged, clipDigests: [clip.digest]) { () -> Void in
+            // Simulate replacement after publication. A same-named regular file
+            // is not proof of ownership. Also leave an unrelated item in the directory.
+            try fm.removeItem(at: replaced)
+            try Data([22]).write(to: replaced, options: .withoutOverwriting)
+            try fm.createSymbolicLink(at: unknown, withDestinationURL: witness)
+            throw CocoaError(.fileWriteUnknown)
+        })
+        XCTAssertEqual(try Data(contentsOf: replaced), Data([22]))
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: unknown.path), witness.path)
+        XCTAssertEqual(try Data(contentsOf: witness), Data([21]))
+        XCTAssertFalse(fm.fileExists(atPath: candidate.url.path))
+        XCTAssertEqual(try staged.load().blocks.first?.recording?.clips.first?.audio, bytes)
+    }
+}
