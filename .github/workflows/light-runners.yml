@@ -1,0 +1,120 @@
+name: 专用 Mac 运行器管理
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 安装或核对轻量运行器，或单独配置第二个模拟器运行器
+        required: true
+        type: choice
+        default: verify
+        options: [verify, install, install-simulator, verify-simulator]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-light-administration
+  cancel-in-progress: false
+
+env:
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  GIT_TERMINAL_PROMPT: '0'
+
+jobs:
+  install:
+    if: (inputs.operation == 'install' || inputs.operation == 'install-simulator') && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: [self-hosted, macOS, ARM64, miles-web]
+    environment: mac-light-setup
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: &checkout-auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 核对当前主分支并校验官方安装包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
+          bash tools/ci/install-light-runners.sh download
+      - name: 仅注册所选的本仓库服务
+        env:
+          RUNNER_SETUP: ${{ inputs.operation }}
+          LIGHT_REGISTRATION: ${{ secrets.LIGHT_REGISTRATION }}
+        run: bash tools/ci/install-light-runners.sh install
+
+  verify:
+    if: inputs.operation == 'verify' && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2]
+    runs-on: [self-hosted, macOS, ARM64, miles-light, "miles-light-${{ matrix.slot }}"]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: 确认工作目录隔离并运行实际静态检查
+        env:
+          SLOT: ${{ matrix.slot }}
+        run: |
+          set -euo pipefail
+          root="/Volumes/CI-Storage/Goodnotebility-Light-$SLOT/_work"
+          for path in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE"; do
+            [[ $(cd "$path" && pwd -P) == "$root/"* ]] || exit 1
+          done
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          git diff --stat HEAD^ HEAD
+          gh --version
+          uconv --version
+          node -v
+          jq --version
+          python3 -B ios/ci/check-test-plans.py
+          python3 -B -m unittest discover -s tools/ci -p 'test_check_pr.py'
+          python3 -B -m unittest discover -s tools/ci -p 'test_pr_scope.py'
+          echo "轻量运行器 $SLOT 已核对独立工作目录、临时目录、工具目录、测试计划与调度规则。" >> "$GITHUB_STEP_SUMMARY"
+
+  simulator:
+    if: inputs.operation == 'verify-simulator' && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, miles-sim-2]
+    timeout-minutes: 5
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - name: 仅从当前主线读取预检脚本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) == "$GITHUB_SHA" ]]
+          gh api --header 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/tools/ci/mac_host_preflight.py?ref=$GITHUB_SHA" > preflight.py
+          test -s preflight.py
+      - name: 核对第二个运行器的独立目录、工具链与模拟器模板
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          root=/Volumes/CI-Storage/Goodnotebility-Simulator-2/_work
+          for dir in "$GITHUB_WORKSPACE" "$RUNNER_TOOL_CACHE" "$RUNNER_TEMP"; do
+            [[ $(cd "$dir" && pwd -P) == "$root/"* ]]
+          done
+          python3 -I preflight.py --work-volume "$RUNNER_TOOL_CACHE" --host-job-slots 2 \
+            --simulators-per-runner 1 --xcode-build 27C47 --sdk-version 27.3 --sdk-build 24C60
+          xcrun simctl list devices available --json | jq -e \
+            '.devices["com.apple.CoreSimulator.SimRuntime.iOS-27-3"] | any(.name == "iPad Pro 13-inch (M4)")'
+          node -v
+          pod --version
+          echo "第二个运行器已核对独立工作目录、Xcode、SDK 和可用模板。未启动模拟器。" >> "$GITHUB_STEP_SUMMARY"

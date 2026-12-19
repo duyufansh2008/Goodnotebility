@@ -26,7 +26,7 @@ def key(value):
 
 def profile(identity, simulator):
     return key([1, identity["xcode"], identity["sdk"], identity["arch"], identity["config"],
-                "xcode-27", simulator["runtime"], simulator["build"], simulator["type"]])
+                "miles-ci", simulator["runtime"], simulator["build"], simulator["type"]])
 
 
 def rows_for(plan):
@@ -74,7 +74,7 @@ def samples(run, payload):
                 or job.get("head_sha") != run["head_sha"] or job.get("head_branch") != "main"
                 or job.get("run_attempt", run["run_attempt"]) != run["run_attempt"]
                 or job.get("status") != "completed" or job.get("conclusion") != "success"
-                or "xcode-27" not in job.get("labels", [])):
+                or "miles-ci" not in job.get("labels", [])):
             return []
         # Record occupied job time (setup + tests + cleanup), not CPU time or
         # invented per-test durations. Whole groups keep their own fresh Mac.
