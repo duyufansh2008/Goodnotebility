@@ -20,10 +20,10 @@ HELPERS = {
     # Existing namesake of a standard module; do not silently trust changed code.
     "profile.py": "13854000cc10ef17101fad3c1f817eb7836d2327",
     "pr_tests.py": "04c7d2b602476bfe3478358afac353d7984b8d47",
-    "shard_schedule.py": "b4c9acb46009c9d5e8086ed351da542657da52d9",
-    "sim_products.py": "06ec6ba944e10f9287b425585ab452dfcacbd50d",
-    "split_pilot.py": "ee596b7cb4be3dec2eb70fbe48251111389028ba",
-    "test_shards.py": "f26243a1a69e36165c7c3e268ab74a26a9b98ec7",
+    "shard_schedule.py": "6aaf86db80e4ea4db3a63ba7dae452a829d895a3",
+    "sim_products.py": "51a8db2f6f77f906f2f1ea2615736bcab3b27749",
+    "split_pilot.py": "436c79e5be5c553e93c2fdd61f70c6f7474d65c5",
+    "test_shards.py": "92bfe6b0a0df69e770eec03bd8d84bba08bb1319",
 }
 ROOTS = ("ios/ci", "ios/MilesWriteTests", "ios/MilesWriteUITests", "ios/TestPlans",
          "ios/MilesWrite.xcodeproj/xcshareddata/xcschemes")

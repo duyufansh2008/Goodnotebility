@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       sparse_plan_checkout:
-        description: "Use a verified sparse checkout for the Linux matrix planner only"
+        description: "Use a verified sparse checkout for the matrix planner only"
         type: boolean
         required: false
         default: false
@@ -26,10 +26,18 @@ on:
 permissions:
   contents: read
 
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
 jobs:
   # No checkout: release independent jobs only after validating the dispatch itself.
   authorize:
-    runs-on: ubuntu-24.04
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 5
     outputs:
       attempt: ${{ steps.trust.outputs.attempt }}
@@ -52,7 +60,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -63,18 +71,21 @@ jobs:
         id: narrow
         if: inputs.sparse_plan_checkout
         env:
+          GH_TOKEN: ${{ github.token }}
           GIT_TERMINAL_PROMPT: '0'
         run: |
           set -euo pipefail
-          # This is the public repository verified by authorize. No token or
-          # persisted credential is supplied for this optional read-only clone.
+          # Partial clones may fetch more objects during checkout. Keep auth step-local.
+          export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
+          export GIT_CONFIG_KEY_1=credential.https://github.com.helper GIT_CONFIG_VALUE_1='!gh auth git-credential'
+          cd "$RUNNER_TEMP"
           if [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-            git -c credential.helper= clone --quiet --no-checkout --filter=blob:none --depth=1 --no-tags --single-branch --branch main \
+            git clone --quiet --no-checkout --filter=blob:none --depth=1 --no-tags --single-branch --branch main \
               https://github.com/duyufansh2008/Goodnotebility.git narrow-plan &&
             [[ "$(git -C narrow-plan rev-parse HEAD)" == "$GITHUB_SHA" ]] &&
-            git -C narrow-plan -c credential.helper= sparse-checkout set --cone tools/ci ios/ci ios/MilesWriteTests ios/MilesWriteUITests \
+            git -C narrow-plan sparse-checkout set --cone tools/ci ios/ci ios/MilesWriteTests ios/MilesWriteUITests \
               ios/TestPlans ios/MilesWrite.xcodeproj/xcshareddata/xcschemes &&
-            git -C narrow-plan -c credential.helper= checkout --quiet --detach "$GITHUB_SHA" &&
+            git -C narrow-plan checkout --quiet --detach "$GITHUB_SHA" &&
             (cd narrow-plan && python3 -I -B tools/ci/prove_plan_checkout.py "$GITHUB_SHA"); then
             echo 'verified=true' >> "$GITHUB_OUTPUT"
           else
@@ -83,12 +94,19 @@ jobs:
       - name: Check out the full tree for the default or fallback plan
         if: steps.narrow.outputs.verified != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: &checkout-auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
         with:
           ref: ${{ github.sha }}
           path: full-plan
           persist-credentials: false
       - id: plan
-        working-directory: ${{ steps.narrow.outputs.verified == 'true' && 'narrow-plan' || 'full-plan' }}
+        working-directory: ${{ steps.narrow.outputs.verified == 'true' && format('{0}/narrow-plan', runner.temp) || 'full-plan' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -98,14 +116,15 @@ jobs:
   static:
     needs: authorize
     if: needs.authorize.outputs.attempt == github.run_attempt
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify native resource parity and test plan inventory without a Mac
+      - name: Verify native resource parity and test plan inventory without Xcode
         run: |
           node ios/ci/icons.mjs --check
           node ios/ci/journal.mjs --check
@@ -117,10 +136,8 @@ jobs:
   products:
     needs: authorize
     if: needs.authorize.outputs.attempt == github.run_attempt
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 45
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     outputs:
       id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.build.outputs.products_sha256 }}
@@ -129,9 +146,11 @@ jobs:
       attempt: ${{ steps.build.outputs.attempt }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - run: bash tools/ci/mac-cache.sh split
       - name: Optionally restore verified public package archive
         uses: ./.github/actions/ios-package-archive-cache
         with:
@@ -165,22 +184,22 @@ jobs:
     # Do not mix experimental Core timings into the serial scheduler's samples.
     name: "iPad ${{ matrix.id }} [t1:${{ needs.products.outputs.profile }}:${{ matrix.inventory }}]${{ inputs.parallel_core && matrix.id == 'core' && ' Core×2' || '' }}${{ inputs.prewarm_simulator && ' Prewarm' || '' }}"
     needs: [plan, products]
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix: ${{ fromJSON(needs.plan.outputs.orders)[needs.products.outputs.profile] || fromJSON(needs.plan.outputs.matrix) }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       SHARD: ${{ matrix.id }}
       SIM_SPEC: ${{ needs.products.outputs.simulator }}
       MILES_PREWARM_SIMULATOR: ${{ inputs.prewarm_simulator && 'true' || 'false' }}
-      # Private pools must attest that the whole VM is discarded after each job.
-      MILES_DISPOSABLE_MAC: ${{ vars.MILES_DISPOSABLE_XCODE_27 }}
+      # This Mac persists across jobs. Never assert disposable-worker isolation.
+      MILES_DISPOSABLE_MAC: 'false'
       TEST_RUNNER_MILESWRITE_PREVIEWS: '0'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -239,9 +258,9 @@ jobs:
           retention-days: 3
 
   verdict:
-    if: always()
+    if: always() && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
     needs: [authorize, plan, static, products, shard]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 5
     steps:
       - name: Reject a skipped, failed or cancelled prerequisite
@@ -250,6 +269,7 @@ jobs:
         run: |
           jq -e 'keys == ["authorize","plan","products","shard","static"] and all(.[]; .result == "success")' <<< "$RESULTS" >/dev/null
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
         with:
           ref: ${{ github.sha }}
           persist-credentials: false

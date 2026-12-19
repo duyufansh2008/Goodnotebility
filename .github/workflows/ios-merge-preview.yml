@@ -11,20 +11,32 @@ permissions:
   contents: read
   pull-requests: read
 
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
 jobs:
   verify:
     name: Combined iPad XCTest
-    if: github.event_name != 'push' || (github.event.created && !github.event.deleted)
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && (github.event_name == 'merge_group' || (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.created && !github.event.deleted))
     # The personal preview lane is serial. A native queue owns its own group membership.
     concurrency:
       group: ios-combined-${{ github.event_name == 'push' && 'personal-main' || github.sha }}
       queue: max
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 60
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -50,6 +62,7 @@ jobs:
               echo "pr=$number" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;
           esac
+      - run: bash tools/ci/mac-cache.sh simulator
       - name: Test exact combined commit
         run: ios/ci/test.sh full
       - name: Confirm preview still matches main and the approved PR head

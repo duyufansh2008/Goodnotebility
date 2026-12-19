@@ -9,29 +9,51 @@ case "$mode" in
   *) echo "Expected verify, unsigned or adhoc" >&2; exit 1 ;;
 esac
 mkdir -p build
-work=$(mktemp -d "$PWD/build/package.XXXXXXXX")
 artifact="MilesWrite-$mode.ipa"
-trap 'rm -rf "$work"' EXIT
-# Integrate the device SDK in a disposable copy. Keep the SPM-only project
-# usable on Apple Silicon simulators, which Google does not ship a slice for.
-mkdir "$work/device"
-for item in Podfile MilesWrite.xcodeproj MilesWrite MilesWriteTests MilesWriteUITests StudyWidget NoteOCR; do
-  ditto "$item" "$work/device/$item"
-done
-# The project reads the same tutor prompts as the server from a sibling shared directory.
-mkdir "$work/shared"
-ditto ../shared/tutor-prompts.json "$work/shared/tutor-prompts.json"
-(
-  cd "$work/device"
-  export MILES_DEVICE_COPY=1 MILES_DEVICE_MODE="$mode" COCOAPODS_DISABLE_STATS=true
-  unset IOS_DISTRIBUTION_P12_BASE64 IOS_P12_PASSWORD IOS_ADHOC_PROFILE_BASE64 IOS_WIDGET_ADHOC_PROFILE_BASE64
-  if [[ -f "$OLDPWD/Podfile.lock" ]]; then
-    cp "$OLDPWD/Podfile.lock" .
-    pod install --deployment
+# Only the ordinary unsigned verification lane reuses the generated workspace.
+# All IPA exports, signing material and local builds stay in disposable directories.
+if [[ $mode == verify && -n ${MILES_DEVICE_CACHE:-} ]]; then
+  work="$MILES_DEVICE_CACHE"
+  [[ "$work" == "${RUNNER_TOOL_CACHE:?}/Goodnotebility/v1/"*/Xcode-27C47/device && -n "$source_revision" ]]
+  mkdir -p "$work"
+  key=$( { git ls-tree -r HEAD -- Podfile Podfile.lock MilesWrite.xcodeproj ci/package.sh; pod --version; } |
+    shasum -a 256 | cut -d' ' -f1)
+  if [[ -f "$work/pods.key" && $(cat "$work/pods.key") == "$key" &&
+        -f "$work/device/MilesWrite.xcworkspace/contents.xcworkspacedata" &&
+        -f "$work/device/Pods/Pods.xcodeproj/project.pbxproj" ]] &&
+        cmp -s "$work/device/Podfile.lock" "$work/device/Pods/Manifest.lock"; then
+    echo 'Reusing CocoaPods workspace'
   else
-    pod install
+    rm -f "$work/pods.key"
+    rm -rf "$work/device" "$work/DerivedData"
   fi
-)
+  if [[ -d "$work/DerivedData/Build" ]]; then echo 'Reusing device DerivedData'; fi
+else
+  work=$(mktemp -d "$PWD/build/package.XXXXXXXX")
+  trap 'rm -rf "$work"' EXIT
+fi
+# Mirror only the current source trees. Preserve unchanged mtimes for Xcode.
+mkdir -p "$work/device" "$work/shared"
+for item in MilesWrite MilesWriteTests MilesWriteUITests StudyWidget NoteOCR; do
+  rsync -rc --delete "$item/" "$work/device/$item/"
+done
+rsync -c ../shared/tutor-prompts.json "$work/shared/"
+if [[ ! -f "$work/pods.key" ]]; then
+  ditto Podfile "$work/device/Podfile"
+  ditto MilesWrite.xcodeproj "$work/device/MilesWrite.xcodeproj"
+  (
+    cd "$work/device"
+    export MILES_DEVICE_COPY=1 MILES_DEVICE_MODE="$mode" COCOAPODS_DISABLE_STATS=true
+    unset IOS_DISTRIBUTION_P12_BASE64 IOS_P12_PASSWORD IOS_ADHOC_PROFILE_BASE64 IOS_WIDGET_ADHOC_PROFILE_BASE64
+    if [[ -f "$OLDPWD/Podfile.lock" ]]; then
+      cp "$OLDPWD/Podfile.lock" .
+      pod install --deployment
+    else
+      pod install
+    fi
+  )
+  if [[ -n ${key:-} ]]; then echo "$key" > "$work/pods.key"; fi
+fi
 # Keep all bundled binary notices with the device app.
 for sdk in MLKitCommon MLKitDigitalInkRecognition MLKitMDD; do
   if [[ -f "$work/device/Pods/$sdk/NOTICES" ]]; then
@@ -41,6 +63,9 @@ done
 build=(xcodebuild -workspace "$work/device/MilesWrite.xcworkspace" -scheme MilesWrite -configuration Release
        -destination 'generic/platform=iOS' -derivedDataPath "$work/DerivedData"
        CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" "GOODNOTEBILITY_SOURCE_SHA=$source_revision")
+if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then
+  build+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH")
+fi
 if [[ $mode != adhoc ]]; then
   "${build[@]}" build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
   app="$work/DerivedData/Build/Products/Release-iphoneos/MilesWrite.app"

@@ -10,27 +10,44 @@ concurrency:
   group: ios-exact-main-sim-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
 jobs:
   simulator:
-    if: github.event.created && !github.event.deleted
-    runs-on: xcode-27
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.created && !github.event.deleted
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 60
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
       - name: Bind empty carrier to exact current main
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 ios/ci/test_main_simulator.py
           python3 ios/ci/main_simulator.py bind
+      - run: bash tools/ci/mac-cache.sh simulator
       - name: Test exact main on iPad
         id: tests
         run: ios/ci/test.sh full
       - name: Ensure main and test ref are unchanged
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python3 ios/ci/main_simulator.py confirm
       - name: Save full XCTest counts at the tested main commit
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

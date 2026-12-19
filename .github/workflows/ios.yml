@@ -3,9 +3,9 @@ on:
   push:
     branches: [main, feature/write-ios, 'release/ios-*']
     tags: ['ios-v*']
-    paths: ['ios/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', '.github/workflows/ios.yml', 'tools/ci/mac-cache.sh', 'tools/ci/mac_host_preflight.py']
   pull_request:
-    paths: ['ios/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', '.github/workflows/ios.yml', 'tools/ci/mac-cache.sh', 'tools/ci/mac_host_preflight.py']
   workflow_dispatch:
     inputs:
       unsigned_ipa:
@@ -26,13 +26,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
 jobs:
   simulator:
     # Never check out a fork PR on the repository's Xcode runner.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: xcode-27
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 45
     permissions:
       contents: read
@@ -43,6 +47,13 @@ jobs:
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: &checkout-auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
         with:
           persist-credentials: false
           fetch-depth: 2  # Keep both parents of the tested PR merge commit.
@@ -52,6 +63,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ios/ci/main-test-proof.sh
+      - name: Prepare isolated simulator build cache
+        if: steps.prior.outputs.run == ''
+        run: bash tools/ci/mac-cache.sh simulator
       - name: Test on iPad simulator
         id: tests
         if: steps.prior.outputs.run == ''
@@ -95,11 +109,12 @@ jobs:
       group: ios-device-${{ github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main' && 'sign-main' || github.run_id }}
       queue: max
     # The Xcode runner only accepts PRs from branches in this repository.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: xcode-27
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
         with:
           persist-credentials: false
       - name: Select device verification or explicitly requested artifact
@@ -110,7 +125,8 @@ jobs:
         run: |
           mode=$(bash ios/ci/device-mode.sh)
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - run: xcodebuild -version
+      - name: Check Xcode and prepare device dependencies
+        run: bash tools/ci/mac-cache.sh device
       - name: Compare native icons and release history to web sources
         run: |
           node ios/ci/icons.mjs --check
@@ -160,13 +176,14 @@ jobs:
           retention-days: 14
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')
     needs: [build, simulator]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
         with:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -176,8 +193,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum -c MilesWrite-unsigned.ipa.sha256
-          flags=()
+          shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
+          flags=(--verify-tag)
           version="${GITHUB_REF_NAME#ios-v}"
           if [[ ! "$GITHUB_REF_NAME" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then flags+=(--prerelease); fi
           notes=$(mktemp)
@@ -193,6 +210,6 @@ jobs:
           fi
           printf '\n支持 iOS / iPadOS 17 及以上。IPA 未签名，安装前需自行签名。\n\n[更新日志](https://github.com/%s/blob/%s/ios/CHANGELOG.md) · [兼容性与使用说明](https://github.com/%s/blob/%s/ios/README.md)\n' \
             "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$notes"
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
             --title "Goodnotebility iOS $version" --notes-file "$notes" \
             MilesWrite-unsigned.ipa MilesWrite-unsigned.ipa.sha256

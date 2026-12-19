@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import mac_host_preflight as preflight
 
-ARGS = ["--work-volume", ".", "--xcode-build", "18B42", "--sdk-version", "27.1",
+ARGS = ["--work-volume", ".", "--xcode-build", "18B42", "--sdk-version", "27.3",
         "--sdk-build", "24B63", "--host-job-slots", "1"]  # synthetic, not real runner pins
 CPU = ("/usr/sbin/sysctl", "-n", "hw.physicalcpu")
 RAM = ("/usr/sbin/sysctl", "-n", "hw.memsize")
@@ -21,8 +21,8 @@ SDK_BUILD = ("/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-build-ver
 class HostPreflightTests(unittest.TestCase):
     def run_fixture(self, *, values=None, disk=64, system="Darwin", arch="arm64",
                     directory=True, extra=(), error=None):
-        probes = {CPU: "4", RAM: str(16 * preflight.GIB), XCODE: "Xcode 27.1\nBuild version 18B42",
-                  SDK: "27.1", SDK_BUILD: "24B63"}
+        probes = {CPU: "4", RAM: str(16 * preflight.GIB), XCODE: "Xcode 27.3\nBuild version 18B42",
+                  SDK: "27.3", SDK_BUILD: "24B63"}
         probes.update(values or {})
         with contextlib.ExitStack() as stack:
             def mock(target, **kwargs):
@@ -55,7 +55,7 @@ class HostPreflightTests(unittest.TestCase):
             ({"disk": 63}, "job volume"),
             ({"extra": ["--host-job-slots", "2"]}, "concurrent CI job"),
             ({"values": {XCODE: "Xcode 27.0\nBuild version 18B42"}}, "Xcode"),
-            ({"values": {XCODE: "Xcode 27.1\nBuild version 18B43"}}, "Xcode"),
+            ({"values": {XCODE: "Xcode 27.3\nBuild version 18B43"}}, "Xcode"),
             ({"values": {SDK: "27.0"}}, "--show-sdk-version"),
             ({"values": {SDK_BUILD: "24B64"}}, "--show-sdk-build-version"),
         ]

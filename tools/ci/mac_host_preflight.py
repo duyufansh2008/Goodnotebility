@@ -1,4 +1,4 @@
-"""Local readiness check for a proposed, isolated macOS CI worker. Never registers it."""
+"""Local readiness check for a private macOS CI worker. Never registers it."""
 
 import argparse
 import os
@@ -9,8 +9,8 @@ import subprocess
 import sys
 
 GIB = 1024**3
-XCODE_VERSION = "27.1"
-DEVELOPER_DIR = "/Applications/Xcode_27.1.app/Contents/Developer"
+XCODE_VERSION = "27.3"
+DEVELOPER_DIR = "/Applications/Xcode_27.3.app/Contents/Developer"
 
 
 def output(*args):

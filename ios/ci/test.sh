@@ -18,11 +18,31 @@ bundle="$out/Test.xcresult"
 printf 'XCTest %s: %s\n' "$suite" "$out"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'dir=ios/%s\n' "$out" >> "$GITHUB_OUTPUT"; fi
 
-device=$(xcrun simctl list devices available --json | jq -er '
-  [.devices | to_entries[] | select(.key | contains(".iOS-"))
-    | .key as $runtime | .value[] | select(.name | startswith("iPad"))
-    | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
-  | sort_by(.runtime, .udid) | last | .udid // error("no available iPad simulator")')
+derived=build/TestData
+if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
+  derived="$MILES_SIMULATOR_CACHE/DerivedData"
+  mkdir -p "$derived"
+  if [[ -d "$derived/Build" ]]; then echo 'Reusing simulator DerivedData'; fi
+  # A fresh device keeps XCTest away from the owner's apps and previous test accounts.
+  runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-3
+  xcrun simctl list runtimes --json | jq -e --arg rt "$runtime" \
+    '.runtimes[] | select(.identifier == $rt and .buildversion == "24C64" and .isAvailable)' >/dev/null
+  kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
+    'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
+  device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$kind" "$runtime")
+  [[ "$device" =~ ^[A-Fa-f0-9-]{36}$ ]]
+  cleanup_device() {
+    xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+    xcrun simctl delete "$device"
+  }
+  trap cleanup_device EXIT
+else
+  device=$(xcrun simctl list devices available --json | jq -er '
+    [.devices | to_entries[] | select(.key | contains(".iOS-"))
+      | .key as $runtime | .value[] | select(.name | startswith("iPad"))
+      | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
+    | sort_by(.runtime, .udid) | last | .udid // error("no available iPad simulator")')
+fi
 
 checks=()
 count=0
@@ -58,9 +78,12 @@ full|preview)
 esac
 export TEST_RUNNER_MILESWRITE_PREVIEWS=0
 if [[ "$suite" == preview ]]; then export TEST_RUNNER_MILESWRITE_PREVIEWS=1; fi
+if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then
+  checks+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH")
+fi
 xcodebuild test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-  -derivedDataPath build/TestData -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
+  -derivedDataPath "$derived" -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
 
 # A stale selector or empty test plan must not silently produce a green check.
 xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
@@ -78,7 +101,7 @@ fi
 if [[ "$suite" == preview ]]; then
   xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/Previews"
   xcrun simctl bootstatus "$device" -b
-  xcrun simctl install "$device" build/TestData/Build/Products/Debug-iphonesimulator/MilesWrite.app
+  xcrun simctl install "$device" "$derived/Build/Products/Debug-iphonesimulator/MilesWrite.app"
   xcrun simctl launch --terminate-running-process "$device" bar.miles.MilesWrite
   sleep 3  # Presentation artifact only; never used as a test assertion.
   xcrun simctl io "$device" screenshot "$out/iPad.png"
