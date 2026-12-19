@@ -1,0 +1,71 @@
+#!/bin/bash
+# One persistent runner, one job at a time. No cache lives inside the checkout.
+set -euo pipefail
+umask 077
+[[ ${GITHUB_ACTIONS:-} == true && $RUNNER_OS == macOS && $RUNNER_ARCH == ARM64 ]]
+volume=/Volumes/CI-Storage
+mount | grep -F " on $volume (" >/dev/null
+for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE"; do
+  [[ "$(cd "$dir" && pwd -P)" == "$volume/"* ]] || { echo 'CI volume required' >&2; exit 1; }
+done
+scope=review
+if [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF == refs/tags/ios-v* ]]; then scope=main; fi
+root="$RUNNER_TOOL_CACHE/Goodnotebility/v1/$scope"
+mkdir -p "$root"
+[[ "$(cd "$root" && pwd -P)" == "$volume/"* ]]
+echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+case "$1" in
+  simulator|device|inventory|split)
+    python3 tools/ci/mac_host_preflight.py --work-volume "$root" --host-job-slots 1 \
+      --xcode-build 27C47 --sdk-version 27.3 --sdk-build 24C60
+    xcode="$root/Xcode-27C47"
+    mkdir -p "$xcode/packages"
+    echo "MILES_PACKAGE_CACHE_PATH=$xcode/packages" >> "$GITHUB_ENV"
+    if [[ $1 == device ]]; then
+      echo "CP_HOME_DIR=$root/cocoapods" >> "$GITHUB_ENV"
+      echo "CP_CACHE_DIR=$root/pod-downloads" >> "$GITHUB_ENV"
+      echo "MILES_DEVICE_CACHE=$xcode/device" >> "$GITHUB_ENV"
+    elif [[ $1 == simulator ]]; then
+      echo "MILES_SIMULATOR_CACHE=$xcode/simulator" >> "$GITHUB_ENV"
+    fi
+    ;;
+  web)
+    [[ $(node -p 'process.versions.node.split(".")[0]') == 26 ]]
+    web="$root/web"
+    mkdir -p "$web"
+    bun="$web/bun-1.4.5"
+    if [[ ! -x "$bun/bun" ]]; then
+      archive="$RUNNER_TEMP/bun.tgz"
+      curl -fsSL --retry 3 --max-time 180 --proto '=https' \
+        https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.5.tgz -o "$archive"
+      [[ $(openssl dgst -sha512 -binary "$archive" | openssl base64 -A) == '4MIFXHmctH2EhAxLXm2/qxNtv17dFtLJylvaOCsrgq6KSqHTs6eW5YSrJjRbJxYUJaR901fsN8JfZOa+CsWpWQ==' ]]
+      mkdir -p "$bun"
+      tar -xzf "$archive" -C "$RUNNER_TEMP" package/bin/bun
+      mv "$RUNNER_TEMP/package/bin/bun" "$bun/bun"
+    fi
+    export PATH="$bun:$PATH" BUN_INSTALL_CACHE_DIR="$web/packages"
+    [[ $(bun --version) == 1.4.5 ]]
+    echo "$bun" >> "$GITHUB_PATH"
+    {
+      echo "BUN_INSTALL_CACHE_DIR=$BUN_INSTALL_CACHE_DIR"
+      echo "PLAYWRIGHT_BROWSERS_PATH=$web/playwright"
+      echo "WRITE_MODEL_CACHE=$web/ocr"
+      echo "WRITE_VOICE_CACHE=$web/voice"
+    } >> "$GITHUB_ENV"
+    # Keep a single ready dependency tree per scope. Clone it before executing tests.
+    key=$( { shasum -a 256 package.json bun.lock; node --version; bun --version; } | shasum -a 256 | cut -d' ' -f1)
+    deps="$web/dependencies"
+    if [[ -x "$deps/node_modules/.bin/playwright" && -f "$deps/key" && $(cat "$deps/key") == "$key" ]]; then
+      echo "Reusing locked Web dependencies ($scope)"
+      cp -cR "$deps/node_modules" node_modules
+    else
+      bun install --frozen-lockfile
+      rm -rf "$deps"
+      mkdir "$deps"
+      cp -cR node_modules "$deps/node_modules"
+      echo "$key" > "$deps/key"
+    fi
+    ;;
+  *) echo 'Unknown CI job' >&2; exit 2 ;;
+esac
