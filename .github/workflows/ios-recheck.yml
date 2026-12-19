@@ -24,7 +24,7 @@ env:
 jobs:
   plan:
     if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
-    runs-on: [self-hosted, macOS, ARM64, miles-web]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 5
     outputs:
       execute: ${{ steps.queue.outputs.execute }}
