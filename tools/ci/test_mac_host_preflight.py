@@ -53,7 +53,7 @@ class HostPreflightTests(unittest.TestCase):
             ({"values": {CPU: "3"}}, "physical CPU"),
             ({"values": {RAM: str(16 * preflight.GIB - 1)}}, "memory"),
             ({"disk": 19}, "job volume"),
-            ({"extra": ["--host-job-slots", "2"]}, "concurrent CI job"),
+            ({"extra": ["--host-job-slots", "2"]}, "concurrent Xcode job"),
             ({"values": {XCODE: "Xcode 27.0\nBuild version 18B42"}}, "Xcode"),
             ({"values": {XCODE: "Xcode 27.3\nBuild version 18B43"}}, "Xcode"),
             ({"values": {SDK: "27.0"}}, "--show-sdk-version"),

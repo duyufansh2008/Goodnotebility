@@ -29,7 +29,7 @@ jobs:
   check:
     name: 核对六项说明
     if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    runs-on: [self-hosted, macOS, ARM64, miles-web]
     timeout-minutes: 3
     steps:
       - name: 读取最新说明并标记待检查的提交

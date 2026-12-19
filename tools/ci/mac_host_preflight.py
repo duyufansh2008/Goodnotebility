@@ -26,7 +26,7 @@ def inspect(args):
     if not os.path.isdir(args.work_volume):
         return ["--work-volume must be an existing job workspace directory"]
     if args.host_job_slots != 1:
-        errors.append("pilot permits exactly one concurrent CI job per physical host")
+        errors.append("one concurrent Xcode job per physical host")
     if int(output("/usr/sbin/sysctl", "-n", "hw.physicalcpu")) < 4:
         errors.append("need at least 4 physical CPU cores")
     if int(output("/usr/sbin/sysctl", "-n", "hw.memsize")) < 16 * GIB:
@@ -48,7 +48,7 @@ def main(argv=None):
     parser.add_argument("--sdk-version", required=True, help="trusted iPhoneSimulator SDK version")
     parser.add_argument("--sdk-build", required=True, help="trusted iPhoneSimulator SDK build ID")
     parser.add_argument("--work-volume", required=True, help="existing directory used for CI work and build products")
-    parser.add_argument("--host-job-slots", required=True, type=int, help="total jobs allowed across all VMs on the host")
+    parser.add_argument("--host-job-slots", required=True, type=int, help="total Xcode jobs allowed on the host")
     args = parser.parse_args(argv)
     if not all(re.fullmatch(r"[0-9]+[A-Z][0-9]+[a-z]?", value) for value in (args.xcode_build, args.sdk_build)):
         parser.error("use exact Apple build IDs, not a version range or label")

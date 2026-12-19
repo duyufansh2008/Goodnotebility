@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      extra_suite:
+        description: 追加专项测试，默认只跑标准检查
+        type: choice
+        options: [standard, ink, canvas, documents, assistant, sync, search, render, ui, ci, all]
+        default: standard
 
 permissions:
   contents: read
@@ -14,6 +20,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 env:
+  WRITE_MAC_WEBKIT_MAIN_THREAD: '1'
   GIT_TERMINAL_PROMPT: '0'
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '45'
@@ -22,7 +29,7 @@ env:
 jobs:
   verify:
     if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    runs-on: [self-hosted, macOS, ARM64, miles-web]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -41,11 +48,19 @@ jobs:
         run: python3 ios/ci/check-test-plans.py
       - name: Prepare persistent Web dependencies on the CI volume
         run: bash tools/ci/mac-cache.sh web
-      - run: bun run check
-      - run: bun run check:previous
-      - run: bun run check:shared
-      - run: bun run build:server
-      - run: bun run test:server
+      - name: Check the current and previous renderers in parallel
+        run: |
+          bun run check &
+          current=$!
+          bun run check:previous
+          wait "$current"
+      - name: Verify shared resources alongside the server checks
+        run: |
+          bun run check:shared &
+          shared=$!
+          bun run build:server
+          bun run test:server
+          wait "$shared"
       - name: Verify file and ink compatibility
         run: |
           bun tests/documents/segmented-backup.ts
@@ -53,7 +68,26 @@ jobs:
           bun tests/canvas/navigation.ts
           node tests/ink/ink-stability.mjs
           node tests/assistant/ipad-tutor.mjs
-      - run: bun run build
-      - run: bun run playwright install chromium webkit
+      - name: Build Web assets while preparing the browsers
+        run: |
+          bun run playwright install chromium webkit &
+          browsers=$!
+          bun run build
+          wait "$browsers"
       - run: bun run test:smoke
       - run: node tests/ui/board-home.mjs
+      - name: Run the requested additional test group
+        if: github.event_name == 'workflow_dispatch' && inputs.extra_suite != 'standard'
+        env:
+          SUITE: ${{ inputs.extra_suite }}
+        run: |
+          case "$SUITE" in
+            ink|canvas|documents|assistant|sync|search|render|ui|all) node scripts/test.mjs "$SUITE" ;;
+            ci)
+              python3 -B -m unittest discover -s tools/ci -p 'test_*.py' &
+              tools=$!
+              python3 -B -m unittest discover -s ios/ci -p 'test_*.py'
+              wait "$tools"
+              ;;
+            *) exit 2 ;;
+          esac
