@@ -15,6 +15,7 @@ class Scope(unittest.TestCase):
         for path, expected in [
             ("ios/README.md", set()), ("docs/plan.md", set()),
             ("ios/ci/test_signing.py", {"ci"}), ("ios/ci/package.sh", {"ci", "device"}),
+            ("ios/MilesWriteTests/InkModelTests.swift", {"shared", "simulator"}),
             ("ios/MilesWriteTests/DocsTests.swift", {"simulator"}),
             ("ios/MilesWriteUITests/HomeTests.swift", {"simulator"}),
             ("ios/MilesWrite/Assets.xcassets/icon.png", {"shared", "device"}),

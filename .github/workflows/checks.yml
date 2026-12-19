@@ -1,21 +1,23 @@
 name: Web, server and shared resources
 on:
   pull_request:
-    paths-ignore: &skip-web
-      - 'docs/**'
-      - '*.md'
-      - '.agents/**'
-      - 'ios/*.md'
-      - 'ios/ci/*.md'
-      - 'ios/MilesWrite/**/*.swift'
-      - 'ios/MilesWriteTests/**'
-      - 'ios/MilesWriteUITests/**'
-      - 'ios/StudyWidget/**/*.swift'
-      - 'src/AGENTS.md'
-      - 'server/AGENTS.md'
+    paths: &web-paths
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - '!.agents/**'
+      - '!ios/*.md'
+      - '!ios/ci/*.md'
+      - '!ios/MilesWrite/**/*.swift'
+      - '!ios/MilesWriteTests/**'
+      - '!ios/MilesWriteUITests/**'
+      - '!ios/StudyWidget/**/*.swift'
+      - '!src/AGENTS.md'
+      - '!server/AGENTS.md'
+      - 'ios/MilesWriteTests/InkModelTests.swift'
   push:
     branches: [main]
-    paths-ignore: *skip-web
+    paths: *web-paths
   workflow_dispatch:
     inputs:
       extra_suite:

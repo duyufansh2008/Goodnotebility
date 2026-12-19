@@ -58,6 +58,8 @@ def scope(diff):
             lanes.add("ci")
         elif p.startswith(("ios/MilesWriteTests/", "ios/MilesWriteUITests/", "ios/TestPlans/")):
             lanes.add("simulator")
+            if p == "ios/MilesWriteTests/InkModelTests.swift":
+                lanes.add("shared")
         elif p.startswith("ios/"):
             lanes |= NATIVE
             if p.startswith("ios/ci/"):
