@@ -545,6 +545,116 @@ extension PencilTests {
     }
 
     @MainActor
+    private final class InitialObjectDrag: UIPanGestureRecognizer {
+        weak var surface: UIView?
+        var center = CGPoint.zero
+        var phase: UIGestureRecognizer.State = .began
+        override var state: UIGestureRecognizer.State {
+            get { phase }
+            set { phase = newValue }
+        }
+        override func location(in view: UIView?) -> CGPoint { surface?.convert(center, to: view) ?? .zero }
+    }
+
+    @MainActor
+    func testPinchAfterFirstFingerOnTextOrTableNavigatesWithoutSelectingOrSavingAnEdit() throws {
+        let frame = CGRect(x: 220, y: 280, width: 300, height: 220)
+        for item in [BoardBlock(kind: .text, frame: frame, text: "Class notes"),
+                     BoardBlock(kind: .sheet, frame: frame, rows: [["A", "B"]])] {
+            let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let store = BoardStore(url: url)
+            try store.save(Board(center: CGPoint(x: frame.midX, y: frame.midY), blocks: [item]))
+            let c = makeBoard(url)
+            c.instrument = .move
+            c.selected = nil
+            c.undoManager?.removeAllActions()
+            let before = try XCTUnwrap(c.blocks.first)
+            let z = c.canvas.zoomScale
+            let centre = c.canvas.convert(CGPoint(x: (frame.midX + c.inkOrigin.x) * z,
+                                                  y: (frame.midY + c.inkOrigin.y) * z), to: c.view)
+            let first = InitialObjectDrag()
+            first.surface = c.view
+            first.center = centre
+            c.dragBlock(first)
+            XCTAssertNil(c.selected)
+            let pinch = FixturePinch()
+            pinch.surface = c.view
+            pinch.center = centre
+            pinch.phase = .began; c.magnify(pinch)
+            pinch.scale = 1.3
+            pinch.phase = .changed; c.magnify(pinch)
+            pinch.phase = .ended; c.magnify(pinch)
+            first.phase = .ended; c.dragBlock(first)
+            XCTAssertEqual(c.canvas.zoomScale, z * 1.3, accuracy: 0.001)
+            XCTAssertNil(c.selected)
+            XCTAssertEqual(c.blocks, [before])
+            XCTAssertFalse(c.undoManager?.canUndo ?? true)
+            c.save()
+            XCTAssertEqual(try store.load().blocks, [before])
+        }
+    }
+
+    @MainActor
+    func testPinchOverPDFPreservesContinuousPaperAndRequiresSelectionForFlipPage() throws {
+        let size = CGSize(width: 300, height: 350)
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).pdfData { context in context.beginPage() }
+        for (mode, select, edit) in [("single", true, false), ("flip", false, false), ("flip", true, true)] {
+            let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let c = makeBoard(url)
+            c.apply(BoardBlock(kind: .pdf, data: pdf, mode: mode, pdfSizes: [size]))
+            let item = try XCTUnwrap(c.activeBlock)
+            c.selected = select ? item.id : nil
+            c.undoManager?.removeAllActions()
+            let z = c.canvas.zoomScale
+            let pinch = FixturePinch()
+            pinch.surface = c.view
+            pinch.center = c.canvas.convert(CGPoint(x: (item.frame.midX + c.inkOrigin.x) * z,
+                                                    y: (item.frame.midY + c.inkOrigin.y) * z), to: c.view)
+            pinch.phase = .began; c.magnify(pinch)
+            pinch.scale = 1.2
+            pinch.phase = .changed; c.magnify(pinch)
+            pinch.phase = .ended; c.magnify(pinch)
+            XCTAssertEqual(c.selected, select ? item.id : nil)
+            XCTAssertEqual(c.canvas.zoomScale, edit ? z : z * 1.2, accuracy: 0.001)
+            let after = try XCTUnwrap(c.blocks.first)
+            XCTAssertEqual(after.frame.width, item.frame.width * (edit ? 1.2 : 1), accuracy: 0.001)
+            XCTAssertEqual(after.data, pdf)
+            XCTAssertEqual(c.undoManager?.canUndo, edit)
+            if edit { c.undo(); XCTAssertEqual(c.blocks, [item]) }
+        }
+    }
+
+    @MainActor
+    func testPinchOnExplicitlySelectedTextResizesOnlyTheTextAndUndoesOnce() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        c.apply(BoardBlock(kind: .text, text: "Class notes"))
+        let item = try XCTUnwrap(c.activeBlock)
+        XCTAssertEqual(c.instrument, .move)
+        let z = c.canvas.zoomScale
+        let pinch = FixturePinch()
+        pinch.surface = c.view
+        pinch.center = c.canvas.convert(CGPoint(x: (item.frame.midX + c.inkOrigin.x) * z,
+                                                y: (item.frame.midY + c.inkOrigin.y) * z), to: c.view)
+        c.undoManager?.removeAllActions()
+        pinch.phase = .began; c.magnify(pinch)
+        pinch.scale = 1.2
+        pinch.phase = .changed; c.magnify(pinch)
+        pinch.phase = .ended; c.magnify(pinch)
+        XCTAssertEqual(c.canvas.zoomScale, z)
+        let resized = try XCTUnwrap(c.activeBlock)
+        XCTAssertEqual(resized.id, item.id)
+        XCTAssertEqual(resized.frame.width, item.frame.width * 1.2, accuracy: 0.001)
+        XCTAssertEqual(resized.text, item.text)
+        c.undo()
+        XCTAssertEqual(c.blocks, [item])
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
+    }
+
+    @MainActor
     func testPinchKeepsLastTwoTouchViewportOnLift() {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }

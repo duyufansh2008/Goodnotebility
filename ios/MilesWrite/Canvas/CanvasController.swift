@@ -926,24 +926,23 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func target(for gesture: UIGestureRecognizer) -> BoardBlock? {
-        guard !typingOnCanvas, gesture.numberOfTouches == 2, !isFocused || instrument == .move else { return nil }
+        // Navigation is the default. A pinch/rotation may manipulate a block
+        // only when the user has already selected it with the Move tool.
+        // It must never select on first contact or turn a partial drag into selection.
+        guard !typingOnCanvas, gesture.numberOfTouches == 2, instrument == .move, let selected else { return nil }
+        // A selected image/diagram, text or table can be smaller than the fingers' span.
+        if let center = hit(point(gesture)), center.id == selected,
+           questionCards[center.id]?.locked != true, [.image, .text, .sheet].contains(center.kind) { return center }
         let targets = (0..<2).compactMap { i -> BoardBlock? in
             let p = gesture.location(ofTouch: i, in: canvas)
             return hit(CGPoint(x: p.x / canvas.zoomScale - inkOrigin.x, y: p.y / canvas.zoomScale - inkOrigin.y))
         }
-        // A selected diagram may be smaller than the distance between fingers.
-        // A pinch centred on it should still move the object, not the paper.
-        if instrument == .move, let selected, let center = hit(point(gesture)), center.id == selected,
-           questionCards[center.id]?.locked != true, [.image, .text, .sheet].contains(center.kind) { return center }
-        guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF,
-              targets[0].recording?.locked != true,
-              questionCards[targets[0].id] == nil || (instrument == .move && questionCards[targets[0].id]?.locked != true) else { return nil }
-        let block = targets[0]
-        // Merely landing on a picture (including a diagram) is not an edit.
-        // Require the move tool and a pre-existing selection; a pinch cannot
-        // create its own selection. Other block types keep their existing rules.
-        if block.kind == .image && (instrument != .move || selected != block.id) { return nil }
-        return block
+        // A selected movable document, recording or movie still needs both
+        // contacts on that block. Continuous PDF/locked content stays read-only here.
+        guard targets.count == 2, targets[0].id == selected, targets[1].id == selected,
+              !targets[0].continuousPDF, targets[0].recording?.locked != true,
+              questionCards[selected]?.locked != true else { return nil }
+        return targets[0]
     }
 
     @objc func turnObject(_ gesture: UIRotationGestureRecognizer) { transformObject(gesture) }
@@ -956,7 +955,6 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             transformSource = block
             transformOwner = gesture
             transformFocus = point(gesture)
-            if selected != block.id { selected = block.id }
             moving = block
             canvas.panGestureRecognizer.isEnabled = false
             pinch.scale = 1
@@ -2005,15 +2003,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if moving != nil { moving = nil; positionObjects() }
     }
 
-    @objc private func dragBlock(_ gesture: UIPanGestureRecognizer) {
+    @objc func dragBlock(_ gesture: UIPanGestureRecognizer) {
         guard !zoomingBoard, transformSource == nil else { return }
         switch gesture.state {
         case .began:
             moving = hit(point(gesture))
             if moving?.recording?.locked == true { moving = nil }
-            // For a picture, commitTransform selects it on a completed drag.
-            // The first finger of a staggered pinch must not select it early.
-            if moving?.kind != .image { selected = moving?.id }
+            // A second finger may still turn this preview into board navigation.
+            // Keep the previous selection until the one-finger drag is completed.
         case .changed:
             guard let id = moving?.id, let original = dragOriginal(for: id) else { return }
             let delta = gesture.translation(in: view)
@@ -2021,7 +2018,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             meter.tick(lowPower: lowPower, action: .pan)
             positionObjects()
         case .ended:
-            if let moved = moving { moving = nil; commitTransform(moved) }
+            if let moved = moving {
+                moving = nil
+                if moved.kind != .image { selected = moved.id }
+                commitTransform(moved)
+            }
         default: moving = nil; positionObjects()
         }
     }
