@@ -4,6 +4,22 @@ import AVFoundation
 import PhotosUI
 import UniformTypeIdentifiers
 
+/// Only a matching, quiet, collapsed Tutor may yield *tool-selection* keys to its own canvas.
+struct TutorCanvasShortcutScope: Equatable {
+    let generation: UInt64
+    let workspace: String
+    let book: UUID
+    let canvas: String
+
+    static func mayHandleKey(activeWindow: Bool, presentedSurface: Bool, recordingSurface: Bool, competingInput: Bool) -> Bool {
+        activeWindow && !presentedSurface && !recordingSurface && !competingInput
+    }
+
+    static func permits(_ current: Self, collapsedAt: Self?, idleAt: Self?, canvasSafe: Bool) -> Bool {
+        canvasSafe && collapsedAt == current && idleAt == current
+    }
+}
+
 struct AssistantPanel: View {
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
@@ -57,6 +73,7 @@ struct AssistantPanel: View {
     @StateObject private var speech = TutorSpeech()
     @StateObject private var dictation = TutorDictation()
     var minimized = false
+    var reportIdle: (TutorCanvasShortcutScope?) -> Void = { _ in }
     @State private var didSummon = false
 
     @Environment(\.dismiss) private var dismiss
@@ -123,6 +140,21 @@ struct AssistantPanel: View {
     @State private var offline = false
     @AppStorage("semanticSearch") private var semanticSearch = false
 
+    private var collapsedIdleScope: TutorCanvasShortcutScope? {
+        // Don't scan input, transcripts or the canvas while the panel is expanded.
+        guard minimized, ready, !account.workspaceLocked, activeWorkspace == library.workspace,
+              activeBook == library.current.id, draftID == boardID else { return nil }
+        guard message.isEmpty, pages.isEmpty, fileName.isEmpty, attachment == nil, focus == nil,
+              !explicitWeb, !contextRequested, !pinScreenshot, request == nil, taskID == nil,
+              delivery.pending == nil, delivery.retry == nil, interrupted.isEmpty, partial.isEmpty,
+              edit == nil, plan == nil, !confirmFormula, !dictation.active, speech.current == nil else { return nil }
+        guard !picking, share == nil, source == nil, !modelSettings, !showHistory, !showingPages,
+              !showCapture, !styleSheet, practiceSheet == nil, handout == nil, studySession == nil,
+              !offline, memoryKey == nil, noteProvider == nil, status.isEmpty, errorText.isEmpty else { return nil }
+        return .init(generation: account.generation, workspace: library.workspace,
+                     book: library.current.id, canvas: library.canvasID)
+    }
+
     private var panel: some View {
         VStack(spacing: 0) {
             header
@@ -174,6 +206,7 @@ struct AssistantPanel: View {
         ZStack {
             if !minimized { panel }
         }
+        .onChange(of: collapsedIdleScope, initial: true) { _, scope in reportIdle(scope) }
         .onChange(of:minimized) { _,hidden in if hidden { dictation.cancel() } }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
             copyReceipt = nil

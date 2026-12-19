@@ -2,6 +2,29 @@ import XCTest
 @testable import MilesWrite
 
 final class TutorContextTests: XCTestCase {
+    func testCollapsedTutorIgnoresKeysOwnedByRecordingSettingsOrAnotherTextEditor() {
+        XCTAssertTrue(TutorCanvasShortcutScope.mayHandleKey(activeWindow: true, presentedSurface: false, recordingSurface: false, competingInput: false))
+        XCTAssertFalse(TutorCanvasShortcutScope.mayHandleKey(activeWindow: true, presentedSurface: false, recordingSurface: true, competingInput: false))
+        XCTAssertFalse(TutorCanvasShortcutScope.mayHandleKey(activeWindow: true, presentedSurface: false, recordingSurface: false, competingInput: true))
+        XCTAssertFalse(TutorCanvasShortcutScope.mayHandleKey(activeWindow: true, presentedSurface: true, recordingSurface: false, competingInput: false))
+        XCTAssertFalse(TutorCanvasShortcutScope.mayHandleKey(activeWindow: false, presentedSurface: false, recordingSurface: false, competingInput: false))
+    }
+
+    func testCollapsedTutorNeverYieldsToolKeysToAnotherSessionOrABusyCanvas() {
+        let book = UUID(), here = TutorCanvasShortcutScope(generation: 1, workspace: "guest", book: book, canvas: "a")
+        XCTAssertTrue(TutorCanvasShortcutScope.permits(here, collapsedAt: here, idleAt: here, canvasSafe: true))
+        XCTAssertFalse(TutorCanvasShortcutScope.permits(here, collapsedAt: nil, idleAt: here, canvasSafe: true))
+        XCTAssertFalse(TutorCanvasShortcutScope.permits(here, collapsedAt: here, idleAt: nil, canvasSafe: true))
+        XCTAssertFalse(TutorCanvasShortcutScope.permits(here, collapsedAt: here, idleAt: here, canvasSafe: false))
+        for changed in [TutorCanvasShortcutScope(generation: 2, workspace: "guest", book: book, canvas: "a"),
+                        .init(generation: 1, workspace: "other", book: book, canvas: "a"),
+                        .init(generation: 1, workspace: "guest", book: UUID(), canvas: "a"),
+                        .init(generation: 1, workspace: "guest", book: book, canvas: "b")] {
+            XCTAssertFalse(TutorCanvasShortcutScope.permits(changed, collapsedAt: here, idleAt: here, canvasSafe: true))
+            XCTAssertFalse(TutorCanvasShortcutScope.permits(changed, collapsedAt: here, idleAt: changed, canvasSafe: true))
+        }
+    }
+
     func testAvailableToolsUseExactReadCountsAndIgnoreIneligibleItems() throws {
         func available(_ items: [TutorJSON], _ reads: [TutorJSON], adaptive: Bool = true) throws -> Set<String> {
             let board: TutorJSON = ["items": items, "reads": reads, "adaptive": adaptive, "canSearch": true]

@@ -266,6 +266,8 @@ struct WritingDesk: View {
     @State var showSettings = false
     @State var accountSettings = false
     @State var tutorCollapsed = false
+    @State var tutorCollapsedAt: TutorCanvasShortcutScope?
+    @State var tutorIdleAt: TutorCanvasShortcutScope?
     @State var filesOpen = false
     @AppStorage("fingerDrawing") var fingerDrawing = false
     @AppStorage("shapeAssist") var shapes = true
@@ -345,6 +347,24 @@ struct WritingDesk: View {
         showQuestions || panel != nil || fileImportSelection != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
         graphLaunch != nil || staged != nil || importedPDFChoice != nil || sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active
+    }
+
+    var tutorCanvasScope: TutorCanvasShortcutScope {
+        .init(generation: account.generation, workspace: library.workspace, book: library.current.id, canvas: library.canvasID)
+    }
+
+    var permitsCollapsedTutorToolKeys: Bool {
+        guard tutorVisible, tutorCollapsed, library.current.id == book.id else { return false }
+        // Keep editorBusy (system navigation and workspace switching) unchanged. These
+        // are only local instrument keys, never paste, delete, Return or a notebook switch.
+        let safe = phase == .active && !account.workspaceLocked && !showLibrary && !showQuestions &&
+            panel == nil && fileImportSelection == nil && !reading && !showSettings && !pickingPhoto && !rename && !busy &&
+            graphLaunch == nil && staged == nil && importedPDFChoice == nil && sheetInPlace == nil && sharing == nil &&
+            !filesOpen && board.ready && !board.typingOnCanvas && !board.isFocused && !board.inkBusy && !board.voice.locked &&
+            !board.voice.settings && !board.voice.expanded && board.voice.error.isEmpty &&
+            board.status == .saved && board.issue == nil && library.problem == nil && board.selected == nil &&
+            board.inkSelection == nil && !board.hasLassoLabels && board.pencilMenu == nil && !board.palette
+        return TutorCanvasShortcutScope.permits(tutorCanvasScope, collapsedAt: tutorCollapsedAt, idleAt: tutorIdleAt, canvasSafe: safe)
     }
 
     // Launch and browse the shelf without asking UIKit to load the current
@@ -673,6 +693,9 @@ struct WritingDesk: View {
             graphLaunch == nil && !board.typingOnCanvas && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
             deskShortcuts
         } }
+        // A key handler on this desk only, not a bare system-wide keyboardShortcut.
+        // In other scenes or while another editor owns the event, let it continue unchanged.
+        .onKeyPress(phases: .down, action: handleCollapsedTutorKey)
         .statusBarHidden(true)
         .overlay {
             if busy { ProgressView("正在处理…").padding(20).deskMaterial() }
