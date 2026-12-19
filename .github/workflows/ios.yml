@@ -110,7 +110,7 @@ jobs:
     # Never check out a fork PR on the repository's Xcode runner.
     needs: plan
     if: needs.plan.outputs.simulator == 'true'
-    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 45
     outputs:
       device_verified: ${{ steps.tests.outputs.device_verified }}
@@ -119,8 +119,9 @@ jobs:
       actions: read
       pull-requests: read
     env:
-      MILES_OVERLAP: ${{ vars.MILES_SERIAL != 'true' && needs.plan.outputs.device == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
-      MILES_SERIAL: ${{ vars.MILES_SERIAL }}
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
+      MILES_OVERLAP: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && needs.plan.outputs.device == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+      MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
       IOS_SUITE: ${{ github.event_name == 'pull_request' && needs.plan.outputs.mode != 'full' && 'changed' || ((github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')) && 'preview') || 'full' }}
       PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -140,7 +141,7 @@ jobs:
         if: steps.prior.outputs.run == ''
         run: bash tools/ci/mac-cache.sh simulator
       - name: Check trusted full PR evidence before main verification
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.MILES_SERIAL != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
           PUSH_BEFORE: ${{ github.event.before }}
@@ -149,8 +150,8 @@ jobs:
         id: tests
         if: steps.prior.outputs.run == ''
         env:
-          MILES_ADAPTIVE: ${{ vars.MILES_SERIAL != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
-          MILES_CAS: ${{ vars.MILES_SERIAL != 'true' && vars.MILES_DISABLE_CAS != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+          MILES_ADAPTIVE: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+          MILES_CAS: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && vars.MILES_DISABLE_CAS != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         run: ios/ci/test.sh "$IOS_SUITE"
       - name: Upload full PR receipt
         if: github.event_name == 'pull_request' && steps.tests.outputs.receipt == 'true' && steps.tests.outcome == 'success'
@@ -226,7 +227,7 @@ jobs:
       - name: Verify unsigned device build without producing an IPA
         if: steps.device.outputs.mode == 'verify' && (needs.simulator.result != 'success' || needs.simulator.outputs.device_verified != github.sha)
         env:
-          MILES_CAS: ${{ vars.MILES_SERIAL != 'true' && vars.MILES_DISABLE_CAS != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+          MILES_CAS: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && vars.MILES_DISABLE_CAS != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         run: ios/ci/package.sh verify
       - name: Confirm device verification in the same simulator job
         if: steps.device.outputs.mode == 'verify' && needs.simulator.result == 'success' && needs.simulator.outputs.device_verified == github.sha
