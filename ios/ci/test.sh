@@ -110,7 +110,9 @@ else
 fi
 
 # A stale selector or empty test plan must not silently produce a green check.
-if [[ ${MILES_ADAPTIVE:-} != true || ( "$suite" != full && "$suite" != changed ) ]]; then
+if [[ "$suite" == focused && -s "$out/lane-0.json" ]]; then
+  [[ -s "$out/summary.json" ]] || exit 1
+elif [[ ${MILES_ADAPTIVE:-} != true || ( "$suite" != full && "$suite" != changed ) ]]; then
   xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
 fi
 jq -e --argjson count "$count" '
