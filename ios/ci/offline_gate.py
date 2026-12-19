@@ -162,6 +162,10 @@ def batch_record(out, plan):
         print(f"Batch cannot issue a reuse receipt ({type(error).__name__}); main must test independently.")
 
 
+class BatchAttemptChanged(ValueError):
+    """The authoritative run no longer proves the attempt we read."""
+
+
 def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
     rid, attempt = number(run["id"]), number(run["run_attempt"])
     base = oid(run["head_sha"])
@@ -202,12 +206,17 @@ def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
                 and all(pr[k]["repo"]["full_name"] == REPO for k in ("base", "head")), "batch member not merged as tested")
     # A rerun may have started while reading the attempt-specific job/artifact.
     # Recheck the authoritative run at the end, not its old successful attempt.
-    newest = get(f"actions/runs/{rid}")
-    require(all(newest[k] == run[k] for k in (
-                "id", "run_attempt", "head_sha", "head_branch", "event", "path", "status", "conclusion"))
-            and all(newest[k]["full_name"] == REPO and newest[k]["private"] is True
-                    for k in ("repository", "head_repository"))
-            and all(newest[k]["login"] == OWNER for k in ("actor", "triggering_actor")), "batch attempt changed")
+    try:
+        newest = get(f"actions/runs/{rid}")
+        same = (all(newest[k] == run[k] for k in (
+                    "id", "run_attempt", "head_sha", "head_branch", "event", "path", "status", "conclusion"))
+                and all(newest[k]["full_name"] == REPO and newest[k]["private"] is True
+                        for k in ("repository", "head_repository"))
+                and all(newest[k]["login"] == OWNER for k in ("actor", "triggering_actor")))
+    except Exception as error:
+        raise BatchAttemptChanged("batch attempt no longer available") from error
+    if not same:
+        raise BatchAttemptChanged("batch attempt changed")
     return proof
 
 
@@ -227,6 +236,8 @@ def find_batch(commits, tree, get=api, check_delta=product_delta):
             continue
         try:
             return batch_receipt(run, commits, tree, get, check_delta)
+        except BatchAttemptChanged:
+            blocked.add(base)
         except Exception:
             # A successful empty-queue wake or a distinct group on the same
             # base has no matching receipt and must not hide the tested group.

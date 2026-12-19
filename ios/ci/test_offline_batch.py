@@ -20,24 +20,25 @@ RUN = dict(id=30, run_attempt=2, head_sha=BASE, head_branch="main", event="sched
 MEMBERS = [dict(pr=12, head="1" * 40), dict(pr=13, head="2" * 40)]
 
 
-def fixture(edit=None, *, job_steps=STEPS, artifact=True, mode=stat.S_IFREG, member_order=MEMBERS, latest=RUN):
-    proof = dict(version=2, kind="auto-batch", base=BASE, merge=TESTED, run=30, attempt=2,
+def fixture(edit=None, *, job_steps=STEPS, artifact=True, mode=stat.S_IFREG, member_order=MEMBERS, latest=None, run=RUN):
+    rid, attempt = run["id"], run["run_attempt"]
+    proof = dict(version=2, kind="auto-batch", base=BASE, merge=TESTED, run=rid, attempt=attempt,
                  inputs=dict(tree=TREE, packages="same"), members=MEMBERS, skipped=[])
     if edit:
         proof.update(edit)
 
     def get(path, binary=False):
         if path.startswith("actions/workflows/"):
-            return dict(workflow_runs=[RUN])
-        if path == "actions/runs/30":
-            return latest
-        if path == "actions/runs/30/attempts/2/jobs?per_page=100":
-            return dict(jobs=[dict(name="native", run_id=30, run_attempt=2, head_sha=BASE, status="completed",
+            return dict(workflow_runs=[run])
+        if path == f"actions/runs/{rid}":
+            return run if latest is None else latest
+        if path == f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100":
+            return dict(jobs=[dict(name="native", run_id=rid, run_attempt=attempt, head_sha=BASE, status="completed",
                 conclusion="success", steps=[dict(name=s, conclusion="success") for s in job_steps])])
-        if path == f"actions/runs/30/artifacts?name={gate.BATCH_ARTIFACT}-2":
-            return dict(artifacts=[dict(name=f"{gate.BATCH_ARTIFACT}-2", id=7,
+        if path == f"actions/runs/{rid}/artifacts?name={gate.BATCH_ARTIFACT}-{attempt}":
+            return dict(artifacts=[dict(name=f"{gate.BATCH_ARTIFACT}-{attempt}", id=rid + 10,
                                         expired=False, size_in_bytes=500)] if artifact else [])
-        if path == "actions/artifacts/7/zip" and binary:
+        if path == f"actions/artifacts/{rid + 10}/zip" and binary:
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as archive:
                 entry = zipfile.ZipInfo(gate.BATCH_FILE)
@@ -87,6 +88,21 @@ class BatchReceipts(unittest.TestCase):
             newer["conclusion"] = outcome
             with self.assertRaises(ValueError):
                 gate.find_batch([HEAD, MID, BASE], TREE, read, lambda *_: None)
+
+    def test_newer_attempt_failure_cannot_fall_back_to_older_same_base_receipt(self):
+        older_get, _ = fixture()
+        newer = dict(RUN, id=31)
+        newer_get, _ = fixture(run=newer, latest=dict(newer, run_attempt=3, status="in_progress", conclusion=None))
+
+        def read(path, binary=False):
+            if path.startswith("actions/workflows/"):
+                return dict(workflow_runs=[RUN, newer])
+            if path == "actions/runs/31" or path.startswith("actions/runs/31/") or path == "actions/artifacts/41/zip":
+                return newer_get(path, binary)
+            return older_get(path, binary)
+
+        with self.assertRaises(ValueError):
+            gate.find_batch([HEAD, MID, BASE], TREE, read, lambda *_: None)
 
     def test_failed_missing_partial_skipped_and_symlink_receipts_are_not_reused(self):
         cases = [
