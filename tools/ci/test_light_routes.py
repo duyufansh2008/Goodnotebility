@@ -17,7 +17,8 @@ def jobs(name):
 
 class LightRouting(unittest.TestCase):
     def test_routes_are_bounded(self):
-        for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish"}, "ios-recheck": {"plan", "overlap"},
+        for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish"},
+                                "ios-backlog": {"plan", "publish"}, "ios-recheck": {"plan", "overlap"},
                                 "ios-batch": set(), "ios-main-simulator": set(), "ios-merge-preview": set(),
                                 "ios-split-pilot": {"authorize", "plan", "static", "verdict"},
                                 "checks": {"static"}, "pr-description": {"check"}}.items():
@@ -30,7 +31,7 @@ class LightRouting(unittest.TestCase):
                     self.assertIn("vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web'", label)
                     for heavy in ["mac-cache.sh web", "ios/ci/test.sh full", "bun run", "playwright install"]:
                         self.assertNotIn(heavy, job)
-                elif workflow in {"ios", "ios-batch", "ios-auto-batch", "ios-recheck",
+                elif workflow in {"ios", "ios-backlog", "ios-batch", "ios-auto-batch", "ios-recheck",
                                   "ios-merge-preview", "ios-main-simulator"} and name in {
                                       "simulator", "native", "batch", "verify"}:
                     self.assertIn("vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci'", label)
