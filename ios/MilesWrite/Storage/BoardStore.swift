@@ -894,7 +894,21 @@ final class Library: ObservableObject {
     func revisions() throws -> [History] {
         let folder = historyFolder(for: current)
         guard !locked else { throw CocoaError(.fileReadNoPermission) }
-        if !FileManager.default.fileExists(atPath: folder.path) { return [] }
+        // An unreadable history directory is not an empty history. Only ENOENT
+        // means absent; do not follow a history-directory link or hide ENOTDIR.
+        for directory in [folder.deletingLastPathComponent(), folder] {
+            var metadata = stat()
+            var path = directory.path
+            // The URL has a directory hint; a trailing slash makes POSIX follow
+            // even the final component of lstat. These are both non-root child paths.
+            if path.hasSuffix("/") { path.removeLast() }
+            let result = path.withCString { Darwin.lstat($0, &metadata) == 0 ? Int32(0) : errno }
+            if result == ENOENT { return [] }
+            guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(result)) }
+            guard metadata.st_mode & S_IFMT == S_IFDIR else { throw CocoaError(.fileReadNoPermission) }
+        }
+        // If a directory/row disappears while listing, let the user retry. Never
+        // turn a partially-read listing into "no versions".
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
         return try files.compactMap { url -> History? in
             let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "_")

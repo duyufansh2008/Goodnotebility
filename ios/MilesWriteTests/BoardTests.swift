@@ -1957,3 +1957,55 @@ extension BoardTests {
         XCTAssertTrue(InkMath.curve("x^2+y^2=4").isEmpty)
     }
 }
+
+extension BoardTests {
+    @MainActor
+    func testHistoryFileSummaryDoesNotCountUnknownOrOverflowAsFreeSpace() {
+        var summary = NotebookHistoryFileSummary()
+        summary.include(bytes: 100, reason: "auto"); summary.include(bytes: 200, reason: "manual")
+        summary.include(bytes: 40, reason: "conflict"); summary.include(bytes: 10, reason: "legacy")
+        XCTAssertEqual(summary.bytes, 350)
+        XCTAssertEqual([summary.automatic, summary.manual, summary.other], [1, 1, 2])
+        summary.include(bytes: 0, reason: "auto")
+        summary.include(bytes: 30, reason: "auto")
+        XCTAssertNil(summary.bytes)
+        var overflow = NotebookHistoryFileSummary()
+        overflow.include(bytes: Int.max, reason: "manual")
+        overflow.include(bytes: 1, reason: "cloud")
+        XCTAssertNil(overflow.bytes)
+    }
+
+    @MainActor
+    func testLocalHistoryListingDistinguishesReadFailureEmptyAndRestorableSnapshots() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = Library(root: root), original = library.current
+        let empty = NotebookHistoryListing { try library.revisions() }
+        guard case .ready(let first, _) = empty, first.isEmpty else { return XCTFail("Expected verified empty listing") }
+        // Use a real local directory error, not a mock or permission modes that
+        // vary by simulator volume. A file at the history root is not "no versions".
+        let historyRoot = original.directory.appending(path: "History")
+        try FileManager.default.createDirectory(at: original.directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: historyRoot, options: .withoutOverwriting)
+        let failure = NotebookHistoryListing { try library.revisions() }
+        guard case .failed = failure else { return XCTFail("Read error must not appear as an empty history") }
+        try FileManager.default.removeItem(at: historyRoot) // Only this test's one-byte sentinel.
+        // A stale directory link must not be classified as a verified empty history.
+        try FileManager.default.createSymbolicLink(at: historyRoot, withDestinationURL: root.appending(path: "absent-fixture"))
+        XCTAssertThrowsError(try library.revisions())
+        try FileManager.default.removeItem(at: historyRoot)
+        try original.store.save(Board(blocks: [BoardBlock(kind: .text, text: "Original fixture")]))
+        try library.snapshotHistory(reason: "manual")
+        try library.snapshotHistory(reason: "conflict")
+        let before = try library.revisions()
+        let read = NotebookHistoryListing { try library.revisions() }
+        guard case .ready(let rows, let summary) = read else { return XCTFail("Expected verified history") }
+        XCTAssertEqual(Set(rows.map(\.id)), Set(before.map(\.id)))
+        XCTAssertEqual(summary.bytes, rows.reduce(Int64(0)) { $0 + Int64($1.size) })
+        XCTAssertEqual([summary.automatic, summary.manual, summary.other], [0, 1, 1])
+        let copy = try library.restore(XCTUnwrap(rows.first { $0.reason == "conflict" }))
+        XCTAssertNotEqual(copy.id, original.id)
+        XCTAssertEqual(try copy.store.load().blocks.first?.text, "Original fixture")
+        XCTAssertEqual(try original.store.load().blocks.first?.text, "Original fixture")
+    }
+}
