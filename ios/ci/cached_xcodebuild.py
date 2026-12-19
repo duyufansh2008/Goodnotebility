@@ -128,13 +128,15 @@ def simulator(device, derived_path, result, *selectors, focused=False):
         return status
     # The normal gate always uses this job's build. Diagnostics still require
     # a fresh device, test invocation and result bundle even on a cache hit.
-    if not focused and os.environ.get("MILES_ADAPTIVE") == "true":
+    paired = focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings"}
+    if paired or (not focused and os.environ.get("MILES_ADAPTIVE") == "true"):
         import signal
         import parallel_gate
         def interrupt(*_):
             raise KeyboardInterrupt
         signal.signal(signal.SIGTERM, interrupt)
-        status = parallel_gate.run(device, derived, result, selectors, arguments, free_space, report)
+        status = parallel_gate.run(device, derived, result, selectors, arguments, free_space, report,
+                                   focused=focused, plan=plan)
     else:
         status = watched(["xcodebuild", "test-without-building", *arguments,
                           "-parallel-testing-enabled", "NO", "-resultBundlePath", result, *selectors],
