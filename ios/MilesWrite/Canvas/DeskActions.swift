@@ -376,7 +376,7 @@ extension WritingDesk {
                     Task { @MainActor in
                         defer { busy = false; try? FileManager.default.removeItem(at: root) }
                         do {
-                            let item = try await Documents.load(local, ownedTemporaryCopy: true)
+                            let item = try await Documents.loadForPlacement(local, ownedTemporaryCopy: true)
                             guard !Task.isCancelled, importStillCurrent(generation) else { return }
                             try stageDocument(item)
                         } catch {
@@ -413,34 +413,34 @@ extension WritingDesk {
         Task {
             defer { busy = false }
             do {
-                let sizes = try await Task.detached(priority: .userInitiated) {
+                let candidate = try await Task.detached(priority: .userInitiated) {
                     guard data.count <= Documents.maxBytes else { throw DocumentError.large }
-                    return try Documents.pageSizes(Documents.document(data))
+                    return try Documents.pdfForPlacement(named: "文档.pdf", data: data)
                 }.value
-                guard !Task.isCancelled, importStillCurrent(generation), let first = sizes.first else { return }
-                try stageDocument(BoardBlock(kind: .pdf, title: "文档.pdf", frame: CGRect(origin: .zero, size: first),
-                                                   data: data, pdfSizes: sizes))
+                guard !Task.isCancelled, importStillCurrent(generation) else { return }
+                try stageDocument(candidate)
             } catch {
                 if importStillCurrent(generation) { board.issue = error.localizedDescription }
             }
         }
     }
 
-    func stageDocument(_ item: BoardBlock) throws {
+    func stageDocument(_ candidate: Documents.ImportCandidate) throws {
+        let item = candidate.block
         guard item.kind == .pdf else { staged = item; return }
         if board.pages != nil && Documents.pageCount(item) <= 1 {
             try board.insertPages([NotePages.singleImportPage(item)])
             return
         }
         pdfImportOffer = (item.id, DeskFileImportSelection(context: backupContext, canvas: library.canvasID))
-        if board.pages != nil { importedPDFChoice = item }
+        if board.pages != nil { importedPDFChoice = candidate }
         else { staged = item }
     }
 
     func clearPDFImportOffer(_ id: String) {
         guard pdfImportOffer?.id == id else { return }
         pdfImportOffer = nil
-        if importedPDFChoice?.id == id { importedPDFChoice = nil }
+        if importedPDFChoice?.block.id == id { importedPDFChoice = nil }
         if staged?.id == id { staged = nil; placementPoint = nil }
     }
 
@@ -465,8 +465,10 @@ extension WritingDesk {
         staged = item
     }
 
-    func insertHandoutPages(_ item: BoardBlock) {
+    func insertHandoutPages(_ candidate: Documents.ImportCandidate) {
+        let item = candidate.block
         guard !busy, fileImportJob == nil, let selection = currentPDFImportOffer(item.id) else { return }
+        guard candidate.allowsPDFPageInsertion else { return }
         clearPDFImportOffer(item.id)
         busy = true
         let task = Task {
@@ -619,13 +621,14 @@ extension WritingDesk {
                         try create(new, name)
                     }
                 } else {
-                    let file = try await Documents.load(url, ownedTemporaryCopy: importedCopy)
+                    let candidate = try await Documents.loadForPlacement(url, ownedTemporaryCopy: importedCopy)
                     guard canFinishFileImport(picker, context: context) else { return }
                     if picker != nil {
+                        let file = candidate.block
                         let insertsPage = file.kind == .pdf && board.pages != nil && Documents.pageCount(file) == 1
                         guard board.ready, !insertsPage || board.canEditPages else { showFileImportRetry(); return }
                     }
-                    try stageDocument(file)
+                    try stageDocument(candidate)
                 }
             } catch {
                 if canFinishFileImport(picker, context: context) {

@@ -16,9 +16,7 @@ struct MilesWriteApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var target: NotebookDestination?
     @State private var showLibrary = true
-    @AppStorage("nativePrivacyNoticeSeen") private var privacyNoticeSeen = false
 
-    @State private var showWelcome: Bool
     @State private var studyReturn: StudyReturn?
 
     init() {
@@ -26,7 +24,6 @@ struct MilesWriteApp: App {
         let defaults = UserDefaults.standard
         let support = URL.applicationSupportDirectory
         let offer = TutorialLaunch.prepare(defaults: defaults, root: support)
-        _showWelcome = State(initialValue: offer == .pending)
         TutorialLaunch.configureInitialInput(offer: offer, isPhone: UIDevice.current.userInterfaceIdiom == .phone,
                                              defaults: defaults, root: support, domain: Bundle.main.bundleIdentifier)
         _library = StateObject(wrappedValue: Library())
@@ -107,24 +104,6 @@ struct MilesWriteApp: App {
             .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                 Button("知道了") {}
             } message: { Text(library.problem ?? "") }
-            .sheet(isPresented: $showWelcome) {
-                SettingsTutorial(firstVisit: true)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
-                    .onAppear {
-                        TutorialLaunch.didShow(defaults: .standard)
-                        // This records display only. It never grants external AI consent.
-                        privacyNoticeSeen = true
-                    }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // Established installations go straight to their shelf. If upgrading
-                // from before the privacy notice, show it without blocking editing.
-                if showLibrary && !showWelcome && !privacyNoticeSeen && !account.workspaceLocked {
-                    TutorialPrivacyNotice(acknowledge: { privacyNoticeSeen = true })
-                        .frame(maxWidth: 560).padding(.horizontal)
-                }
-            }
             .task {
                 try? await account.refresh()
                 if !Task.isCancelled { StudyAccess.shared.activateRequests(in: library.workspace) }
@@ -308,7 +287,7 @@ struct WritingDesk: View {
     @State var title = ""
     @State var sharingFolder = UUID().uuidString
     @State var staged: BoardBlock?
-    @State var importedPDFChoice: BoardBlock?
+    @State var importedPDFChoice: Documents.ImportCandidate?
     @State var fileImportSelection: DeskFileImportSelection?
     @State var fileImportJob: (selection: DeskFileImportSelection, task: Task<Void, Never>)?
     @State var pdfImportOffer: (id: String, selection: DeskFileImportSelection)?
@@ -510,12 +489,20 @@ struct WritingDesk: View {
         deskWithSheets
             .confirmationDialog("讲义要怎样放进笔记？", isPresented: Binding(
                 get: { importedPDFChoice != nil && !importPickerDismissing }, set: { if !$0 && !importPickerDismissing { importedPDFChoice = nil } }
-            ), titleVisibility: .visible, presenting: importedPDFChoice) { file in
-                Button("把 \(Documents.pageCount(file)) 页插入笔记") { insertHandoutPages(file) }
-                Button("保留整份作一份讲义") { placeWholeHandout(file) }
-                Button("取消", role: .cancel) { clearPDFImportOffer(file.id) }
-            } message: { _ in
-                Text("按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。")
+            ), titleVisibility: .visible, presenting: importedPDFChoice) { choice in
+                if choice.allowsPDFPageInsertion {
+                    Button("把 \(Documents.pageCount(choice.block)) 页插入笔记") { insertHandoutPages(choice) }
+                }
+                Button("保留整份作一份讲义") { placeWholeHandout(choice.block) }
+                Button("取消", role: .cancel) { clearPDFImportOffer(choice.block.id) }
+            } message: { choice in
+                if choice.allowsPDFPageInsertion {
+                    Text("按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。")
+                } else if choice.pdfPageInsertion == .keepEncryptedOriginal {
+                    Text("加密 PDF 仅保留整份讲义，不会拆页。")
+                } else {
+                    Text("此 PDF 不能拆页，但可以保留整份讲义。")
+                }
             }
             .confirmationDialog("导出离线课堂笔记？", isPresented: $confirmLessonExport, titleVisibility: .visible) {
                 Button("导出 HTML 文件") { exportLesson() }

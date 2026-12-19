@@ -84,12 +84,12 @@ class PilotTests(unittest.TestCase):
                         pilot.collect(BASE, source, root / "bad")
 
     def test_runtime_matches_sdk_and_ipad_without_reusing_udid(self):
-        key = "com.apple.CoreSimulator.SimRuntime.iOS-27-1"
+        key = "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
         kind = "com.apple.CoreSimulator.SimDeviceType.iPad-Pro"
-        runtimes = {"runtimes": [{"identifier": key, "isAvailable": True, "version": "27.1.1", "buildversion": "TEST"}]}
+        runtimes = {"runtimes": [{"identifier": key, "isAvailable": True, "version": "27.3.1", "buildversion": "TEST"}]}
         devices = {"devices": {key: [{"deviceTypeIdentifier": kind, "isAvailable": True, "udid": "existing"}]}}
-        self.assertEqual(pilot.select_simulator(devices, runtimes, "27.1"), {"runtime": key, "build": "TEST", "type": kind})
-        for bad, sdk in ((devices, "26.1"), ({"devices": {}}, "27.1")):
+        self.assertEqual(pilot.select_simulator(devices, runtimes, "27.3"), {"runtime": key, "build": "TEST", "type": kind})
+        for bad, sdk in ((devices, "26.1"), ({"devices": {}}, "27.3")):
             with self.assertRaises(ValueError):
                 pilot.select_simulator(bad, runtimes, sdk)
 
@@ -98,8 +98,8 @@ class PilotTests(unittest.TestCase):
         """Actual planner, receipt, collection and verdict, but NO Xcode/simulator."""
         base = ["python3", str(pilot.CI / "test_shards.py")]
         plan = json.loads(subprocess.check_output([*base, "plan", "--mode", "full"]))
-        sdk = "27.1"
-        rt = "com.apple.CoreSimulator.SimRuntime.iOS-27-1"
+        sdk = "27.3"
+        rt = "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
         kind = "com.apple.CoreSimulator.SimDeviceType.iPad-Pro"
         sims = {"devices": {rt: [{"deviceTypeIdentifier": kind, "isAvailable": True}]}}
         runtimes = {"runtimes": [{"identifier": rt, "isAvailable": True, "version": sdk, "buildversion": "T"}]}
@@ -125,26 +125,29 @@ class PilotTests(unittest.TestCase):
                         self.assertEqual(command[2:5], ["test", "--sha", plan["commit"]])
                         self.assertEqual(command[command.index("--digest") + 1], "1" * 64)
                         self.assertEqual(command[command.index("--result") + 2:], pilot.helpers(plan, shard))
-                        for case in ([] if shard == "core" else part["expected"]):
-                            bundle, klass, method = case.split("/")
-                            kwargs["stdout"].write(f"Test Case '-[{bundle}.{klass} {method}]' passed (0.1 seconds).\n")
+                        # Model a serial log interleaved with an unrelated UIKit diagnostic.
+                        kwargs["stdout"].write("UIKit warning ... Test Case partial console text\n")
                         simulated.append("test")
                     elif command[:5] == ["xcrun", "xcresulttool", "get", "test-results", "tests"]:
-                        self.assertEqual(shard, "core")
+                        self.assertEqual(command[-1], str(scratch / "Test.xcresult"))
                         suites = {}
                         for case in part["expected"]:
                             bundle, klass, method = case.split("/")
                             suites.setdefault(klass, []).append(dict(nodeType="Test Case", name=method + "()",
-                                nodeIdentifier=klass + "/" + method + "()", result="Passed"))
+                                nodeIdentifier=klass + "/" + method + "()", result="Passed",
+                                nodeIdentifierURL=f"test://com.apple.xcode/MilesWrite/{bundle}/{klass}/{method}"))
                         children = [dict(nodeType="Test Suite", name=k, result="Passed", children=v)
                                     for k, v in suites.items()]
-                        target = dict(nodeType="Unit test bundle", name=bundle, result="Passed", children=children)
+                        target = dict(nodeType="UI test bundle" if shard == "ui" else "Unit test bundle",
+                                      name=bundle, result="Passed", children=children)
                         json.dump({"testNodes": [dict(nodeType="Test Plan", name="MilesWrite", result="Passed",
                                                      children=[target])]}, kwargs["stdout"])
                         simulated.append("tree")
                     elif command[:5] == ["xcrun", "xcresulttool", "get", "test-results", "summary"]:
-                        json.dump(dict(result="Passed", failedTests=0, skippedTests=0,
-                                       passedTests=len(part["expected"])), kwargs["stdout"])
+                        self.assertEqual(command[-1], str(scratch / "Test.xcresult"))
+                        json.dump(dict(result="Passed", expectedFailures=0, failedTests=0, skippedTests=0,
+                                       totalTestCount=len(part["expected"]), passedTests=len(part["expected"])),
+                                  kwargs["stdout"])
                         simulated.append("summary")
                     else:
                         return actual_run(command, **kwargs)
@@ -154,7 +157,7 @@ class PilotTests(unittest.TestCase):
                         patch.object(subprocess, "run", side_effect=fake), \
                         patch.object(subprocess, "check_output", return_value="01234567-1234-1234-1234-0123456789AB"):
                     pilot.run(scratch)
-                self.assertEqual(simulated, ["test", "summary"] + (["tree"] if shard == "core" else []))
+                self.assertEqual(simulated, ["test", "summary", "tree"])
                 with patch.object(subprocess, "run") as cleanup_call:
                     pilot.cleanup(scratch)
                     self.assertEqual([c.args[0][2] for c in cleanup_call.call_args_list], ["shutdown", "delete"])
@@ -168,7 +171,7 @@ class PilotTests(unittest.TestCase):
                                                           "--receipts", root / "checked"]))
             self.assertEqual(verified["distinctPasses"], sum(len(p["expected"]) for p in plan["shards"].values()))
 
-    def test_parallel_evidence_never_accepts_a_retry_or_a_different_case(self):
+    def test_structured_evidence_never_accepts_a_retry_or_a_different_case(self):
         plan = test_shards.checkout_plan("full")
         ids = plan["shards"]["core"]["expected"]
         self.assertEqual(set(ids), sim_products.PARALLEL_CORE)
@@ -179,26 +182,64 @@ class PilotTests(unittest.TestCase):
         suites = {}
         for case in ids:
             _, suite, method = case.split("/")
-            suites.setdefault(suite, []).append(node("Test Case", method + "()", nodeIdentifier=suite + "/" + method + "()"))
+            suites.setdefault(suite, []).append(node("Test Case", method + "()",
+                nodeIdentifier=suite + "/" + method + "()",
+                nodeIdentifierURL=f"test://com.apple.xcode/MilesWrite/MilesWriteTests/{suite}/{method}"))
         def tree(bundle, groups):
             return {"testNodes": [node("Test Plan", "MilesWrite", children=[
                 node("Unit test bundle", bundle, children=[
                     node("Test Suite", s, children=ls) for s, ls in groups.items()])])]}
-        summary = dict(result="Passed", failedTests=0, skippedTests=0, passedTests=len(ids))
-        self.assertEqual(test_shards.core_receipt(plan, "core", tree("MilesWriteTests", suites), summary),
+        summary = dict(result="Passed", expectedFailures=0, failedTests=0, skippedTests=0,
+                       totalTestCount=len(ids), passedTests=len(ids))
+        self.assertEqual(test_shards.structured_receipt(plan, "core", tree("MilesWriteTests", suites), summary),
                          test_shards.expected_receipt(plan, "core"))
         case = suites["InkModelTests"][0]
         for bundle, change in [("MilesWriteUITests", [case]), ("MilesWriteTests", []),
                                ("MilesWriteTests", [case, case]),
                                ("MilesWriteTests", [{**case, "result": "Skipped"}]),
                                ("MilesWriteTests", [{**case, "nodeIdentifier": "Other/testCase()"}]),
+                               ("MilesWriteTests", [{**case, "nodeIdentifierURL": case["nodeIdentifierURL"]
+                                                      .replace("/MilesWriteTests/", "/MilesWriteUITests/")}]),
+                               ("MilesWriteTests", [{**case, "nodeIdentifierURL": case["nodeIdentifierURL"]
+                                                      .rsplit("/", 1)[0] + "/testDifferent"}]),
                                ("MilesWriteTests", [{**case, "children": [node("Repetition", "1")]}])]:
             altered = {**suites, "InkModelTests": [*change, *suites["InkModelTests"][1:]]}
             with self.subTest(bundle=bundle, change=change), self.assertRaises(ValueError):
-                test_shards.core_receipt(plan, "core", tree(bundle, altered), summary)
-        for shard, totals in [("ui", summary), ("core", {**summary, "failedTests": 1})]:
+                test_shards.structured_receipt(plan, "core", tree(bundle, altered), summary)
+        for shard, totals in [("ui", summary), ("core", {**summary, "failedTests": 1}),
+                              ("core", {**summary, "skippedTests": 1}),
+                              ("core", {**summary, "totalTestCount": len(ids) + 1}),
+                              ("core", {**summary, "expectedFailures": 1})]:
             with self.assertRaises(ValueError):
-                test_shards.core_receipt(plan, shard, tree("MilesWriteTests", suites), totals)
+                test_shards.structured_receipt(plan, shard, tree("MilesWriteTests", suites), totals)
+
+    def test_ui_receipt_allows_only_known_diagnostic_leaves_and_rejects_new_schema(self):
+        plan = test_shards.checkout_plan("full")
+        expected = plan["shards"]["ui"]["expected"]
+        suites = {}
+        for case in expected:
+            _, suite, method = case.split("/")
+            suites.setdefault(suite, []).append(dict(nodeType="Test Case", name=method + "()",
+                nodeIdentifier=suite + "/" + method + "()", result="Passed",
+                nodeIdentifierURL=f"test://com.apple.xcode/MilesWrite/MilesWriteUITests/{suite}/{method}"))
+        leaf = next(iter(suites.values()))[0]
+        warning = dict(nodeType="Runtime Warning", name="Synthetic interleaved UIKit diagnostic")
+        leaf["children"] = [warning]
+        tree = {"testNodes": [dict(nodeType="Test Plan", name="MilesWrite", result="Passed", children=[
+            dict(nodeType="UI test bundle", name="MilesWriteUITests", result="Passed", children=[
+                dict(nodeType="Test Suite", name=name, result="Passed", children=cases)
+                for name, cases in suites.items()])])]}
+        summary = dict(result="Passed", expectedFailures=0, failedTests=0, skippedTests=0,
+                       totalTestCount=len(expected), passedTests=len(expected))
+        self.assertEqual(test_shards.structured_receipt(plan, "ui", tree, summary),
+                         test_shards.expected_receipt(plan, "ui"))
+        for malformed in (None, [], {}, {"testNodes": [tree["testNodes"][0]] * 2}):
+            with self.subTest(tree=malformed), self.assertRaises(ValueError):
+                test_shards.structured_receipt(plan, "ui", malformed, summary)
+        for invalid in ({**warning, "result": "Passed"}, {"nodeType": "Unknown", "name": "Schema changed"}):
+            leaf["children"] = [invalid]
+            with self.subTest(notice=invalid), self.assertRaises(ValueError):
+                test_shards.structured_receipt(plan, "ui", tree, summary)
 
     def test_prewarm_uses_only_owned_device_and_waits_before_tests(self):
         uid = "01234567-1234-1234-1234-0123456789AB"
@@ -247,7 +288,7 @@ class PilotTests(unittest.TestCase):
                 pilot.cleanup(work)
                 actions = [c[2] if c[:2] == ["xcrun","simctl"] else c[1].split("/")[-1] for c in calls]
                 self.assertEqual(actions, ["create","boot","list","bootstatus","sim_products.py",
-                                           "xcresulttool","test_shards.py","list","shutdown","delete"])
+                                           "xcresulttool","xcresulttool","test_shards.py","list","shutdown","delete"])
                 self.assertEqual(rt.call_count, 2)
                 self.assertFalse(marker.exists())
 
@@ -374,6 +415,14 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", events), ["workflow_dispatch"])
         for forbidden in ("pull_request_target", "continue-on-error", "secrets."):
             self.assertNotIn(forbidden, workflow)
+
+    def test_manual_compile_comparison_limits(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn("options: ['4', '5', '6', '8']", workflow)
+        self.assertIn('--jobs "$COMPILE_JOBS"', workflow)
+        self.assertIn("sysctl -n hw.physicalcpu", workflow)
+        self.assertLess(workflow.index('case "$COMPILE_JOBS"'), workflow.index("sim_products.py build"))
+        self.assertEqual(workflow.count("-ge 40"), 2)
 
     def test_real_workflow_authorizes_only_exact_current_main_and_this_attempt(self):
         text = WORKFLOW.read_text()

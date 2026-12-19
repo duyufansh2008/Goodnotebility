@@ -7,6 +7,16 @@ struct TutorEdit {
     let result: BoardBlock
     let summary: String
     var overwritesFormula: Bool = false
+    let id = UUID()
+
+    // A confirmation belongs to one proposal. Dismissal leaves the preview available.
+    static func consume(_ pending: inout TutorEdit?, proposal: UUID, confirmed: Bool,
+                        current: [BoardBlock]) throws -> BoardBlock? {
+        guard let edit = pending, edit.id == proposal, !edit.overwritesFormula || confirmed else { return nil }
+        pending = nil
+        guard current.contains(edit.original) else { throw TutorError("画板内容已变化，未应用修改。") }
+        return edit.result
+    }
 }
 
 extension Tutor {

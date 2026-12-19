@@ -1,5 +1,6 @@
 """Offline fixtures for exact-merge PR routing; no Apple SDK, compilation or simulator."""
 from pathlib import Path
+import json
 import os
 import plistlib
 import re
@@ -127,6 +128,18 @@ class PRRouting(unittest.TestCase):
             self.assertTrue(route.verify([line], [group], [method]))
         self.assertFalse(route.verify([case, case], [group], [method]))
 
+    def test_shared_ui_helpers_and_journal(self):
+        ui = sorted("MilesWriteUITests/" + name for name in route.UI_SUITES)
+        home, settings, writing = ["ios/" + suite + ".swift" for suite in ui]
+        self.assertEqual(route.select([home]), ui)
+        self.assertEqual(route.select([settings, writing]), ui)
+        self.assertEqual(route.select([writing]), ["MilesWriteUITests/WritingTests"])
+        self.assertIsNone(route.select([settings, "ios/MilesWriteTests/BoardTests.swift"]))
+        journal = "ios/MilesWrite/Journal/JournalView.swift"
+        self.assertIn("MilesWriteUITests/SettingsNavigationTests", route.select([journal]))
+        self.assertIn("MilesWriteTests/JournalTests", route.select([journal]))
+        self.assertIsNone(route.select([journal, AI]))
+
     def test_xcode_membership_is_not_a_directory_name(self):
         paths = [AI, "ios/MilesWriteUITests/WritingTests.swift"]
         project = fixture_project(paths)
@@ -218,7 +231,9 @@ class PRRouting(unittest.TestCase):
         verdicts += [f"Test Case '-[{g.replace('/', '.')} testSpecialty]' passed (0.01 seconds)." for g in groups]
         f.stub("xcodebuild", 'printf "%s\\n" "$@" > "$TRACE"; cat "$TEST_LOG"')
         log = root / "fixture.log"; log.write_text("\n".join(verdicts))
-        env = dict(PR_BASE_SHA=base, PR_HEAD_SHA=head, TEST_LOG=str(log), PASSES="123")
+        methods = ["MilesWriteTests/" + m for m in CORE] + [g + "/testSpecialty" for g in groups]
+        env = dict(PR_BASE_SHA=base, PR_HEAD_SHA=head, TEST_LOG=str(log), PASSES=str(len(verdicts)),
+                   FIXTURE_METHODS=json.dumps(methods))
         run = f.lane("changed", **env)
         self.assertEqual(run.returncode, 0, run.stdout)
         args = f.trace.read_text().splitlines()
@@ -226,6 +241,7 @@ class PRRouting(unittest.TestCase):
         self.assertIn("-skip-testing:MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse", args)
         log.write_text("\n".join(verdicts[1:]))
         self.assertNotEqual(f.lane("changed", **env).returncode, 0)
+        log.write_text("\n".join(verdicts))
         run = f.lane("changed", **{**env, "PR_BASE_SHA": head})
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertNotIn("-only-testing", f.trace.read_text())

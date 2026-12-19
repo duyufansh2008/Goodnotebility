@@ -269,6 +269,9 @@ extension WritingDesk {
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
             }.accessibilityLabel("返回书架").accessibilityIdentifier("go-home")
+            #if DEBUG && targetEnvironment(simulator)
+            .accessibilityValue(Text(verbatim: book.id.uuidString))
+            #endif
             boardPicker(width: layout.boardPickerWidth)
             if board.isFocused { exitFocusButton(width: layout.focusButtonWidth) }
         }
@@ -407,7 +410,7 @@ extension WritingDesk {
 
     func beginText(at point: CGPoint) {
         closePopups()
-        board.beginCanvasText(at: point)
+        board.beginCanvasText(at: point, afterViewUpdate: true)
     }
 
     private func exitFocusButton(width: CGFloat) -> some View {
@@ -537,14 +540,7 @@ extension WritingDesk {
                                                 y: board.visible.minY + p.y / board.canvas.zoomScale))
                     }
                     if copy.kind == .pdf, !canPlaceImportedPDF(copy.id) { return }
-                    board.apply(copy, centerNew: placementPoint == nil)
-                    if copy.kind == .pdf && !board.blocks.contains(where: { $0.id == copy.id }) {
-                        // apply can decline while PencilKit is settling. Keep the ready-to-place PDF.
-                        if board.issue == nil {
-                            board.issue = String(localized: "PDF 还未放入笔记。请完成当前操作后再试。")
-                        }
-                        return
-                    }
+                    guard board.placeStagedBlock(copy, centerNew: placementPoint == nil) else { return }
                     if copy.kind == .pdf { clearPDFImportOffer(copy.id) }
                     else { self.staged = nil }
                 }.frame(minHeight: 44)
@@ -730,6 +726,9 @@ extension WritingDesk {
                     .frame(width:toolbarEdge.horizontal ? step : 48,height:toolbarEdge.horizontal ? 48 : step)
                     .contentShape(Rectangle())
             }.accessibilityLabel("数学").accessibilityIdentifier("graph-tool").disabled(!board.ready)
+            #if DEBUG && targetEnvironment(simulator)
+            .accessibilityValue(Text(verbatim: String(board.blocks.filter { $0.mathArchive != nil }.count)))
+            #endif
             dockButton("file", "文件", step, filesOpen) {
                 board.palette = false
                 filesOpen.toggle()

@@ -842,7 +842,10 @@ final class BoardTests: XCTestCase {
         XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
     }
 
-    // Exercises the opt-in development store, not a migration or an autosave.
+}
+
+// MARK: - Experimental NotebookChunkLab (independent of production history recovery)
+extension BoardTests {
     func testChunkLabRetainsUnchangedInkAndLeavesBaseAndJournalUntouched() async throws {
         let root = store.url.deletingLastPathComponent()
         let id = UUID()
@@ -989,6 +992,9 @@ final class BoardTests: XCTestCase {
         XCTAssertEqual(try book.store.load().blocks.first?.recording?.clips.first?.audio, bytes)
     }
 
+}
+
+extension BoardTests {
     func testClampAtBoardEdges() {
         let board = Board(zoom: 0.25, center: CGPoint(x: -500, y: 9000))
         XCTAssertEqual(board.offset(in: CGSize(width: 800, height: 600)), CGPoint(x: 0, y: 1448))
@@ -1087,6 +1093,184 @@ final class BoardTests: XCTestCase {
     }
 
     @MainActor
+    func testCanvasTextStartupRecoveryIsConsumedOnlyOnceBeforeKeyboardOrInput() {
+        var startup = CanvasTextFocusStartup()
+        let now = ContinuousClock.now
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.begin(at: now)
+        let loss = now.advanced(by: .milliseconds(920))
+        let handoff = startup.consumeEarlyLoss(empty: true, at: loss)
+        XCTAssertEqual(handoff, loss.advanced(by: .seconds(2)))
+        XCTAssertTrue(handoff.map { now.advanced(by: .milliseconds(1500)) < $0 } == true)
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: loss))
+
+        startup.begin(at: now)
+        startup.settle() // a visible keyboard or a change reached the active editor
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.begin(at: now)
+        XCTAssertNil(startup.consumeEarlyLoss(empty: false, at: now))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.begin(at: now)
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now.advanced(by: .seconds(1))))
+    }
+
+    @MainActor
+    func testCanvasTextFocusWaitsForTheViewUpdateAndCannotReopenAnEndedDraft() async throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        board.instrument = .text
+        let page = try XCTUnwrap(board.pages).frame(0)
+        let point = CGPoint(x: page.midX, y: page.midY)
+        func editor() throws -> UITextView {
+            try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+        }
+        func afterViewUpdate() async {
+            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { next.resume() }
+            }
+        }
+
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let opened = try editor()
+        XCTAssertFalse(opened.isFirstResponder)
+        await afterViewUpdate()
+        XCTAssertTrue(opened.isFirstResponder)
+        XCTAssertNotNil(opened.window)
+        board.finishCanvasText()
+
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let left = try editor()
+        board.instrument = .pen
+        await afterViewUpdate()
+        XCTAssertFalse(left.isFirstResponder)
+        XCTAssertNil(left.superview)
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertTrue(board.blocks.isEmpty)
+        XCTAssertFalse(board.undoManager?.canUndo ?? true)
+
+        // A native control in the same window may intentionally take focus.
+        // The canvas must not regain it or save an empty object.
+        board.instrument = .text
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let relinquished = try editor()
+        await afterViewUpdate()
+        XCTAssertTrue(relinquished.isFirstResponder)
+        let field = UITextField(frame: CGRect(x: 16, y: 16, width: 120, height: 44))
+        board.view.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder())
+        await afterViewUpdate()
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertNil(relinquished.superview)
+        XCTAssertTrue(board.blocks.isEmpty)
+        field.resignFirstResponder()
+        field.removeFromSuperview()
+
+        board.beginCanvasText(at: point, afterViewUpdate: true)
+        let written = try editor()
+        await afterViewUpdate()
+        XCTAssertTrue(written.isFirstResponder)
+        written.text = "保留这段"
+        written.delegate?.textViewDidChange?(written)
+        XCTAssertTrue(written.resignFirstResponder())
+        await afterViewUpdate()
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertFalse(written.isFirstResponder)
+        XCTAssertEqual(board.blocks.map(\.text), ["保留这段"])
+    }
+
+    @MainActor
+    func testCanvasTextRetriesOneEarlyUIKitFocusLossButHonorsItsOwnDismissButton() async throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        board.instrument = .text
+        let page = try XCTUnwrap(board.pages).frame(0)
+
+        func nextViewUpdate() async {
+            await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { next.resume() }
+            }
+        }
+
+        func beginWithoutSoftwareKeyboard() throws -> (UITextView, UIButton) {
+            board.beginCanvasText(at: CGPoint(x: page.midX, y: page.midY), afterViewUpdate: true)
+            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let accessory = try XCTUnwrap(input.inputAccessoryView)
+            let button = try XCTUnwrap(accessory.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
+                .first { $0.accessibilityIdentifier == "rich-keyboard.chevron.compact.down" })
+            // Model hardware input without a docked keyboard or suggestions.
+            // UIKit still owns the actual responder session and delegate.
+            input.inputView = UIView(frame: .zero)
+            input.inputAccessoryView = nil
+            input.inputAssistantItem.leadingBarButtonGroups = []
+            input.inputAssistantItem.trailingBarButtonGroups = []
+            return (input, button)
+        }
+
+        let (lost, _) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(lost.isFirstResponder)
+        XCTAssertTrue(lost.resignFirstResponder())
+        await nextViewUpdate()
+        XCTAssertTrue(lost.isFirstResponder)
+        XCTAssertTrue(lost.resignFirstResponder())
+        await nextViewUpdate()
+        XCTAssertFalse(lost.isFirstResponder)
+        XCTAssertNil(lost.superview)
+        XCTAssertFalse(board.typingOnCanvas)
+
+        let (interrupted, _) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(interrupted.isFirstResponder)
+        XCTAssertTrue(board.canvas.becomeFirstResponder())
+        await nextViewUpdate()
+        XCTAssertTrue(interrupted.isFirstResponder)
+        board.finishCanvasText()
+
+        let (yielding, _) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(yielding.isFirstResponder)
+        let embedded = UITextField(frame: CGRect(x: 16, y: 16, width: 120, height: 44))
+        board.canvas.addSubview(embedded)
+        XCTAssertTrue(embedded.becomeFirstResponder())
+        await nextViewUpdate()
+        XCTAssertTrue(embedded.isFirstResponder)
+        XCTAssertFalse(board.typingOnCanvas)
+        embedded.resignFirstResponder()
+        embedded.removeFromSuperview()
+
+        let (dismissed, button) = try beginWithoutSoftwareKeyboard()
+        await nextViewUpdate()
+        XCTAssertTrue(dismissed.isFirstResponder)
+        button.sendActions(for: .touchUpInside)
+        await nextViewUpdate()
+        XCTAssertFalse(dismissed.isFirstResponder)
+        XCTAssertNil(dismissed.superview)
+        XCTAssertFalse(board.typingOnCanvas)
+        XCTAssertTrue(board.blocks.isEmpty)
+        XCTAssertFalse(board.undoManager?.canUndo ?? true)
+    }
+
+    @MainActor
     func testCanvasTypingCanScrollOriginalMarkdownSourceWithoutChangingBlock() async throws {
         let raw = "[Open](https://example.com/" + String(repeating: "long-path/", count: 80) + ")"
         let block = BoardBlock(kind: .text, frame: CGRect(x: 4040, y: 3980, width: 120, height: 35), text: raw)
@@ -1105,6 +1289,12 @@ final class BoardTests: XCTestCase {
         XCTAssertTrue(input.isEditable)
         XCTAssertTrue(input.isFirstResponder)
         XCTAssertTrue(input.isScrollEnabled)
+
+        // Cover a controller appearance that completes after editing begins.
+        // The canvas must not reclaim the keyboard from the embedded editor.
+        board.viewDidAppear(false)
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertTrue(board.typingOnCanvas)
 
         func selectCaret(at location: Int) async throws -> CGFloat {
             let selection = NSRange(location: location, length: 0)
@@ -1233,10 +1423,14 @@ final class BoardTests: XCTestCase {
 
     @MainActor
     func testSaveBeforeSwitchWinsAgainstQueuedSnapshot() async throws {
+        let writes = OSAllocatedUnfairLock(initialState: 0)
+        store.beforeWrite = { _ in writes.withLock { $0 += 1 } }
         let c = openBoard()
         c.canvas.drawing = sample()
         c.canvasViewDrawingDidChange(c.canvas)
-        try await Task.sleep(for: .milliseconds(470))
+        // The writer is serial. Keep MainActor occupied until the second save
+        // commits so the first completion is guaranteed to arrive stale.
+        c.saveForInactivity()
         c.canvas.drawing = PKDrawing()
         c.canvas.zoomScale = 1.5
         c.canvasViewDrawingDidChange(c.canvas)
@@ -1245,7 +1439,14 @@ final class BoardTests: XCTestCase {
         let file = try store.load()
         XCTAssertEqual(file.zoom, 1.5, accuracy: 0.01)
         XCTAssertTrue(file.drawing.strokes.isEmpty)
-        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertEqual(writes.withLock { $0 }, 2)
+        let committed = try store.journalFiles()
+        await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { next.resume() }
+        }
+        XCTAssertEqual(c.status, .saved)
+        XCTAssertEqual(try store.journalFiles(), committed)
+        XCTAssertEqual(try store.load().zoom, 1.5, accuracy: 0.01)
         XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
     }
 
@@ -2054,5 +2255,196 @@ extension BoardTests {
         XCTAssertNil(InkMath.curve("y=1/x")[120])
         XCTAssertNil(InkMath.curve("y=sqrt(x)")[100])
         XCTAssertTrue(InkMath.curve("x^2+y^2=4").isEmpty)
+    }
+}
+
+extension BoardTests {
+    @MainActor
+    func testHistoryFileSummaryDoesNotCountUnknownOrOverflowAsFreeSpace() {
+        var summary = NotebookHistoryFileSummary()
+        summary.include(bytes: 100, reason: "auto"); summary.include(bytes: 200, reason: "manual")
+        summary.include(bytes: 40, reason: "conflict"); summary.include(bytes: 10, reason: "legacy")
+        XCTAssertEqual(summary.bytes, 350)
+        XCTAssertEqual([summary.automatic, summary.manual, summary.other], [1, 1, 2])
+        summary.include(bytes: 0, reason: "auto")
+        summary.include(bytes: 30, reason: "auto")
+        XCTAssertNil(summary.bytes)
+        var overflow = NotebookHistoryFileSummary()
+        overflow.include(bytes: Int.max, reason: "manual")
+        overflow.include(bytes: 1, reason: "cloud")
+        XCTAssertNil(overflow.bytes)
+    }
+
+    @MainActor
+    func testLocalHistoryListingDistinguishesReadFailureEmptyAndRestorableSnapshots() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = Library(root: root), original = library.current
+        let empty = NotebookHistoryListing { try library.revisions() }
+        guard case .ready(let first, _) = empty, first.isEmpty else { return XCTFail("Expected verified empty listing") }
+        // Use a real local directory error, not a mock or permission modes that
+        // vary by simulator volume. A file at the history root is not "no versions".
+        let historyRoot = original.directory.appending(path: "History")
+        try FileManager.default.createDirectory(at: original.directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: historyRoot, options: .withoutOverwriting)
+        let failure = NotebookHistoryListing { try library.revisions() }
+        guard case .failed = failure else { return XCTFail("Read error must not appear as an empty history") }
+        try FileManager.default.removeItem(at: historyRoot) // Only this test's one-byte sentinel.
+        // A stale directory link must not be classified as a verified empty history.
+        try FileManager.default.createSymbolicLink(at: historyRoot, withDestinationURL: root.appending(path: "absent-fixture"))
+        XCTAssertThrowsError(try library.revisions())
+        try FileManager.default.removeItem(at: historyRoot)
+        try original.store.save(Board(blocks: [BoardBlock(kind: .text, text: "Original fixture")]))
+        try library.snapshotHistory(reason: "manual")
+        try library.snapshotHistory(reason: "conflict")
+        let before = try library.revisions()
+        let read = NotebookHistoryListing { try library.revisions() }
+        guard case .ready(let rows, let summary) = read else { return XCTFail("Expected verified history") }
+        XCTAssertEqual(Set(rows.map(\.id)), Set(before.map(\.id)))
+        XCTAssertEqual(summary.bytes, rows.reduce(Int64(0)) { $0 + Int64($1.size) })
+        XCTAssertEqual([summary.automatic, summary.manual, summary.other], [0, 1, 1])
+        let copy = try library.restore(XCTUnwrap(rows.first { $0.reason == "conflict" }))
+        XCTAssertNotEqual(copy.id, original.id)
+        XCTAssertEqual(try copy.store.load().blocks.first?.text, "Original fixture")
+        XCTAssertEqual(try original.store.load().blocks.first?.text, "Original fixture")
+    }
+}
+
+extension BoardTests {
+    @MainActor
+    func testFailedCheckpointOrJournalKeepsTheSavedCopyAndRetryCommitsOnce() async throws {
+        for code in [CocoaError.Code.fileWriteOutOfSpace, .fileWriteNoPermission] {
+            for point in [BoardStore.WritePoint.checkpoint, .journal] {
+                store = BoardStore(url: store.url.deletingLastPathComponent().appending(path: UUID().uuidString))
+                let block = BoardBlock(kind: .text, text: "before")
+                let rect = CGRect(x: 0, y: 0, width: 240, height: 300)
+                let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { $0.beginPage() }
+                let pdf = BoardBlock(kind: .pdf, frame: rect, data: data, pdfSizes: [rect.size])
+                try store.save(Board(drawing: sample(), blocks: [block, pdf]))
+                let old = try store.journalFiles()
+                let fail = OSAllocatedUnfairLock(initialState: true)
+                let attempts = OSAllocatedUnfairLock(initialState: 0)
+                store.beforeWrite = { actual in
+                    guard fail.withLock({ $0 }) else { return }
+                    if attempts.withLock({ $0 }) == 0, actual != point { return }
+                    attempts.withLock { $0 += 1 }
+                    throw CocoaError(code)
+                }
+                let editor = openBoard()
+                if !editor.ready { editor.restore() }
+                if point == .checkpoint {
+                    var edited = block
+                    edited.text = "after"
+                    editor.apply(edited)
+                    editor.save()
+                } else {
+                    // Same append path as the native incremental drawing test.
+                    editor.canvasViewDidBeginUsingTool(editor.canvas)
+                    var drawing = editor.canvas.drawing
+                    let origin = editor.inkOrigin
+                    drawing.strokes.append(sample().transformed(using: .init(translationX: origin.x + 32,
+                                                                              y: origin.y)).strokes[0])
+                    editor.canvas.drawing = drawing
+                    editor.canvasViewDrawingDidChange(editor.canvas)
+                    editor.canvasViewDidEndUsingTool(editor.canvas)
+                    let deadline = ContinuousClock.now + .seconds(5)
+                    while editor.status == .pending && ContinuousClock.now < deadline {
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                }
+                XCTAssertEqual(editor.status, .failed)
+                XCTAssertEqual(attempts.withLock { $0 }, 1)
+                XCTAssertEqual(try store.journalFiles(), old)
+                XCTAssertEqual(try store.load().drawing.strokes.count, 1)
+                XCTAssertEqual(try store.load().blocks.first?.text, "before")
+                XCTAssertEqual(try store.load().blocks.last?.data, data)
+                // Switching notebooks requires a synchronous checkpoint, even after a journal failure.
+                editor.save()
+                XCTAssertEqual(editor.status, .failed)
+                XCTAssertEqual(attempts.withLock { $0 }, 2)
+                XCTAssertEqual(try store.journalFiles(), old)
+                editor.saveForInactivity()
+                let limit = ContinuousClock.now + .seconds(5)
+                while attempts.withLock({ $0 }) < 3 && ContinuousClock.now < limit {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                XCTAssertEqual(attempts.withLock { $0 }, 3)
+                XCTAssertEqual(try store.journalFiles(), old)
+                let text = point == .checkpoint ? "after" : "before"
+                let count = point == .journal ? 2 : 1
+                XCTAssertEqual(editor.blocks.first?.text, text)
+                XCTAssertEqual(editor.drawing.strokes.count, count)
+                fail.withLock { $0 = false }
+                editor.save()
+                XCTAssertEqual(editor.status, .saved)
+                let saved = try store.load()
+                XCTAssertEqual(saved.blocks.map(\.id), [block.id, pdf.id])
+                XCTAssertEqual(saved.blocks.first?.text, text)
+                XCTAssertEqual(saved.blocks.last?.data, data)
+                XCTAssertEqual(saved.drawing.strokes.count, count)
+            }
+        }
+    }
+
+    @MainActor
+    func testCompletedAudioRecoversOnceAcrossFailedSaveAndInterruptedCleanup() throws {
+        let fm = FileManager.default
+        let folder = store.url.appendingPathExtension("voice")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "00000.m4a")
+        func writeClip() throws {
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000]
+            let writer = try AVAudioFile(forWriting: url, settings: settings)
+            let audio = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: 22050))
+            audio.frameLength = audio.frameCapacity
+            let samples = try XCTUnwrap(audio.floatChannelData)[0]
+            for n in 0..<Int(audio.frameLength) { samples[n] = 0.1 * sin(Float(n) * 0.0627) }
+            try writer.write(from: audio)
+        }
+        try writeClip()
+        let clip = try XCTUnwrap(AudioCapture.clips(in: folder).first)
+        XCTAssertGreaterThan(clip.duration, 0.2)
+        let id = UUID().uuidString
+        var initial = Recording()
+        initial.clips = [clip]
+        let original = BoardBlock(kind: .recording, recording: initial)
+        try store.save(Board(blocks: [original]))
+        let draft = RecordingSession.Draft(id: id, append: original.id, point: .zero,
+            ink: ["fixture": 0.1], marks: [0.2], peaks: [24], placement: nil, angle: nil)
+        let manifest = try PropertyListEncoder().encode(draft)
+        func publishDraft() throws {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try clip.audio.write(to: url)
+            try manifest.write(to: folder.appending(path: "draft.plist"))
+        }
+        try publishDraft()
+        store.beforeWrite = { _ in throw CocoaError(.fileWriteOutOfSpace) }
+        func launch() -> CanvasController {
+            let board = openBoard()
+            if !board.ready { board.restore() }
+            board.voice.cancelTask()
+            return board
+        }
+        let failed = launch()
+        XCTAssertEqual(failed.status, .failed)
+        XCTAssertEqual(try store.load().blocks.first?.recording?.clips.count, 1)
+        XCTAssertEqual(try Data(contentsOf: url), clip.audio)
+        store.beforeWrite = nil
+        let retry = launch()
+        XCTAssertEqual(retry.status, .saved)
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        // Recreate the exact crash window after writing and before retiring the draft.
+        try publishDraft()
+        let reopened = launch()
+        XCTAssertEqual(reopened.status, .saved)
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        let blocks = try store.load().blocks
+        XCTAssertEqual(blocks.map(\.id), [original.id])
+        let recording = try XCTUnwrap(blocks.first?.recording)
+        XCTAssertEqual(recording.take, id)
+        XCTAssertEqual(recording.clips.map(\.audio), [clip.audio, clip.audio])
+        XCTAssertEqual(recording.marks, [clip.duration + 0.2])
+        XCTAssertEqual(recording.ink["fixture"], clip.duration + 0.1)
     }
 }

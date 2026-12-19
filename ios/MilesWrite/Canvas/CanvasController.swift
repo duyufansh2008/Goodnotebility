@@ -695,8 +695,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         super.viewDidAppear(animated)
         synchronizeAppearance()
         alignInkSurface()
-        // A text field can have accepted input before the appearance
-        // transition completes. Never take its selection back for PencilKit.
+        // An inline editor can already be active when this appearance finishes.
+        // Leave its native text session in charge instead of stealing its responder.
         if ready, inlineText == nil { canvas.becomeFirstResponder() }
     }
 
@@ -2114,7 +2114,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if gesture === typeTap {
             guard ready, instrument == .text, !zoomingBoard, !canvas.isDragging else { return }
             if store.practiceLayout { textPoint = position }
-            else { beginCanvasText(at: position) }
+            else { beginCanvasText(at: position, afterViewUpdate: true) }
             return
         }
         if gesture === pick, voice.tapInk(position) { return }
@@ -2182,6 +2182,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         } else {
             apply(result, centerNew: false)
         }
+    }
+
+    /// For a new placement, membership (not the selected ID) acknowledges that the canvas accepted it.
+    /// A rejected edit must never consume the caller's ready-to-place preview.
+    func placeStagedBlock(_ block: BoardBlock, centerNew: Bool) -> Bool {
+        apply(block, centerNew: centerNew)
+        // New objects are normally appended. Keep the general membership check for other layouts.
+        guard blocks.last?.id == block.id || blocks.contains(where: { $0.id == block.id }) else {
+            if issue == nil {
+                issue = block.kind == .pdf
+                    ? String(localized: "PDF 还未放入笔记。请完成当前操作后再试。")
+                    : String(localized: "内容还未放入笔记。请完成当前操作后再试。")
+            }
+            return false
+        }
+        return true
     }
 
     func apply(_ incoming: BoardBlock, centerNew: Bool = true) {
@@ -2895,15 +2911,13 @@ extension CanvasController {
                     canvas.contentSize.width - canvas.bounds.width + inset.right)
         let y = max(-inset.top, min(canvas.contentOffset.y,
                                     canvas.contentSize.height - canvas.bounds.height + inset.bottom))
-        let requested = CGPoint(x: x, y: y)
-        if canvas.contentOffset != requested { canvas.contentOffset = requested }
-        // UIScrollView can align fractional offsets to the screen pixel grid.
-        // Cache and draw both masks using the actual post-layout viewport.
-        let offset = canvas.contentOffset
+        let requestedOffset = CGPoint(x: x, y: y)
+        if canvas.contentOffset != requestedOffset { canvas.contentOffset = requestedOffset }
         let page = pages.index(visible.midY)
         if currentPage != page { currentPage = page }
-        let z = canvas.zoomScale
-        let clip = PageClip(rows: pages.visible(visible), zoom: z, offset: offset)
+        // UIScrollView may align the requested offset to display pixels. Keep
+        // the cache and both masks in the same viewport as the visible paper.
+        let clip = PageClip(rows: pages.visible(visible), zoom: canvas.zoomScale, offset: canvas.contentOffset)
         // Layout, selection and scroll callbacks can repeat the exact same viewport.
         // Always constrain scrolling and publish the current page before considering reuse.
         if clip == appliedPageClip, canvas.layer.mask === paperMask, objects.layer.mask === objectMask,
@@ -2911,8 +2925,8 @@ extension CanvasController {
            paperMask.path != nil, objectMask.path != nil { return }
         let shape = CGMutablePath()
         for i in clip.rows {
-            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: z, y: z))
-                .offsetBy(dx: -offset.x, dy: -offset.y))
+            shape.addRect(pages.frame(i).applying(CGAffineTransform(scaleX: clip.zoom, y: clip.zoom))
+                .offsetBy(dx: -clip.offset.x, dy: -clip.offset.y))
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -3083,6 +3097,41 @@ private struct CanvasTextPromotion {
     let sheet: NotePages.Sheet
 }
 
+/// A newly mounted empty field may lose native focus before the input
+/// system establishes its first keyboard layout. Only one unclaimed
+/// handoff is recoverable; deliberate exits do not use this permit.
+struct CanvasTextFocusStartup {
+    private var deadline: ContinuousClock.Instant?
+
+    mutating func begin(at now: ContinuousClock.Instant = ContinuousClock.now) {
+        // Hardware input can start without a keyboard-frame notification.
+        // Bound the startup permit, not the speed of the normal first focus.
+        deadline = now.advanced(by: .seconds(1))
+    }
+
+    mutating func settle() { deadline = nil }
+
+    mutating func consumeEarlyLoss(empty: Bool, at now: ContinuousClock.Instant = ContinuousClock.now)
+        -> ContinuousClock.Instant? {
+        defer { settle() }
+        guard empty, let deadline, now < deadline else { return nil }
+        // Eligibility is measured when UIKit reports the loss. A cold keyboard
+        // can keep the main queue busy past that deadline before the next turn.
+        // Only this already-consumed handoff gets a separate bounded lifetime.
+        return now.advanced(by: .seconds(2))
+    }
+}
+
+@MainActor fileprivate final class CanvasTextResponderProbe: NSObject {
+    weak var responder: UIResponder?
+}
+
+extension UIResponder {
+    @objc fileprivate func milesWriteCanvasCurrentResponder(_ probe: CanvasTextResponderProbe) {
+        probe.responder = self
+    }
+}
+
 @MainActor private final class CanvasTextSession {
     let seed: BoardBlock
     let original: BoardBlock?
@@ -3093,8 +3142,9 @@ private struct CanvasTextPromotion {
     var styledSize: CGFloat?
     var editorInk = UIColor.black
     var keyboardPadding: CGFloat = 0
+    var focusStartup = CanvasTextFocusStartup()
+    weak var startupWindow: UIWindow?
     var revealPending = false
-    var mayRestoreInitialFocus = false
     var lastSelection: NSRange?
     var seedSourceOverflows = false
     var usesSeedEditor = true
@@ -3116,10 +3166,10 @@ extension CanvasController {
         return blocks.first { $0.id == id }
     }
 
-    func beginCanvasText(at point: CGPoint) {
+    func beginCanvasText(at point: CGPoint, afterViewUpdate: Bool = false) {
         guard ready else { return }
         if let item = hit(point), item.kind == .text {
-            beginCanvasText(item, existing: true, caretAt: point)
+            beginCanvasText(item, existing: true, caretAt: point, afterViewUpdate: afterViewUpdate)
             return
         }
         let page = pages.map { $0.frame($0.index(point.y)) }
@@ -3134,10 +3184,12 @@ extension CanvasController {
             frame.origin.y = max(page.minY, min(frame.minY, page.maxY - height))
         }
         beginCanvasText(BoardBlock(kind: .text, title: "文字", frame: frame,
-                                   color: tools.textColor ?? "#282828", size: size), existing: false)
+                                   color: tools.textColor ?? "#282828", size: size), existing: false,
+                        afterViewUpdate: afterViewUpdate)
     }
 
-    func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil) {
+    func beginCanvasText(_ requested: BoardBlock, existing: Bool, caretAt point: CGPoint? = nil,
+                         afterViewUpdate: Bool = false) {
         guard ready, !inkBusy, requested.kind == .text else { return }
         if inlineText?.seed.id == requested.id { return }
         finishCanvasText()
@@ -3173,14 +3225,8 @@ extension CanvasController {
             s.seedMinimumHeight = ceil(UIFont.systemFont(ofSize: block.size).lineHeight) + 12
         }
         s.rich.mount(input)
-        s.mayRestoreInitialFocus = !existing && instrument == .text
-        s.rich.canvasDismiss = { [weak self, weak s] in
-            guard let self, let s, self.inlineText === s else { return }
-            self.finishCanvasText()
-        }
         s.rich.canvasChange = { [weak self, weak s] _ in
             guard let self, let s, self.inlineText === s else { return }
-            s.mayRestoreInitialFocus = false
             self.updateCanvasText(s)
         }
         s.rich.canvasSelection = { [weak self, weak s] in
@@ -3190,26 +3236,11 @@ extension CanvasController {
         }
         s.rich.canvasEnd = { [weak self, weak s] in
             guard let self, let s, self.inlineText === s else { return }
-            // An opening tap may end editing before the first key event.
-            // Reclaim once, after the original responder change has settled.
-            // Explicit dismissal, tool changes and navigation close the
-            // session synchronously and invalidate this callback.
-            guard s.mayRestoreInitialFocus, !s.editor.hasText, s.editor.markedTextRange == nil else {
-                self.finishCanvasText()
-                return
-            }
-            s.mayRestoreInitialFocus = false
-            DispatchQueue.main.async { [weak self, weak s] in
-                guard let self, let s, self.inlineText === s else { return }
-                guard self.ready, self.instrument == .text, let window = self.viewIfLoaded?.window,
-                      window.isKeyWindow, window.windowScene?.activationState == .foregroundActive,
-                      self.presentedViewController == nil, s.editor.window === window,
-                      s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
-                    self.finishCanvasText()
-                    return
-                }
-                self.revealCanvasCaret()
-            }
+            self.canvasTextFocusEnded(s)
+        }
+        s.rich.dismissCanvasEditor = { [weak self, weak s] in
+            guard let self, let s, self.inlineText === s else { return }
+            self.finishCanvasText()
         }
         input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
         inlineText = s
@@ -3217,7 +3248,77 @@ extension CanvasController {
         typingOnCanvas = true
         view.addSubview(input)
         positionObjects()
+        view.keyboardLayoutGuide.followsUndockedKeyboard = true
+        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
+            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        if afterViewUpdate {
+            // A SwiftUI tap arrives during an onChange update. Let that
+            // transaction attach the field before asking UIKit for focus.
+            DispatchQueue.main.async { [weak self, weak s, weak window = view.window] in
+                guard let self, let s, self.inlineText === s else { return }
+                guard let window, self.isCanvasTextWindow(window, session: s) else {
+                    self.finishCanvasText(cancel: true)
+                    return
+                }
+                if s.original == nil, self.instrument == .text { s.startupWindow = window }
+                self.activateCanvasText(s, caretAt: point)
+            }
+        } else {
+            activateCanvasText(s, caretAt: point)
+        }
+    }
+
+    private func isCanvasTextWindow(_ window: UIWindow, session: CanvasTextSession) -> Bool {
+        window.isKeyWindow && !window.isHidden && window.windowScene?.activationState == .foregroundActive &&
+            viewIfLoaded?.window === window && viewIfLoaded?.isHidden == false &&
+            session.editor.window === window && !session.editor.isHidden
+    }
+
+    private func canvasTextFocusEnded(_ s: CanvasTextSession) {
+        // UIKit's delegate also reports an aborted initial keyboard attachment
+        // as ordinary editing end. Keep just that empty draft through one
+        // handoff, and never take focus from another control.
+        let empty = s.draft.text.isEmpty && (s.editor.text ?? "").isEmpty && s.editor.markedTextRange == nil
+        guard let window = s.startupWindow, let deadline = s.focusStartup.consumeEarlyLoss(empty: empty) else {
+            finishCanvasText()
+            return
+        }
+        DispatchQueue.main.async { [weak self, weak s, weak window] in
+            guard let self, let s, self.inlineText === s else { return }
+            guard let window, ContinuousClock.now < deadline, self.instrument == .text,
+                  self.isCanvasTextWindow(window, session: s), !self.hasCompetingCanvasTextResponder(s.editor),
+                  s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
+                self.finishCanvasText()
+                return
+            }
+            guard self.inlineText === s else { return }
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .layoutChanged, argument: s.editor)
+            }
+            self.revealCanvasCaret()
+        }
+    }
+
+    private func hasCompetingCanvasTextResponder(_ editor: UITextView) -> Bool {
+        // A nil action target follows UIKit's real responder chain, including
+        // controllers that are not in the window's UIView descendants.
+        let probe = CanvasTextResponderProbe()
+        UIApplication.shared.sendAction(#selector(UIResponder.milesWriteCanvasCurrentResponder(_:)),
+                                        to: nil, from: probe, for: nil)
+        guard let current = probe.responder, current !== editor, current.isFirstResponder else { return false }
+        // PencilKit can restore focus to its own drawing surface during the
+        // first keyboard attachment. Only yield that passive canvas responder.
+        guard let surface = current as? UIView, surface === canvas || surface.isDescendant(of: canvas) else {
+            return true
+        }
+        return surface is UIControl || surface is UITextInput
+    }
+
+    private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
+        let input = s.editor
         guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
+        guard inlineText === s else { return }
+        if s.startupWindow != nil { s.focusStartup.begin() }
         if let point {
             let boardPoint = CGPoint(x: point.x * canvas.zoomScale - worldOffset.x, y: point.y * canvas.zoomScale - worldOffset.y)
             if let caret = input.closestPosition(to: input.convert(boardPoint, from: view)) {
@@ -3225,11 +3326,6 @@ extension CanvasController {
             }
         }
         if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .layoutChanged, argument: input) }
-        view.keyboardLayoutGuide.followsUndockedKeyboard = true
-        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardShown),
-            name: UIResponder.keyboardDidShowNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
-            name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         revealCanvasCaret()
     }
 
@@ -3265,6 +3361,7 @@ extension CanvasController {
         guard input.markedTextRange == nil else { return }
         let value = input.text ?? ""
         guard value != s.draft.text else { return }
+        s.focusStartup.settle()
         let base = s.seed
         // A legacy imported source may exceed the interactive limit. Allow it
         // to be shortened without ever slicing its Unicode text on entry.
@@ -3362,7 +3459,6 @@ extension CanvasController {
         let after: BoardBlock? = cancel || !s.hasChanges ? s.original : (s.draft.text.isEmpty ? nil : s.draft)
         inlineText = nil // clear before resignFirstResponder calls its delegate
         s.checkpoint?.cancel()
-        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardDidShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         view.keyboardLayoutGuide.followsUndockedKeyboard = false
         s.editor.delegate = nil
@@ -3489,12 +3585,13 @@ extension CanvasController {
         return above ?? below ?? ordinary
     }
 
-    @objc private func typingKeyboardShown() {
-        if let s = inlineText, s.editor.isFirstResponder { s.mayRestoreInitialFocus = false }
-    }
-
     @objc private func typingKeyboardChanged(_ note: Notification) {
         guard let s = inlineText, s.editor.isFirstResponder else { return }
+        if let screen = s.editor.window?.windowScene?.screen,
+           let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue {
+            let keyboard = view.convert(frame.cgRectValue, from: screen.coordinateSpace).intersection(view.bounds)
+            if !keyboard.isNull, keyboard.height > view.safeAreaInsets.bottom + 8 { s.focusStartup.settle() }
+        }
         queueCanvasCaretReveal(s)
     }
 

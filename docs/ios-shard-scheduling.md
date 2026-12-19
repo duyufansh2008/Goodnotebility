@@ -1,8 +1,8 @@
 # Pilot: schedule slow test groups first
 
-Only the manual [iPad split pilot](ios-split-pilot.md) uses this hint. All offline cases still run exactly once, in their existing indivisible groups; each group still receives its own clean Mac job and simulator. No test bundles, saved data, retries or receipts cross runs. Required PR, main and release lanes are unchanged.
+Only the manual [iPad split pilot](ios-split-pilot.md) uses this hint. All offline cases still run exactly once, in their existing indivisible groups; each group still receives its own job and a fresh simulator. No test bundles, saved data, retries or receipts cross runs. Required PR, main and release lanes are unchanged.
 
-The Ubuntu planner reads **metadata only**: up to the three latest successful manual main runs (updated within 30 days) of this workflow in this repository, and at most one jobs page for each exact run attempt. The read-only token is scoped to the planner; neither Mac job needs Actions API permission. No logs, PR/fork artifacts, test output, names supplied by users or production credentials enter the planner.
+The matrix planner reads **metadata only**: up to the three latest successful manual main runs (updated within 30 days) of this workflow in this repository, and at most one jobs page for each exact run attempt. The read-only token is scoped to the planner; neither the producer nor the shards need Actions API permission. No logs, PR/fork artifacts, test output, names supplied by users or production credentials enter the planner.
 
 Each future pilot shard’s job name includes a versioned digest of the actual Xcode build, SDK build, machine architecture, simulator model/runtime build and configuration, plus a separate digest of the complete expected test identifiers and filters for that shard. This lets the planner use GitHub’s own recorded job start/end times from compatible runs. It measures job occupancy, including setup/cleanup, **not** a per-test benchmark. A changed case or exclusion invalidates that group’s hint. No synthetic history or runner speed assumptions are used.
 
