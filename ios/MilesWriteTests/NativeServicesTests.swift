@@ -630,6 +630,25 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertEqual(reply.answer, TutorWeb.noLiveEvidence + "\n\nA text-only fixture")
         XCTAssertNil(reply.evidence)
 
+        // Reusing a verified profile ID at a different endpoint must not let a
+        // preview authorize the replacement recipient. Isolate the receiver check:
+        // keep the ID, protocol and verification revision equal to the preview.
+        var replacement = try TutorProfile(endpoint: "https://replacement.invalid/v1", key: "replacement-fixture",
+                                           assistant: profile.assistant, naming: profile.naming, id: profile.id)
+        replacement.searchAccess = profile.searchAccess
+        let replaced = RelayRequestLedger()
+        do {
+            _ = try await TutorSendPlan.relayReply(lookup, profile: replacement, language: "en",
+                validate: { try p.checkWeb(permit) }, exchange: { request in
+                    await replaced.record(request)
+                    return .init(status: 503, content: Data())
+                }, permitsTextFallback: { _ in XCTFail("Changed recipient cannot ask for a fallback"); return true },
+                textFallback: { _ in XCTFail("Changed recipient cannot retry"); return "" })
+            XCTFail("A request preview for one receiver must not authorize another")
+        } catch CloudFailure.identity { }
+        let replacedCalls = await replaced.requests
+        XCTAssertTrue(replacedCalls.isEmpty, "A different receiver must not see the previewed question.")
+
         // Simulate a settings revision while the relay response is suspended.
         let stale = RelayRequestLedger()
         do {

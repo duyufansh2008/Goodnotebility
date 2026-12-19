@@ -127,6 +127,18 @@ class PRRouting(unittest.TestCase):
             self.assertTrue(route.verify([line], [group], [method]))
         self.assertFalse(route.verify([case, case], [group], [method]))
 
+    def test_shared_ui_helpers_and_journal(self):
+        ui = sorted("MilesWriteUITests/" + name for name in route.UI_SUITES)
+        home, settings, writing = ["ios/" + suite + ".swift" for suite in ui]
+        self.assertEqual(route.select([home]), ui)
+        self.assertEqual(route.select([settings, writing]), ui)
+        self.assertEqual(route.select([writing]), ["MilesWriteUITests/WritingTests"])
+        self.assertIsNone(route.select([settings, "ios/MilesWriteTests/BoardTests.swift"]))
+        journal = "ios/MilesWrite/Journal/JournalView.swift"
+        self.assertIn("MilesWriteUITests/SettingsNavigationTests", route.select([journal]))
+        self.assertIn("MilesWriteTests/JournalTests", route.select([journal]))
+        self.assertIsNone(route.select([journal, AI]))
+
     def test_xcode_membership_is_not_a_directory_name(self):
         paths = [AI, "ios/MilesWriteUITests/WritingTests.swift"]
         project = fixture_project(paths)

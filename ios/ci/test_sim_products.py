@@ -36,7 +36,7 @@ elif name == "xcrun":
         [{"udid":"12345678-1234-1234-1234-123456789abc","name":"private-shard",
           "deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB"}]}}))
 elif args == ["-version"]:
-    print("Xcode 27.1\nBuild version " + os.environ.get("XCB", "18B1"))
+    print("Xcode 27.3\nBuild version " + os.environ.get("XCB", "18B1"))
 elif args == ["-help"]:
     print(os.environ.get("CLI_HELP", "  -parallel-testing-enabled YES|NO   -parallel-testing-worker-count NUMBER"))
 elif "-resolvePackageDependencies" in args:
@@ -84,7 +84,9 @@ class ProductsTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        # Match build() on macOS, where the default temporary directory may
+        # use /var while resolve() on the contained bundle returns /private/var.
+        self.root = Path(self.temporary.name).resolve(strict=True)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.script = self.root / "ios/ci/sim_products.py"
@@ -182,7 +184,7 @@ class ProductsTests(unittest.TestCase):
 
     def test_cache_opt_out_and_unknown_context_preserve_normal_settings(self):
         context = self.pilot_env()
-        identity = {"xcode": "Xcode 27.1\nBuild version test", "sha": SHA}
+        identity = {"xcode": "Xcode 27.3\nBuild version test", "sha": SHA}
         for key, bad in [("MILES_NATIVE_COMPILATION_CACHE", None), ("MILES_NATIVE_COMPILATION_CACHE", "false"),
                          ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_EVENT_NAME", "push"),
                          ("GITHUB_REPOSITORY", "other/fork"), ("GITHUB_WORKFLOW_REF", "other/workflow"),
@@ -211,6 +213,19 @@ class ProductsTests(unittest.TestCase):
         self.invoke("build")
         self.consume("--only", "OtherTarget/OtherTest", ok=False)
         self.assertFalse(any("test-without-building" in c for c in self.commands()))
+
+    def test_bundle_root_cannot_point_outside_products(self):
+        products_root = self.root / "products"
+        base = products_root / products.PRODUCTS
+        base.mkdir(parents=True)
+        outside = self.root / "outside"
+        outside.mkdir()
+        (base / "MilesWrite.app").symlink_to(outside, target_is_directory=True)
+        plan, meta = self.root / "plan", self.root / "stamp"
+        plan.touch()
+        meta.touch()
+        with self.assertRaisesRegex(ValueError, "invalid simulator bundle root"):
+            products.write_tar(self.root / "rejected.tar", products_root, plan, meta)
 
     def test_only_equal_large_framework_bodies_share_archive_storage(self):
         base = self.root / products.PRODUCTS

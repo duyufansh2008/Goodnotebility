@@ -8,26 +8,40 @@ final class SettingsNavigationTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
 
         func button(_ id: String) -> XCUIElement {
             let control = app.buttons[id].firstMatch
-            XCTAssertTrue(control.waitForExistence(timeout: 10), "Missing button: \(id)")
+            XCTAssertTrue(control.appears(within: 10), "Missing button: \(id)")
             return control
         }
         func capture(_ name: String) {
             attachPreview(app, name)
         }
 
+        // The full-screen scrolling surface also includes the gutters. Wait for
+        // the first page itself and use its title to locate the blank paper.
+        let title = button("note-title")
+        XCTAssertTrue(title.becomesHittable(within: 6))
         let tool = button("tool-text")
+        XCTAssertTrue(tool.becomesEnabled(within: 6))
         tool.tap()
         XCTAssertTrue(tool.wait(for: \.isSelected, toEqual: true, timeout: 6))
-        let paper = app.descendants(matching: .any)["writing-surface"].firstMatch
-        XCTAssertTrue(paper.wait(for: \.isHittable, toEqual: true, timeout: 6))
-        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        XCTAssertTrue(paper.becomesHittable(within: 6))
+        let point = CGPoint(x: title.frame.midX, y: title.frame.maxY + 180)
+        XCTAssertTrue(paper.frame.contains(point))
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: point.x - app.frame.minX, dy: point.y - app.frame.minY)).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
-        XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6), app.debugDescription)
+        guard editor.wait(for: \.isHittable, toEqual: true, timeout: 6) else {
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "First text tap"
+            add(screenshot)
+            XCTFail("Text tap \(point), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists)\n\(app.debugDescription)")
+            return
+        }
         XCTAssertFalse(app.buttons["text-done"].exists)
         XCTAssertFalse(app.buttons["text-cancel"].exists)
         editor.typeText("Miles")
@@ -35,8 +49,13 @@ final class SettingsNavigationTests: XCTestCase {
         capture("Inline text")
         button("tool-pencil").tap() // no confirmation or second toolbar tap
         XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
-        button("undo-action").tap()
-        button("redo-action").tap()
+        let undo = button("undo-action")
+        XCTAssertTrue(undo.becomesEnabled(within: 4))
+        undo.tap()
+        let redo = button("redo-action")
+        XCTAssertTrue(redo.becomesEnabled(within: 4))
+        redo.tap()
+        XCTAssertTrue(undo.becomesEnabled(within: 4))
         button("tool-search").tap()
         XCTAssertTrue(button("chat-close").isHittable)
         capture("Canvas assistant")
@@ -62,24 +81,24 @@ final class SettingsNavigationTests: XCTestCase {
         let previous = button("tutorial-previous")
         // A different test or a previous run may have left a lesson open.
         for _ in 0..<4 where previous.isEnabled { previous.tap() }
-        XCTAssertTrue(app.staticTexts["把第一笔写在纸上"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(app.staticTexts["把第一笔写在纸上"].firstMatch.becomesHittable(within: 8))
         button("tutorial-next").tap()
         let markupTitle = app.staticTexts["直接写在讲义上"].firstMatch
-        XCTAssertTrue(markupTitle.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(markupTitle.becomesHittable(within: 8))
         capture("Tutorial")
         button("tutorial-close").tap()
-        XCTAssertTrue(tutorial.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(tutorial.becomesHittable(within: 8))
         tutorial.tap()
-        XCTAssertTrue(markupTitle.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(markupTitle.becomesHittable(within: 8))
         button("tutorial-previous").tap()
         button("tutorial-close").tap()
         let journal = button("settings-journal")
         if !journal.isHittable { app.swipeUp() }
         journal.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["journal-status"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["journal-status"].firstMatch.appears(within: 10))
         capture("Journal")
         button("返回主页").tap()
-        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        XCTAssertTrue(close.appears(within: 10))
         close.tap()
         XCTAssertTrue(button("tool-pencil").isHittable)
     }
@@ -91,30 +110,44 @@ extension SettingsNavigationTests {
         continueAfterFailure = false
         let app = XCUIApplication()
         let base = ["-AppleLanguages", "(zh-Hans)"]
-        for skip in [true, false] {
+        // Direct writing, deliberately skipping an opened guide, and finishing all
+        // five lessons are independent first-visit paths.
+        for path in ["write", "close", "finish"] {
             // Simulate a fresh, still-pending offer without deleting anybody's boards.
             app.launchArguments = base + ["-nativeTutorial.firstOffer", "pending"]
             app.launch()
             let close = app.buttons["tutorial-close"].firstMatch
-            XCTAssertTrue(close.waitForExistence(timeout: 12))
-            XCTAssertTrue(app.descendants(matching: .any)["tutorial-privacy"].firstMatch.waitForExistence(timeout: 8))
-            XCTAssertFalse(app.alerts["本机笔记与隐私"].exists)
-            if skip {
-                close.tap()
-            } else {
-                let next = app.buttons["tutorial-next"].firstMatch
-                for title in ["把第一笔写在纸上", "直接写在讲义上", "把这道题留给下次复习", "用一个词找回那页笔记", "留一份还能接着写的副本"] {
-                    XCTAssertTrue(app.staticTexts[title].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
-                    next.tap()
-                }
-            }
             let create = app.buttons["library-create"].firstMatch
-            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            let offer = app.buttons["tutorial-shelf-open"].firstMatch
+            XCTAssertTrue(create.becomesHittable(within: 12))
+            XCTAssertTrue(offer.becomesHittable(within: 8))
+            XCTAssertFalse(close.exists, "A new student should not need to skip a modal before writing.")
+            XCTAssertTrue(app.descendants(matching: .any)["tutorial-privacy"].firstMatch.appears(within: 8))
+            XCTAssertFalse(app.alerts["本机笔记与隐私"].exists)
+            if path == "write" {
+                create.tap()
+                XCTAssertTrue(app.buttons["tool-pencil"].firstMatch.becomesHittable(within: 8))
+                XCTAssertFalse(close.exists)
+            } else {
+                offer.tap()
+                XCTAssertTrue(close.becomesHittable(within: 8))
+                if path == "close" {
+                    close.tap()
+                } else {
+                    let next = app.buttons["tutorial-next"].firstMatch
+                    for title in ["把第一笔写在纸上", "直接写在讲义上", "把这道题留给下次复习", "用一个词找回那页笔记", "留一份还能接着写的副本"] {
+                        XCTAssertTrue(app.staticTexts[title].firstMatch.becomesHittable(within: 8))
+                        next.tap()
+                    }
+                }
+                XCTAssertTrue(create.becomesHittable(within: 8))
+            }
             app.terminate()
             app.launchArguments = base
             app.launch()
-            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertTrue(create.becomesHittable(within: 8))
             XCTAssertFalse(close.exists)
+            XCTAssertFalse(offer.exists, "Returning students can replay from Settings; do not prompt again.")
             app.terminate()
         }
     }
@@ -127,7 +160,7 @@ extension SettingsNavigationTests {
         app.launch()
         func button(_ id: String) -> XCUIElement {
             let control = app.buttons[id].firstMatch
-            XCTAssertTrue(control.waitForExistence(timeout: 15), "Missing \(id)")
+            XCTAssertTrue(control.appears(within: 15), "Missing \(id)")
             return control
         }
         button("library-create").tap()
@@ -144,7 +177,7 @@ extension SettingsNavigationTests {
                 XCTAssertTrue(preferences.isHittable)
                 preferences.tap()
                 let sheet = app.navigationBars["助教偏好"]
-                XCTAssertTrue(sheet.waitForExistence(timeout: 6))
+                XCTAssertTrue(sheet.appears(within: 6))
                 button("取消").tap()
                 XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
             }
@@ -156,7 +189,7 @@ extension SettingsNavigationTests {
                 button("chat-more").tap()
                 XCTAssertTrue(button("搜索画板").exists)
                 button("本次提问资料").tap()
-                XCTAssertTrue(app.images["chat-review-image"].firstMatch.waitForExistence(timeout: 8))
+                XCTAssertTrue(app.images["chat-review-image"].firstMatch.appears(within: 8))
                 button("chat-review-done").tap()
             }
             let minimize = button("chat-minimize")
@@ -169,6 +202,149 @@ extension SettingsNavigationTests {
             XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         }
         XCTAssertTrue(button("tool-pencil").isHittable)
+    }
+}
+
+extension SettingsNavigationTests {
+    @MainActor
+    func testLocalHistoryRestoresAnIndependentCopyWithoutOverwritingTheNotebook() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_UDID"] != nil,
+                          "History recovery uses a synthetic notebook in a disposable iPad simulator.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+
+        func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 12),
+                          "Missing or obstructed control: \(control)", file: file, line: line)
+            control.tap()
+        }
+        func button(_ identifier: String) -> XCUIElement { app.buttons[identifier].firstMatch }
+        func containsText(_ fragment: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+        }
+        let shelf = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+        let pencil = button("tool-pencil"), accounts = button("settings-page-person")
+        let history = app.navigationBars["历史版本"].firstMatch
+        let surface = app.descendants(matching: .any)["writing-surface"].firstMatch
+        func ink(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+            let result = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", String(count)), object: surface)
+            XCTAssertEqual(XCTWaiter.wait(for: [result], timeout: 10), .completed,
+                           "Expected \(count) stored pencil strokes.", file: file, line: line)
+        }
+        func draw(from start: CGVector, to end: CGVector) {
+            app.coordinate(withNormalizedOffset: start).press(forDuration: 0.10,
+                thenDragTo: app.coordinate(withNormalizedOffset: end))
+        }
+        func openHistory() {
+            tap(button("tool-settings"))
+            if !accounts.isHittable {
+                let horizontal = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
+                for _ in 0..<4 where horizontal.exists && !accounts.isHittable { horizontal.swipeLeft() }
+            }
+            tap(accounts)
+            let entry = button("board-history")
+            let content = app.scrollViews.containing(.switch, identifier: "icloud-auto-backup").firstMatch
+            for _ in 0..<2 where content.exists && !entry.isHittable { content.swipeUp() }
+            tap(entry)
+            XCTAssertTrue(history.waitForExistence(timeout: 10))
+        }
+        func closeHistoryAndSettings() {
+            tap(history.buttons["完成"].firstMatch)
+            XCTAssertTrue(history.waitForNonExistence(timeout: 8))
+            tap(button("settings-close"))
+            XCTAssertTrue(pencil.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        }
+
+        tap(button("library-create"))
+        ink(0)
+        tap(button("board-picker")); tap(button("重命名"))
+        let rename = app.alerts["重命名画板"].firstMatch
+        let name = rename.textFields.firstMatch, suffix = "F24-" + String(UUID().uuidString.prefix(12))
+        tap(name); name.typeText(suffix)
+        let title = try XCTUnwrap(name.value as? String)
+        XCTAssertTrue(title.contains(suffix))
+        tap(rename.buttons["保存"].firstMatch)
+
+        // Follow the same finger-input interaction used by the writing tests.
+        XCTAssertTrue(pencil.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        if !pencil.isSelected { tap(pencil) }
+        tap(pencil)
+        let finger = app.switches["finger-input"].firstMatch
+        XCTAssertTrue(finger.waitForExistence(timeout: 8))
+        if finger.value as? String == "1" { tap(pencil) }
+        else { finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap() }
+        XCTAssertTrue(finger.waitForNonExistence(timeout: 6))
+        draw(from: .init(dx: 0.38, dy: 0.39), to: .init(dx: 0.55, dy: 0.46))
+        ink(1)
+
+        let manual = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier CONTAINS %@",
+                                                        "history-version-", "_manual_"))
+        openHistory()
+        // Finishing the first stroke can already create an automatic version.
+        // Require a loaded history (not an error) without assuming it is empty.
+        let listing = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label CONTAINS %@",
+                                                     "尚无历史版本", "这本笔记的版本文件合计")).firstMatch
+        XCTAssertTrue(listing.waitForExistence(timeout: 8))
+        XCTAssertEqual(manual.count, 0)
+        XCTAssertFalse(app.buttons["history-list-retry"].exists)
+        tap(button("保存当前版本"))
+        XCTAssertTrue(app.staticTexts["当前版本已保存在本机。"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(containsText("这本笔记的版本文件合计").waitForExistence(timeout: 8))
+        XCTAssertTrue(containsText("手动 1 个").waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["尚无历史版本"].exists)
+        closeHistoryAndSettings()
+
+        draw(from: .init(dx: 0.38, dy: 0.51), to: .init(dx: 0.55, dy: 0.58))
+        ink(2)
+        openHistory()
+        XCTAssertTrue(manual.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(manual.count, 1, "Only the intentionally created manual snapshot should be offered.")
+        tap(manual.firstMatch)
+        let preview = app.navigationBars["版本预览"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        let restore = preview.buttons["history-preview-restore"].firstMatch
+        XCTAssertTrue(restore.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        tap(restore)
+        XCTAssertTrue(containsText("另存到当前空间？").waitForExistence(timeout: 8))
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@",
+                                                         "恢复为本机副本", "history-preview-restore")).firstMatch
+        tap(confirm)
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(containsText("已另存为本机恢复副本。当前画板保持不变。").waitForExistence(timeout: 8))
+        closeHistoryAndSettings()
+        ink(2) // Restore must not replace or switch the visible original.
+        tap(button("go-home"))
+
+        let original = shelf.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        let copy = shelf.matching(NSPredicate(format: "label == %@", "恢复副本 · " + title)).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 10))
+        let originalID = original.identifier
+        // The restored copy is appended, not moved into the current notebook's
+        // slot. Reveal that exact tile even after other UI tests add notebooks.
+        let grid = app.scrollViews.containing(.button, identifier: "library-create").firstMatch
+        func reveal(_ tile: XCUIElement, towardEnd: Bool, file: StaticString = #filePath, line: UInt = #line) {
+            for _ in 0..<6 where !tile.isHittable && grid.isHittable {
+                if towardEnd { grid.swipeUp() } else { grid.swipeDown() }
+            }
+            XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                          "The named notebook did not appear in the shelf.", file: file, line: line)
+        }
+        reveal(copy, towardEnd: true)
+        let copyID = copy.identifier
+        XCTAssertNotEqual(originalID, copyID)
+
+        // Reopen through the normal shelf after termination; these are persisted
+        // notebook contents, not a rendered preview or a shared drawing object.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(button("library-create").waitForExistence(timeout: 15))
+        reveal(button(copyID), towardEnd: true)
+        tap(button(copyID)); ink(1)
+        tap(button("go-home"))
+        reveal(button(originalID), towardEnd: false)
+        tap(button(originalID)); ink(2)
     }
 
     // The normal composer, not a debug provider: the hosted simulator is a Guest

@@ -501,9 +501,46 @@ private struct ConflictPicker: View {
     }
 }
 
+// Sum only the archive lengths already returned for this notebook. Reading or
+// decoding every revision to infer physical storage would be both costly and wrong.
+struct NotebookHistoryFileSummary {
+    private(set) var bytes: Int64? = 0
+    private(set) var automatic = 0
+    private(set) var manual = 0
+    private(set) var other = 0
+
+    mutating func include(bytes size: Int, reason: String) {
+        switch reason {
+        case "auto": automatic += 1
+        case "manual": manual += 1
+        default: other += 1 // Includes conflict recovery and unrecognized legacy reasons.
+        }
+        // revisions() uses zero when fileSize metadata is unavailable. Do not
+        // claim that an unknown/invalid archive occupies zero bytes.
+        guard let total = bytes, size > 0, let n = Int64(exactly: size) else { bytes = nil; return }
+        let (sum, overflow) = total.addingReportingOverflow(n)
+        bytes = overflow ? nil : sum
+    }
+}
+
+enum NotebookHistoryListing {
+    case unread
+    case failed
+    case ready([Library.History], NotebookHistoryFileSummary)
+
+    init(read: () throws -> [Library.History]) {
+        do {
+            let rows = try read()
+            var summary = NotebookHistoryFileSummary()
+            for row in rows { summary.include(bytes: row.size, reason: row.reason) }
+            self = .ready(rows, summary)
+        } catch { self = .failed }
+    }
+}
+
 private struct BoardHistoryPanel: View {
     @ObservedObject var account: CloudAccount
-    @State private var history: [Library.History] = []
+    @State private var listing: NotebookHistoryListing = .unread
     @State private var selected: Library.History?
     @State private var preview: Library.Preview?
     @State private var previewFailed = false
@@ -525,15 +562,39 @@ private struct BoardHistoryPanel: View {
             } footer: {
                 Text("编辑时约每 5 分钟保留一个版本，最多 12 个。手动和冲突版本单独保留。恢复后会新建副本。")
             }
-            if history.isEmpty { Text("尚无历史版本").foregroundStyle(.secondary) }
-            ForEach(history) { entry in
-                Button {
-                    selected = entry
-                } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(entry.created.formatted(date: .abbreviated, time: .standard))
-                        Text(historyReason(entry.reason) + " · " + ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))
-                            .font(.caption).foregroundStyle(.secondary)
+            switch listing {
+            case .unread: ProgressView()
+            case .failed:
+                Section {
+                    Text("暂时无法读取这本笔记的历史版本。原笔记未改动。", tableName: "Settings")
+                    Button { load() } label: { Text("重新读取历史版本", tableName: "Settings") }
+                        .accessibilityIdentifier("history-list-retry")
+                }
+            case .ready(let history, let summary):
+                if history.isEmpty { Text("尚无历史版本").foregroundStyle(.secondary) }
+                else {
+                    Section {
+                        LabeledContent {
+                            if let bytes = summary.bytes {
+                                Text(verbatim: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+                            } else { Text("暂时无法估算", tableName: "Settings") }
+                        } label: { Text("这本笔记的版本文件合计", tableName: "Settings") }
+                        Text("自动 \(summary.automatic) 个，手动 \(summary.manual) 个，其他保留版本 \(summary.other) 个。", tableName: "Settings")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } footer: {
+                        Text("只合计列出的版本文件。它们可能共享内容，此数值不代表设备实际占用或可释放的空间。", tableName: "Settings")
+                    }
+                    ForEach(history) { entry in
+                        Button { selected = entry } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(entry.created.formatted(date: .abbreviated, time: .standard))
+                                if entry.size > 0 {
+                                    Text(historyReason(entry.reason) + " · " + ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                } else { Text(historyReason(entry.reason)).font(.caption).foregroundStyle(.secondary) }
+                            }
+                        }
+                        .accessibilityIdentifier("history-version-\(entry.id)")
                     }
                 }
             }
@@ -543,7 +604,7 @@ private struct BoardHistoryPanel: View {
         .onChange(of: account.generation) { _, _ in
             preview = nil
             selected = nil
-            history.removeAll()
+            listing = .unread
             dismiss()
         }
         .sheet(item: $selected, onDismiss: { preview = nil; previewFailed = false }) { entry in
@@ -576,6 +637,7 @@ private struct BoardHistoryPanel: View {
                     ToolbarItem(placement: .cancellationAction) { Button("关闭") { selected = nil } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("恢复为本机副本") { confirming = true }.disabled(preview == nil)
+                            .accessibilityIdentifier("history-preview-restore")
                     }
                 }
                 .confirmationDialog("另存到当前空间？", isPresented: $confirming, titleVisibility: .visible) {
@@ -595,8 +657,8 @@ private struct BoardHistoryPanel: View {
     }
 
     private func load() {
-        do { history = try account.history() }
-        catch { notice = error.localizedDescription }
+        listing = NotebookHistoryListing { try account.history() }
+        if case .failed = listing { selected = nil; preview = nil }
     }
 
 

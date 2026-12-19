@@ -1,6 +1,8 @@
 # One verified download, not a build cache
 
-This composite action is for the opt-in, manual `main` simulator-matrix **producer**. Call it with `phase: restore` before package resolution and `phase: save` only after a successful build. The producer supplies the optional `MILES_PACKAGE_CACHE_PATH` to both Xcode package resolution and build using `-packageCachePath`. Consumers, PRs, tags, ad hoc signing and release lanes must not call it.
+The dedicated Mac uses its local SwiftPM cache. No active workflow invokes this legacy action.
+
+This composite action was designed for the opt-in, manual `main` simulator-matrix **producer**. Call it with `phase: restore` before package resolution and `phase: save` only after a successful build. The producer supplies the optional `MILES_PACKAGE_CACHE_PATH` to both Xcode package resolution and build using `-packageCachePath`. Consumers, PRs, tags, ad hoc signing and release lanes must not call it.
 
 There is no committed SwiftPM resolution or CocoaPods lock on introduction. Do not cache a whole checkout, Pods, DerivedData, build evidence, a keychain, or a runner home. This action stores **one raw ZIP** from the existing [SherpaOnnx v2.0.4 package declaration](https://github.com/k2-fsa/sherpa-onnx/blob/4d40f91e0ddedf4bc7937aee5a2ca5862785a745/Package.swift). Its [public release asset](https://github.com/k2-fsa/sherpa-onnx/releases/download/xcframework/sherpa-onnx-v2.0.4-ios-static.xcframework.zip) is 24,640,069 bytes. The allowlisted length and SHA-256 are checked while copying in either direction. SwiftPM performs its own package and archive validation. Nothing here supplies a resolved package graph or a passing test result.
 
