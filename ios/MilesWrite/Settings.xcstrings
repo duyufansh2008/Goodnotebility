@@ -1,6 +1,91 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "与上次核实的正式版相同。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matches the last verified release."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "與上次核實的正式版相同。"
+          }
+        }
+      }
+    },
+    "上次核实时有更新的正式版。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A newer release was available at the last check."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次核實時有更新的正式版。"
+          }
+        }
+      }
+    },
+    "当前安装版本高于上次核实的正式版。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This installation is newer than the last verified release."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前安裝版本高於上次核實的正式版。"
+          }
+        }
+      }
+    },
+    "正式版比较详情": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release comparison details"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正式版比較詳情"
+          }
+        }
+      }
+    },
+    "讲义存储选项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handout storage options"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "講義儲存選項"
+          }
+        }
+      }
+    },
     "尚未核实当前差异": {
       "extractionState": "manual",
       "localizations": {

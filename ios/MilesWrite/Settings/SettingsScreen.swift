@@ -98,6 +98,7 @@ private struct NativeSettings: View {
     @AppStorage("inkEngine") private var inkEngine = "pencil"
     @AppStorage("localOCR") private var ocr = false
     @ObservedObject private var documents = DocumentOCR.shared
+    @State private var performanceExpanded = false
     @AppStorage("meter") private var meter = false
     @AppStorage("showPerformanceDiagnostics") private var showDiagnostics = false
     @AppStorage("holdToSendScreenshot") private var gesture = false
@@ -387,76 +388,87 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var performanceSettings: some View {
-        card("设备日志") {
-            note("系统可能在下次启动后才提供崩溃摘要。报告仅在确认后发送。")
-            DeviceReportButton(board: board)
-        }
         card("性能") {
             toggle("省电模式", $lowPower)
             Divider()
             toggle("悬停笔尖", $hover).disabled(lowPower)
             note("双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。")
-            action("采样与笔迹追踪") { showTrace = true }
-            toggle("显示性能诊断", $showDiagnostics)
-                .accessibilityIdentifier("performance-toggle")
+            // Sampling keeps its own saved state. A collapsed group must never
+            // hide how to stop an active measurement.
+            if meter && !performanceExpanded {
+                action("停止采样") { meter = false; board.meter.enabled = false }
+            }
+            DisclosureGroup(settingText("性能诊断"), isExpanded: $performanceExpanded) {
+                action("采样与笔迹追踪") { showTrace = true }
+                toggle("显示性能诊断", $showDiagnostics)
+                    .accessibilityIdentifier("performance-toggle")
+                performanceDetails
+            }
         }
-        card(showDiagnostics ? "性能诊断" : "屏幕刷新率采样") {
-            note("返回画板书写、平移或缩放，再来这里查看。刷新回调间隔不等于笔尖到屏幕的延迟。")
-            HStack {
-                action(meter ? "停止采样" : "开始采样", primary: !meter) {
-                    if meter { meter = false; board.meter.enabled = false }
-                    else { board.meter.reset(); meter = true; board.meter.enabled = true; dismiss() }
-                }
-                if !board.meter.intervals.isEmpty || !board.meter.inputSamples.isEmpty || PerformanceArchive.previous != nil {
-                    action("清除记录") { board.meter.reset(clearArchive: true); measuring.toggle() }
-                }
-            }
-            if showDiagnostics {
-                PerformanceDiagnostics(board: board, limited: lowPower).id(measuring)
-                if NotebookChunkLab.enabled && !account.workspaceLocked && !library.books.isEmpty {
-                    ChunkLabPanel(book: library.current, scope: library.workspace)
-                        .id(library.workspace + ":" + library.current.id.uuidString + ":" + String(account.generation))
-                }
-            }
-            let report = SettingsSample(board.meter.intervals)
-            if report.frames > 0 {
-                VStack(spacing: 10) {
-                    LabeledContent(settingText("累计画板更新"), value: String(board.meter.changedFrameCount))
-                    LabeledContent(settingText("近期帧间隔样本"), value: String(report.frames))
-                    LabeledContent(settingText("平均刷新率"), value: "\(report.fps) fps")
-                    ForEach(FrameMonitor.Activity.allCases, id: \.self) { activity in
-                        let sample = SettingsSample(board.meter.history(for: activity))
-                        if sample.frames > 0 {
-                            LabeledContent(settingText(activity.rawValue),
-                                value: "\(sample.fps) fps · P95 " + String(format: "%.1f ms", sample.p95 * 1000))
-                        }
-                    }
-                    ForEach(board.meter.distribution, id: \.label) { bin in
-                        HStack {
-                            Text(verbatim: bin.label).font(.caption.monospacedDigit()).frame(width: 80, alignment: .leading)
-                            ProgressView(value: Double(bin.count), total: Double(report.frames))
-                            Text(verbatim: String(bin.count)).font(.caption.monospacedDigit())
-                        }
-                    }
-                    LabeledContent(settingText("第 95 百分位帧间隔"), value: String(format: "%.1f ms", report.p95 * 1000))
-                }
-                .id(measuring)
-                ShareLink(item: board.meter.summary) { Label(settingText("分享帧间隔统计"), systemImage: "square.and.arrow.up") }
-                .font(.subheadline.monospacedDigit())
-            } else { note("暂无采样") }
+        card("设备日志") {
+            note("系统可能在下次启动后才提供崩溃摘要。报告仅在确认后发送。")
+            DeviceReportButton(board: board)
         }
     }
 
+    @ViewBuilder private var performanceDetails: some View {
+        note("返回画板书写、平移或缩放，再来这里查看。刷新回调间隔不等于笔尖到屏幕的延迟。")
+        HStack {
+            action(meter ? "停止采样" : "开始采样", primary: !meter) {
+                if meter { meter = false; board.meter.enabled = false }
+                else { board.meter.reset(); meter = true; board.meter.enabled = true; dismiss() }
+            }
+            if !board.meter.intervals.isEmpty || !board.meter.inputSamples.isEmpty || PerformanceArchive.previous != nil {
+                action("清除记录") { board.meter.reset(clearArchive: true); measuring.toggle() }
+            }
+        }
+        if showDiagnostics {
+            PerformanceDiagnostics(board: board, limited: lowPower).id(measuring)
+            if NotebookChunkLab.enabled && !account.workspaceLocked && !library.books.isEmpty {
+                ChunkLabPanel(book: library.current, scope: library.workspace)
+                    .id(library.workspace + ":" + library.current.id.uuidString + ":" + String(account.generation))
+            }
+        }
+        let report = SettingsSample(board.meter.intervals)
+        if report.frames > 0 {
+            VStack(spacing: 10) {
+                LabeledContent(settingText("累计画板更新"), value: String(board.meter.changedFrameCount))
+                LabeledContent(settingText("近期帧间隔样本"), value: String(report.frames))
+                LabeledContent(settingText("平均刷新率"), value: "\(report.fps) fps")
+                ForEach(FrameMonitor.Activity.allCases, id: \.self) { activity in
+                    let sample = SettingsSample(board.meter.history(for: activity))
+                    if sample.frames > 0 {
+                        LabeledContent(settingText(activity.rawValue),
+                            value: "\(sample.fps) fps · P95 " + String(format: "%.1f ms", sample.p95 * 1000))
+                    }
+                }
+                ForEach(board.meter.distribution, id: \.label) { bin in
+                    HStack {
+                        Text(verbatim: bin.label).font(.caption.monospacedDigit()).frame(width: 80, alignment: .leading)
+                        ProgressView(value: Double(bin.count), total: Double(report.frames))
+                        Text(verbatim: String(bin.count)).font(.caption.monospacedDigit())
+                    }
+                }
+                LabeledContent(settingText("第 95 百分位帧间隔"), value: String(format: "%.1f ms", report.p95 * 1000))
+            }
+            .id(measuring)
+            ShareLink(item: board.meter.summary) { Label(settingText("分享帧间隔统计"), systemImage: "square.and.arrow.up") }
+            .font(.subheadline.monospacedDigit())
+        } else { note("暂无采样") }
+    }
+
     @ViewBuilder private var boardSettings: some View {
+        card("画板") {
+            toggle("自动命名", $autoName)
+            note("新画板用第一段文字或文件名命名。自己改过的名字会保留。")
+            DisclosureGroup(settingText("讲义存储选项")) {
+                toggle("在本机合并相同的 PDF 原件", $shareLocalPDF)
+                note("完整保存时，同一空间内相同的 1 MiB 以上 PDF 共用原件。原生导出仍包含原件。降级前请导出备份。")
+            }
+        }
         SettingsCard(String(localized: "系统集成")) {
             SystemPreferences(book: library.current)
             NotebookShortcutPreference(library: library, account: account)
-        }
-        card("画板") {
-            toggle("在本机合并相同的 PDF 原件", $shareLocalPDF)
-            note("完整保存时，同一空间内相同的 1 MiB 以上 PDF 共用原件。原生导出仍包含原件。降级前请导出备份。")
-            toggle("自动命名", $autoName)
-            note("新画板用第一段文字或文件名命名。自己改过的名字会保留。")
         }
         card("AI 与画布助教") {
             action("AI 模型") { showModelSettings = true }

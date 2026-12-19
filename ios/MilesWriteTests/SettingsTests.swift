@@ -847,3 +847,15 @@ extension SettingsTests {
         XCTAssertEqual(StudyAccess.continuationText(long), String(long.prefix(96)))
     }
 }
+
+
+extension SettingsTests {
+    func testInstalledReleaseComparisonRequiresARealReleaseNotMainActivity() {
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.8.6", released: nil), .unknown)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "dev", released: "1.8.6"), .unknown)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.8.6", released: "main"), .unknown)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.8.6", released: "1.8.6"), .current)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.8.9", released: "1.8.10"), .available)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.9.0", released: "1.8.99"), .ahead)
+    }
+}
