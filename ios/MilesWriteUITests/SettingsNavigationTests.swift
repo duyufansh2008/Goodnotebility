@@ -35,7 +35,7 @@ final class SettingsNavigationTests: XCTestCase {
         let offset = CGVector(dx: point.x - paper.frame.minX, dy: point.y - paper.frame.minY)
         paper.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
-        guard editor.becomesHittable(within: 6) else {
+        guard editor.wait(for: \.isHittable, toEqual: true, timeout: 6) else {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "First text tap"
             add(screenshot)
@@ -45,6 +45,7 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertFalse(app.buttons["text-done"].exists)
         XCTAssertFalse(app.buttons["text-cancel"].exists)
         let term = "Miles\(Int.random(in: 100000...999999))"
+        XCTContext.runActivity(named: "Text startup \(paper.label)") { _ in }
         editor.typeText(term)
         XCTAssertEqual(editor.value as? String, term)
         capture("Inline text")

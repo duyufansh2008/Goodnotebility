@@ -1955,7 +1955,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private func traceTextEntry(_ stage: String) {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--trace-text-input") {
-            canvas.accessibilityLabel = stage
+            canvas.accessibilityLabel = String(((canvas.accessibilityLabel ?? "") + " | " + stage).suffix(600))
         }
         #endif
     }
@@ -3165,6 +3165,7 @@ extension CanvasController {
         }
         DispatchQueue.main.async { [weak self, weak s, weak window] in
             guard let self, let s, self.inlineText === s else { return }
+            self.traceTextEntry("early loss")
             guard let window, ContinuousClock.now < deadline, self.instrument == .text,
                   self.isCanvasTextWindow(window, session: s), !Self.hasCompetingCanvasTextResponder(s.editor),
                   s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
@@ -3327,8 +3328,9 @@ extension CanvasController {
         if current != s.draft { applyCanvasTypingBlock(s.draft, session: s) }
     }
 
-    func finishCanvasText(cancel: Bool = false) {
+    func finishCanvasText(cancel: Bool = false, caller: StaticString = #function, line: Int = #line) {
         guard let s = inlineText else { return }
+        traceTextEntry("finish \(caller) @\(line)")
         if !cancel {
             if s.editor.markedTextRange != nil { s.editor.unmarkText() }
             updateCanvasText(s)
@@ -3466,7 +3468,10 @@ extension CanvasController {
         if let screen = s.editor.window?.windowScene?.screen,
            let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue {
             let keyboard = view.convert(frame.cgRectValue, from: screen.coordinateSpace).intersection(view.bounds)
-            if !keyboard.isNull, keyboard.height > view.safeAreaInsets.bottom + 8 { s.focusStartup.settle() }
+            if !keyboard.isNull, keyboard.height > view.safeAreaInsets.bottom + 8 {
+                traceTextEntry("keyboard visible")
+                s.focusStartup.settle()
+            }
         }
         queueCanvasCaretReveal(s)
     }
