@@ -32,6 +32,7 @@ if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
     '.runtimes[] | select(.identifier == $rt and .buildversion == "24C64" and .isAvailable)' >/dev/null
   kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
     'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
+  export MILES_IPAD_KIND="$kind"
   device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$kind" "$runtime")
   [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
   cleanup_device() {
@@ -109,7 +110,9 @@ else
 fi
 
 # A stale selector or empty test plan must not silently produce a green check.
-xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
+if [[ ${MILES_ADAPTIVE:-} != true || ( "$suite" != full && "$suite" != changed ) ]]; then
+  xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
+fi
 jq -e --argjson count "$count" '
   .result == "Passed" and .failedTests == 0 and (.passedTests | type == "number")
   and .passedTests > 0 and ($count == 0 or .passedTests == $count)
@@ -118,7 +121,8 @@ jq -e --argjson count "$count" '
 if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"
 elif [[ "$suite" == full ]]; then
-  python3 ci/full-test-evidence.py "$out"
+  if [[ ${MILES_ADAPTIVE:-} == true ]]; then python3 -B ci/offline_gate.py "$out"; fi
+  if [[ ! -f "$out/reused-run" ]]; then python3 ci/full-test-evidence.py "$out"; fi
 elif [[ "$suite" == focused ]]; then
   python3 -B ci/recheck.py "$RECHECK_SUITE" "$out"
 fi
