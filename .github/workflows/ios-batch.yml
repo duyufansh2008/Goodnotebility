@@ -1,0 +1,69 @@
+name: iPad 批量合并验证
+on:
+  workflow_dispatch:
+    inputs:
+      prs:
+        description: 按顺序输入已独立批准的 2 至 4 个原生 PR 编号，用英文逗号分隔
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ios-reviewed-batch
+  queue: max
+
+jobs:
+  batch:
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    timeout-minutes: 60
+    env:
+      BATCH_PRS: ${{ inputs.prs }}
+      PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      GIT_TERMINAL_PROMPT: '0'
+      MILES_BATCH: 'true'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 核对审批和改动范围，创建本地合并候选
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/ci/batch_gate.py prepare
+      - run: bash tools/ci/mac-cache.sh simulator
+        env:
+          MILES_OVERLAP: 'true'
+      - name: 验证完整离线用例与未签名设备构建
+        id: tests
+        env:
+          MILES_ADAPTIVE: ${{ vars.MILES_SERIAL != 'true' }}
+        run: |
+          python3 -B ios/ci/check-test-plans.py
+          ios/ci/test.sh full
+          ios/ci/package.sh verify
+      - name: 重新核对批次，拒绝过期结果
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/ci/batch_gate.py confirm
+      - name: 留存候选提交和完整回归计数
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: reviewed-batch-${{ github.run_attempt }}
+          path: ${{ steps.tests.outputs.dir }}/full-test-evidence.json
+          if-no-files-found: error
+          retention-days: 3
+      - if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup

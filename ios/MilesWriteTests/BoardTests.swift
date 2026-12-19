@@ -1960,6 +1960,58 @@ extension BoardTests {
 }
 
 extension BoardTests {
+    @MainActor
+    func testHistoryFileSummaryDoesNotCountUnknownOrOverflowAsFreeSpace() {
+        var summary = NotebookHistoryFileSummary()
+        summary.include(bytes: 100, reason: "auto"); summary.include(bytes: 200, reason: "manual")
+        summary.include(bytes: 40, reason: "conflict"); summary.include(bytes: 10, reason: "legacy")
+        XCTAssertEqual(summary.bytes, 350)
+        XCTAssertEqual([summary.automatic, summary.manual, summary.other], [1, 1, 2])
+        summary.include(bytes: 0, reason: "auto")
+        summary.include(bytes: 30, reason: "auto")
+        XCTAssertNil(summary.bytes)
+        var overflow = NotebookHistoryFileSummary()
+        overflow.include(bytes: Int.max, reason: "manual")
+        overflow.include(bytes: 1, reason: "cloud")
+        XCTAssertNil(overflow.bytes)
+    }
+
+    @MainActor
+    func testLocalHistoryListingDistinguishesReadFailureEmptyAndRestorableSnapshots() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = Library(root: root), original = library.current
+        let empty = NotebookHistoryListing { try library.revisions() }
+        guard case .ready(let first, _) = empty, first.isEmpty else { return XCTFail("Expected verified empty listing") }
+        // Use a real local directory error, not a mock or permission modes that
+        // vary by simulator volume. A file at the history root is not "no versions".
+        let historyRoot = original.directory.appending(path: "History")
+        try FileManager.default.createDirectory(at: original.directory, withIntermediateDirectories: true)
+        try Data([1]).write(to: historyRoot, options: .withoutOverwriting)
+        let failure = NotebookHistoryListing { try library.revisions() }
+        guard case .failed = failure else { return XCTFail("Read error must not appear as an empty history") }
+        try FileManager.default.removeItem(at: historyRoot) // Only this test's one-byte sentinel.
+        // A stale directory link must not be classified as a verified empty history.
+        try FileManager.default.createSymbolicLink(at: historyRoot, withDestinationURL: root.appending(path: "absent-fixture"))
+        XCTAssertThrowsError(try library.revisions())
+        try FileManager.default.removeItem(at: historyRoot)
+        try original.store.save(Board(blocks: [BoardBlock(kind: .text, text: "Original fixture")]))
+        try library.snapshotHistory(reason: "manual")
+        try library.snapshotHistory(reason: "conflict")
+        let before = try library.revisions()
+        let read = NotebookHistoryListing { try library.revisions() }
+        guard case .ready(let rows, let summary) = read else { return XCTFail("Expected verified history") }
+        XCTAssertEqual(Set(rows.map(\.id)), Set(before.map(\.id)))
+        XCTAssertEqual(summary.bytes, rows.reduce(Int64(0)) { $0 + Int64($1.size) })
+        XCTAssertEqual([summary.automatic, summary.manual, summary.other], [0, 1, 1])
+        let copy = try library.restore(XCTUnwrap(rows.first { $0.reason == "conflict" }))
+        XCTAssertNotEqual(copy.id, original.id)
+        XCTAssertEqual(try copy.store.load().blocks.first?.text, "Original fixture")
+        XCTAssertEqual(try original.store.load().blocks.first?.text, "Original fixture")
+    }
+}
+
+extension BoardTests {
     func testLocalSaveFailureDoesNotGuessThatEveryErrorMeansFullDisk() {
         typealias Cause = CanvasController.SaveFailure
         XCTAssertEqual(Cause(CocoaError(.fileWriteOutOfSpace)), .space)
@@ -1999,5 +2051,81 @@ extension BoardTests {
         XCTAssertThrowsError(try library.openRecoveryCopy(Board(), of: copy, workspace: "wrong-space"))
         XCTAssertThrowsError(try library.openRecoveryCopy(Board(), of: source, workspace: library.workspace))
         XCTAssertEqual(library.books.count, count)
+    }
+}
+
+extension BoardTests {
+    @MainActor
+    func testRecoveryCopyRollsBackOnlyItsNewAudioWhenShelfCannotCommit() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let library = Library(root: root), source = library.current
+        let bytes = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 123, count: 2_048)
+        let clip = Recording.Clip(duration: 1, audio: bytes)
+        let recording = BoardBlock(kind: .recording, recording: Recording(clips: [clip]))
+        let sheet = CGRect(x: 0, y: 0, width: 240, height: 300)
+        let pdfBytes = UIGraphicsPDFRenderer(bounds: sheet).pdfData { renderer in
+            renderer.beginPage()
+            renderer.cgContext.fill(CGRect(x: 18, y: 27, width: 30, height: 18))
+        }
+        let pdf = BoardBlock(kind: .pdf, frame: sheet, data: pdfBytes, pdfSizes: [sheet.size])
+        let original = Board(blocks: [recording, pdf, .init(kind: .text, text: "Original")])
+        let stroke = try XCTUnwrap(sample().strokes.first)
+        let edits = Board(drawing: PKDrawing(strokes: [
+            stroke, try XCTUnwrap(sample().transformed(using: .init(translationX: 31, y: 0)).strokes.first)
+        ]), blocks: [recording, pdf, .init(kind: .text, text: "Edited but not saved")])
+        let checkpoint = try source.store.save(original, sharePDF: false)
+        let checkpointReceipt = try source.store.journalFiles()
+        let receipt = try source.store.saveSuffix([stroke], zoom: original.zoom, center: original.center,
+                                                   base: checkpoint, expected: checkpointReceipt)
+        XCTAssertNotNil(receipt.base)
+        XCTAssertNotNil(receipt.suffix)
+        let journal = source.store.url.appendingPathExtension("ink")
+        let journalBytes = try Data(contentsOf: journal)
+        let sourceAudio = source.store.url.appendingPathExtension("audio").appending(path: clip.digest + ".m4a")
+        let shared = source.store.assetFolder
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        let sentinel = shared.appending(path: "other-notebook-fixture")
+        try Data([19, 20]).write(to: sentinel, options: .withoutOverwriting)
+        let sourceBytes = try Data(contentsOf: source.store.url)
+
+        // Make the final atomic manifest write fail on a real local directory,
+        // not via chmod (which behaves differently on a simulator volume).
+        let index = root.appending(path: "Library.json")
+        let safeIndex = root.appending(path: "fixture-original-library.json")
+        try fm.moveItem(at: index, to: safeIndex)
+        try fm.createDirectory(at: index, withIntermediateDirectories: false)
+        func entries() throws -> Set<String> { Set(try fm.contentsOfDirectory(atPath: root.path)) }
+        let before = try entries()
+        for _ in 0..<2 {
+            XCTAssertThrowsError(try library.openRecoveryCopy(edits, of: source, workspace: library.workspace))
+            XCTAssertEqual(try entries(), before, "A failed attempt must not leave a new notebook or its audio folder.")
+            XCTAssertEqual(library.current.id, source.id)
+            XCTAssertEqual(library.books.map(\.id), [source.id])
+            XCTAssertEqual(try source.store.journalFiles(), receipt)
+            XCTAssertEqual(try Data(contentsOf: source.store.url), sourceBytes)
+            XCTAssertEqual(try Data(contentsOf: journal), journalBytes)
+            XCTAssertEqual(try source.store.load().blocks.first(where: { $0.kind == .pdf })?.data, pdfBytes)
+            XCTAssertEqual(try Data(contentsOf: sourceAudio), bytes)
+            XCTAssertEqual(try Data(contentsOf: sentinel), Data([19, 20]))
+        }
+        try fm.removeItem(at: index) // only this fixture's own known empty directory
+        try fm.moveItem(at: safeIndex, to: index)
+        let copy = try library.openRecoveryCopy(edits, of: source, workspace: library.workspace)
+        XCTAssertNotEqual(copy.id, source.id)
+        let reopened = Library(root: root)
+        XCTAssertEqual(reopened.current.id, copy.id)
+        let saved = try reopened.current.store.load()
+        XCTAssertEqual(saved.blocks.first?.recording?.clips.first?.audio, bytes)
+        XCTAssertEqual(saved.blocks.first(where: { $0.kind == .pdf })?.data, pdfBytes)
+        XCTAssertEqual(saved.blocks.last?.text, "Edited but not saved")
+        XCTAssertEqual(saved.drawing.strokes.count, 2)
+        XCTAssertEqual(try source.store.load().blocks.last?.text, "Original")
+        XCTAssertEqual(try source.store.load().drawing.strokes.count, 1)
+        XCTAssertEqual(try source.store.journalFiles(), receipt)
+        XCTAssertEqual(try Data(contentsOf: source.store.url), sourceBytes)
+        XCTAssertEqual(try Data(contentsOf: journal), journalBytes)
+        XCTAssertEqual(try Data(contentsOf: sourceAudio), bytes)
     }
 }

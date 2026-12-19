@@ -70,7 +70,7 @@ def git(cwd, env, *args, data=None):
                           stdout=subprocess.PIPE, check=True, timeout=90).stdout
 
 
-def plan(repo, numbers, checkout, read=snapshot):
+def plan(repo, numbers, checkout, read=snapshot, *, materialize=False):
     need(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo), "invalid repository")
     need(2 <= len(numbers) <= 4 and len(set(numbers)) == len(numbers) and
          all(type(n) is int and n > 0 for n in numbers), "supply 2–4 distinct PR numbers, in order")
@@ -111,6 +111,14 @@ def plan(repo, numbers, checkout, read=snapshot):
             paths = set(run("diff", "--no-renames", "--no-ext-diff", "--name-only", "-z",
                             base, single, "--").split(b"\0")) - {b""}
             need(paths and not (paths.intersection(used) - notes), f"#{m['pr']}: empty or overlapping changes")
+            if materialize:
+                # The workflow coordinator must remain byte-for-byte the trusted
+                # main copy. Only reviewed native sources and notes enter a batch.
+                need(all(re.fullmatch(rb"ios/(?:MilesWrite|MilesWriteTests|MilesWriteUITests)/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.swift", p)
+                         for p in paths - notes), "non-native or infrastructure change: verify separately")
+                for name in paths:
+                    entry = run("ls-tree", "-z", single, "--", os.fsdecode(name))
+                    need(not entry or entry.startswith(b"100644 blob "), "unexpected file type")
             used.update(paths)
             combined = single if current == base else tree(current, head)
             need(combined != run("rev-parse", current + "^{tree}").decode().strip(),
@@ -123,6 +131,12 @@ def plan(repo, numbers, checkout, read=snapshot):
             need(delta(current, combined) == delta(base, single), f"#{m['pr']}: changed source delta")
             current = oid(run("commit-tree", combined, "-p", current, "-p", head,
                               data=f"reviewed batch step #{m['pr']}\n".encode()).decode().strip())
+        if materialize:
+            run("update-ref", "refs/heads/combined", current)
+            git(checkout, env, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+                scratch, "refs/heads/combined")
+            need(git(checkout, env, "rev-parse", current + "^{tree}").decode().strip() == combined,
+                 "could not bind local candidate")
     need(read(repo, numbers) == initial, "main, head, merge preview or review changed during planning")
     payload = {"schema": 1, "mode": "dry-run", "merge_authorized": False, "tests_run": False,
                "repository": repo, "base": base, "ordered_members": members,

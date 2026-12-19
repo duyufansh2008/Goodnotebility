@@ -59,7 +59,11 @@ export function preview(config,googleAdminEmail){
   }}]});
 }
 export async function installPaperReader(page){
-  await page.addInitScript(()=>{
+  // Playwright WebKit 26.6 on macOS crashes in GPUDevice::contextDestroyed
+  // when reloading a GPU worker. Exercise the existing main-thread GPU path.
+  const mainThread=process.platform==='darwin' && process.env.WRITE_MAC_WEBKIT_MAIN_THREAD==='1'
+    && page.context().browser()?.browserType().name()==='webkit';
+  await page.addInitScript(mainThread=>{
     window.navigationTile=(x,y)=>{
       const layer=document.querySelector('main[data-navigating] .navigation-paper');
       if(layer instanceof HTMLCanvasElement)return layer;
@@ -73,6 +77,7 @@ export async function installPaperReader(page){
     const WorkerClass=window.Worker;
     if(WorkerClass)window.Worker=class extends WorkerClass{
       constructor(url,options){
+        if(mainThread && options?.name==='write-paper')throw new Error('Worker unavailable in macOS WebKit CI');
         super(url,options);
         if(options?.name!=='write-paper')return;
         const post=this.postMessage.bind(this);
@@ -104,7 +109,7 @@ export async function installPaperReader(page){
       }
       return ctx;
     };
-  });
+  },mainThread);
 }
 export async function enter(page,url,role='user'){
   await installPaperReader(page);

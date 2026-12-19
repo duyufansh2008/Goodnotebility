@@ -105,14 +105,55 @@ enum TutorialBookmark {
     }
 }
 
+/// The bookshelf owns this offer: it cannot put a sheet over a deep link, a locked
+/// workspace or the student's first stroke. Neither showing help nor closing it
+/// changes AI authorization, cloud settings, or the last lesson bookmark.
+struct TutorialShelfOffer: View {
+    @AppStorage(TutorialLaunch.key) private var offer = TutorialLaunch.State.established.rawValue
+    @AppStorage("nativePrivacyNoticeSeen") private var privacySeen = false
+    @State private var keepOfferVisible = false
+    @State private var opensGuide = false
+
+    var body: some View {
+        let firstVisit = keepOfferVisible || offer == TutorialLaunch.State.pending.rawValue
+        if firstVisit || !privacySeen {
+            TutorialPrivacyNotice(acknowledge: {
+                keepOfferVisible = false
+                privacySeen = true
+            }, openGuide: firstVisit ? { opensGuide = true } : nil)
+            .onAppear {
+                guard offer == TutorialLaunch.State.pending.rawValue else { return }
+                // Persist display only once the shelf is visible. Hold the card in place
+                // for this visit even though future launches must not offer it again.
+                keepOfferVisible = true
+                TutorialLaunch.didShow(defaults: .standard)
+                // A shelf row may start below the fold at large text sizes. Keep
+                // the separate privacy notice until acknowledged, not merely mounted.
+            }
+            .sheet(isPresented: $opensGuide, onDismiss: { keepOfferVisible = false }) {
+                SettingsTutorial(firstVisit: true)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
+    }
+}
+
 struct TutorialPrivacyNotice: View {
     var acknowledge: (() -> Void)?
+    var openGuide: (() -> Void)?
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Label("本机笔记与隐私", systemImage: "hand.raised")
                 .font(.subheadline.weight(.semibold))
             Text("无需登录即可写笔记。如果提供云端同步，你可以选择是否开启。发给外部 AI 前会说明并征求同意。")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let openGuide {
+                Button(action: openGuide) {
+                    Label(settingText("使用教程"), systemImage: "book")
+                        .frame(minHeight: 44)
+                }.buttonStyle(.borderless).accessibilityIdentifier("tutorial-shelf-open")
+            }
             HStack {
                 Link(settingText("查看隐私权政策"), destination: URL(string: "https://miles.bar/write/Privacy")!)
                     .frame(minHeight: 44)

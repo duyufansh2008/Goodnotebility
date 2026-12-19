@@ -1,0 +1,82 @@
+name: iPad focused diagnostics
+run-name: iPad recheck ${{ inputs.suite }}
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 只运行所选分组，不作为完整回归证明
+        type: choice
+        required: true
+        options: [smoke, editor, home, settings, writing, ink, assistant, sync, documents, pair]
+        default: smoke
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  RECHECK_SUITE: ${{ inputs.suite }}
+
+jobs:
+  plan:
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
+    runs-on: [self-hosted, macOS, ARM64, miles-web]
+    timeout-minutes: 5
+    outputs:
+      execute: ${{ steps.queue.outputs.execute }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: &checkout-auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 核对提交、用例范围和已在队列中的相同请求
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B ios/ci/recheck.py "$RECHECK_SUITE"
+          python3 -B tools/ci/recheck_queue.py
+
+  simulator:
+    needs: plan
+    if: needs.plan.outputs.execute == 'true'
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      MILES_SERIAL: ${{ vars.MILES_SERIAL }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: bash tools/ci/mac-cache.sh simulator
+      - name: 在本次临时 iPad 上执行专项检查
+        id: tests
+        run: |
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || exit 1
+          ios/ci/test.sh focused
+      - name: 保留失败证据
+        if: failure() && steps.tests.outputs.dir != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: iPad-recheck-failure-${{ github.run_attempt }}
+          path: ${{ steps.tests.outputs.dir }}/
+          retention-days: 7
+      - name: 回收本次作业产生的临时文件
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup

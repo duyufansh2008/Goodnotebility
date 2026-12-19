@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 # No implicit branch-dependent test selection when reproducing a run locally.
 suite=${1:-full}
-case "$suite" in changed|smoke|full|preview|ocr) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr]" >&2; exit 2;; esac
+case "$suite" in changed|smoke|full|preview|ocr|focused) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr|focused]" >&2; exit 2;; esac
 mkdir -p build
 out=$(mktemp -d build/Tests.XXXXXXXX)
 # "changed" is fail-closed: missing/unrecognized provenance or paths use
@@ -13,21 +13,49 @@ if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py > "$out/pr-suites.txt"
   if grep -qx full "$out/pr-suites.txt"; then suite=full; fi
   echo "PR test selection:"; cat "$out/pr-suites.txt"
+elif [[ "$suite" == focused ]]; then
+  python3 -B ci/recheck.py "${RECHECK_SUITE:?}" > "$out/focus.txt"
+  [[ -s "$out/focus.txt" ]] || exit 1
 fi
 bundle="$out/Test.xcresult"
 printf 'XCTest %s: %s\n' "$suite" "$out"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'dir=ios/%s\n' "$out" >> "$GITHUB_OUTPUT"; fi
 
-device=$(xcrun simctl list devices available --json | jq -er '
-  [.devices | to_entries[] | select(.key | contains(".iOS-"))
-    | .key as $runtime | .value[] | select(.name | startswith("iPad"))
-    | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
-  | sort_by(.runtime, .udid) | last | .udid // error("no available iPad simulator")')
+derived=build/TestData
+if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
+  derived="$MILES_SIMULATOR_CACHE/DerivedData"
+  mkdir -p "$derived"
+  if [[ -d "$derived/Build" ]]; then echo 'Reusing simulator DerivedData'; fi
+  # A fresh device keeps XCTest away from the owner's apps and previous test accounts.
+  runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-3
+  xcrun simctl list runtimes --json | jq -e --arg rt "$runtime" \
+    '.runtimes[] | select(.identifier == $rt and .buildversion == "24C64" and .isAvailable)' >/dev/null
+  kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
+    'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
+  export MILES_IPAD_KIND="$kind"
+  device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$kind" "$runtime")
+  [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
+  cleanup_device() {
+    xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+    xcrun simctl delete "$device"
+  }
+  trap cleanup_device EXIT
+else
+  device=$(xcrun simctl list devices available --json | jq -er '
+    [.devices | to_entries[] | select(.key | contains(".iOS-"))
+      | .key as $runtime | .value[] | select(.name | startswith("iPad"))
+      | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
+    | sort_by(.runtime, .udid) | last | .udid // error("no available iPad simulator")')
+fi
 
 checks=()
 count=0
 live_ocr=MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse
 case "$suite" in
+focused)
+  while IFS= read -r group; do checks+=("-only-testing:$group"); done < "$out/focus.txt"
+  [[ ${#checks[@]} -gt 0 ]] || exit 1
+  ;;
 smoke|changed)
   # Release-critical and offline: real persistence, readable recovery, touch
   # fidelity, sync conflict, local privacy, and portable notes.
@@ -58,12 +86,35 @@ full|preview)
 esac
 export TEST_RUNNER_MILESWRITE_PREVIEWS=0
 if [[ "$suite" == preview ]]; then export TEST_RUNNER_MILESWRITE_PREVIEWS=1; fi
-xcodebuild test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
-  -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-  -derivedDataPath build/TestData -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  printf '本次 XCTest 范围为 `%s`，受测提交为 `%s`。\n' "$suite" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+  if [[ "$suite" == changed ]]; then
+    echo "保留核心冒烟测试，追加以下套件。" >> "$GITHUB_STEP_SUMMARY"
+    sed 's/^/- /' "$out/pr-suites.txt" >> "$GITHUB_STEP_SUMMARY"
+  elif [[ "$suite" == focused ]]; then
+    sed 's/^/- /' "$out/focus.txt" >> "$GITHUB_STEP_SUMMARY"
+  fi
+fi
+if [[ -n ${MILES_SIMULATOR_CACHE:-} && ( "$suite" == full || "$suite" == changed || "$suite" == focused ) ]]; then
+  mode=--simulator
+  if [[ "$suite" == focused ]]; then mode=--focused; fi
+  python3 -B ci/cached_xcodebuild.py "$mode" "$device" "$derived" "$bundle" "${checks[@]}" \
+    2>&1 | tee "$out/xcodebuild.log"
+else
+  driver=(xcodebuild)
+  if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then driver=(python3 -B ci/cached_xcodebuild.py); fi
+  if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then checks+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH"); fi
+  "${driver[@]}" test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
+    -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+    -derivedDataPath "$derived" -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
+fi
 
 # A stale selector or empty test plan must not silently produce a green check.
-xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
+if [[ "$suite" == focused && -s "$out/lane-0.json" ]]; then
+  [[ -s "$out/summary.json" ]] || exit 1
+elif [[ ${MILES_ADAPTIVE:-} != true || ( "$suite" != full && "$suite" != changed ) ]]; then
+  xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
+fi
 jq -e --argjson count "$count" '
   .result == "Passed" and .failedTests == 0 and (.passedTests | type == "number")
   and .passedTests > 0 and ($count == 0 or .passedTests == $count)
@@ -72,13 +123,16 @@ jq -e --argjson count "$count" '
 if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"
 elif [[ "$suite" == full ]]; then
-  python3 ci/full-test-evidence.py "$out"
+  if [[ ${MILES_ADAPTIVE:-} == true ]]; then python3 -B ci/offline_gate.py "$out"; fi
+  if [[ ! -f "$out/reused-run" ]]; then python3 ci/full-test-evidence.py "$out"; fi
+elif [[ "$suite" == focused ]]; then
+  python3 -B ci/recheck.py "$RECHECK_SUITE" "$out"
 fi
 
 if [[ "$suite" == preview ]]; then
   xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/Previews"
   xcrun simctl bootstatus "$device" -b
-  xcrun simctl install "$device" build/TestData/Build/Products/Debug-iphonesimulator/MilesWrite.app
+  xcrun simctl install "$device" "$derived/Build/Products/Debug-iphonesimulator/MilesWrite.app"
   xcrun simctl launch --terminate-running-process "$device" bar.miles.MilesWrite
   sleep 3  # Presentation artifact only; never used as a test assertion.
   xcrun simctl io "$device" screenshot "$out/iPad.png"
