@@ -132,7 +132,7 @@ final class WritingTests: XCTestCase {
 
 extension WritingTests {
     @MainActor
-    func testGraphToolEdgesAndInkDoNotDependOnLayerCount() {
+    func testGraphToolEdgesAndInkDoNotDependOnLayerCount() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -169,9 +169,10 @@ extension WritingTests {
             XCTAssertEqual(ink.value as? String, "紫色")
         }
         app.buttons["AI 整理草图"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["graph-sketch-apply"].firstMatch.appears(within: 8))
-        XCTAssertTrue(app.staticTexts["全部草图"].firstMatch.exists ||
-                      app.buttons["整理范围"].firstMatch.value as? String == "全部草图")
+        let form = try sketchReviewForm(in: app)
+        XCTAssertTrue(form.staticTexts["全部草图"].firstMatch.exists ||
+                      form.buttons["整理范围"].firstMatch.value as? String == "全部草图")
+        revealSketchControl(form.buttons["graph-sketch-apply"].firstMatch, in: form, towardDetails: true)
     }
 
     @MainActor
@@ -216,7 +217,7 @@ extension WritingTests {
     }
 
     @MainActor
-    func testSketchReviewSwitchesBetweenRecognitionAndTracingLocally() {
+    func testSketchReviewSwitchesBetweenRecognitionAndTracingLocally() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -236,18 +237,49 @@ extension WritingTests {
         let tidy = app.buttons["AI 整理草图"].firstMatch
         XCTAssertTrue(tidy.appears(within: 6))
         tidy.tap()
-        let accept = app.buttons["graph-sketch-apply"].firstMatch
-        XCTAssertTrue(accept.appears(within: 8))
+        let form = try sketchReviewForm(in: app)
+        let accept = form.buttons["graph-sketch-apply"].firstMatch
         attachPreview(app, "Recognized sketch")
-        let trace = app.buttons["沿稿描点"].firstMatch
-        XCTAssertTrue(trace.appears(within: 5))
+        revealSketchControl(accept, in: form, towardDetails: true)
+        let trace = form.buttons["沿稿描点"].firstMatch
+        revealSketchControl(trace, in: form, towardDetails: false)
         trace.tap()
-        XCTAssertTrue(app.buttons["24"].firstMatch.appears(within: 5))
+        XCTAssertTrue(form.buttons["24"].firstMatch.appears(within: 5))
         attachPreview(app, "Traced sketch")
+        revealSketchControl(accept, in: form, towardDetails: true)
         accept.tap()
         XCTAssertTrue(accept.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.navigationBars["数学助教"].firstMatch.waitForNonExistence(timeout: 6))
         app.buttons["graph-done"].firstMatch.tap()
         XCTAssertTrue(app.buttons["undo-action"].firstMatch.becomesEnabled(within: 6))
+    }
+
+    @MainActor
+    private func sketchReviewForm(in app: XCUIApplication,
+                                  file: StaticString = #filePath, line: UInt = #line) throws -> XCUIElement {
+        XCTAssertTrue(app.navigationBars["数学助教"].firstMatch.appears(within: 6), file: file, line: line)
+        let matching = app.collectionViews.containing(.segmentedControl, identifier: "graph-sketch-mode")
+        XCTAssertTrue(matching.firstMatch.appears(within: 6), file: file, line: line)
+        // Bind the native form itself; scrolling can recycle its segmented row.
+        let forms = matching.allElementsBoundByAccessibilityElement
+        XCTAssertEqual(forms.count, 1, "Expected one math-assistant sketch form", file: file, line: line)
+        let form = try XCTUnwrap(forms.first, file: file, line: line)
+        // Confirm the real local fit completed before any scroll can pass the controls.
+        let preview = form.descendants(matching: .any)["graph-sketch-preview"].firstMatch
+        XCTAssertTrue(preview.appears(within: 6), file: file, line: line)
+        return form
+    }
+
+    @MainActor
+    private func revealSketchControl(_ element: XCUIElement, in form: XCUIElement, towardDetails: Bool,
+                                     file: StaticString = #filePath, line: UInt = #line) {
+        // Form only realizes its visible rows. A centered iPad sheet can place
+        // the apply button after the preview and fits below the visible edge.
+        for _ in 0..<3 {
+            if element.exists && element.isHittable { return }
+            if towardDetails { form.swipeUp() } else { form.swipeDown() }
+        }
+        XCTAssertTrue(element.becomesHittable(within: 8), file: file, line: line)
     }
 
     @MainActor
