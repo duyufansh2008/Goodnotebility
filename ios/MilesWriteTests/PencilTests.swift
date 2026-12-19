@@ -1199,6 +1199,66 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
+    func testContinuePageUsesItsSourcePaperPreservesContentAndRestoresOriginalIDs() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets[0].pattern = .lines
+        pages.sheets.append(.init(pattern: .grid))
+        board.pages = pages
+        board.blocks = [BoardBlock(kind: .text, frame: CGRect(x: 40, y: NotePages.pitch + 60, width: 110, height: 50), text: "B")]
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        let original = c.scene
+        c.undoManager?.removeAllActions()
+        XCTAssertTrue(c.applyPageListAction(.insertAfter(pages.sheets[0].id)))
+        let next = try XCTUnwrap(c.pages)
+        XCTAssertEqual(next.sheets.map(\.pattern), [.lines, .lines, .grid])
+        XCTAssertEqual(next.sheets[0].id, pages.sheets[0].id)
+        XCTAssertEqual(next.sheets[2].id, pages.sheets[1].id)
+        XCTAssertNotEqual(next.sheets[1].id, pages.sheets[0].id)
+        XCTAssertEqual(c.blocks.first?.id, original.blocks.first?.id)
+        XCTAssertEqual(next.index(try XCTUnwrap(c.blocks.first).frame.midY), 2)
+        c.undo()
+        XCTAssertEqual(c.pages, original.pages)
+        XCTAssertEqual(c.blocks, original.blocks)
+        c.redo()
+        XCTAssertEqual(c.pages, next)
+        XCTAssertTrue(c.showPage(next.sheets.count)) // virtual trailing writing surface
+        XCTAssertEqual(c.currentPage, next.sheets.count)
+        XCTAssertTrue(c.applyPageListAction(.insertAfter(nil)))
+        XCTAssertEqual(c.pages?.sheets.last?.pattern, .grid)
+        c.setPattern(.blank)
+        XCTAssertEqual(c.pages?.sheets.last?.pattern, .blank)
+    }
+
+    @MainActor
+    func testPageMenuRefusesMissingMovedOrBusyTargetsWithoutUndoOrQueuedMutation() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets.append(.init(pattern: .dots))
+        pages.sheets.append(.init(pattern: .grid))
+        board.pages = pages
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        c.undoManager?.removeAllActions()
+        let missing = UUID()
+        XCTAssertFalse(c.applyPageListAction(.insertAfter(missing)))
+        XCTAssertFalse(c.applyPageListAction(.delete(missing)))
+        XCTAssertFalse(c.applyPageListAction(.move(pages.sheets[0].id, by: 1, across: pages.sheets[2].id)))
+        XCTAssertFalse(c.showPage(pages.count))
+        c.canvasViewDidBeginUsingTool(c.canvas)
+        XCTAssertFalse(c.showPage(1))
+        XCTAssertFalse(c.applyPageListAction(.delete(pages.sheets[0].id)))
+        XCTAssertEqual(c.pages, pages)
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
+        c.canvasViewDidEndUsingTool(c.canvas)
+    }
+
+    @MainActor
     func testPageEditUndoRestoresRemovedInkAndRedoCapturesLiveContents() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

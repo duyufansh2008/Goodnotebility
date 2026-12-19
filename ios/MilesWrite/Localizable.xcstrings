@@ -1429,6 +1429,40 @@
         }
       }
     },
+    "加一页同样的纸": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Page with Same Paper"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加一頁相同的紙張"
+          }
+        }
+      }
+    },
+    "页面操作未完成，请确认当前页后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page action didn’t finish. Check the page and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "頁面操作未完成，請確認目前頁面後重試。"
+          }
+        }
+      }
+    },
     "在下方插入空白页": {
       "extractionState": "manual",
       "localizations": {

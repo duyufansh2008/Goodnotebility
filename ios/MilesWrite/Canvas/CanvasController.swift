@@ -2806,12 +2806,54 @@ extension CanvasController {
         appliedPageClip = clip
     }
 
-    func showPage(_ index: Int) {
-        guard let pages, index >= 0, index < pages.count, !inkBusy else { return }
+    @discardableResult
+    func showPage(_ index: Int) -> Bool {
+        guard let pages, index >= 0, index < pages.count, !inkBusy else { return false }
         let z = canvas.zoomScale
         let top = pages.frame(index).minY * z - (index == 0 ? topSpace : 72)
         canvas.setContentOffset(CGPoint(x: canvas.contentOffset.x, y: top), animated: false)
         positionObjects()
+        return currentPage == index
+    }
+
+    enum PageListAction {
+        case insertAfter(UUID?) // nil means the current page, including the trailing writing surface
+        case move(UUID, by: Int, across: UUID)
+        case delete(UUID)
+    }
+
+    /// Resolve a menu action against today's sheets, not the SwiftUI row's old
+    /// index. Finishing in-place text may materialize a previously virtual page.
+    func applyPageListAction(_ action: PageListAction) -> Bool {
+        guard canEditPages, !committingNotebookEdit else { return false }
+        finishCanvasText()
+        guard canEditPages, !committingNotebookEdit, let pages, !pages.sheets.isEmpty else { return false }
+        var sheets = pages.sheets
+        let target: Int
+        switch action {
+        case let .insertAfter(id):
+            let source: Int
+            if let id {
+                guard let matched = sheets.firstIndex(where: { $0.id == id }) else { return false }
+                source = matched
+            } else {
+                source = min(max(0, currentPage), sheets.count - 1)
+            }
+            target = source + 1
+            sheets.insert(.init(pattern: sheets[source].pattern), at: target)
+        case let .move(id, delta, adjacent):
+            guard delta == -1 || delta == 1,
+                  let index = sheets.firstIndex(where: { $0.id == id }) else { return false }
+            target = index + delta
+            guard sheets.indices.contains(target), sheets[target].id == adjacent else { return false }
+            sheets.swapAt(index, target)
+        case let .delete(id):
+            guard sheets.count > 1, let index = sheets.firstIndex(where: { $0.id == id }) else { return false }
+            sheets.remove(at: index)
+            target = min(index, sheets.count - 1)
+        }
+        // commitPages checks again after native ink capture and creates one undo transaction.
+        return commitPages(sheets, focus: target, additions: [], replacing: pages)
     }
 
     func fitPages() {
