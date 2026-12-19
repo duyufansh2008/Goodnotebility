@@ -421,7 +421,7 @@ final class NativeServicesTests: XCTestCase {
             })
         }
         var first = started.makeAsyncIterator()
-        let received = await first.next()
+        let received: Void? = await first.next()
         XCTAssertNotNil(received)
         task.cancel()
         release.finish()

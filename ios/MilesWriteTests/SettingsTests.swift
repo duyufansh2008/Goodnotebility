@@ -751,9 +751,13 @@ extension SettingsTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let shelf = Library(root: root)
         let account = CloudAccount(configuration: .ephemeral, stateDirectory: root)
-        var ready = true, unlocked = true
-        let access = NotebookShortcutAccess(defaults: defaults, routingReady: { ready },
-                                            protectedDataAvailable: { unlocked }, refreshParameters: {})
+        @MainActor final class Availability {
+            var ready = true
+            var unlocked = true
+        }
+        let state = Availability()
+        let access = NotebookShortcutAccess(defaults: defaults, routingReady: { state.ready },
+                                            protectedDataAvailable: { state.unlocked }, refreshParameters: {})
         access.bind(library: shelf, account: account)
         let book = shelf.current.id
         @MainActor func share(_ enabled: Bool) {
@@ -766,14 +770,14 @@ extension SettingsTests {
         XCTAssertNotEqual(handle, book)
         try shelf.rename("New private title")
         XCTAssertEqual(access.choices(matching: "private", limit: 20).first?.id, handle)
-        ready = false
+        state.ready = false
         XCTAssertTrue(access.choices(matching: "", limit: 20).isEmpty)
         XCTAssertNil(try XCTUnwrap(access.entities(for: [handle]).first).name)
         XCTAssertTrue(access.entities(for: [book]).isEmpty)
-        unlocked = false
+        state.unlocked = false
         XCTAssertFalse(access.canRequest(handle))
-        unlocked = true
-        ready = true
+        state.unlocked = true
+        state.ready = true
 
         try shelf.activate(subject: "another-account")
         XCTAssertNil(access.notebook(for: handle, library: shelf, account: account))
