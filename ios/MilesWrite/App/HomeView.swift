@@ -772,6 +772,7 @@ private struct PersonalShelf: View {
                     VStack(alignment: .leading, spacing: 16) {
                         if !showsSidebar { header(compact: width <= 570) }
                         shelfHeading(compact: width <= 570)
+                        if !account.workspaceLocked { TutorialShelfOffer() }
                         if !showsSidebar {
                             questionButton
                             if !inventory.categories.isEmpty { filters(inventory) }

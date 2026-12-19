@@ -91,30 +91,44 @@ extension SettingsNavigationTests {
         continueAfterFailure = false
         let app = XCUIApplication()
         let base = ["-AppleLanguages", "(zh-Hans)"]
-        for skip in [true, false] {
+        // Direct writing, deliberately skipping an opened guide, and finishing all
+        // five lessons are independent first-visit paths.
+        for path in ["write", "close", "finish"] {
             // Simulate a fresh, still-pending offer without deleting anybody's boards.
             app.launchArguments = base + ["-nativeTutorial.firstOffer", "pending"]
             app.launch()
             let close = app.buttons["tutorial-close"].firstMatch
-            XCTAssertTrue(close.waitForExistence(timeout: 12))
+            let create = app.buttons["library-create"].firstMatch
+            let offer = app.buttons["tutorial-shelf-open"].firstMatch
+            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 12))
+            XCTAssertTrue(offer.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertFalse(close.exists, "A new student should not need to skip a modal before writing.")
             XCTAssertTrue(app.descendants(matching: .any)["tutorial-privacy"].firstMatch.waitForExistence(timeout: 8))
             XCTAssertFalse(app.alerts["本机笔记与隐私"].exists)
-            if skip {
-                close.tap()
+            if path == "write" {
+                create.tap()
+                XCTAssertTrue(app.buttons["tool-pencil"].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+                XCTAssertFalse(close.exists)
             } else {
-                let next = app.buttons["tutorial-next"].firstMatch
-                for title in ["把第一笔写在纸上", "直接写在讲义上", "把这道题留给下次复习", "用一个词找回那页笔记", "留一份还能接着写的副本"] {
-                    XCTAssertTrue(app.staticTexts[title].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
-                    next.tap()
+                offer.tap()
+                XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 8))
+                if path == "close" {
+                    close.tap()
+                } else {
+                    let next = app.buttons["tutorial-next"].firstMatch
+                    for title in ["把第一笔写在纸上", "直接写在讲义上", "把这道题留给下次复习", "用一个词找回那页笔记", "留一份还能接着写的副本"] {
+                        XCTAssertTrue(app.staticTexts[title].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+                        next.tap()
+                    }
                 }
+                XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
             }
-            let create = app.buttons["library-create"].firstMatch
-            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
             app.terminate()
             app.launchArguments = base
             app.launch()
             XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 8))
             XCTAssertFalse(close.exists)
+            XCTAssertFalse(offer.exists, "Returning students can replay from Settings; do not prompt again.")
             app.terminate()
         }
     }
