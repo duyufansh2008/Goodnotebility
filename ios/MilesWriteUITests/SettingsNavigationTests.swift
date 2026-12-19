@@ -5,7 +5,7 @@ final class SettingsNavigationTests: XCTestCase {
     func testCanvasTextCommitsAndUndoesFromPaper() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES", "--trace-text-input"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.appears(within: 15))
@@ -30,16 +30,16 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertTrue(tool.wait(for: \.isSelected, toEqual: true, timeout: 6))
         let paper = app.scrollViews["writing-surface"].firstMatch
         XCTAssertTrue(paper.becomesHittable(within: 6))
-        let point = CGPoint(x: title.frame.midX, y: title.frame.maxY + 180)
+        let point = CGPoint(x: title.frame.midX, y: title.frame.maxY + title.frame.width * 0.35)
         XCTAssertTrue(paper.frame.contains(point))
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        origin.withOffset(CGVector(dx: point.x - app.frame.minX, dy: point.y - app.frame.minY)).tap()
+        let offset = CGVector(dx: point.x - paper.frame.minX, dy: point.y - paper.frame.minY)
+        paper.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
         guard editor.becomesHittable(within: 6) else {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "First text tap"
             add(screenshot)
-            XCTFail("Text tap \(point), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists)\n\(app.debugDescription)")
+            XCTFail("Text tap \(point), stage=\(paper.label), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists)\n\(app.debugDescription)")
             return
         }
         XCTAssertFalse(app.buttons["text-done"].exists)

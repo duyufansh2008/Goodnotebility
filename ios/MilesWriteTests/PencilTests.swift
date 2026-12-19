@@ -929,10 +929,16 @@ extension PencilTests {
     func testGraphCanBeSelectedEditedUndoneRedoneAndReopened() throws {
         let url = URL.temporaryDirectory.appending(path: UUID().uuidString).appending(path: "graph.mwpk")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let editor = makeBoard(url)
+        let creator = makeBoard(url)
         let item = try MathGraph.market.block(BoardBlock(kind: .image, frame: .init(x: 0, y: 0, width: 560, height: 320)))
-        editor.apply(item)
+        creator.apply(item)
+        creator.save()
+        XCTAssertEqual(creator.status, .saved)
+        // An insertion and an edit in the same run loop form one UndoManager group.
+        // Select the saved object in a new editing session with its own undo stack.
+        let editor = makeBoard(url)
         let placed = try XCTUnwrap(editor.blocks.first)
+        XCTAssertEqual(placed.id, item.id)
         editor.selected = placed.id
         var graph = try XCTUnwrap(placed.mathGraph)
         let previous = graph.width
