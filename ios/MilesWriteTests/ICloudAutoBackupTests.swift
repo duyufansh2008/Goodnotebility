@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import MilesWrite
 
@@ -6,13 +7,19 @@ final class ICloudAutoBackupTests: XCTestCase {
         var owner = ICloudBackupOwner(id: "fixture-apple-A")
         var error: ICloudBackupFailure?
         var sent: [(String, ICloudBackupOwner, String)] = []
+        private var verificationError: ICloudBackupFailure?
+        private(set) var lists: [ICloudBackupOwner] = []
+        func failVerification(_ failure: ICloudBackupFailure?) { verificationError = failure }
         private var onReply: (@MainActor @Sendable () throws -> Void)?
         func beforeNextReply(_ action: @escaping @MainActor @Sendable () throws -> Void) { onReply = action }
         let confirmed = Date(timeIntervalSince1970: 2_000)
         func fail(_ problem: ICloudBackupFailure?) { error = problem }
         func signIn(_ id: String) { owner = ICloudBackupOwner(id: id) }
         func uploads() -> [(String, ICloudBackupOwner, String)] { sent }
-        func currentOwner() async throws -> ICloudBackupOwner { owner }
+        func currentOwner() async throws -> ICloudBackupOwner {
+            if let verificationError { throw verificationError }
+            return owner
+        }
         func upload(_ snapshot: ICloudBackupSnapshot, owner: ICloudBackupOwner, scope: String) async throws -> Date {
             guard owner == self.owner else { throw ICloudBackupFailure.accountChanged }
             sent.append((scope, owner, snapshot.id))
@@ -23,6 +30,7 @@ final class ICloudAutoBackupTests: XCTestCase {
             return confirmed
         }
         func list(owner: ICloudBackupOwner, scope: String) async throws -> [ICloudBackupEntry] {
+            lists.append(owner) // Count any attempt, including one that throws.
             guard owner == self.owner else { throw ICloudBackupFailure.accountChanged }
             return []
         }
@@ -190,7 +198,7 @@ final class ICloudAutoBackupTests: XCTestCase {
         defaults.set(true, forKey: googleKey)
         backup.bind(library, account: account)
         XCTAssertFalse(backup.enabled)
-        _ = try await backup.backups()
+        _ = try await backup.backups(for: try await backend.currentOwner())
         let owner = try XCTUnwrap(backup.owner)
         backup.turnOn(owner)
         XCTAssertTrue(backup.enabled)
@@ -199,7 +207,7 @@ final class ICloudAutoBackupTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: googleKey))
         await backend.signIn("fixture-apple-B")
         backup.didChangeAppleAccount()
-        _ = try await backup.backups()
+        _ = try await backup.backups(for: try await backend.currentOwner())
         XCTAssertFalse(backup.enabled)
         XCTAssertNil(prefs.consent(""))
         XCTAssertNotEqual(owner, backup.owner)
@@ -217,7 +225,7 @@ final class ICloudAutoBackupTests: XCTestCase {
         let prefs = ICloudBackupPreferences(defaults)
         let backup = ICloudAutoBackup(backend: backend, preferences: prefs)
         backup.bind(library, account: account)
-        _ = try await backup.backups()
+        _ = try await backup.backups(for: try await backend.currentOwner())
         let owner = try XCTUnwrap(backup.owner), book = library.current
         backup.turnOn(owner)
         XCTAssertEqual(backup.localReceipt(for: book), .unavailable) // no durable file
@@ -254,7 +262,7 @@ final class ICloudAutoBackupTests: XCTestCase {
         try original.store.save(Board(blocks: [BoardBlock(kind: .text, text: "original fixture")]))
         let backup = ICloudAutoBackup(backend: backend, preferences: ICloudBackupPreferences(defaults))
         backup.bind(library, account: account)
-        _ = try await backup.backups()
+        _ = try await backup.backups(for: try await backend.currentOwner())
         let entry = ICloudBackupEntry(id: String(repeating: "a", count: 64), book: original.id,
                       title: "Cloud fixture", date: .now, digest: String(repeating: "b", count: 64), bytes: 20)
         try await backup.restore(entry)
@@ -267,6 +275,48 @@ final class ICloudAutoBackupTests: XCTestCase {
 }
 
 extension ICloudAutoBackupTests {
+    @MainActor
+    func testHistoryRetryOnlyReopensTheAccountThatPresentedTheList() async throws {
+        let suite = UUID().uuidString, root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let library = Library(root: root), account = CloudAccount(), backend = Fake()
+        let prefs = ICloudBackupPreferences(defaults), manager = ICloudAutoBackup(backend: backend, preferences: prefs)
+        manager.bind(library, account: account)
+        let ownerA = try await backend.currentOwner()
+        _ = try await manager.backups(for: ownerA)
+        let lost = XCTestExpectation(description: "Unverified owner after a transient offline check")
+        let watcher = manager.$accountFailure.sink { if $0 == .offline { lost.fulfill() } }
+        defer { watcher.cancel() }
+        await backend.failVerification(.offline)
+        manager.refreshAccount()
+        let waited = await XCTWaiter.fulfillment(of: [lost], timeout: 3)
+        XCTAssertEqual(waited, .completed)
+        XCTAssertNil(manager.owner)
+        let version = manager.identityVersion
+        await backend.signIn("fixture-apple-B")
+        await backend.failVerification(nil)
+        do {
+            _ = try await manager.backups(for: ownerA)
+            XCTFail("An old window must not list another account")
+        } catch { XCTAssertEqual(error as? ICloudBackupFailure, .accountChanged) }
+        let blockedLists = await backend.lists
+        XCTAssertEqual(blockedLists, [ownerA])
+        XCTAssertNil(manager.owner)
+        XCTAssertEqual(manager.identityVersion, version)
+        XCTAssertNil(prefs.receipt(ownerA, scope: "", book: library.current.id))
+        XCTAssertNil(prefs.receipt(.init(id: "fixture-apple-B"), scope: "", book: library.current.id))
+        XCTAssertNil(prefs.consent(""))
+        let uploads = await backend.uploads()
+        XCTAssertTrue(uploads.isEmpty)
+        await backend.signIn(ownerA.id)
+        let recovered = try await manager.backups(for: ownerA)
+        let recoveredLists = await backend.lists
+        XCTAssertTrue(recovered.isEmpty)
+        XCTAssertEqual(recoveredLists, [ownerA, ownerA])
+        XCTAssertEqual(manager.owner, ownerA)
+    }
+
     @MainActor
     func testHistoryListCanRetryFailureWithoutDisplayingAnUnverifiedEmptyList() {
         var read = ICloudHistoryRead()

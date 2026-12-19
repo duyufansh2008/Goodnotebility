@@ -218,7 +218,7 @@ private struct ICloudBackupHistory: View {
         .task(id: read.request) { [ticket = read.request] in
             guard identity == backup.identityVersion, backup.owner == nil || backup.owner == owner else { return }
             do {
-                let found = try await backup.backups()
+                let found = try await backup.backups(for: owner)
                 guard !Task.isCancelled else { return }
                 read.receive(.ready(found, Date()), for: ticket, belongsToCurrentIdentity: identity == backup.identityVersion && owner == backup.owner)
             } catch {
