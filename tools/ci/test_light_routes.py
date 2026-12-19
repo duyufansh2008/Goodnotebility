@@ -1,0 +1,72 @@
+"""Keep heavy tasks off lightweight listeners, including during rollout."""
+from pathlib import Path
+import re
+import unittest
+
+import pr_scope
+
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
+
+
+def jobs(name):
+    data = (WORKFLOWS / (name + ".yml")).read_text().split("jobs:\n", 1)[1]
+    parts = re.split(r"(?m)^  ([a-z][a-z0-9_-]*): *\n", data)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+class LightRouting(unittest.TestCase):
+    def test_routes_are_bounded(self):
+        for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish"},
+                                "ios-backlog": {"plan", "publish"}, "ios-recheck": {"plan", "overlap"},
+                                "ios-batch": set(), "ios-main-simulator": set(), "ios-merge-preview": set(),
+                                "ios-split-pilot": {"authorize", "plan", "static", "verdict"},
+                                "checks": {"static"}, "pr-description": {"check"}}.items():
+            tasks = jobs(workflow)
+            self.assertTrue(light <= tasks.keys())
+            for name, job in tasks.items():
+                label = next(line for line in job.splitlines() if "runs-on:" in line)
+                self.assertIn("[self-hosted, macOS, ARM64,", label)
+                if name in light:
+                    self.assertIn("vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web'", label)
+                    for heavy in ["mac-cache.sh web", "ios/ci/test.sh full", "bun run", "playwright install"]:
+                        self.assertNotIn(heavy, job)
+                elif workflow in {"ios", "ios-backlog", "ios-batch", "ios-auto-batch", "ios-recheck",
+                                  "ios-merge-preview", "ios-main-simulator"} and name in {
+                                      "simulator", "native", "batch", "verify"}:
+                    self.assertIn("vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci'", label)
+                    self.assertIn("MILES_SIM_POOL:", job)
+                    self.assertNotIn("secrets.", job)
+                else:
+                    self.assertIn("miles-web]" if workflow == "checks" else "miles-ci]", label)
+
+    def test_web_build_uses_route_and_same_revision(self):
+        tasks = jobs("checks")
+        self.assertIn("pr_scope.py web", tasks["static"])
+        self.assertIn("needs: static", tasks["verify"])
+        self.assertIn("ref: ${{ github.sha }}", tasks["verify"])
+        self.assertNotIn("steps.route.", tasks["verify"])
+        for lane in ("shared", "server", "web"):
+            self.assertIn("needs.static.outputs." + lane, tasks["verify"])
+
+    def test_registration_is_separate_from_pr_and_verification(self):
+        tasks = jobs("light-runners")
+        install, verify = tasks["install"], tasks["verify"]
+        self.assertIn("environment: mac-light-setup", install)
+        for task in [install, verify]:
+            self.assertIn("github.ref == 'refs/heads/main'", task)
+            self.assertIn("github.actor == github.repository_owner", task)
+            self.assertIn("github.triggering_actor == github.repository_owner", task)
+            self.assertIn("persist-credentials: false", task)
+        self.assertNotIn("secrets.", verify)
+        self.assertIn("miles-sim-2]", tasks["simulator"])
+        self.assertNotIn("secrets.", tasks["simulator"])
+        self.assertIn("miles-sim-{0}", jobs("ios-recheck")["simulator"])
+        self.assertIn("slot: [1, 2]", verify)
+        self.assertIn("miles-light,", verify)
+        self.assertNotIn("miles-ci", install)
+        changes = [("M", str(path.relative_to(WORKFLOWS.parents[1]))) for path in WORKFLOWS.glob("*.yml")
+                   if path.stem in {"ios", "ios-recheck", "ios-split-pilot", "checks", "pr-description", "light-runners"}]
+        changes += [("A", "tools/ci/install-light-runners.sh"), ("M", ".github/actionlint.yaml")]
+        self.assertTrue(pr_scope.maintenance_only(changes))
+        self.assertFalse(pr_scope.maintenance_only(changes + [("M", "ios/ci/package.sh")]))

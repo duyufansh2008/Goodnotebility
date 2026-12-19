@@ -84,12 +84,12 @@ class PilotTests(unittest.TestCase):
                         pilot.collect(BASE, source, root / "bad")
 
     def test_runtime_matches_sdk_and_ipad_without_reusing_udid(self):
-        key = "com.apple.CoreSimulator.SimRuntime.iOS-27-1"
+        key = "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
         kind = "com.apple.CoreSimulator.SimDeviceType.iPad-Pro"
-        runtimes = {"runtimes": [{"identifier": key, "isAvailable": True, "version": "27.1.1", "buildversion": "TEST"}]}
+        runtimes = {"runtimes": [{"identifier": key, "isAvailable": True, "version": "27.3.1", "buildversion": "TEST"}]}
         devices = {"devices": {key: [{"deviceTypeIdentifier": kind, "isAvailable": True, "udid": "existing"}]}}
-        self.assertEqual(pilot.select_simulator(devices, runtimes, "27.1"), {"runtime": key, "build": "TEST", "type": kind})
-        for bad, sdk in ((devices, "26.1"), ({"devices": {}}, "27.1")):
+        self.assertEqual(pilot.select_simulator(devices, runtimes, "27.3"), {"runtime": key, "build": "TEST", "type": kind})
+        for bad, sdk in ((devices, "26.1"), ({"devices": {}}, "27.3")):
             with self.assertRaises(ValueError):
                 pilot.select_simulator(bad, runtimes, sdk)
 
@@ -98,8 +98,8 @@ class PilotTests(unittest.TestCase):
         """Actual planner, receipt, collection and verdict, but NO Xcode/simulator."""
         base = ["python3", str(pilot.CI / "test_shards.py")]
         plan = json.loads(subprocess.check_output([*base, "plan", "--mode", "full"]))
-        sdk = "27.1"
-        rt = "com.apple.CoreSimulator.SimRuntime.iOS-27-1"
+        sdk = "27.3"
+        rt = "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
         kind = "com.apple.CoreSimulator.SimDeviceType.iPad-Pro"
         sims = {"devices": {rt: [{"deviceTypeIdentifier": kind, "isAvailable": True}]}}
         runtimes = {"runtimes": [{"identifier": rt, "isAvailable": True, "version": sdk, "buildversion": "T"}]}
@@ -415,6 +415,14 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", events), ["workflow_dispatch"])
         for forbidden in ("pull_request_target", "continue-on-error", "secrets."):
             self.assertNotIn(forbidden, workflow)
+
+    def test_manual_compile_comparison_limits(self):
+        workflow = WORKFLOW.read_text()
+        self.assertIn("options: ['4', '5', '6', '8']", workflow)
+        self.assertIn('--jobs "$COMPILE_JOBS"', workflow)
+        self.assertIn("sysctl -n hw.physicalcpu", workflow)
+        self.assertLess(workflow.index('case "$COMPILE_JOBS"'), workflow.index("sim_products.py build"))
+        self.assertEqual(workflow.count("-ge 40"), 2)
 
     def test_real_workflow_authorizes_only_exact_current_main_and_this_attempt(self):
         text = WORKFLOW.read_text()

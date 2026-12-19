@@ -39,6 +39,11 @@ struct BoardStore {
     // Only the local practice document has many lightweight, geometry-only faces.
     // Keep imported files and ordinary documents on their original validation path.
     var practiceLayout = false
+    #if DEBUG
+    // Instance-scoped interruption point. No global state or production fault switch.
+    enum WritePoint: Sendable { case checkpoint, journal }
+    var beforeWrite: (@Sendable (WritePoint) throws -> Void)?
+    #endif
     var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
 
     fileprivate struct File: Codable, Sendable {
@@ -514,6 +519,9 @@ struct BoardStore {
         let bytes = try Data(base.uuidString.utf8) + Self.encode(file, audioFolder: nil)
         let after = try withWriter {
             try requireJournalFiles(expected)
+            #if DEBUG
+            try beforeWrite?(.journal)
+            #endif
             try bytes.write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
             return try journalFiles()
         }
@@ -546,6 +554,9 @@ struct BoardStore {
         let base = UUID()
         let data = try Self.encode(board, audioFolder: audioFolder, baseline: base,
                                    shared: sharePDF && bookID != nil && !practiceLayout ? assetFolder : nil)
+        #if DEBUG
+        try beforeWrite?(.checkpoint)
+        #endif
         return (base, try publishCheckpoint(data, expected: expected))
     }
 
@@ -894,7 +905,21 @@ final class Library: ObservableObject {
     func revisions() throws -> [History] {
         let folder = historyFolder(for: current)
         guard !locked else { throw CocoaError(.fileReadNoPermission) }
-        if !FileManager.default.fileExists(atPath: folder.path) { return [] }
+        // An unreadable history directory is not an empty history. Only ENOENT
+        // means absent; do not follow a history-directory link or hide ENOTDIR.
+        for directory in [folder.deletingLastPathComponent(), folder] {
+            var metadata = stat()
+            var path = directory.path
+            // The URL has a directory hint; a trailing slash makes POSIX follow
+            // even the final component of lstat. These are both non-root child paths.
+            if path.hasSuffix("/") { path.removeLast() }
+            let result = path.withCString { Darwin.lstat($0, &metadata) == 0 ? Int32(0) : errno }
+            if result == ENOENT { return [] }
+            guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(result)) }
+            guard metadata.st_mode & S_IFMT == S_IFDIR else { throw CocoaError(.fileReadNoPermission) }
+        }
+        // If a directory/row disappears while listing, let the user retry. Never
+        // turn a partially-read listing into "no versions".
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
         return try files.compactMap { url -> History? in
             let parts = url.deletingPathExtension().lastPathComponent.components(separatedBy: "_")
