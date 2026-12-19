@@ -208,15 +208,20 @@ def find_batch(commits, tree, get=api, check_delta=product_delta):
     # The API shows the newest attempt of each run. Bound API load. An unavailable
     # or ambiguous lookup is only a cache miss, never proof of validation.
     runs = get(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=8")["workflow_runs"]
-    fresh = set()
-    for run in runs:
+    blocked = set()
+    for run in sorted(runs, key=lambda item: number(item["id"]), reverse=True):
         base = run.get("head_sha")
-        if base not in commits[2:] or base in fresh:
+        if base not in commits[2:] or base in blocked:
             continue
-        fresh.add(base)
+        if run.get("status") != "completed" or run.get("conclusion") not in ("success", "skipped"):
+            # Be conservative about a newer unfinished or failed batch on the same base.
+            blocked.add(base)
+            continue
         try:
             return batch_receipt(run, commits, tree, get, check_delta)
         except Exception:
+            # A successful empty-queue wake or a distinct group on the same
+            # base has no matching receipt and must not hide the tested group.
             continue
     raise ValueError("no eligible exact auto-batch receipt")
 

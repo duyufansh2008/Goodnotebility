@@ -68,6 +68,24 @@ class BatchReceipts(unittest.TestCase):
             with self.subTest(chain=chain, tree=tree), self.assertRaises(ValueError):
                 gate.find_batch(chain, tree, checked_get, lambda *_: None)
 
+    def test_empty_queue_wake_is_not_a_test_and_cannot_hide_last_exact_batch(self):
+        get, proof = fixture()
+        newer = dict(RUN, id=31)
+
+        def read(path, binary=False):
+            if path.startswith("actions/workflows/"):
+                return dict(workflow_runs=[RUN, newer])
+            if path.startswith("actions/runs/31/"):
+                return {"jobs": [dict(name="native", run_id=31, run_attempt=2, head_sha=BASE,
+                                      status="completed", conclusion="skipped")]}
+            return get(path, binary)
+
+        self.assertEqual(gate.find_batch([HEAD, MID, BASE], TREE, read, lambda *_: None), proof)
+        for outcome in ("failure", "cancelled"):
+            newer["conclusion"] = outcome
+            with self.assertRaises(ValueError):
+                gate.find_batch([HEAD, MID, BASE], TREE, read, lambda *_: None)
+
     def test_failed_missing_partial_skipped_and_symlink_receipts_are_not_reused(self):
         cases = [
             fixture(artifact=False)[0],
