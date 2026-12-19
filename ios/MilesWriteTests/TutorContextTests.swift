@@ -62,6 +62,7 @@ final class TutorContextTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: TutorArchive.file(url, turn.id).path))
     }
 
+    @MainActor
     func testOverwriteRequiresSeparateConsent() throws {
         var sheet = BoardBlock(kind: .sheet, rows: [["1", "2"]])
         sheet.formulaCells = [1:"=A1*2"]
@@ -69,5 +70,46 @@ final class TutorContextTests: XCTestCase {
         XCTAssertTrue(edit.overwritesFormula)
         XCTAssertEqual(edit.original.formulaCells?[1], "=A1*2")
         XCTAssertTrue(edit.summary.contains("=A1*2"))
+        var pending: TutorEdit? = edit
+        XCTAssertNil(try TutorEdit.consume(&pending, proposal: edit.id, confirmed: false, current: [sheet]))
+        XCTAssertNil(try TutorEdit.consume(&pending, proposal: UUID(), confirmed: true, current: [sheet]))
+        XCTAssertEqual(pending?.id, edit.id)
+        var newer = sheet
+        newer.rows[0][0] = "3"
+        XCTAssertThrowsError(try TutorEdit.consume(&pending, proposal: edit.id, confirmed: true, current: [newer]))
+        XCTAssertNil(pending)
+        pending = edit
+        let result = try XCTUnwrap(TutorEdit.consume(&pending, proposal: edit.id, confirmed: true, current: [sheet]))
+        XCTAssertNil(result.formulaCells?[1])
+        XCTAssertEqual(result.numberCells?[1], 9)
+        XCTAssertNil(try TutorEdit.consume(&pending, proposal: edit.id, confirmed: true, current: [sheet]))
+    }
+
+    @MainActor
+    func testConfirmedReplacementUndoesAndReopensWithOriginalFormula() throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BoardStore(url: root.appending(path: "sheet.mwpk"))
+        var sheet = BoardBlock(kind: .sheet, rows: [["1", "2"]])
+        sheet.numberCells = [0: 1, 1: 2]
+        sheet.formulaCells = [1: "=A1*2"]
+        try store.save(Board(blocks: [sheet]))
+        let board = CanvasController(store: store)
+        board.view.frame = CGRect(x: 0, y: 0, width: 740, height: 560)
+        board.view.layoutIfNeeded()
+        if !board.ready { board.restore() }
+        let original = try XCTUnwrap(board.blocks.first)
+        let edit = try Tutor.edit(original, change: ["action":"cells","cells":[["row":1,"column":2,"value":9]]])
+        var pending: TutorEdit? = edit
+        board.apply(try XCTUnwrap(TutorEdit.consume(&pending, proposal: edit.id, confirmed: true, current: board.blocks)))
+        XCTAssertEqual(board.blocks.first?.numberCells?[1], 9)
+        board.undo()
+        board.save()
+        XCTAssertEqual(board.status, .saved)
+        let reopened = try XCTUnwrap(store.load().blocks.first)
+        XCTAssertEqual(reopened.id, sheet.id)
+        XCTAssertEqual(reopened.formulaCells?[1], "=A1*2")
+        XCTAssertEqual(reopened.rows, sheet.rows)
+        XCTAssertEqual(reopened.numberCells?[1], 2)
     }
 }

@@ -26,12 +26,10 @@ python3 ios/ci/sim_products.py test --sha "$sha" --artifact "$RUNNER_TEMP/downlo
 手动 main 试点的 `parallel_core` 默认关闭。外层最多同时使用两台 Mac；
 勾选后，仅 Core 组使用 Xcode 的两个 XCTest 工作进程。它们按类在模拟器副本上分配测试，
 不是把五个方法同时并发执行：四个属于 InkModelTests，一个属于 TutorStudioTests。
-本机必须有两个逻辑核心，使用固定的 Xcode 27.1，并且其帮助列表必须包含两个并行选项。
-仅限一次性 Mac；自托管池只有在整个虚拟机确实会在每项作业后销毁时，才可由管理员
-设置仓库变量 `MILES_DISPOSABLE_XCODE_27=true`。不要为反复使用的 Mac 设置它。
+本机必须有两个逻辑核心，使用固定的 Xcode 27.3，并且其帮助列表必须包含两个并行选项。
+仅限一次性 Mac。当前专用 Mac 会跨任务保留数据，请保持此选项关闭。
 
-测试方法、产物摘要、提交、重试及门槛不变。串行组仍核对原始日志；并行 Core
-从同一个 xcresult 核对汇总与逐方法记录，遇到重复、缺失、跳过或陌生格式均不通过。
+测试方法、产物摘要、提交、重试及门槛不变。串行组和并行 Core 都从同一个 xcresult 核对汇总与逐方法记录，遇到重复、缺失、跳过或陌生格式均不通过。
 启动失败不会重跑成“通过”，也不会影响默认串行路线。计时样本与串行调度分开。
 复制模拟器的开销可能比这五个方法的运行时间还长；尚未实测，不能推断有提速。
 参考：[Apple 关于类分配和模拟器副本的说明](https://developer.apple.com/documentation/xcode-release-notes/xcode-10-release-notes)。

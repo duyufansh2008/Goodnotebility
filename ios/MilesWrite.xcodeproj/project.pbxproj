@@ -886,7 +886,6 @@
 				7AB783CBABC98756AC240001 /* XCRemoteSwiftPackageReference "GoogleSignIn" */,
 				BA5222E2AB7C12CD7A64D0A9 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
 				B66387AFBCABA07298BA45FB /* XCLocalSwiftPackageReference "NoteOCR" */,
-				346238E252BC0F1EA077C351 /* XCRemoteSwiftPackageReference "sherpa-onnx" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 3C3FCA7C6A599E1140728F41 /* Products */;
@@ -1511,14 +1510,6 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		346238E252BC0F1EA077C351 /* XCRemoteSwiftPackageReference "sherpa-onnx" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/k2-fsa/sherpa-onnx.git";
-			requirement = {
-				kind = exactVersion;
-				version = 2.0.4;
-			};
-		};
 		B446B432F3FA94455A9248FC /* XCRemoteSwiftPackageReference "SwiftMath" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/mgriebling/SwiftMath.git";
@@ -1553,7 +1544,7 @@
 		};
 		C715BB88D488990F8B713191 /* sherpa-onnx */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 346238E252BC0F1EA077C351 /* XCRemoteSwiftPackageReference "sherpa-onnx" */;
+			package = B66387AFBCABA07298BA45FB /* XCLocalSwiftPackageReference "NoteOCR" */;
 			productName = "sherpa-onnx";
 		};
 		CB2094850AD4AED05515CF78 /* NoteOCR */ = {

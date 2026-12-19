@@ -276,7 +276,7 @@ final class RecordingSession: ObservableObject {
     }
 
     // Only committed clips and the small timing manifest survive a crash.
-    private struct Draft: Codable {
+    struct Draft: Codable {
         var id: String
         var append: String?
         var point: CGPoint

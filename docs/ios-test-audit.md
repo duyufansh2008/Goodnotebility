@@ -1,17 +1,38 @@
-# iOS 测试取舍
+# 原生回归与设备验收清单
 
-目标是让测试挡住发布事故，而不是比较测试数量。剪掉重复路径，保留顺序、权限、持久化及真实 UI 入口的不同失效模式。模拟器不用用户笔记和账号。
+基线为主分支 `7ba17b1` 的 473 条离线方法和一条独立联网 OCR 方法。编号沿用原生测试审查清单，同一条测试可以验证多个场景。新增方法、合并参数、移动到扩展均由离线方法清单重新采集。运行方式见[专用 Mac](macos-runner.md)。
 
-| 处置 | 旧用例或场景 | 替代断言、理由和运行时机 |
+## 按风险复查
+
+| 编号 | 入口 | 成功条件 |
 | --- | --- | --- |
-| 合并 | `InteropTests.testVersion5ReadAndRejectBrokenChunks` + `testChunkedArchivePreservesAllPreviewsAndNumericCells` | `testChunkedArchiveRoundTripAndMalformedInput` 同验多页、数值与前导零、分块长度和非法长度、截断、尾随垃圾；仍读取独立构造的 v5 样本，不把编码器和解码器互相同意当作跨端兼容。冒烟、全量。 |
-| 删除重复 | `InteropTests.testShapeRecognition` | `InkModelTests.testWebShapesAndWindingCue` 已用有抖动的线条检查形状类别、几何值、调节后结果及无拟合/无触发的对照；在同一处补两端点断言。全量。跨端导入几何仍由 `WebInkTests.testHeldShapeUsesFittedGeometry` 验证。 |
-| 合并 | `BoardTests.testRecoveryUsesLastAtomicSnapshotWithoutWritingOverOriginal` + `testIncompleteJournalAndPreviousCopy` | `testCorruptJournalRecoversPreviousBaseAndSuffixWithoutOverwriting` 通过真实磁盘日志，恢复上个快照与其增量，检查新副本、倍率、两道笔迹、损坏日志与原快照字节未改，并拒绝对非当前笔记重复恢复。单独保留 `testBrokenFileCannotBeOverwrittenByBackgroundSave`，它检查画板控制器的写保护，不是备份恢复。全量。 |
-| 合并并补缺 | `SearchTests.testNoVisionForBlankBoardAndNoArchivedResults` + `testRecordingSearchRespectsLocalOnlyFilterWithWarmIndex` | `testWarmIndexRespectsRecordingAndArchivePrivacy` 保留空笔迹分块断言；真实索引先命中合成录音内容，再验证关闭录音来源后无命中、归档后在尚未清缓存时也无命中。之前空画板即使错误查询也会返回空，不足以检查隐私。冒烟、全量。 |
-| 合并与降频 | `testPaddleSmallRealDetectionAndRecognition`、`testPaddleMediumRealChineseRecognition`、`testPaddleEnhancedRealChineseRecognitionAndVerifiedReuse` | `testLivePaddleModelsAndVerifiedCacheReuse` 用三个有名称的参数保留实际数字/中文识别及校验过的缓存不重下。模型来自外部 CDN，移到显式 `ios/ci/test.sh ocr`，修改模型、下载清单或 OCR 引擎时单独运行。解码、损坏校验、来源限制仍在离线全量中。 |
-| 删重复步骤 | `WritingTests.testFingerDrawUndoAndReopen` 原来分别在普通倍率和 13% 冷启动 | 保留普通倍率真实缩放、落笔、撤销/重做；保留更易出错的 13% 再写第二笔、退后台、结束 App 和重开检查，不再为相同的保存/重载入口启动 App 两次。普通倍率数值恢复仍由 `BoardTests.testAutosaveAndRecovery` 验证。全量、预览。 |
-| 新增 | 主文件丢失但上次快照仍在 | `testMissingPrimaryIsNotAnEmptyNotebookAndRecoveryPreservesPDFAndInk` 用真实临时文件确认报损坏而非读成空白、恢复到新笔记、原始 PDF 字节和可编辑页内 PencilKit 批注不变、不会补写原笔记路径。冒烟、全量。 |
-| 晋级冒烟 | PDF 页内笔迹恢复后首次续写、云端并发同改、助教覆写许可 | `testAutosaveCheckpointsRestoredPageInkBeforeNewStrokes` 验证 UI 控制器确实把旧笔迹存入可恢复快照；保留绑定到特定版本的云冲突决议和助教单独同意，避免静默覆盖。冒烟、全量。 |
-| 转到全量 | 固定等待的过期保存竞争、损坏文件写保护、真实触点的预测剔除、旋转 PDF/边栏回滚、检索重建 | 分别由 `testSaveBeforeSwitchWinsAgainstQueuedSnapshot`、`testBrokenFileCannotBeOverwrittenByBackgroundSave`、`testRealSamplesKeepCorrectionsButExcludePredictions`、`testPageInkRoundTripRotationGutterAndCorruptRollback` 和 `testCacheReplacedOnAtomicSave` 保留，不删除独特边界。冒烟改用更贴近丢笔、隐私与可读恢复的用例。 |
+| A01、B11 | SettingsTests 小组件 | 独立探测卷能力。真实完整保护不可用时只跳过这一项。属性不可读、降级、重排、替换、切换空间和撤销仍检查文件。 |
+| A02、B01 | TutorContextTests、SettingsNavigationTests | 取消后可再确认。过期、重复确认不修改原表。确认后能撤销，重开可取回原公式。模拟器用合成表格，不发出模型请求。 |
+| A03、B02 | AssistantTests | 请求格式与外发次数分开检查。传输替身记录接收方和内容。拒绝、撤权或确认时切换身份都不得发送。 |
+| A04–A07、B07 | SettingsNavigationTests | 历史的原件和副本按 ID 冷启动比对。分开定位纸上输入与面板导航。键盘首次连接时画布绘制层临时接回焦点可恢复一次，其他输入控件及显式收起不触发恢复。助教最小化后核对资料。首次三条路径重置教程偏好，直接写入后按 ID 重开续写。 |
+| A08、B03 | BoardTests | 同步保存先于旧回调完成。检查点与增量写入分别报空间不足、无权限，旧档保持可读，恢复后只提交一次。 |
+| A09、B10 | NativeServicesTests | 请求前和已发送后取消均无后续请求。部分备份写入失败会清理临时目录，旧副本可读。 |
+| A10、B06 | DocsTests | 坏文件按错误类别失败，旧档和撤销栈保持不变。重新选择有效 PDF，拒绝重复回调及过期目标，成功放置可撤销。 |
+| A11、A17 | WritingTests、PencilTests | 两种放置入口共用准备步骤。描点生成图形，图形撤销后可重做，编辑参数可落盘。 |
+| A12、A13、A19 | HomeTests、WritingTests | 核对试写前后的笔迹数和新建空本。题目本按唯一题干找回并续写。白板同时核对最近排序、稳定 ID、缩放和笔迹。 |
+| A14–A16 | SearchTests、SettingsTests、ICloudAutoBackupTests | 删除重复模型断言。纸张用例按图案和参数定位失败。云备份共用搭建步骤，每项独立清理。 |
+| A18 | BoardTests 中的 NotebookChunkLab | 五项实验存储验证仍纳入全量。正式历史恢复单独查看 SettingsNavigationTests。 |
+| A20、A21 | PencilTests、ci/parallel_gate.py | 空闲停表及重新激活与工具类型分开。全量、选测与预览的离线清单逐一核对方法、结果包与跳过项。串行和自动调度使用同一个校验器。 |
+| B04、B05 | BoardTests、ICloudAutoBackupTests | 合成短音频恢复失败保留草稿。保存后清理前崩溃不重复追加。云端加载期间换号、换空间或取消均不写入。 |
+| B08、B09 | SettingsNavigationTests、SearchTests、NotebookMirrorTests | 重做纸上文字后从书架搜索、打开结果再返回，核对查询和结果。另用同词命中检查页码、录音小数秒和返回位置。过期查询与目录隔离。服务器已确认时只补本地回执，换版不采纳。 |
 
-同仓 PR 的冒烟选 8 个本机用例，不启动 UI 测试。main 与标签验证仍用完整的**离线**单元和 UI 测试；标签只可复用同提交成功的 main 全量。指定分支的预览在同一离线测试之外导出展示附件。不在普通测试中写出用于展示的跨端文件。PR 不用模型下载测试代替本地模拟器结果；真机压感、触控笔延迟和 iCloud 权限仍需在设备上单独验证。
+## 需单列证据的设备专项
+
+在获准的实机验收环境使用合成笔记和测试账号。记录提交、机型、系统、输入工具、屏幕与键盘设置、步骤、结果和证据位置。没有实测时记录为待测。未签名编译和模拟器结果不能证明实机体验。
+
+### B12 分屏和辅助功能
+
+1. 分别以全屏和窄分屏开始，切到最大辅助字体，再分别使用浮动键盘和 VoiceOver。每次从同一份两页空本开始。
+2. 在第一页键入独特短句，切换到笔工具，换笔后写一笔，撤销、重做，再翻页并返回。逐步检查首帧和稳定状态。记录焦点顺序、读出的工具状态和误触。
+3. 文本只提交一次。键盘不遮挡完成或切笔路径。控件可聚焦、可操作，返回后笔迹与页码正确。遮挡、失焦、重复提交或笔迹丢失均单独报错。
+
+### B13 持续书写和录音
+
+1. 固定同一台 iPad、Apple Pencil、刷新率、亮度、热状态和笔记副本。基线与候选交替，分别跑纯书写和边录音边写，每轮 30 分钟，每种至少三轮。
+2. 每五分钟翻页、撤销、重做、添加标记并核对页码。每轮结束保存、退出、重开，核对笔迹数量、标记、录音可播放和时间位置。禁止用私人音频。
+3. 逐轮留存首笔可见延迟、连续书写延迟中位数与 P95、超过两帧预算的帧数、峰值内存、热状态、耗电量。用同一高速摄影或仪器口径测笔尖到首帧，不以控制器耗时代替。分别比较两种负载下的基线范围。数据丢失、重复或崩溃必须阻断，超出基线波动需复测并保留原样本。
