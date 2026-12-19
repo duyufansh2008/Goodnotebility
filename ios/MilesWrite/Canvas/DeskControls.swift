@@ -211,7 +211,7 @@ extension WritingDesk {
                     switch studyReturn {
                     case .question(let id):
                         Button("返回刚才的题卡", systemImage: "arrow.uturn.backward") {
-                            if saveCurrent() { questionResume = id; showQuestions = true; self.studyReturn = nil }
+                            openFullQuestions { questionResume = id; showQuestions = true; self.studyReturn = nil }
                         }
                     case .search(let resume):
                         Button("返回搜索结果", systemImage: "magnifyingglass") {
@@ -229,7 +229,7 @@ extension WritingDesk {
                 HStack(spacing: 6) {
                     Label("已收录", systemImage: "checkmark.circle").font(.footnote)
                     Button("查看") {
-                        if saveCurrent() {
+                        openFullQuestions {
                             questionResume = collectedQuestion?.id
                             collectedQuestion = nil
                             showQuestions = true
@@ -385,17 +385,20 @@ extension WritingDesk {
                                   return TutorStudySurface(canvas: library.canvasID, pageID: nil, paper: nil)
                               },
                               summoned: tutorAuto, close: { tutorVisible = false },
-                              search: { if saveCurrent() { panel = .search } },
+                              search: { openSearchForInspection() },
                               locate: { id, page, seconds in
                                   guard let block = board.allBlocks.first(where: { $0.id == id }) else { return }
-                                  navigate(Destination(point: CGPoint(x: block.frame.midX, y: block.frame.midY),
-                                                       block: id, page: page, recording: seconds.map { RecordingLocation(time: $0, summary: false) }))
-                                  tutorVisible = false
+                                  openResult(book, Destination(point: CGPoint(x: block.frame.midX, y: block.frame.midY),
+                                                       block: id, page: page, recording: seconds.map { RecordingLocation(time: $0, summary: false) })) {
+                                      tutorVisible = false
+                                  }
                               }, visible: board.visible, selectedID: board.selected, locateSearch: { hit in
-                                  tutorVisible = false
-                                  openResult(hit.book, Destination(point: hit.point, block: hit.block, page: hit.page, bounds: hit.bounds))
+                                  openResult(hit.book, Destination(point: hit.point, block: hit.block, page: hit.page, bounds: hit.bounds,
+                                                                    recording: hit.recording, graphFormula: hit.graphFormula)) {
+                                      tutorVisible = false
+                                  }
                               }, openQuestions: {
-                                  if saveCurrent() { tutorVisible = false; showQuestions = true }
+                                  openFullQuestions { tutorVisible = false; showQuestions = true }
                               }, openGraph: { launch in
                                   tutorVisible = false
                                   graphLaunch = launch
@@ -571,9 +574,11 @@ extension WritingDesk {
                         }
                     }
                     Button("编辑后收进题目本", systemImage: "square.and.pencil") {
-                        if let focus = TutorFocus(ink), saveCurrent() {
-                            questionSeed = focus
-                            showQuestions = true
+                        if let focus = TutorFocus(ink) {
+                            openFullQuestions {
+                                questionSeed = focus
+                                showQuestions = true
+                            }
                         }
                     }
                     lassoTransforms(includeLabels: false)

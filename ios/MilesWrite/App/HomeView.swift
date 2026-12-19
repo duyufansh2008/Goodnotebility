@@ -25,7 +25,7 @@ extension WritingDesk {
                 }, settings: { accountPage in
                     accountSettings = accountPage
                     showSettings = true
-                }, search: { panel = .search }, questions: { if saveCurrent() { showQuestions = true } })
+                }, search: { panel = .search }, questions: { openFullQuestions { showQuestions = true } })
             } else {
                 PublicHome(account: account, start: {
                     showingIntro = false
