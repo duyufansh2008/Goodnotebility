@@ -16,17 +16,45 @@ DEVICE_FILES = {"ios/Podfile", "ios/Podfile.lock", "ios/ci/device-mode.sh", "ios
 STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios/ci/check-ink-model.ts",
               "ios/ci/check-test-plans.py"}
 CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
+MAINTENANCE = {
+    ".github/workflows/ios.yml", ".github/workflows/ios-split-pilot.yml",
+    ".github/workflows/ios-recheck.yml", ".github/workflows/checks.yml",
+    "tools/ci/pr_scope.py", "tools/ci/prove_plan_checkout.py", "tools/ci/recheck_queue.py",
+    "ios/ci/cached_xcodebuild.py", "ios/ci/pr_tests.py", "ios/ci/pr_impact.py",
+    "ios/ci/native_membership.py", "ios/ci/test.sh", "ios/ci/recheck.py", "ios/ci/recheck_products.py",
+}
+
+
+def maintenance_only(diff):
+    # Limit the fast path to CI routing and its fixtures. Product tests,
+    # packaging, proof, test plans, shared resources and unknown edits stay out.
+    found = False
+    for status, path in diff or []:
+        if status not in ("A", "M") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
+            return False
+        if path in {"CHANGELOG.md", "AGENTS.md", "README.md"} or (path.startswith("docs/") and path.endswith(".md")):
+            continue
+        if path not in MAINTENANCE and not re.fullmatch(r"(tools|ios)/ci/test_[a-z_]+\.py", path):
+            return False
+        if path in {"ios/ci/test_shards.py", "ios/ci/test_main_simulator.py"}:
+            return False
+        found = True
+    return found
 
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(ROOT), *args], stderr=subprocess.DEVNULL)
 
 
-def changes(base, head, sha):
-    if not all(re.fullmatch("[a-f0-9]{40}", s) for s in (base, head, sha)):
+def changes(base, head, sha, *, push=False):
+    if not all(re.fullmatch("[a-f0-9]{40}", s) for s in ((base, sha) if push else (base, head, sha))):
         return None
     try:
-        if git("show", "-s", "--format=%H %P", "HEAD").decode().split() != [sha, base, head]:
+        commit = git("show", "-s", "--format=%H %P", "HEAD").decode().split()
+        if push:
+            if len(commit) not in (2, 3) or commit[:2] != [sha, base]:
+                return None
+        elif commit != [sha, base, head]:
             return None
         data = git("diff", "--name-status", "--no-renames", "-z", base, sha, "--")
         if not data.endswith(b"\0"):
@@ -90,8 +118,19 @@ def scope(diff):
 def main():
     env = os.environ
     pr = env["GITHUB_EVENT_NAME"] == "pull_request"
-    diff = changes(env.get("PR_BASE_SHA", ""), env.get("PR_HEAD_SHA", ""), env["GITHUB_SHA"]) if pr else None
-    lanes = scope(diff) if pr else NATIVE | WEB_CHECKS
+    main_push = env["GITHUB_EVENT_NAME"] == "push" and env.get("GITHUB_REF") == "refs/heads/main"
+    diff = None
+    if pr:
+        diff = changes(env.get("PR_BASE_SHA", ""), env.get("PR_HEAD_SHA", ""), env["GITHUB_SHA"])
+    elif main_push:
+        diff = changes(env.get("PUSH_BEFORE", ""), "", env["GITHUB_SHA"], push=True)
+    fast = maintenance_only(diff)
+    if fast:
+        lanes = {"ci"}
+    elif pr:
+        lanes = scope(diff)
+    else:
+        lanes = ALL if main_push and (not diff or "ci" in scope(diff)) else NATIVE | WEB_CHECKS
     if pr and sys.argv[1] == "native" and lanes & NATIVE:
         # Omit the duplicate Release build only for reviewed, ordinary Swift edits.
         # The simulator still builds the application, then runs smoke + impacted suites.
@@ -102,6 +141,8 @@ def main():
                 lanes = lanes - {"device"}
     selected = lanes & (NATIVE if sys.argv[1] == "native" else ALL - NATIVE)
     message = "本次检查范围为 " + (", ".join(sorted(selected)) or "基础校验")
+    if fast:
+        message += "（仅维护工程脚本，跳过应用编译、模拟器和浏览器）"
     if pr and not diff:
         message += "（无法验证合并快照，执行完整检查）"
     print(message)
