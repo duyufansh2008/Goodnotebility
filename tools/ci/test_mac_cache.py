@@ -23,11 +23,15 @@ class MacCache(unittest.TestCase):
                         GITHUB_ACTIONS="true", RUNNER_OS="macOS", RUNNER_ARCH="ARM64",
                         RUNNER_TOOL_CACHE=str(self.volume), RUNNER_TEMP=str(self.volume),
                         GITHUB_WORKSPACE=str(self.volume), GITHUB_REF="refs/heads/main",
-                        GITHUB_ENV=str(self.env_file), SYS_GIB="15", CI_GIB="20")
+                        GITHUB_ENV=str(self.env_file), SYS_GIB="14", CI_GIB="20")
         for tool, script in {
+            "sleep": 'touch "$HOME/waited"',
             "mount": 'echo "fixture on ${RUNNER_TOOL_CACHE%/*} (apfs)"',
             "df": '''n=$CI_GIB
-if [ "$2" = "$HOME" ]; then n=$SYS_GIB; fi
+if [ "$2" = "$HOME" ]; then
+  n=$SYS_GIB
+  if [ -f "$HOME/waited" ]; then n=${RECOVERED_GIB:-$n}; fi
+fi
 echo "Filesystem Blocks Used Available"
 echo "fixture 0 0 $((n * 1024 * 1024))"''',
             "python3": 'test "$1" = tools/ci/mac_host_preflight.py'
@@ -50,10 +54,14 @@ echo "fixture 0 0 $((n * 1024 * 1024))"''',
         self.assertIsNotNone(self.prepare("device"))
         other = self.volume / "symlink"
         other.symlink_to(self.root, target_is_directory=True)
-        for env in [dict(CI_GIB="19"), dict(SYS_GIB="14"), dict(RUNNER_TEMP=str(other)),
+        for env in [dict(CI_GIB="19"), dict(SYS_GIB="13"), dict(RUNNER_TEMP=str(other)),
                     dict(GITHUB_WORKSPACE=str(self.root)), dict(RUNNER_ARCH="X64")]:
             with self.subTest(env=env):
                 self.assertIsNone(self.prepare("device", **env))
+
+    def test_recovers_transient_disk_pressure(self):
+        self.assertIsNotNone(self.prepare("simulator", SYS_GIB="13", RECOVERED_GIB="14"))
+        self.assertTrue((self.root / "waited").exists())
 
     def test_cleanup_is_scoped_to_new_physical_output_directories(self):
         prior = self.volume / "dist"

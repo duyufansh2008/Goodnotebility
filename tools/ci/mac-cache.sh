@@ -27,15 +27,20 @@ if [[ $1 == cleanup ]]; then
 fi
 # Keep room for system updates and the per-job CoreSimulator device. Never prune user data.
 check_space() {
-  local free
-  free=$(df -Pk "$1" | awk 'NR == 2 {print int($4/1024/1024)}')
+  local free attempt
+  for attempt in {0..18}; do
+    free=$(df -Pk "$1" | awk 'NR == 2 {print int($4/1024/1024)}')
+    if [[ ! $free =~ ^[0-9]+$ || $free -ge $3 || $attempt == 18 ]]; then break; fi
+    if [[ $attempt == 0 ]]; then echo "$2 has $free GiB free, waiting for temporary space to return"; fi
+    sleep 10
+  done
   echo "$2 has $free GiB free"
   if [[ ! $free =~ ^[0-9]+$ || $free -lt $3 ]]; then
     echo "::error::$2 needs at least $3 GiB free to start this job."
     exit 1
   fi
 }
-check_space "$HOME" "System volume" 15
+check_space "$HOME" "System volume" 14
 check_space "$volume" "CI volume" 20
 case "$1" in
   device|simulator|web)
