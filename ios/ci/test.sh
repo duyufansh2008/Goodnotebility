@@ -32,6 +32,7 @@ if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
     '.runtimes[] | select(.identifier == $rt and .buildversion == "24C64" and .isAvailable)' >/dev/null
   kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
     'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
+  export MILES_IPAD_KIND="$kind"
   device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$kind" "$runtime")
   [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
   cleanup_device() {
@@ -97,7 +98,6 @@ fi
 if [[ -n ${MILES_SIMULATOR_CACHE:-} && ( "$suite" == full || "$suite" == changed || "$suite" == focused ) ]]; then
   mode=--simulator
   if [[ "$suite" == focused ]]; then mode=--focused; fi
-  export MILES_RECHECK_KIND="$kind"
   python3 -B ci/cached_xcodebuild.py "$mode" "$device" "$derived" "$bundle" "${checks[@]}" \
     2>&1 | tee "$out/xcodebuild.log"
 else
@@ -110,10 +110,9 @@ else
 fi
 
 # A stale selector or empty test plan must not silently produce a green check.
-if [[ -d "$out/second" ]]; then
-  # The driver verified both fresh bundles and combined their counts.
+if [[ "$suite" == focused && -s "$out/lane-0.json" ]]; then
   [[ -s "$out/summary.json" ]] || exit 1
-else
+elif [[ ${MILES_ADAPTIVE:-} != true || ( "$suite" != full && "$suite" != changed ) ]]; then
   xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
 fi
 jq -e --argjson count "$count" '
@@ -124,7 +123,8 @@ jq -e --argjson count "$count" '
 if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"
 elif [[ "$suite" == full ]]; then
-  python3 ci/full-test-evidence.py "$out"
+  if [[ ${MILES_ADAPTIVE:-} == true ]]; then python3 -B ci/offline_gate.py "$out"; fi
+  if [[ ! -f "$out/reused-run" ]]; then python3 ci/full-test-evidence.py "$out"; fi
 elif [[ "$suite" == focused ]]; then
   python3 -B ci/recheck.py "$RECHECK_SUITE" "$out"
 fi

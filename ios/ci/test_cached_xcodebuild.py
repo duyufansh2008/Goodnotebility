@@ -64,23 +64,6 @@ class CachedBuild(unittest.TestCase):
         for limits in [(4, 16, 20, 30), (10, 16, 15, 30), (10, 16, 20, 23)]:
             self.assertEqual(driver.compile_jobs(*limits), 4)
 
-    @patch.dict(os.environ, MILES_UI_PAIR="true")
-    @patch("recheck_products.remember")
-    @patch("recheck_pair.attempt")
-    def test_regular_pair_only_falls_back_before_execution(self, attempt, remember):
-        filters = ("-only-testing:MilesWriteUITests/WritingTests", "-skip-testing:live")
-        for status in (0, 65, None):
-            attempt.return_value = status
-            self.Popen.reset_mock()
-            self.assertEqual(driver.simulator("primary", self.derived, "result.xcresult", *filters), status or 0)
-            self.assertEqual(attempt.call_args.args[-1], filters)
-            commands = [call.args[0] for call in self.Popen.call_args_list]
-            self.assertEqual(sum(cmd[1] == "build-for-testing" for cmd in commands), 1)
-            self.assertEqual(sum(cmd[1] == "test-without-building" for cmd in commands), int(status is None))
-            if status is None:
-                self.assertEqual(tuple(commands[-1][-len(filters):]), filters)
-        remember.assert_called_once()
-
     def test_owned_simulator_prewarms_and_reuses_one_build_for_all_selectors(self):
         selectors = ["-only-testing:MilesWriteTests/BoardTests",
                      "-only-testing:MilesWriteUITests/HomeTests", "-skip-testing:live"]

@@ -28,15 +28,7 @@ def selection(suite):
         filters = [f"{UNIT}/{name}" for name in DOMAINS[FEATURES[suite]] if name not in UI_SUITES]
     else:
         raise ValueError("Unknown diagnostic suite")
-    if not filters:
-        raise ValueError("Empty diagnostic suite")
-    return filters, expand(filters)
-
-
-def expand(filters):
     available = {case for group in partition().values() for case in group["expected"]}
-    if not filters:
-        return available
     expected = set()
     for selector in filters:
         matches = {case for case in available if case == selector or case.startswith(selector + "/")}
@@ -45,24 +37,18 @@ def expand(filters):
         expected.update(matches)
     if not expected:
         raise ValueError("Empty diagnostic suite")
-    return expected
+    return filters, expected
 
 
-def verify(out, expected, log="xcodebuild.log", allowed_skip=None):
+def verify(out, expected):
     summary = json.loads((out / "summary.json").read_text())
-    pattern = re.compile(r"Test Case '-\[(MilesWrite(?:UI)?Tests)\.(\w+) (test\w+)\]' (passed|skipped) \((\d+(?:\.\d+)?) seconds?\)\.")
-    with (out / log).open(errors="replace") as lines:
-        rows = [m.groups() for line in lines if (m := pattern.fullmatch(line.rstrip("\r\n")))]
-    passed = ["/".join(row[:3]) for row in rows if row[3] == "passed"]
-    skips = ["/".join(row[:3]) for row in rows if row[3] == "skipped"]
-    if (not expected or summary.get("result") != "Passed"
-            or any(type(summary.get(k)) is not int for k in ("passedTests", "failedTests", "skippedTests"))
-            or summary.get("failedTests") != 0
-            or any(case != allowed_skip for case in skips) or summary.get("skippedTests") != len(skips)
-            or summary.get("passedTests") != len(passed) or sorted(passed + skips) != sorted(expected)):
+    pattern = re.compile(r"Test Case '-\[(MilesWrite(?:UI)?Tests)\.(\w+) (test\w+)\]' passed \(\d+(?:\.\d+)? seconds?\)\.")
+    with (out / "xcodebuild.log").open(errors="replace") as log:
+        passed = ["/".join(m.groups()) for line in log if (m := pattern.fullmatch(line.rstrip("\r\n")))]
+    if (summary.get("result") != "Passed" or summary.get("failedTests") != 0 or summary.get("skippedTests") != 0
+            or summary.get("passedTests") != len(expected) or sorted(passed) != sorted(expected)):
         raise ValueError("Diagnostic result does not match the requested offline cases")
-    print(f"Verified {len(expected)} selected cases.")
-    return {"/".join(row[:3]): float(row[4]) for row in rows if row[0] == UI and row[3] == "passed"}
+    print(f"Verified {len(expected)} focused cases.")
 
 
 if __name__ == "__main__":
@@ -70,7 +56,6 @@ if __name__ == "__main__":
     if len(sys.argv) == 2:
         print("\n".join(filters))
     else:
-        out = Path(sys.argv[2])
-        verify(out, expected)
-        if sys.argv[1] == "pair" and not (out / "second").exists():
+        verify(Path(sys.argv[2]), expected)
+        if sys.argv[1] == "pair" and not (Path(sys.argv[2]) / "lane-1.json").is_file():
             sys.exit("单机用例已通过，本次未验证双机并行。")

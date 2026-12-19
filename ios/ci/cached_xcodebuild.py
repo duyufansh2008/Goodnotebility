@@ -74,6 +74,15 @@ def run(args):
     cores, memory = map(int, subprocess.check_output(
         ["/usr/sbin/sysctl", "-n", "hw.physicalcpu", "hw.memsize"], text=True).split())
     jobs = compile_jobs(cores, memory // GIB, *free_space(derived))
+    if os.environ.get("MILES_LOW_PRIORITY_DEVICE") == "1":
+        jobs = min(jobs, 3)
+    if os.environ.get("MILES_CAS") == "true" and "test" not in args and not any(
+            flag.startswith("COMPILATION_CACHE_") for flag in args):
+        from recheck_products import compilation_cache
+        settings = compilation_cache(derived, *free_space(derived))
+        if settings:
+            args = [*args, *settings]
+            report("使用本机编译缓存，命中情况见 Xcode 诊断")
     report(f"物理核心 {cores}，内存 {memory // GIB} GiB，Xcode 编译并发 {jobs}")
     phase = "模拟器编译" if "build-for-testing" in args else ("模拟器测试" if "test" in args else "设备编译")
     status = watched(["xcodebuild", *args, "-jobs", str(jobs), "-showBuildTimingSummary"], derived, phase)
@@ -117,32 +126,27 @@ def simulator(device, derived_path, result, *selectors, focused=False):
     status = watched(["xcrun", "simctl", "bootstatus", device], derived, "编译后等待 iPad 就绪", timeout=180)
     if status:
         return status
-    diagnostic_pair = focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings"}
-    normal_pair = not focused and os.environ.get("MILES_UI_PAIR") == "true"
-    if diagnostic_pair or normal_pair:
-        import recheck_pair
-        paired = recheck_pair.attempt(device, derived, Path(result), plan, free_space, report,
-                                      selectors if normal_pair else None)
-        if paired is not None:
-            if plan is None and (paired == 65 or (focused and paired == 0)):
-                remember_products(derived)
-            return paired
     # The normal gate always uses this job's build. Diagnostics still require
     # a fresh device, test invocation and result bundle even on a cache hit.
-    status = watched(["xcodebuild", "test-without-building", *arguments,
-                      "-parallel-testing-enabled", "NO", "-resultBundlePath", result, *selectors],
-                     derived, "执行 XCTest")
+    paired = focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings"}
+    if paired or (not focused and os.environ.get("MILES_ADAPTIVE") == "true"):
+        import signal
+        import parallel_gate
+        def interrupt(*_):
+            raise KeyboardInterrupt
+        signal.signal(signal.SIGTERM, interrupt)
+        status = parallel_gate.run(device, derived, result, selectors, arguments, free_space, report,
+                                   focused=focused, plan=plan)
+    else:
+        status = watched(["xcodebuild", "test-without-building", *arguments,
+                          "-parallel-testing-enabled", "NO", "-resultBundlePath", result, *selectors],
+                         derived, "执行 XCTest")
     if plan is None and (status == 65 or (focused and status == 0)):
-        remember_products(derived)
+        try:
+            recheck_products.remember(derived)
+        except Exception as error:
+            report(f"无法登记专项复测产物（{type(error).__name__}），保留原测试结果")
     return status
-
-
-def remember_products(derived):
-    import recheck_products
-    try:
-        recheck_products.remember(derived)
-    except Exception as error:
-        report(f"无法登记专项复测产物（{type(error).__name__}），保留原测试结果")
 
 
 if __name__ == "__main__":
