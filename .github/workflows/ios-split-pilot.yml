@@ -151,10 +151,6 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - run: bash tools/ci/mac-cache.sh split
-      - name: Optionally restore verified public package archive
-        uses: ./.github/actions/ios-package-archive-cache
-        with:
-          phase: restore
       - name: Build simulator tests once and bind the payload digest
         id: build
         env:
@@ -168,10 +164,6 @@ jobs:
           SIM_SPEC="${spec#simulator=}" python3 ios/ci/shard_schedule.py profile >> "$GITHUB_OUTPUT"
           python3 ios/ci/sim_products.py build --sha "$GITHUB_SHA" --artifact "$work/products"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - name: Optionally save verified public package archive
-        uses: ./.github/actions/ios-package-archive-cache
-        with:
-          phase: save
       - id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

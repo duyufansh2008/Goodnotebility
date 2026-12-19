@@ -18,7 +18,7 @@ GitHub Actions 接收事件、调度、保存日志和必要产物。所有任�
 
 ## 运行条件
 
-- 在仓库的 **Settings → Actions → Runners** 确认两套运行器在线，各有对应的四个标签。只允许仓库所有者触发普通任务，同仓 PR 还要核对来源。原生合并队列使用仓库的 `merge_group` 事件。说明检查仍只检出 main，标题和正文只作数据。
+- 在仓库的 **Settings → Actions → Runners** 确认两套运行器在线，各有对应的四个标签。只允许仓库所有者触发普通任务，同仓 PR 还要核对来源。原生合并队列使用仓库的 `merge_group` 事件。说明检查从 main 单独读取脚本，标题和正文只作数据。
 - 运行器会保留本机文件。工作流条件无法阻止拥有写权限的人更改工作流。只给受信任的人写权限。建议使用独立的非管理员 CI 账户，隔离个人钥匙串。开放仓库或允许不受信任的贡献者前，先移除这台运行器。参见 [GitHub 自托管安全说明](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)。
 - 当前统一使用 Apple Silicon、Xcode 27.3 (27C47)、模拟器 SDK 27.3 (24C60)、iOS 27.3 runtime (24C64)，保留一台名为 `iPad Pro 13-inch (M4)` 的模板设备。命令只用工作流的 `DEVELOPER_DIR`，不切换系统的 Xcode。
 - 工具包括 Node.js 26、Homebrew 的 `gh`、`jq`、`cocoapods`、`python@3.13`、`icu4c`（提供 uconv）。网页任务校验并在本地准备 Bun 1.4.5。检出使用本次任务的令牌，禁用交互，不保存凭据。
@@ -43,7 +43,7 @@ GitHub Actions 接收事件、调度、保存日志和必要产物。所有任�
 
 在 Actions 打开一个任务，检查运行器标签，以及日志中是否有 `Reusing locked Web dependencies`、`Reusing CocoaPods workspace`、`Reusing device DerivedData` 或 `Reusing simulator DerivedData`。这些消息表示找到了上次的输入，实际编译量应结合 Xcode 日志检查。比较相同提交时，将排队、准备依赖、编译和执行用例的耗时分开。
 
-可以在仓库根目录离线运行以下检查。
+以下检查在专用 Mac 上的仓库根目录执行。
 
 ```sh
 python3 -B -m unittest discover -s tools/ci -p 'test_*.py'

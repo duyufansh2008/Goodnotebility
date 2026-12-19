@@ -44,23 +44,18 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" --silent \
             -f context='简体中文说明检查' -f state=pending -f description='正在核对标题和六项说明'
-      # 只运行默认分支的脚本。外部提交的标题和正文始终作为数据读取。
+      # 只从 main 读取受信任的单文件脚本，不在网页任务的检出目录里切换分支。
       - name: 读取主分支检查工具
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         env:
-          GIT_CONFIG_COUNT: '2'
-          GIT_CONFIG_KEY_0: credential.helper
-          GIT_CONFIG_VALUE_0: ''
-          GIT_CONFIG_KEY_1: credential.https://github.com.helper
-          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
           GH_TOKEN: ${{ github.token }}
-        with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: |
-            tools/ci
+        working-directory: ${{ runner.temp }}
+        run: |
+          gh api --header 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/tools/ci/check_pr.py?ref=main" > check_pr.py
+          test -s check_pr.py
       - name: 检查标题和正文
-        run: python3 tools/ci/check_pr.py --json "$RUNNER_TEMP/pr.json"
+        working-directory: ${{ runner.temp }}
+        run: python3 -I check_pr.py --json pr.json
       - name: 将结果写入对应提交
         if: always() && steps.pr.outputs.sha != ''
         env:
