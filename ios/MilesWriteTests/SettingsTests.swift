@@ -4,6 +4,66 @@ import SwiftUI
 
 final class SettingsTests: XCTestCase {
     @MainActor
+    func testTutorModelSetupRequiresAnActualPlainTextReplyAndOnlySendsTheFixedSample() async throws {
+        let profile = try TutorProfile(endpoint: "https://setup.invalid/v1", key: "synthetic-setup-key",
+                                       assistant: "test-tutor", naming: "test-tutor")
+        let revision = UUID()
+        var checks = 0, exchanges = 0
+        let proof = try await TutorModelSettings.TextProof.check(profile, revision: revision, validate: { checks += 1 }) { sample in
+            exchanges += 1
+            // Inspect the real wire envelope, then feed a synthetic provider response through the real parser.
+            let wire = try TutorProvider.payload(profile, naming: false, body: sample)
+            XCTAssertEqual(Set(wire.keys), ["model", "messages", "stream"])
+            XCTAssertEqual(wire["model"] as? String, "test-tutor")
+            let messages = try XCTUnwrap(wire["messages"] as? [TutorJSON])
+            XCTAssertEqual(messages.compactMap { $0["role"] as? String }, ["system", "user"])
+            XCTAssertEqual(messages.last?["content"] as? String, "Reply with only OK.")
+            let reply = Data(#"{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}]}"#.utf8)
+            return try TutorProvider.parse(reply, naming: false, catalogEnabled: false)
+        }
+        let verified = try XCTUnwrap(proof)
+        XCTAssertEqual(verified.revision, revision)
+        XCTAssertEqual(verified.receiver, profile.base)
+        XCTAssertEqual(verified.model, profile.assistant)
+        XCTAssertEqual(verified.keyDigest, TutorModelSettings.TextProof.digest(profile.token))
+        XCTAssertNil(profile.searchAccess, "A plain-text check cannot grant web search.")
+        XCTAssertEqual(checks, 2)
+        XCTAssertEqual(exchanges, 1)
+
+        let toolOnly = try await TutorModelSettings.TextProof.check(profile, revision: revision, validate: {}) { _ in
+            try TutorStream.external(text: "a tool was proposed", proposal: ["kind": "inspect"])
+        }
+        XCTAssertNil(toolOnly, "Never publish a proposed tool call as proof of ordinary chat.")
+    }
+
+    @MainActor
+    func testTutorModelSetupDiscardsAnOtherwiseValidReplyAfterRevocation() async throws {
+        let profile = try TutorProfile(endpoint: "https://setup.invalid/v1", key: "synthetic-setup-key",
+                                       assistant: "test-tutor", naming: "test-tutor")
+        var permitted = true, calls = 0
+        let validate: @MainActor () throws -> Void = {
+            if !permitted { throw CancellationError() }
+        }
+        do {
+            _ = try await TutorModelSettings.TextProof.check(profile, revision: UUID(), validate: validate) { _ in
+                calls += 1
+                permitted = false
+                return try TutorStream.external(text: "OK")
+            }
+            XCTFail("A response arriving after the settings context changed must not change its status.")
+        } catch is CancellationError {}
+        XCTAssertEqual(calls, 1)
+        do {
+            _ = try await TutorModelSettings.TextProof.check(profile, revision: UUID(), validate: validate) { _ in
+                calls += 1
+                return try TutorStream.external(text: "OK")
+            }
+            XCTFail("A revoked context must never dispatch the probe.")
+        } catch is CancellationError {}
+        XCTAssertEqual(calls, 1)
+    }
+
+    @MainActor
     func testShelfReturnUsesNotebookIdentityAndNeverCrossesWorkspaceOrLock() {
         let place = ShelfNavigation()
         let guest = ShelfNavigation.Scope(workspace: "local", generation: 1)

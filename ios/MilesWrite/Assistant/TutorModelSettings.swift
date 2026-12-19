@@ -42,7 +42,7 @@ struct TutorModelSettings: View {
     @State private var textCheck = TextCheck.unverified
     @State private var textDraftRevision = UUID()
 
-    private struct TextProof: Equatable {
+    struct TextProof: Equatable {
         let model: String
         let receiver: URL
         let revision: UUID
@@ -50,6 +50,19 @@ struct TutorModelSettings: View {
         let keyDigest: Data
 
         static func digest(_ key: String) -> Data { Data(SHA256.hash(data: Data(key.utf8))) }
+
+        /// One ordinary, content-free probe; a directory listing or a tool result is not a reply.
+        /// Check the same authority both before sending and after any asynchronous response.
+        @MainActor
+        static func check(_ profile: TutorProfile, revision: UUID, validate: @MainActor () throws -> Void,
+                          exchange: @MainActor (TutorJSON) async throws -> TutorStream) async throws -> Self? {
+            try validate()
+            let sample: TutorJSON = ["question": "Reply with only OK.", "language": "en", "offlineSourceFallback": true]
+            let reply = try await exchange(sample)
+            try validate()
+            guard reply.proposal == nil, reply.additionalReads.isEmpty, !reply.answer.tutorTrim.isEmpty else { return nil }
+            return Self(model: profile.assistant, receiver: profile.base, revision: revision, keyDigest: digest(profile.token))
+        }
     }
 
     private enum TextCheck: Equatable {
@@ -573,16 +586,11 @@ struct TutorModelSettings: View {
                     try validate()
                     guard try key() == candidate.token else { throw CloudFailure.identity }
                 }
-                let sample: TutorJSON = ["question": "Reply with only OK.", "language": "en", "offlineSourceFallback": true]
-                let reply = try await TutorProvider.respond(candidate, naming: false, body: sample,
-                                                             verify: validateRequest, update: { _ in })
-                try validateRequest()
-                guard reply.proposal == nil, reply.additionalReads.isEmpty, !reply.answer.tutorTrim.isEmpty else {
-                    textCheck = .notConfirmed
-                    return
+                let proof = try await TextProof.check(candidate, revision: draft, validate: validateRequest) { sample in
+                    try await TutorProvider.respond(candidate, naming: false, body: sample,
+                                                    verify: validateRequest, update: { _ in })
                 }
-                textCheck = .passed(TextProof(model: model, receiver: candidate.base, revision: draft,
-                                             keyDigest: TextProof.digest(candidate.token)))
+                textCheck = proof.map(TextCheck.passed) ?? .notConfirmed
             } catch {
                 guard (try? validate()) != nil else { return }
                 textCheck = .notConfirmed
