@@ -1,0 +1,137 @@
+"""Exercise both sides of the PR decision on disposable, real two-parent merges."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import pr_scope as route
+
+
+class Scope(unittest.TestCase):
+    def test_lane_union(self):
+        for path, expected in [
+            ("ios/README.md", set()), ("docs/plan.md", set()),
+            ("ios/ci/test_signing.py", {"ci"}), ("ios/ci/package.sh", {"ci", "device"}),
+            ("ios/MilesWriteTests/InkModelTests.swift", {"shared", "simulator"}),
+            ("ios/MilesWriteTests/DocsTests.swift", {"simulator"}),
+            ("ios/MilesWriteUITests/HomeTests.swift", {"simulator"}),
+            ("ios/MilesWrite/Assets.xcassets/icon.png", {"shared", "device"}),
+            ("ios/MilesWrite/Storage/BoardStore.swift", route.NATIVE),
+            ("ios/MilesWrite.xcodeproj/project.pbxproj", route.NATIVE),
+            ("ios/NoteOCR/Package.swift", route.NATIVE),
+            ("src/components/Icon.svelte", route.BROWSER),
+            ("server/access.mjs", route.SERVER), ("tests/server/access.mjs", route.SERVER),
+            ("shared/tutor-prompts.json", route.NATIVE | route.WEB_CHECKS),
+            ("src/ink/ink.ts", route.WEB_CHECKS), ("tools/ci/pr_scope.py", route.ALL),
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(route.scope([("M", path), ("A", "docs/more.md")]), expected)
+        self.assertEqual(route.scope([("D", "server/old.mjs"), ("A", "src/new.ts")]), route.WEB_CHECKS)
+        self.assertEqual(route.scope([("M", "ios/MilesWrite/bad\nname.swift")]), route.ALL)
+        for diff in [None, [], [("T", "docs/test.md")]]:
+            self.assertEqual(route.scope(diff), route.ALL)
+
+    def test_skip_duplicate_device_build_only_for_verified_swift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", tmp, *args], text=True).strip()
+            git("init", "-q")
+            git("config", "user.email", "fixture@example.invalid")
+            git("config", "user.name", "Fixture")
+            src = "ios/MilesWrite/App/HomeCopy.swift"
+            for name in [src, "ios/MilesWrite.xcodeproj/project.pbxproj",
+                         "ios/MilesWriteTests/BoardTests.swift", "ios/MilesWriteTests/SettingsTests.swift",
+                         "ios/MilesWriteUITests/HomeTests.swift", "tools/ci/pr_scope.py",
+                         "ios/ci/pr_tests.py", "ios/ci/pr_impact.py", "ios/ci/native_membership.py"]:
+                dest = root / name
+                dest.parent.mkdir(exist_ok=True, parents=True)
+                shutil.copyfile(route.ROOT / name, dest)
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            git("checkout", "-qb", "feature")
+            with (root / src).open("a") as stream:
+                stream.write("\n// fixture\n")
+            (root / "docs").mkdir()
+            (root / "docs/note.md").write_text("notes")
+            git("add", ".")
+            git("commit", "-qm", "feature")
+            head = git("rev-parse", "HEAD")
+            git("checkout", "-q", "--detach", base)
+            git("merge", "--no-ff", "-qm", "merge", head)
+            sha = git("rev-parse", "HEAD")
+            with patch.object(route, "ROOT", root):
+                self.assertIsNone(route.changes(head, base, sha))
+                self.assertIsNone(route.changes(base, head, base))
+                self.assertEqual(route.changes(base, head, sha), [("A", "docs/note.md"), ("M", src)])
+            def plan(expected_head):
+                out = root / "outputs"
+                out.unlink(missing_ok=True)
+                env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", PR_BASE_SHA=base, PR_HEAD_SHA=expected_head,
+                           GITHUB_SHA=sha, GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(root / "summary"))
+                subprocess.run(["python3", "-B", "tools/ci/pr_scope.py", "native"], cwd=tmp, env=env, check=True)
+                return dict(line.split("=") for line in out.read_text().splitlines())
+            self.assertEqual(plan(base)["device"], "true")
+            self.assertEqual(plan(head)["simulator"], "true")
+            if os.uname().sysname == "Darwin":
+                self.assertEqual(plan(head)["device"], "false")
+
+    def test_conditional_and_unidentified_sources_require_device(self):
+        src = "ios/MilesWrite/Assistant/TutorDraft.swift"
+        with patch.object(route, "git", side_effect=[b"old", b"#if DEBUG"]):
+            self.assertFalse(route.narrow_sources([("M", src)], "a" * 40))
+        self.assertFalse(route.narrow_sources([("A", src)], "a" * 40))
+        self.assertFalse(route.narrow_sources([("M", "ios/Podfile")], "a" * 40))
+
+    def test_only_explicit_ci_maintenance_can_use_the_fast_path(self):
+        valid = [("M", "tools/ci/pr_scope.py"), ("M", ".github/workflows/ios.yml"),
+                 ("A", ".github/workflows/ios-recheck.yml"), ("M", "ios/ci/test.sh"),
+                 ("A", "ios/ci/recheck_pair.py"), ("M", "ios/ci/parallel_gate.py"),
+                 ("M", "CHANGELOG.md"), ("A", "tools/ci/test_recheck_queue.py")]
+        self.assertTrue(route.maintenance_only(valid))
+        for diff in (None, [], [("M", "README.md")]):
+            self.assertFalse(route.maintenance_only(diff))
+        for extra in [("M", "ios/MilesWrite/App/HomeCopy.swift"), ("M", "ios/ci/package.sh"),
+                      ("M", "ios/MilesWriteUITests/HomeTests.swift"), ("M", "ios/ci/test_shards.py"),
+                      ("M", "ios/TestPlans/CoreTests.xctestplan"), ("M", "ios/ci/main-test-proof.sh"),
+                      ("M", "src/main.ts"), ("M", "server/foo"), ("M", "tools/ci/unknown.py"),
+                      ("M", "shared/tutor-prompts.json"), ("M", "docs/foo\n.md"),
+                      ("D", "ios/ci/test.sh"), ("T", "tools/ci/pr_scope.py")]:
+            with self.subTest(extra=extra):
+                self.assertFalse(route.maintenance_only(valid + [extra]))
+
+    def test_verified_push_uses_only_the_actual_first_parent(self):
+        base, sha, head = "a" * 40, "b" * 40, "c" * 40
+        for parents in ([base], [base, head], [head, base], [], [base, head, base]):
+            with patch.object(route, "git", side_effect=[
+                " ".join([sha] + parents).encode(), b"M\0ios/ci/test.sh\0"]):
+                diff = route.changes(base, "", sha, push=True)
+                self.assertEqual(route.maintenance_only(diff), parents in ([base], [base, head]))
+
+    def test_fast_output_is_never_used_for_tags_manual_or_unknown_revisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            for event, ref, verified in [
+                ("push", "refs/heads/main", True), ("pull_request", "refs/pull/2/merge", True),
+                ("push", "refs/heads/main", False), ("push", "refs/tags/ios-v1", True),
+                ("workflow_dispatch", "refs/heads/main", True), ("merge_group", "refs/heads/main", True),
+            ]:
+                env = dict(GITHUB_EVENT_NAME=event, GITHUB_REF=ref, GITHUB_SHA="a" * 40,
+                           GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(Path(tmp) / "summary"))
+                for mode in ("web", "native"):
+                    output.unlink(missing_ok=True)
+                    with patch.dict(os.environ, env), patch.object(route.sys, "argv", ["pr_scope.py", mode]), \
+                         patch.object(route, "changes", return_value=[("M", "ios/ci/test.sh")] if verified else None):
+                        route.main()
+                    selected = {line.split("=")[0] for line in output.read_text().splitlines() if line.endswith("=true")}
+                    fast = verified and (event == "pull_request" or (event == "push" and ref == "refs/heads/main"))
+                    if mode == "native":
+                        self.assertEqual(selected, set() if fast else route.NATIVE)
+                    elif fast:
+                        self.assertEqual(selected, {"ci"})
+                    else:
+                        self.assertTrue(route.WEB_CHECKS <= selected)

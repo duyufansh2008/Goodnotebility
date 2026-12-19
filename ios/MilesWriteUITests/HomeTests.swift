@@ -2,13 +2,13 @@ import XCTest
 
 final class HomeTests: XCTestCase {
     @MainActor
-    func testNativeDemoAndOpenLocalBoard() {
+    func testNativeDemoAndOpenLocalBoard() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         XCTAssertTrue(app.buttons["library-search"].firstMatch.exists)
         XCTAssertTrue(app.buttons["library-settings"].firstMatch.exists)
         XCTAssertTrue(app.buttons["library-account"].firstMatch.exists)
@@ -16,107 +16,130 @@ final class HomeTests: XCTestCase {
         // The document preview and title open the note. Its separate menu
         // must remain discoverable and tappable without opening the canvas.
         let board = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-")).firstMatch
-        XCTAssertTrue(board.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(board.becomesHittable(within: 6))
         let id = String(board.identifier.dropFirst("library-board-".count))
         let more = app.buttons["library-category-\(id)"].firstMatch
         XCTAssertTrue(more.isHittable)
         XCTAssertGreaterThanOrEqual(more.frame.height, 44)
         more.tap()
         let rename = app.buttons["重命名"].firstMatch
-        XCTAssertTrue(rename.waitForExistence(timeout: 5))
+        XCTAssertTrue(rename.appears(within: 5))
         rename.tap()
         let cancel = app.alerts.buttons["取消"].firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(cancel.appears(within: 5))
         cancel.tap()
-        XCTAssertTrue(board.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(board.becomesHittable(within: 5))
         attachPreview(app, "Personal shelf")
         app.buttons["library-account"].firstMatch.tap()
         let close = app.buttons["settings-close"].firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["settings-sign-in"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(close.appears(within: 10))
+        XCTAssertTrue(app.buttons["settings-sign-in"].firstMatch.appears(within: 10))
         attachPreview(app, "Account in settings")
         close.tap()
-        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(create.becomesHittable(within: 6))
         let intro = app.buttons["library-intro"].firstMatch
-        XCTAssertTrue(intro.waitForExistence(timeout: 5))
+        XCTAssertTrue(intro.appears(within: 5))
         intro.tap()
         let start = app.buttons["home-start"].firstMatch
-        XCTAssertTrue(start.waitForExistence(timeout: 15))
-        XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(start.appears(within: 15))
+        XCTAssertTrue(start.becomesHittable(within: 5))
         XCTAssertTrue(app.buttons["home-google"].firstMatch.exists)
         let demo = app.descendants(matching: .any)["home-demo"].firstMatch
-        XCTAssertTrue(demo.waitForExistence(timeout: 5))
+        XCTAssertTrue(demo.appears(within: 5))
         XCTAssertGreaterThan(demo.frame.width, 250)
         XCTAssertGreaterThan(demo.frame.height, 300)
         attachPreview(app, "Home intro")
 
+        let seeded = try XCTUnwrap(Int(demo.value as? String ?? ""))
+        XCTAssertGreaterThan(seeded, 0)
         let from = demo.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.52))
         let to = demo.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.72))
         from.press(forDuration: 0.10, thenDragTo: to)
+        XCTAssertTrue(demo.hasValue(String(seeded + 1), within: 5))
         attachPreview(app, "Home handwriting")
         start.tap()
 
         let pencil = app.buttons["tool-pencil"].firstMatch
-        XCTAssertTrue(pencil.waitForExistence(timeout: 10))
-        XCTAssertTrue(pencil.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(pencil.appears(within: 10))
+        XCTAssertTrue(pencil.becomesHittable(within: 5))
         XCTAssertFalse(start.exists)
         let microphone = app.buttons["record-audio"].firstMatch
-        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        XCTAssertTrue(microphone.appears(within: 5))
         XCTAssertGreaterThanOrEqual(pencil.frame.height, 44)
         XCTAssertGreaterThanOrEqual(microphone.frame.height, 44)
         XCTAssertEqual(pencil.frame.midX, microphone.frame.midX, accuracy: 2)
         XCTAssertFalse(app.buttons["view-zoom"].firstMatch.frame.intersects(app.buttons["redo-action"].firstMatch.frame))
         attachPreview(app, "Home to local canvas")
+        app.buttons["go-home"].firstMatch.tap()
+        XCTAssertTrue(create.becomesHittable(within: 8))
+        create.tap()
+        XCTAssertTrue(app.scrollViews["writing-surface"].firstMatch.hasValue("0", within: 8))
     }
 
     @MainActor
-    func testQuestionBoardEntryAndPersistence() {
+    func testQuestionBoardEntryAndPersistence() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let entry = app.buttons["library-questions"].firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        XCTAssertTrue(entry.appears(within: 12))
         entry.tap()
         let add = app.buttons["questions-add"].firstMatch
-        XCTAssertTrue(add.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(add.becomesHittable(within: 10))
         attachPreview(app, "Question board start")
         add.tap()
         let field = app.descendants(matching: .any)["questions-prompt"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(field.appears(within: 8))
         field.tap()
-        field.typeText("Solve 2x + 5 = 17")
+        let question = "Solve \(Int.random(in: 100000...999999))x + 5 = 17"
+        field.typeText(question)
         app.buttons["questions-save"].firstMatch.tap()
         let close = app.buttons["questions-close"].firstMatch
-        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(close.becomesHittable(within: 8))
         let next = app.buttons["questions-待作答"].firstMatch
-        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.appears(within: 5))
         next.tap()
         let finger = app.buttons["questions-finger"].firstMatch
-        XCTAssertTrue(finger.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(finger.becomesHittable(within: 6))
         XCTAssertGreaterThan(finger.frame.midY, app.frame.height * 0.85)
         attachPreview(app, "Question selected")
-        finger.tap()
+        if !finger.isSelected { finger.tap() }
+        let surface = app.scrollViews["writing-surface"].firstMatch
+        XCTAssertTrue(surface.appears(within: 6))
+        let initial = try XCTUnwrap(Int(surface.value as? String ?? ""))
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.69))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.63, dy: 0.72))
         start.press(forDuration: 0.08, thenDragTo: end)
         let undo = app.buttons["questions-undo"].firstMatch
         let redo = app.buttons["questions-redo"].firstMatch
-        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(undo.becomesEnabled(within: 5))
+        XCTAssertTrue(surface.hasValue(String(initial + 1), within: 5))
         undo.tap()
-        XCTAssertTrue(redo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(surface.hasValue(String(initial), within: 5))
+        XCTAssertTrue(redo.becomesEnabled(within: 5))
         redo.tap()
-        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(undo.becomesEnabled(within: 5))
+        XCTAssertTrue(surface.hasValue(String(initial + 1), within: 5))
         finger.tap()
         attachPreview(app, "Question board")
         close.tap()
-        XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(entry.becomesHittable(within: 8))
         entry.tap()
         let search = app.buttons["questions-index"].firstMatch
-        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(search.becomesHittable(within: 10))
         search.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "2x + 5")).firstMatch.waitForExistence(timeout: 8))
+        let saved = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", question)).firstMatch
+        XCTAssertTrue(saved.becomesHittable(within: 8))
         attachPreview(app, "Question index")
+        saved.tap()
+        XCTAssertTrue(finger.becomesHittable(within: 6))
+        XCTAssertTrue(surface.hasValue(String(initial + 1), within: 6))
+        if !finger.isSelected { finger.tap() }
+        app.coordinate(withNormalizedOffset: .init(dx: 0.38, dy: 0.77)).press(forDuration: 0.08,
+            thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.63, dy: 0.78)))
+        XCTAssertTrue(surface.hasValue(String(initial + 2), within: 5))
+        finger.tap()
     }
 
 }
@@ -129,5 +152,32 @@ extension XCTestCase {
         image.name = name
         image.lifetime = .keepAlways
         add(image)
+    }
+}
+
+// XCTest's first polling interval can cost a second even for a visible control.
+// Probe positive states immediately, then let XCTest synchronize transitions.
+// Keep disappearance checks and gesture completion waits independent.
+extension XCUIElement {
+    @MainActor
+    func hasValue(_ expected: String, within timeout: TimeInterval) -> Bool {
+        if exists, value as? String == expected { return true }
+        let check = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: self)
+        return XCTWaiter.wait(for: [check], timeout: timeout) == .completed
+    }
+
+    @MainActor
+    func appears(within timeout: TimeInterval) -> Bool {
+        exists || waitForExistence(timeout: timeout)
+    }
+
+    @MainActor
+    func becomesHittable(within timeout: TimeInterval) -> Bool {
+        (exists && isHittable) || wait(for: \.isHittable, toEqual: true, timeout: timeout)
+    }
+
+    @MainActor
+    func becomesEnabled(within timeout: TimeInterval) -> Bool {
+        (exists && isEnabled) || wait(for: \.isEnabled, toEqual: true, timeout: timeout)
     }
 }
