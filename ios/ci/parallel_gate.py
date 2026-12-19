@@ -135,9 +135,9 @@ def extra_ipad(primary, enabled, report):
                 start = time.monotonic()
                 subprocess.run(["xcrun", "simctl", "bootstatus", owned, "-b"], check=True, timeout=150)
                 report(f"第二台 iPad 就绪用时 {time.monotonic() - start:.1f} 秒")
-                ready = recheck_pair.pressure_level() in (1, 2)
+                ready = recheck_pair.pressure_level() == 1
                 if not ready:
-                    report("第二台启动后内存压力过高，保留单机")
+                    report("第二台启动后内存压力升高，执行测试前退回单机")
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
                 report(f"第二台临时设备准备失败（{type(error).__name__}），保留全部用例串行执行")
         if owned and not ready:
@@ -193,8 +193,9 @@ def execute(commands, derived, free, report, *, dual=False):
             require(system >= 10 and storage >= 8, "磁盘余量不足，停止本次任务")
             if dual and pending and time.monotonic() >= sample_at:
                 _, current = recheck_pair.memory_sample()
-                require(recheck_pair.pressure_level() in (1, 2) and current - swapped < 256 * 2**20,
-                        "内存压力过高或换出量骤增，停止本次双机任务")
+                pressure = recheck_pair.pressure_level()
+                require(pressure in (1, 2) and current - swapped < 256 * 2**20,
+                        f"压力等级 {pressure}，本次换出量 {(current - swapped) / 2**20:.1f} MiB，停止双机任务")
                 swapped, sample_at = current, time.monotonic() + 5
             if pending:
                 time.sleep(2)
