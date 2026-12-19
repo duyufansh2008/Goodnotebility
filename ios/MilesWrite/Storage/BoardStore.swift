@@ -854,6 +854,17 @@ final class Library: ObservableObject {
         try add(board, title: title, activate: false, id: id)
     }
 
+    /// Explicitly opens the new notebook only after its file and the atomic
+    /// library index are written; the old writer/receipt is never adopted.
+    func openRecoveryCopy(_ board: Board, of source: Notebook, workspace expected: String) throws -> Notebook {
+        guard workspaceIsReadable, workspace == expected, current.id == source.id,
+              current.directory == source.directory, current.filename == source.filename,
+              !current.archived else { throw CocoaError(.fileWriteNoPermission) }
+        let suffix = String(localized: "恢复副本")
+        let title = String(current.name.prefix(max(0, 96 - suffix.count))) + " · " + suffix
+        return try add(board, title: title, activate: true)
+    }
+
     func create(_ board: Board, title: String, id: UUID = UUID()) throws {
         _ = try add(board, title: title, activate: true, id: id)
     }

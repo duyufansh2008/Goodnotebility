@@ -1,6 +1,150 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "本机空间不足。请保留当前笔记，腾出空间后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is out of space. Keep this notebook open, free up space, then retry."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機空間不足。請保留目前的筆記，騰出空間後重試。"
+          }
+        }
+      }
+    },
+    "目前无法写入这个位置。请保留当前笔记，恢复写入权限后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This location cannot be written to right now. Keep this notebook open and retry when write access is available."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前無法寫入這個位置。請保留目前的筆記，恢復寫入權限後重試。"
+          }
+        }
+      }
+    },
+    "原件已更改，未覆盖原件。请把当前修改另存为副本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original changed and was not overwritten. Save your current edits as a separate copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原件已更改，沒有被覆蓋。請將目前修改另存為副本。"
+          }
+        }
+      }
+    },
+    "修改还没有保存。请不要退出应用，可以重试或另存副本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your edits have not been saved. Keep the app open and retry or save a separate copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改尚未儲存。請不要退出 App，可以重試或另存副本。"
+          }
+        }
+      }
+    },
+    "重试保存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry saving"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重試儲存"
+          }
+        }
+      }
+    },
+    "处理保存失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolve save failure"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "處理儲存失敗"
+          }
+        }
+      }
+    },
+    "另存副本并打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save and open a separate copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另存副本並打開"
+          }
+        }
+      }
+    },
+    "请先结束正在进行的编辑、手势或录音，再另存副本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish the current edit, gesture, or recording before saving a copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先結束進行中的編輯、手勢或錄音，再另存副本。"
+          }
+        }
+      }
+    },
+    "未能保存副本。请保留当前笔记，不要退出应用。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy could not be saved. Keep this notebook and the app open."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能儲存副本。請保留目前的筆記，不要退出 App。"
+          }
+        }
+      }
+    },
     "更早的备份": {
       "extractionState": "manual",
       "localizations": {

@@ -463,7 +463,7 @@ extension WritingDesk {
         }
         guard !Task.isCancelled, systemRequestKey(busy: editorBusy) == pending else { return }
         access.dispatchRequest(id: pending.id, workspace: pending.workspace, boardSaved: pending.saved, save: {
-            saveCurrent(failureMessage: String(localized: "画板尚未保存。请检查设备剩余空间，保存成功后再继续系统操作。"))
+            saveCurrent()
         }, route: route)
     }
 

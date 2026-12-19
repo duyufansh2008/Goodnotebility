@@ -1708,6 +1708,7 @@ extension BoardTests {
         controller.saveForInactivity()
         controller.save()
         XCTAssertEqual(controller.status, .failed)
+        XCTAssertEqual(controller.saveFailure, .conflict)
         XCTAssertEqual(try store.journalFiles(), externalFiles)
         XCTAssertEqual(try store.load().blocks.map(\.text), [external.text])
         XCTAssertEqual(controller.allBlocks.map(\.text), [local.text])
@@ -1955,5 +1956,48 @@ extension BoardTests {
         XCTAssertNil(InkMath.curve("y=1/x")[120])
         XCTAssertNil(InkMath.curve("y=sqrt(x)")[100])
         XCTAssertTrue(InkMath.curve("x^2+y^2=4").isEmpty)
+    }
+}
+
+extension BoardTests {
+    func testLocalSaveFailureDoesNotGuessThatEveryErrorMeansFullDisk() {
+        typealias Cause = CanvasController.SaveFailure
+        XCTAssertEqual(Cause(CocoaError(.fileWriteOutOfSpace)), .space)
+        XCTAssertEqual(Cause(CocoaError(.fileWriteNoPermission)), .access)
+        XCTAssertEqual(Cause(NSError(domain: NSPOSIXErrorDomain, code: Int(EROFS))), .access)
+        XCTAssertEqual(Cause(BoardStore.SaveConflict()), .conflict)
+        XCTAssertEqual(Cause(CocoaError(.fileWriteUnknown)), .other)
+    }
+
+    @MainActor
+    func testUnsavedRecoveryOpensTheNewCopyAndNeverReplacesTheSourceFile() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root), source = library.current
+        let onDisk = BoardBlock(kind: .text, text: "Original")
+        let inMemory = BoardBlock(kind: .text, text: "Not saved to original")
+        try source.store.save(Board())
+        let editor = CanvasController(store: source.store)
+        editor.view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        editor.view.setNeedsLayout(); editor.view.layoutIfNeeded()
+        if !editor.ready { editor.restore() }
+        editor.apply(inMemory)
+        try source.store.save(Board(blocks: [onDisk]))
+        let original = try source.store.journalFiles()
+        editor.save()
+        XCTAssertEqual(editor.saveFailure, .conflict)
+        let copy = try library.openRecoveryCopy(editor.recoveryScene(for: source), of: source,
+                                                workspace: library.workspace)
+        XCTAssertEqual(editor.status, .failed)
+        XCTAssertEqual(editor.allBlocks.map(\.text), [inMemory.text])
+        XCTAssertThrowsError(try editor.recoveryScene(for: copy))
+        XCTAssertNotEqual(copy.id, source.id)
+        XCTAssertEqual(library.current.id, copy.id)
+        XCTAssertEqual(try source.store.journalFiles(), original)
+        XCTAssertEqual(try source.store.load().blocks.map(\.text), [onDisk.text])
+        XCTAssertEqual(try copy.store.load().blocks.map(\.text), [inMemory.text])
+        let count = library.books.count
+        XCTAssertThrowsError(try library.openRecoveryCopy(Board(), of: copy, workspace: "wrong-space"))
+        XCTAssertThrowsError(try library.openRecoveryCopy(Board(), of: source, workspace: library.workspace))
+        XCTAssertEqual(library.books.count, count)
     }
 }
