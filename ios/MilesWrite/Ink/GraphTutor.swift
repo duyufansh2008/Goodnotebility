@@ -137,6 +137,11 @@ private struct SketchReview: View {
                     .frame(maxHeight: 330).frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .accessibilityIdentifier("graph-sketch-preview")
+                    #if DEBUG && targetEnvironment(simulator)
+                    .accessibilityValue(Text(verbatim: String(result.graph.layers.first {
+                        !$0.hidden && $0.kind == .spline
+                    }?.points.count ?? 0)))
+                    #endif
                 Toggle("叠加虚线原稿", isOn: $overlay)
                 if mode == .recognize {
                     ForEach(result.fits, id: \.layer.id) { fit in detail(fit) }

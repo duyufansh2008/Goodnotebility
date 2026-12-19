@@ -1,0 +1,144 @@
+name: iOS 自动批量回归
+on:
+  workflow_run:
+    workflows: [Goodnotebility iOS]
+    types: [completed]
+  schedule:
+    - cron: '2-57/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      inspect:
+        description: 只查看队列，不执行原生任务
+        type: boolean
+        default: true
+
+# Each invocation reads ALL pending tickets. Replacing an older waiting tick
+# cannot drop a PR. Never cancel an active batch when a new one is queued.
+concurrency:
+  group: ios-automatic-batch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: read
+
+env:
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+
+jobs:
+  select:
+    if: >-
+      github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (vars.MILES_AUTO_BATCH == 'true' || (github.event_name == 'workflow_dispatch' && inputs.inspect)) &&
+      (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 5
+    outputs:
+      batch: ${{ steps.queue.outputs.batch }}
+    steps:
+      - name: 定时唤醒时先查待处理状态，空队列不下载仓库
+        id: probe
+        if: github.event_name == 'schedule'
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pending=$(gh api graphql --paginate -f query='
+            query($endCursor:String) {
+              repository(owner:"duyufansh2008", name:"Goodnotebility") {
+                pullRequests(first:100, after:$endCursor, states:OPEN, baseRefName:"main") {
+                  pageInfo {hasNextPage endCursor}
+                  nodes {commits(last:1){nodes{commit{status{context(name:"iOS 批量回归"){state}}}}}}
+                }
+              }
+            }' --jq '.data.repository.pullRequests.nodes[].commits.nodes[].commit.status.context.state | select(. == "PENDING")')
+          if [[ -z "$pending" ]]; then echo 'empty=true' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        if: steps.probe.outputs.empty != 'true'
+        env: &auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with: &main
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: queue
+        if: steps.probe.outputs.empty != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/ci/batch_queue.py select
+
+  native:
+    needs: select
+    if: needs.select.outputs.batch != '' && vars.MILES_AUTO_BATCH == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.inspect)
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    timeout-minutes: 100
+    outputs:
+      result: ${{ steps.tests.outputs.result }}
+    env:
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      MILES_BATCH: 'true'
+      MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
+      BATCH: ${{ needs.select.outputs.batch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: *auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 重新确认本批提交并仅获取对应的 PR 引用
+        env: *auth
+        run: python3 -B tools/ci/auto_batch.py prepare
+      - run: bash tools/ci/mac-cache.sh simulator
+        env:
+          MILES_OVERLAP: 'true'
+      - name: 验证临时组合，按需定位失败
+        id: tests
+        env:
+          MILES_ADAPTIVE: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') }}
+          MILES_CAS: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && vars.MILES_DISABLE_CAS != 'true' }}
+        run: python3 -B tools/ci/auto_batch.py run
+      - name: 保留实际测试组合与回归计数
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: auto-batch-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/batch-evidence/*.json
+          if-no-files-found: warn
+          retention-days: 3
+      - if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
+
+  publish:
+    needs: [select, native]
+    if: "!cancelled() && needs.select.result == 'success' && (needs.native.result == 'success' || needs.native.result == 'failure')"
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: *auth
+        with: *main
+      - name: 仅向仍匹配的提交回写批次结果
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATCH: ${{ needs.select.outputs.batch }}
+          RESULT: ${{ needs.native.outputs.result }}
+          JOB: ${{ needs.native.result }}
+        run: python3 -B tools/ci/batch_queue.py publish
