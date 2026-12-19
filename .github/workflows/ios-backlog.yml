@@ -1,0 +1,134 @@
+name: iOS 积压回归
+on:
+  workflow_dispatch:
+    inputs:
+      heads:
+        description: 指定旧 PR 编号和完整提交号，以半角逗号分隔各项，格式为编号@提交号
+        required: true
+        type: string
+      inspect:
+        description: 仅生成候选清单
+        type: boolean
+        default: true
+
+concurrency:
+  group: ios-pinned-backlog
+  queue: max
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: read
+  checks: read
+
+env:
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+
+jobs:
+  plan:
+    if: >-
+      github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner && github.run_attempt == 1 &&
+      vars.MILES_AUTO_BATCH == 'true'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 12
+    outputs:
+      groups: ${{ steps.select.outputs.groups }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: &auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - id: select
+        name: 检查旧提交和当前主线，按实际文件范围分组
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+          PINNED: ${{ inputs.heads }}
+        run: python3 -B tools/ci/backlog.py plan
+
+  native:
+    needs: plan
+    if: needs.plan.outputs.groups != '' && !inputs.inspect
+    name: ${{ matrix.batch.name }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        batch: ${{ fromJSON(needs.plan.outputs.groups) }}
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    timeout-minutes: 60
+    env:
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      MILES_BATCH: 'true'
+      MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
+      BATCH: ${{ toJSON(matrix.batch) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: *auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: 重新确认本批提交并仅获取对应的 PR 引用
+        env: *auth
+        run: python3 -B tools/ci/backlog.py prepare
+      - run: bash tools/ci/mac-cache.sh simulator
+        env:
+          MILES_OVERLAP: 'true'
+      - name: 验证本批完整离线用例与设备构建
+        id: tests
+        env:
+          MILES_ADAPTIVE: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') }}
+          MILES_CAS: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && vars.MILES_DISABLE_CAS != 'true' }}
+        run: python3 -B tools/ci/backlog.py run
+      - name: 保留实际测试组合与回归计数
+        if: steps.tests.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: backlog-${{ strategy.job-index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/batch-evidence/*.json
+          if-no-files-found: error
+          retention-days: 3
+      - if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
+
+  publish:
+    needs: [plan, native]
+    if: "!cancelled() && needs.plan.result == 'success' && (needs.native.result == 'success' || needs.native.result == 'failure')"
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      checks: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: *auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 核对本次作业记录，按实际组合单独记录结果
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROUPS_JSON: ${{ needs.plan.outputs.groups }}
+        run: python3 -B tools/ci/backlog.py publish
