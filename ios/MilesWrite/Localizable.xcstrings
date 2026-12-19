@@ -7566,6 +7566,91 @@
         }
       }
     },
+    "查看本页快照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View page snapshot"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看本頁快照"
+          }
+        }
+      }
+    },
+    "阅读本页文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read page text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閱讀本頁文字"
+          }
+        }
+      }
+    },
+    "本页没有可读取的文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No readable text on this page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本頁沒有可讀取的文字"
+          }
+        }
+      }
+    },
+    "请回到原笔记查看手写内容、图像或附件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the original notebook for handwriting, pictures or attachments."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請回到原筆記查看手寫內容、圖像或附件。"
+          }
+        }
+      }
+    },
+    "这里只显示可读取的文字，请回到原笔记查看其余内容。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only readable text is shown here. Open the original notebook for the rest."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這裡只顯示可讀取的文字，請回到原筆記查看其餘內容。"
+          }
+        }
+      }
+    },
     "只读快照": {
       "extractionState": "manual",
       "localizations": {
