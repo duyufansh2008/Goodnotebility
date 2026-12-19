@@ -81,6 +81,7 @@ jobs:
           [[ "$TMPDIR" == /Volumes/CI-Storage/* ]] || exit 1
           bash -n ios/ci/test.sh
           bash -n tools/ci/install-light-runners.sh
+          bash -n tools/ci/device-checks.sh
           python3 -B -m unittest discover -s tools/ci -p 'test_*.py' &
           tools=$!
           python3 -B -m unittest discover -s ios/ci -p 'test_*.py'
