@@ -3165,14 +3165,15 @@ extension CanvasController {
         }
         DispatchQueue.main.async { [weak self, weak s, weak window] in
             guard let self, let s, self.inlineText === s else { return }
-            self.traceTextEntry("early loss")
+            self.traceTextEntry("early loss, still in time=\(ContinuousClock.now < deadline), tool=\(self.instrument == .text), key=\(window?.isKeyWindow == true), live=\(window.map { self.isCanvasTextWindow($0, session: s) } ?? false)")
             guard let window, ContinuousClock.now < deadline, self.instrument == .text,
-                  self.isCanvasTextWindow(window, session: s), !Self.hasCompetingCanvasTextResponder(s.editor),
+                  self.isCanvasTextWindow(window, session: s), !self.hasCompetingCanvasTextResponder(s.editor),
                   s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
                 self.finishCanvasText()
                 return
             }
             guard self.inlineText === s else { return }
+            self.traceTextEntry("reclaimed")
             if UIAccessibility.isVoiceOverRunning {
                 UIAccessibility.post(notification: .layoutChanged, argument: s.editor)
             }
@@ -3180,14 +3181,17 @@ extension CanvasController {
         }
     }
 
-    private static func hasCompetingCanvasTextResponder(_ editor: UITextView) -> Bool {
+    private func hasCompetingCanvasTextResponder(_ editor: UITextView) -> Bool {
         // A nil action target follows UIKit's real responder chain, including
         // controllers that are not in the window's UIView descendants.
         let probe = CanvasTextResponderProbe()
         UIApplication.shared.sendAction(#selector(UIResponder.milesWriteCanvasCurrentResponder(_:)),
                                         to: nil, from: probe, for: nil)
-        guard let current = probe.responder else { return false }
-        return current !== editor && current.isFirstResponder
+        guard let current = probe.responder else { traceTextEntry("no responder"); return false }
+        traceTextEntry("responder \(type(of: current)) active \(current.isFirstResponder)")
+        // PencilKit can take back the default responder slot while the keyboard is attaching.
+        // The same canvas is not a competing editor. Never take another control's focus.
+        return current !== editor && current !== canvas && current.isFirstResponder
     }
 
     private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
