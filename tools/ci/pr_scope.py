@@ -17,6 +17,7 @@ STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios
               "ios/ci/check-test-plans.py"}
 CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
 MAINTENANCE = {
+    ".github/workflows/ios-backlog.yml", "tools/ci/backlog.py",
     "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py", "ios/ci/native_slot.py",
     ".github/workflows/ios-batch.yml", ".github/workflows/ios-main-simulator.yml",
     ".github/workflows/ios-merge-preview.yml",
