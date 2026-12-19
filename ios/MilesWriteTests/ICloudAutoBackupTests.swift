@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import MilesWrite
 
@@ -52,6 +53,39 @@ final class ICloudAutoBackupTests: XCTestCase {
         XCTAssertThrowsError(try NotebookBackup.checkAttachmentBudget(blocks, limit: 6, oversized: DriveV2Staging.Failure.tooLarge)) {
             guard case DriveV2Staging.Failure.tooLarge = $0 else { return XCTFail("Wrong Drive limit error") }
         }
+    }
+
+    @MainActor
+    func testSavedEditorReceiptDoesNotReadWhenOffOrKeepConfirmationAcrossRevocation() async throws {
+        let suite = UUID().uuidString, root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let library = Library(root: root), account = CloudAccount(), backend = Fake()
+        let prefs = ICloudBackupPreferences(defaults), manager = ICloudAutoBackup(backend: backend, preferences: prefs)
+        let book = library.current
+        manager.bind(library, account: account)
+        let off = await manager.editorReceipt(for: book) { _ in XCTFail("Disabled backup performed a file check"); return nil }
+        XCTAssertEqual(off, .unavailable)
+        let ownerReady = XCTestExpectation(description: "Synthetic local account available")
+        let token = manager.$owner.sink { if $0 != nil { ownerReady.fulfill() } }
+        manager.refreshAccount()
+        let waited = await XCTWaiter.fulfillment(of: [ownerReady], timeout: 3)
+        token.cancel()
+        XCTAssertEqual(waited, .completed)
+        let owner = try XCTUnwrap(manager.owner)
+        manager.turnOn(owner)
+        try book.store.save(Board(blocks: [BoardBlock(kind: .text, text: "Offline receipt fixture")]))
+        let first = await manager.editorReceipt(for: book)
+        XCTAssertEqual(first, .unconfirmed)
+        let stamp = try XCTUnwrap(ICloudBackupSnapshot.stamp(book))
+        let date = Date(timeIntervalSince1970: 100)
+        try prefs.confirm(stamp, date: date, owner: owner, scope: "", book: book.id)
+        let verified = await manager.editorReceipt(for: book)
+        XCTAssertEqual(verified, .confirmed(date))
+        let revoked = await manager.editorReceipt(for: book) { _ in manager.turnOff(); return stamp }
+        XCTAssertEqual(revoked, .unavailable)
+        let sent = await backend.uploads()
+        XCTAssertTrue(sent.isEmpty)
     }
 
     @MainActor
