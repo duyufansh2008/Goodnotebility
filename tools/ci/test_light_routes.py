@@ -17,7 +17,9 @@ def jobs(name):
 
 class LightRouting(unittest.TestCase):
     def test_routes_are_bounded(self):
-        for workflow, light in {"ios": {"plan"}, "ios-recheck": {"plan"},
+        for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish"},
+                                "ios-backlog": {"plan", "publish"}, "ios-recheck": {"plan", "overlap"},
+                                "ios-batch": set(), "ios-main-simulator": set(), "ios-merge-preview": set(),
                                 "ios-split-pilot": {"authorize", "plan", "static", "verdict"},
                                 "checks": {"static"}, "pr-description": {"check"}}.items():
             tasks = jobs(workflow)
@@ -29,6 +31,12 @@ class LightRouting(unittest.TestCase):
                     self.assertIn("vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web'", label)
                     for heavy in ["mac-cache.sh web", "ios/ci/test.sh full", "bun run", "playwright install"]:
                         self.assertNotIn(heavy, job)
+                elif workflow in {"ios", "ios-backlog", "ios-batch", "ios-auto-batch", "ios-recheck",
+                                  "ios-merge-preview", "ios-main-simulator"} and name in {
+                                      "simulator", "native", "batch", "verify"}:
+                    self.assertIn("vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci'", label)
+                    self.assertIn("MILES_SIM_POOL:", job)
+                    self.assertNotIn("secrets.", job)
                 else:
                     self.assertIn("miles-web]" if workflow == "checks" else "miles-ci]", label)
 
@@ -51,6 +59,9 @@ class LightRouting(unittest.TestCase):
             self.assertIn("github.triggering_actor == github.repository_owner", task)
             self.assertIn("persist-credentials: false", task)
         self.assertNotIn("secrets.", verify)
+        self.assertIn("miles-sim-2]", tasks["simulator"])
+        self.assertNotIn("secrets.", tasks["simulator"])
+        self.assertIn("miles-sim-{0}", jobs("ios-recheck")["simulator"])
         self.assertIn("slot: [1, 2]", verify)
         self.assertIn("miles-light,", verify)
         self.assertNotIn("miles-ci", install)

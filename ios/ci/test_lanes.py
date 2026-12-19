@@ -20,18 +20,33 @@ class TestLanes(unittest.TestCase):
         shutil.copy2(CI / "test.sh", ci)
         shutil.copy2(CI / "smoke-tests.txt", ci)
         shutil.copy2(CI / "full-test-evidence.py", ci)
+        for script in ("parallel_gate.py", "offline_gate.py", "sim_products.py"):
+            shutil.copy2(CI / script, ci)
+        # Replace only the Xcode project inventory. Run the real selection and log validation.
+        (ci / "test_shards.py").write_text("""
+import json, os
+def partition():
+    return {"fixture": {"expected": json.loads(os.environ["FIXTURE_METHODS"])}}
+def digest(value):
+    raise AssertionError("not a promotion")
+def read_json(path):
+    return json.loads(path.read_text())
+""")
         self.trace = self.root / "args"
         self.output = self.root / "outputs"
         self.unit = "Test Case '-[MilesWriteTests.AssistantTests testOne]' passed (0.006 seconds)."
         self.ui = "Test Case '-[MilesWriteUITests.HomeTests testOpen]' passed (48.705 seconds)."
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
-                        MILES_SIMULATOR_CACHE="", MILES_PACKAGE_CACHE_PATH="", GITHUB_STEP_SUMMARY="",
+                        MILES_ADAPTIVE="", FIXTURE_METHODS=json.dumps(["MilesWriteTests/AssistantTests/testOne",
+                                                                       "MilesWriteUITests/HomeTests/testOpen"]),
+                        MILES_SIM_POOL="", MILES_SIMULATOR_CACHE="", MILES_PACKAGE_CACHE_PATH="", GITHUB_STEP_SUMMARY="",
                         GITHUB_OUTPUT=str(self.output), TRACE=str(self.trace), TEST_LOG=f"{self.unit}\n{self.ui}",
                         GITHUB_REPOSITORY="test/app", COMMIT="a" * 40)
         self.stub("git", '''printf '%s\\n' "$COMMIT"''')
         self.stub("xcrun", '''case "$1 $2" in
 "simctl list") printf '%s\\n' '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-17-9":[{"name":"iPad","udid":"old"}],"com.apple.CoreSimulator.SimRuntime.iOS-17-10":[{"name":"iPad","udid":"preferred"}]}}';;
-"xcresulttool get") printf '{"result":"Passed","failedTests":0,"passedTests":%s}\\n' "${PASSES:-8}";;
+"xcresulttool get") passed=${PASSES:-2}; skipped=${SKIPPED:-0}
+    printf '{"result":"Passed","failedTests":0,"expectedFailures":0,"passedTests":%s,"skippedTests":%s,"totalTestCount":%s}\\n' "$passed" "$skipped" "$((passed+skipped))";;
 *) echo "unexpected: $*" >&2; exit 9;;
 esac''')
         self.stub("xcodebuild", '''printf '%s\\n' "$@" > "$TRACE"
@@ -52,7 +67,7 @@ exit "${BUILD_EXIT:-0}"''')
         return self.call(self.root / "ios/ci/test.sh", name, **env)
 
     def test_smoke_uses_real_current_selectors_without_ui_tour(self):
-        run = self.lane("smoke")
+        run = self.lane("smoke", PASSES="8")
         self.assertEqual(run.returncode, 0, run.stdout)
         args = self.trace.read_text().splitlines()
         self.assertIn("platform=iOS Simulator,id=preferred", args)
@@ -74,16 +89,33 @@ exit "${BUILD_EXIT:-0}"''')
 
     def test_full_evidence_requires_observed_passes_from_both_targets(self):
         for log in [self.unit, self.ui, self.unit + "\n" + self.ui.replace(" passed ", " skipped "),
-                    self.unit + "\ninfo: " + self.ui, self.unit + "\n" + self.unit]:
+                    self.unit + "\ninfo: " + self.ui, self.unit + "\n" + self.unit,
+                    "\n".join([self.unit, self.ui, self.unit]), self.unit + "\n" + self.ui.replace("testOpen", "testOther")]:
             with self.subTest(log=log):
                 self.assertNotEqual(self.lane("full", TEST_LOG=log).returncode, 0)
-        run = self.lane("full", TEST_LOG="\n".join([self.unit, self.ui, self.unit]))
+        self.assertNotEqual(self.lane("full", PASSES="3").returncode, 0)
+        run = self.lane("full")
         self.assertEqual(run.returncode, 0, run.stdout)
         out = self.output.read_text().splitlines()[-1].removeprefix("dir=")
         proof = json.loads((self.root / out / "full-test-evidence.json").read_text())
         self.assertEqual(proof["commit"], self.env["COMMIT"])
         self.assertEqual(proof["distinctPassedXCTestCasesObserved"], {"MilesWriteTests": 1, "MilesWriteUITests": 1})
         self.assertEqual(proof["xcresult"]["failedTests"], 0)
+
+    def test_serial_summary_names_only_the_allowed_probe(self):
+        widget = "MilesWriteTests/SettingsTests/testRecentWidgetReusesOnlyUnchangedProtectedPublication"
+        summary = self.root / "report"
+        methods = json.loads(self.env["FIXTURE_METHODS"]) + [widget]
+        probe = "Test Case '-[MilesWriteTests.SettingsTests " + widget.split("/")[-1] + "]' skipped (0.1 seconds)."
+        log = self.env["TEST_LOG"] + "\n" + probe
+        result = self.lane("full", FIXTURE_METHODS=json.dumps(methods), TEST_LOG=log,
+                           SKIPPED="1", GITHUB_STEP_SUMMARY=str(summary))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(widget, summary.read_text())
+        self.assertIn("通过 2 项，跳过 1 项", summary.read_text())
+        swapped = log.replace("testOpen]' passed", "testOpen]' skipped").replace("Publication]' skipped", "Publication]' passed")
+        self.assertNotEqual(self.lane("full", FIXTURE_METHODS=json.dumps(methods), TEST_LOG=swapped,
+                                     SKIPPED="1").returncode, 0)
 
     def test_cached_full_keeps_results_and_deletes_only_the_current_device_on_failure(self):
         device = "01234567-1234-5678-90AB-0123456789AB"
@@ -94,7 +126,7 @@ exit "${BUILD_EXIT:-0}"''')
 "simctl list") if [ "$3" = runtimes ]; then echo "$RUNTIMES"; else echo "$DEVICES"; fi;;
 "simctl create") echo "$DEVICE";;
 "simctl shutdown"|"simctl delete") echo "$2 $3" >> "$TRACE";;
-"xcresulttool get") echo '{"result":"Passed","failedTests":0,"passedTests":2}';;
+"xcresulttool get") echo '{"result":"Passed","failedTests":0,"passedTests":2,"skippedTests":0,"totalTestCount":2,"expectedFailures":0}';;
 *) exit 9;;
 esac''')
         (self.root / "ios/ci/cached_xcodebuild.py").write_text('''
@@ -120,7 +152,7 @@ sys.exit(int(os.environ["BUILD_EXIT"]))
         test = "testLivePaddleModelsAndVerifiedCacheReuse"
         self.assertIn(f"func {test}(", (CI.parent / "MilesWriteTests/SearchTests.swift").read_text())
         selector = f"MilesWriteTests/SearchTests/{test}"
-        self.assertEqual(self.lane("full", PASSES="100").returncode, 0)
+        self.assertEqual(self.lane("full", PASSES="2").returncode, 0)
         full = self.trace.read_text()
         self.assertIn(f"-skip-testing:{selector}", full)
         self.assertNotIn("-only-testing", full)

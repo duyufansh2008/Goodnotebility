@@ -17,6 +17,12 @@ STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios
               "ios/ci/check-test-plans.py"}
 CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
 MAINTENANCE = {
+    ".github/workflows/ios-backlog.yml", "tools/ci/backlog.py",
+    "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py", "ios/ci/native_slot.py",
+    ".github/workflows/ios-batch.yml", ".github/workflows/ios-main-simulator.yml",
+    ".github/workflows/ios-merge-preview.yml",
+    ".github/workflows/ios-auto-batch.yml", "tools/ci/batch_rules.py", "tools/ci/batch_queue.py",
+    "tools/ci/auto_batch.py", "tools/ci/merge_batch.py", "tools/ci/device-checks.sh",
     ".github/workflows/ios.yml", ".github/workflows/ios-split-pilot.yml",
     ".github/workflows/ios-recheck.yml", ".github/workflows/checks.yml",
     ".github/workflows/pr-description.yml", ".github/workflows/light-runners.yml",

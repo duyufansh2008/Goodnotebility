@@ -126,7 +126,8 @@ final class StudyAccess: ObservableObject {
 
         // Only the app writes this optional, protected projection. Do not read an
         // unbounded, replaced or unprotected file to avoid a write of three titles.
-        func matches(file candidate: URL, workspace scope: String, rows desired: [Item]) -> Bool {
+        func matches(file candidate: URL, workspace scope: String, rows desired: [Item],
+                     attributesAt: (String) throws -> [FileAttributeKey: Any]) -> Bool {
             guard file == candidate, workspace.utf8.elementsEqual(scope.utf8),
                   rows.elementsEqual(desired, by: { $0.id == $1.id && $0.title.utf8.elementsEqual($1.title.utf8) })
             else { return false }
@@ -137,7 +138,7 @@ final class StudyAccess: ObservableObject {
             var info = stat()
             guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
                   info.st_size == Int64(data.count),
-                  let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+                  let attributes = try? attributesAt(file.path),
                   attributes[.type] as? FileAttributeType == .typeRegular,
                   (attributes[.systemFileNumber] as? NSNumber)?.uint64Value == UInt64(info.st_ino),
                   (attributes[.protectionKey] as? FileProtectionType) == .complete ||
@@ -153,7 +154,9 @@ final class StudyAccess: ObservableObject {
     private var recentReceipt: RecentReceipt?
 
     func publishRecent(_ books: [Item], enabled: Bool, workspace: String, file: URL?,
-                       allowReuse: Bool, reload: () -> Void) {
+                       allowReuse: Bool,
+                       attributesAt: (String) throws -> [FileAttributeKey: Any] = FileManager.default.attributesOfItem(atPath:),
+                       reload: () -> Void) {
         guard let file else { recentReceipt = nil; return }
         guard enabled, !books.isEmpty else {
             recentReceipt = nil
@@ -162,7 +165,7 @@ final class StudyAccess: ObservableObject {
             return
         }
         let rows = Array(books.prefix(3))
-        if allowReuse, recentReceipt?.matches(file: file, workspace: workspace, rows: rows) == true { return }
+        if allowReuse, recentReceipt?.matches(file: file, workspace: workspace, rows: rows, attributesAt: attributesAt) == true { return }
         recentReceipt = nil
         do {
             let data = try JSONEncoder().encode(rows)

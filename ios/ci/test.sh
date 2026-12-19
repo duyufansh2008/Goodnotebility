@@ -5,6 +5,9 @@ cd "$(dirname "$0")/.."
 # No implicit branch-dependent test selection when reproducing a run locally.
 suite=${1:-full}
 case "$suite" in changed|smoke|full|preview|ocr|focused) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr|focused]" >&2; exit 2;; esac
+if [[ ${MILES_SIM_POOL:-} == true && -n ${MILES_SIMULATOR_CACHE:-} && ${MILES_GATE_HELD:-} != 1 ]]; then
+  exec python3 -B ci/native_slot.py "$suite"
+fi
 mkdir -p build
 out=$(mktemp -d build/Tests.XXXXXXXX)
 # "changed" is fail-closed: missing/unrecognized provenance or paths use
@@ -32,8 +35,7 @@ if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
     '.runtimes[] | select(.identifier == $rt and .buildversion == "24C64" and .isAvailable)' >/dev/null
   kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
     'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
-  export MILES_IPAD_KIND="$kind"
-  device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$kind" "$runtime")
+  device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${RECHECK_PART:-0}" "$kind" "$runtime")
   [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
   cleanup_device() {
     xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
@@ -84,6 +86,8 @@ full|preview)
   checks=("-skip-testing:$live_ocr")
   ;;
 esac
+# Preserve just the XCTest filters, before adding driver or package flags.
+selection=("${checks[@]}")
 export TEST_RUNNER_MILESWRITE_PREVIEWS=0
 if [[ "$suite" == preview ]]; then export TEST_RUNNER_MILESWRITE_PREVIEWS=1; fi
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
@@ -119,6 +123,12 @@ jq -e --argjson count "$count" '
   .result == "Passed" and .failedTests == 0 and (.passedTests | type == "number")
   and .passedTests > 0 and ($count == 0 or .passedTests == $count)
 ' "$out/summary.json" >/dev/null || { cat "$out/summary.json" >&2; exit 1; }
+
+if [[ "$suite" == preview || ( ( "$suite" == full || "$suite" == changed ) && ${MILES_ADAPTIVE:-} != true ) ]]; then
+  verification=$(python3 -B ci/parallel_gate.py "$out" "${selection[@]}")
+  printf '%s\n' "$verification"
+  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then printf '%s\n' "$verification" >> "$GITHUB_STEP_SUMMARY"; fi
+fi
 
 if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"

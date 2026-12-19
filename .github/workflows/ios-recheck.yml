@@ -45,19 +45,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "$RECHECK_SUITE" == pair && "${{ vars.MILES_SIM_POOL == 'true' }}" != true ]]; then
+            echo '::error::双运行器未启用，无法验证并行。'
+            exit 1
+          fi
           python3 -B ios/ci/recheck.py "$RECHECK_SUITE"
           python3 -B tools/ci/recheck_queue.py
 
   simulator:
     needs: plan
     if: needs.plan.outputs.execute == 'true'
-    runs-on: [self-hosted, macOS, ARM64, miles-ci]
-    timeout-minutes: 30
+    runs-on: [self-hosted, macOS, ARM64, "${{ inputs.suite == 'pair' && format('miles-sim-{0}', matrix.part) || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.suite == 'pair' && '[1,2]' || '[0]') }}
+    outputs:
+      first: ${{ steps.tests.outputs.first }}
+      second: ${{ steps.tests.outputs.second }}
+    timeout-minutes: 45
     permissions:
       contents: read
     env:
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
+      RECHECK_PART: ${{ matrix.part }}
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
-      MILES_SERIAL: ${{ vars.MILES_SERIAL }}
+      MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         env: *checkout-auth
@@ -74,9 +87,31 @@ jobs:
         if: failure() && steps.tests.outputs.dir != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: iPad-recheck-failure-${{ github.run_attempt }}
+          name: iPad-recheck-failure-${{ matrix.part }}-${{ github.run_attempt }}
           path: ${{ steps.tests.outputs.dir }}/
           retention-days: 7
       - name: 回收本次作业产生的临时文件
         if: always() && env.MILES_OUTPUT_LEDGER != ''
         run: bash tools/ci/mac-cache.sh cleanup
+
+  overlap:
+    needs: simulator
+    if: inputs.suite == 'pair'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 3
+    steps:
+      - name: 以两份界面测试的实际起止时间核对重叠
+        working-directory: ${{ runner.temp }}
+        env:
+          FIRST: ${{ needs.simulator.outputs.first }}
+          SECOND: ${{ needs.simulator.outputs.second }}
+        run: |
+          python3 -I - <<'PY'
+          from datetime import datetime
+          import os
+          a, b = [[datetime.fromisoformat(t) for t in os.environ[k].split(",")] for k in ("FIRST", "SECOND")]
+          seconds = (min(a[1], b[1]) - max(a[0], b[0])).total_seconds()
+          print(f"两台运行器的界面测试实际重叠 {max(0, seconds):.2f} 秒")
+          if seconds <= 0:
+              raise SystemExit("两项测试均通过，本次未观测到同时运行。")
+          PY
