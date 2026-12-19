@@ -17,11 +17,20 @@ STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios
               "ios/ci/check-test-plans.py"}
 CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
 MAINTENANCE = {
+    ".github/workflows/ios-backlog.yml", "tools/ci/backlog.py",
+    "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py", "ios/ci/native_slot.py",
+    ".github/workflows/ios-batch.yml", ".github/workflows/ios-main-simulator.yml",
+    ".github/workflows/ios-merge-preview.yml",
+    ".github/workflows/ios-auto-batch.yml", "tools/ci/batch_rules.py", "tools/ci/batch_queue.py",
+    "tools/ci/auto_batch.py", "tools/ci/merge_batch.py", "tools/ci/device-checks.sh",
     ".github/workflows/ios.yml", ".github/workflows/ios-split-pilot.yml",
     ".github/workflows/ios-recheck.yml", ".github/workflows/checks.yml",
+    ".github/workflows/pr-description.yml", ".github/workflows/light-runners.yml",
+    ".github/actionlint.yaml", "tools/ci/install-light-runners.sh",
     "tools/ci/pr_scope.py", "tools/ci/prove_plan_checkout.py", "tools/ci/recheck_queue.py",
     "ios/ci/cached_xcodebuild.py", "ios/ci/pr_tests.py", "ios/ci/pr_impact.py",
     "ios/ci/native_membership.py", "ios/ci/test.sh", "ios/ci/recheck.py", "ios/ci/recheck_products.py",
+    "ios/ci/recheck_pair.py", "ios/ci/parallel_gate.py",
 }
 
 

@@ -90,6 +90,7 @@ class Scope(unittest.TestCase):
     def test_only_explicit_ci_maintenance_can_use_the_fast_path(self):
         valid = [("M", "tools/ci/pr_scope.py"), ("M", ".github/workflows/ios.yml"),
                  ("A", ".github/workflows/ios-recheck.yml"), ("M", "ios/ci/test.sh"),
+                 ("A", "ios/ci/recheck_pair.py"), ("M", "ios/ci/parallel_gate.py"),
                  ("M", "CHANGELOG.md"), ("A", "tools/ci/test_recheck_queue.py")]
         self.assertTrue(route.maintenance_only(valid))
         for diff in (None, [], [("M", "README.md")]):

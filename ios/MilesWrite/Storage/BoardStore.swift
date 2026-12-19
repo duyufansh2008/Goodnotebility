@@ -39,6 +39,11 @@ struct BoardStore {
     // Only the local practice document has many lightweight, geometry-only faces.
     // Keep imported files and ordinary documents on their original validation path.
     var practiceLayout = false
+    #if DEBUG
+    // Instance-scoped interruption point. No global state or production fault switch.
+    enum WritePoint: Sendable { case checkpoint, journal }
+    var beforeWrite: (@Sendable (WritePoint) throws -> Void)?
+    #endif
     var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
 
     fileprivate struct File: Codable, Sendable {
@@ -514,6 +519,9 @@ struct BoardStore {
         let bytes = try Data(base.uuidString.utf8) + Self.encode(file, audioFolder: nil)
         let after = try withWriter {
             try requireJournalFiles(expected)
+            #if DEBUG
+            try beforeWrite?(.journal)
+            #endif
             try bytes.write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
             return try journalFiles()
         }
@@ -546,6 +554,9 @@ struct BoardStore {
         let base = UUID()
         let data = try Self.encode(board, audioFolder: audioFolder, baseline: base,
                                    shared: sharePDF && bookID != nil && !practiceLayout ? assetFolder : nil)
+        #if DEBUG
+        try beforeWrite?(.checkpoint)
+        #endif
         return (base, try publishCheckpoint(data, expected: expected))
     }
 

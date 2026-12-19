@@ -74,6 +74,15 @@ def run(args):
     cores, memory = map(int, subprocess.check_output(
         ["/usr/sbin/sysctl", "-n", "hw.physicalcpu", "hw.memsize"], text=True).split())
     jobs = compile_jobs(cores, memory // GIB, *free_space(derived))
+    if os.environ.get("MILES_LOW_PRIORITY_DEVICE") == "1" or os.environ.get("MILES_EXTRA_JOB") == "1":
+        jobs = min(jobs, 3)
+    if os.environ.get("MILES_CAS") == "true" and "test" not in args and not any(
+            flag.startswith("COMPILATION_CACHE_") for flag in args):
+        from recheck_products import compilation_cache
+        settings = compilation_cache(derived, *free_space(derived))
+        if settings:
+            args = [*args, *settings]
+            report("使用本机编译缓存，命中情况见 Xcode 诊断")
     report(f"物理核心 {cores}，内存 {memory // GIB} GiB，Xcode 编译并发 {jobs}")
     phase = "模拟器编译" if "build-for-testing" in args else ("模拟器测试" if "test" in args else "设备编译")
     status = watched(["xcodebuild", *args, "-jobs", str(jobs), "-showBuildTimingSummary"], derived, phase)
@@ -119,9 +128,20 @@ def simulator(device, derived_path, result, *selectors, focused=False):
         return status
     # The normal gate always uses this job's build. Diagnostics still require
     # a fresh device, test invocation and result bundle even on a cache hit.
-    status = watched(["xcodebuild", "test-without-building", *arguments,
-                      "-parallel-testing-enabled", "NO", "-resultBundlePath", result, *selectors],
-                     derived, "执行 XCTest")
+    if os.environ.get("MILES_TEST_READY"):
+        Path(os.environ["MILES_TEST_READY"]).touch(exist_ok=False)
+    paired = focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings"}
+    if paired or (not focused and os.environ.get("MILES_ADAPTIVE") == "true"):
+        import signal
+        import parallel_gate
+        def interrupt(*_):
+            raise KeyboardInterrupt
+        signal.signal(signal.SIGTERM, interrupt)
+        status = parallel_gate.run(derived, result, selectors, arguments, free_space, report, focused=focused)
+    else:
+        status = watched(["xcodebuild", "test-without-building", *arguments,
+                          "-parallel-testing-enabled", "NO", "-resultBundlePath", result, *selectors],
+                         derived, "执行 XCTest")
     if plan is None and (status == 65 or (focused and status == 0)):
         try:
             recheck_products.remember(derived)

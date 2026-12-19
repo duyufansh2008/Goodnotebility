@@ -1,5 +1,6 @@
 """Fixed offline diagnostics. Never turn workflow input into a raw XCTest filter."""
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -8,16 +9,23 @@ from pr_tests import DOMAINS, UI, UI_SUITES, UNIT
 from test_shards import partition
 
 EDITOR = f"{UI}/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard"
+TEXT_EDITOR = f"{UI}/SettingsNavigationTests/testCanvasTextCommitsAndUndoesFromPaper"
+PAIR = [f"{UI}/HomeTests/testNativeDemoAndOpenLocalBoard",
+        f"{UI}/WritingTests/testFingerDrawUndoAndReopen"]
 UI_GROUPS = {"writing": "WritingTests", "settings": "SettingsNavigationTests", "home": "HomeTests"}
 FEATURES = {"ink": "Ink", "assistant": "Assistant", "sync": "Sync", "documents": "Documents"}
 SMOKE = Path(__file__).with_name("smoke-tests.txt")
 
 
-def selection(suite):
+def selection(suite, part="0"):
     if suite == "smoke":
         filters = [f"{UNIT}/{method}" for method in SMOKE.read_text().splitlines()]
     elif suite == "editor":
-        filters = [EDITOR]
+        filters = [EDITOR, TEXT_EDITOR]
+    elif suite == "pair":
+        if part not in ("0", "1", "2"):
+            raise ValueError("Unknown diagnostic part")
+        filters = PAIR if part == "0" else [PAIR[int(part) - 1]]
     elif suite in UI_GROUPS:
         filters = [f"{UI}/{UI_GROUPS[suite]}"]
     elif suite in FEATURES:
@@ -48,8 +56,15 @@ def verify(out, expected):
 
 
 if __name__ == "__main__":
-    filters, expected = selection(sys.argv[1])
+    part = os.environ.get("RECHECK_PART", "0")
+    filters, expected = selection(sys.argv[1], part)
     if len(sys.argv) == 2:
         print("\n".join(filters))
     else:
         verify(Path(sys.argv[2]), expected)
+        if sys.argv[1] == "pair":
+            from recheck_pair import interval
+            start, end = interval(Path(sys.argv[2]) / "lane-0.log")
+            label = {"1": "first", "2": "second"}[part]
+            with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                print(f"{label}={start.isoformat()},{end.isoformat()}", file=out)

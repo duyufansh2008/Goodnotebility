@@ -4,6 +4,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
+import shutil
+import re
 
 from sim_products import digest, validate_products
 
@@ -50,12 +53,12 @@ def fail_walk(error):
     raise error
 
 
-def snapshot(derived):
+def snapshot(derived, products=None):
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     if sha != os.environ.get("GITHUB_SHA"):
         raise ValueError("not the workflow checkout")
     subprocess.run(["git", "diff", "--quiet", "HEAD", "--", ".", "../shared/tutor-prompts.json"], check=True)
-    root = derived / "Build/Products"
+    root = products or derived / "Build/Products"
     if root.resolve(strict=True) != root:
         raise ValueError("indirect products root")
     plan, = root.glob("*.xctestrun")
@@ -67,19 +70,51 @@ def snapshot(derived):
             "products": product_digest(root)}
 
 
+def history(derived):
+    directory = derived.parent / "recheck-history"
+    if directory.is_symlink() or directory.resolve() != directory:
+        raise ValueError("indirect diagnostic directory")
+    return directory
+
+
 def remember(derived):
-    # Only the job's existing DerivedData is retained. No second product copy.
     data = snapshot(derived)
     with (derived / INDEX).open("x") as out:
         json.dump(data, out)
+    if (not os.environ.get("MILES_SIMULATOR_CACHE") or not re.fullmatch("[a-f0-9]{40}", data["sha"])
+            or shutil.disk_usage(derived).free < 80 * 1024**3):
+        return
+    directory = history(derived)
+    directory.mkdir(mode=0o700, exist_ok=True)
+    dest = directory / data["sha"]
+    with tempfile.TemporaryDirectory(dir=directory) as scratch:
+        tmp = Path(scratch) / "snapshot"
+        tmp.mkdir()
+        subprocess.run(["/bin/cp", "-cR", str(derived / "Build/Products"), str(tmp / "Products")],
+                       check=True, timeout=90)
+        (tmp / INDEX).write_text(json.dumps(data))
+        if dest.is_dir() and not dest.is_symlink():
+            shutil.rmtree(dest)
+        tmp.rename(dest)
+    # The native runner owns this directory exclusively. Never sweep other caches.
+    entries = [path for path in directory.iterdir() if re.fullmatch("[a-f0-9]{40}", path.name)
+               and path.is_dir() and not path.is_symlink() and (path / INDEX).is_file()]
+    for old in sorted(entries, key=lambda p: p.stat().st_mtime_ns, reverse=True)[2:]:
+        shutil.rmtree(old)
 
 
 def lookup(derived):
-    index = derived / INDEX
-    if index.is_symlink() or not index.is_file() or index.stat().st_size > 4096:
+    sha = os.environ.get("GITHUB_SHA", "")
+    if not re.fullmatch("[a-f0-9]{40}", sha):
         return None
-    previous = json.loads(index.read_text())
-    if (isinstance(previous, dict) and previous.get("sha") == os.environ.get("GITHUB_SHA")
-            and previous == snapshot(derived)):
-        return derived / "Build/Products" / previous["plan"]
+    archived = history(derived) / sha
+    for index, products in [(derived / INDEX, derived / "Build/Products"),
+                            (archived / INDEX, archived / "Products")]:
+        if index.is_symlink() or not index.is_file() or index.stat().st_size > 4096 or index.resolve() != index:
+            continue
+        previous = json.loads(index.read_text())
+        if isinstance(previous, dict) and previous.get("sha") == sha:
+            if previous == snapshot(derived, products):
+                return products / previous["plan"]
+            return None
     return None
