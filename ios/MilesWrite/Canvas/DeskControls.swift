@@ -469,12 +469,26 @@ extension WritingDesk {
     @ViewBuilder private func statusBar(width: CGFloat) -> some View {
         let failed = board.status == .failed
         HStack(spacing: 6) {
-            if failed || board.status == .unreadable {
-                Button {
-                    if failed { board.save() } else { board.restore() }
-                } label: {
-                    Label(LocalizedStringKey(failed ? "保存失败，重试" : "重新读取笔记"),
-                          systemImage: "exclamationmark.circle")
+            if failed {
+                let workspace = library.workspace, generation = account.generation
+                FailedNotebookSaveActions(reason: board.saveFailure, retry: {
+                    guard library.current.id == book.id, library.current.directory == book.directory,
+                          library.workspace == workspace, account.generation == generation,
+                          !account.workspaceLocked, UIApplication.shared.isProtectedDataAvailable,
+                          board.status == .failed, board.saveFailure != .conflict else { return }
+                    board.save()
+                }, copy: {
+                    guard library.current.id == book.id, library.current.directory == book.directory,
+                          library.workspace == workspace, account.generation == generation,
+                          !account.workspaceLocked, UIApplication.shared.isProtectedDataAvailable else {
+                        throw CocoaError(.fileWriteNoPermission)
+                    }
+                    let value = try board.recoveryScene(for: book)
+                    _ = try library.openRecoveryCopy(value, of: book, workspace: workspace)
+                })
+            } else if board.status == .unreadable {
+                Button { board.restore() } label: {
+                    Label("重新读取笔记", systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }
@@ -495,7 +509,8 @@ extension WritingDesk {
         .font(.caption).padding(.horizontal, 6)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .frame(maxWidth: width, minHeight: 44)
-        .accessibilityIdentifier("view-zoom").accessibilityValue(Text(verbatim: String(board.zoomPercent)))
+        .accessibilityIdentifier("view-zoom")
+        .accessibilityValue(Text(verbatim: failed ? board.saveFailure.guidance : String(board.zoomPercent)))
     }
 
     private var centerInkButton: some View {
@@ -1004,5 +1019,34 @@ struct InkHistoryAvailability: ViewModifier {
 
     func body(content: Content) -> some View {
         content.disabled(!(action == .undo ? ink.canUndo : ink.canRedo))
+    }
+}
+
+private struct FailedNotebookSaveActions: View {
+    let reason: CanvasController.SaveFailure
+    let retry: () -> Void
+    let copy: () throws -> Void
+    @State private var failure: String?
+    var body: some View {
+        Menu {
+            Text(verbatim: reason.guidance)
+            if reason != .conflict { Button("重试保存", action: retry) }
+            Button("另存副本并打开") {
+                do { try copy() } catch {
+                    if (error as? CocoaError)?.code == .userCancelled {
+                        failure = String(localized: "请先结束正在进行的编辑、手势或录音，再另存副本。")
+                    } else {
+                        failure = String(localized: "未能保存副本。请保留当前笔记，不要退出应用。")
+                    }
+                }
+            }
+        } label: {
+            Label("处理保存失败", systemImage: "exclamationmark.circle")
+                .foregroundStyle(.red).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("notebook-save-recovery")
+        .alert("恢复副本", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("好") { failure = nil }
+        } message: { Text(verbatim: failure ?? "") }
     }
 }
