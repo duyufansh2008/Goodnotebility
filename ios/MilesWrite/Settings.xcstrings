@@ -2687,6 +2687,40 @@
         }
       }
     },
+    "撤销移除「%@」": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo removal of “%@”"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤銷移除「%@」"
+          }
+        }
+      }
+    },
+    "未命名笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untitled notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未命名筆記"
+          }
+        }
+      }
+    },
     "可以在「最近移除」中恢复。": {
       "extractionState": "manual",
       "localizations": {
