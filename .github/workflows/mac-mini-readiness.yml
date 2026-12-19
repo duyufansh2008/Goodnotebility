@@ -1,0 +1,52 @@
+name: Mac mini runner readiness
+on:
+  push:
+    branches: [ci/mac-mini-runner-pilot]
+    paths:
+      - '.github/workflows/mac-mini-readiness.yml'
+permissions:
+  contents: read
+concurrency:
+  group: mac-mini-readiness
+  cancel-in-progress: true
+jobs:
+  readiness:
+    if: github.event.repository.private
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    timeout-minutes: 5
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      PATH: /opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin
+    steps:
+      - name: Verify toolchain and mounted storage (no repository checkout)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 27.3'
+          xcodebuild -version | grep -Fx 'Build version 27C47'
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-build-version
+          mount | grep -F ' on /Volumes/CI-Storage ('
+          df -h / /Volumes/CI-Storage
+          df -Pk /Volumes/CI-Storage | awk 'NR == 2 { if ($4 < 64*1024*1024) exit 1 }'
+          test -d "$GITHUB_WORKSPACE"
+          workspace=$(cd "$GITHUB_WORKSPACE" && pwd -P)
+          case "$workspace" in /Volumes/CI-Storage/*) ;; *) echo 'Workspace is not on the CI volume'; exit 1;; esac
+          node --version
+          npm --version
+          jq --version
+          python3 --version
+          for tool in bun pod; do
+            if command -v "$tool" >/dev/null; then "$tool" --version; else echo "::warning::$tool not yet installed"; fi
+          done
+      - name: Confirm iPad runtime and boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl list runtimes --json | jq -e '.runtimes[] | select(.identifier == "com.apple.CoreSimulator.SimRuntime.iOS-27-3" and .buildversion == "24C64" and .isAvailable) | .name'
+          device=$(xcrun simctl list devices available --json | jq -er '.devices["com.apple.CoreSimulator.SimRuntime.iOS-27-3"][] | select(.name == "iPad Pro 13-inch (M4)") | .udid' | head -n 1)
+          test -n "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl list devices booted
