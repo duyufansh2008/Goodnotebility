@@ -3,6 +3,11 @@ name: iPad split XCTest pilot
 on:
   workflow_dispatch:
     inputs:
+      compile_jobs:
+        description: "单次模拟器编译并发数，6 和 8 仅供磁盘空间充足时对照"
+        type: choice
+        options: ['4', '5', '6', '8']
+        default: '5'
       sparse_plan_checkout:
         description: "Use a verified sparse checkout for the matrix planner only"
         type: boolean
@@ -155,14 +160,28 @@ jobs:
         id: build
         env:
           MILES_NATIVE_COMPILATION_CACHE: ${{ inputs.native_compilation_cache && 'true' || 'false' }}
+          COMPILE_JOBS: ${{ inputs.compile_jobs }}
         run: |
           set -euo pipefail
+          case "$COMPILE_JOBS" in
+            4|5) ;;
+            6|8)
+              [[ $(df -Pk "$HOME" | awk 'NR == 2 {print int($4/1024/1024)}') -ge 40 &&
+                 $(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print int($4/1024/1024)}') -ge 40 &&
+                 $(sysctl -n hw.physicalcpu) -ge "$COMPILE_JOBS" ]] || {
+                echo '高并发对照要求两卷各有至少 40 GiB 余量，且物理核心数足够。' >&2
+                exit 1
+              } ;;
+            *) exit 2 ;;
+          esac
           work=$(mktemp -d "$RUNNER_TEMP/split-build.XXXXXXXX")
           echo "work=$work" >> "$GITHUB_OUTPUT"
           spec=$(python3 ios/ci/split_pilot.py simulator)
           echo "$spec" >> "$GITHUB_OUTPUT"
           SIM_SPEC="${spec#simulator=}" python3 ios/ci/shard_schedule.py profile >> "$GITHUB_OUTPUT"
-          python3 ios/ci/sim_products.py build --sha "$GITHUB_SHA" --artifact "$work/products"
+          start=$SECONDS
+          python3 ios/ci/sim_products.py build --sha "$GITHUB_SHA" --artifact "$work/products" --jobs "$COMPILE_JOBS"
+          echo "编译并发 $COMPILE_JOBS，依赖解析、编译与归档共用 $((SECONDS-start)) 秒。" >> "$GITHUB_STEP_SUMMARY"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

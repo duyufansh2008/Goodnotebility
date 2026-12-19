@@ -44,7 +44,8 @@ env:
 jobs:
   plan:
     if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    # Git, plutil and the static XCTest inventory need no Xcode slot.
+    runs-on: [self-hosted, macOS, ARM64, miles-web]
     timeout-minutes: 10
     outputs:
       simulator: ${{ steps.route.outputs.simulator }}
