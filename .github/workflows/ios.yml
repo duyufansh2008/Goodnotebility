@@ -3,9 +3,19 @@ on:
   push:
     branches: [main, feature/write-ios, 'release/ios-*']
     tags: ['ios-v*']
-    paths: ['ios/**', '.github/workflows/ios.yml']
+    paths: &native-paths
+      - 'ios/**'
+      - '!ios/*.md'
+      - '!ios/ci/*.md'
+      - '!ios/NoteOCR/**/*.md'
+      - 'shared/tutor-prompts.json'
+      - '.github/workflows/ios.yml'
+      - 'tools/ci/pr_scope.py'
+      - 'tools/ci/mac-cache.sh'
+      - 'tools/ci/mac_host_preflight.py'
   pull_request:
-    paths: ['ios/**', '.github/workflows/ios.yml']
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths: *native-paths
   workflow_dispatch:
     inputs:
       unsigned_ipa:
@@ -26,23 +36,98 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
 jobs:
+  plan:
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    # Git, plutil and the static XCTest inventory need no Xcode slot.
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.batch.outputs.mode }}
+      simulator: ${{ steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'batch' && steps.batch.outputs.mode != 'draft' && steps.route.outputs.simulator == 'true') }}
+      device: ${{ steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'batch' && steps.batch.outputs.mode != 'draft' && steps.route.outputs.device == 'true') }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env: &checkout-auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select native checks for this merge
+        id: route
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || ( "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ) ]]; then
+            python3 -B tools/ci/pr_scope.py native
+            python3 -B ios/ci/check-test-plans.py
+          else
+            echo 'simulator=true' >> "$GITHUB_OUTPUT"
+            echo 'device=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 判断是否进入自动批量回归
+        id: batch
+        if: github.event_name == 'pull_request' && steps.route.outputs.simulator == 'true'
+        env:
+          BATCH_ENABLED: ${{ vars.MILES_AUTO_BATCH == 'true' }}
+        run: python3 -B tools/ci/batch_rules.py
+
+  enqueue:
+    needs: plan
+    if: needs.plan.outputs.mode == 'batch' && github.event_name == 'pull_request'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 3
+    permissions:
+      statuses: write
+    steps:
+      - name: 仅登记该 PR 的当前提交
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD" --silent \
+            -f context='iOS 批量回归' -f state=pending -f description="等待拼批 #$NUMBER" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
   simulator:
     # Never check out a fork PR on the repository's Xcode runner.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: xcode-27
+    needs: plan
+    if: needs.plan.outputs.simulator == 'true'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 45
+    outputs:
+      device_verified: ${{ steps.tests.outputs.device_verified }}
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     env:
-      IOS_SUITE: ${{ github.event_name == 'pull_request' && 'changed' || ((github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')) && 'preview') || 'full' }}
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
+      MILES_OVERLAP: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && needs.plan.outputs.device == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+      MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
+      IOS_SUITE: ${{ github.event_name == 'pull_request' && needs.plan.outputs.mode != 'full' && 'changed' || ((github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')) && 'preview') || 'full' }}
       PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
         with:
           persist-credentials: false
           fetch-depth: 2  # Keep both parents of the tested PR merge commit.
@@ -52,16 +137,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ios/ci/main-test-proof.sh
+      - name: Prepare isolated simulator build cache
+        if: steps.prior.outputs.run == ''
+        run: bash tools/ci/mac-cache.sh simulator
+      - name: Check trusted full PR evidence before main verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 -B ios/ci/offline_gate.py fetch
       - name: Test on iPad simulator
         id: tests
         if: steps.prior.outputs.run == ''
+        env:
+          MILES_ADAPTIVE: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+          MILES_CAS: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && vars.MILES_DISABLE_CAS != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         run: ios/ci/test.sh "$IOS_SUITE"
+      - name: Upload full PR receipt
+        if: github.event_name == 'pull_request' && steps.tests.outputs.receipt == 'true' && steps.tests.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: offline-pr-${{ github.run_attempt }}
+          path: ${{ steps.tests.outputs.dir }}/offline-receipt.json
+          if-no-files-found: error
+          retention-days: 3
       # The tag gate checks both this step and its job in the successful main push attempt.
       - name: Record verified full iPad XCTest
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && steps.tests.outcome == 'success'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && steps.tests.outcome == 'success' && steps.tests.outputs.reused == ''
         run: echo "Full simulator tests passed at $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - name: Save verified full iPad test counts
-        if: success() && env.IOS_SUITE == 'full' && steps.tests.outcome == 'success'
+        if: success() && env.IOS_SUITE == 'full' && steps.tests.outcome == 'success' && steps.tests.outputs.reused == ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: iPad-full-test-evidence-${{ github.run_attempt }}
@@ -87,6 +192,9 @@ jobs:
             ${{ steps.tests.outputs.dir }}/interop-fixture.mileswrite
           if-no-files-found: error
           retention-days: 7
+      - name: Release this job's generated files after collecting evidence
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
 
   build:
     # Ad Hoc signing uses a keychain. Queue concurrent sign requests, don't replace them.
@@ -95,11 +203,13 @@ jobs:
       group: ios-device-${{ github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main' && 'sign-main' || github.run_id }}
       queue: max
     # The Xcode runner only accepts PRs from branches in this repository.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: xcode-27
+    needs: [plan, simulator]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.device == 'true' }}
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
         with:
           persist-credentials: false
       - name: Select device verification or explicitly requested artifact
@@ -110,33 +220,18 @@ jobs:
         run: |
           mode=$(bash ios/ci/device-mode.sh)
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - run: xcodebuild -version
-      - name: Compare native icons and release history to web sources
-        run: |
-          node ios/ci/icons.mjs --check
-          node ios/ci/journal.mjs --check
-          node ios/ci/tutor.mjs --check
-      - name: Verify graph calculations and interchange
-        run: |
-          swiftc -typecheck -swift-version 6 -warnings-as-errors -strict-concurrency=complete ios/MilesWrite/Assistant/TutorPhotos.swift ios/MilesWrite/Settings/DiagnosticSamples.swift ios/MilesWrite/Sync/CloudBrowserAuthorization.swift
-          swiftc -swift-version 6 -warnings-as-errors -strict-concurrency=complete ios/MilesWrite/Ink/{GraphExpression,MathGraph,GraphSketch}.swift ios/MilesWrite/Assistant/TutorIntent.swift ios/ci/GraphChecks.swift -o "$RUNNER_TEMP/GraphChecks"
-          "$RUNNER_TEMP/GraphChecks"
-      - name: Check canvas input, colors and frame pacing on macOS
-        run: |
-          swiftc ios/MilesWrite/Ink/InkModel.swift ios/MilesWrite/Assistant/TutorPhotos.swift ios/MilesWrite/Settings/DiagnosticSamples.swift ios/ci/CanvasChecks.swift -o "$RUNNER_TEMP/CanvasChecks"
-          "$RUNNER_TEMP/CanvasChecks" "$RUNNER_TEMP/diagnostic-fixture.json"
-          node ios/ci/check-diagnostic.mjs "$RUNNER_TEMP/diagnostic-fixture.json"
-      - name: Check CI routing and signing validation with fixtures
-        run: |
-          python3 ios/ci/test_device_mode.py
-          python3 ios/ci/test_signing.py
-          python3 ios/ci/test_lanes.py
-          python3 ios/ci/test_pr_tests.py
-      - name: Check CocoaPods for device build
-        run: pod --version
+      - name: Check Xcode and prepare device dependencies
+        run: bash tools/ci/mac-cache.sh device
+      - name: Verify resources, graphs, canvas input, signing fixtures and CocoaPods
+        run: bash tools/ci/device-checks.sh
       - name: Verify unsigned device build without producing an IPA
-        if: steps.device.outputs.mode == 'verify'
+        if: steps.device.outputs.mode == 'verify' && (needs.simulator.result != 'success' || needs.simulator.outputs.device_verified != github.sha)
+        env:
+          MILES_CAS: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && vars.MILES_DISABLE_CAS != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         run: ios/ci/package.sh verify
+      - name: Confirm device verification in the same simulator job
+        if: steps.device.outputs.mode == 'verify' && needs.simulator.result == 'success' && needs.simulator.outputs.device_verified == github.sha
+        run: echo "本次运行已在模拟器测试期间完成当前提交的未签名设备与组件验证。" >> "$GITHUB_STEP_SUMMARY"
       - name: Build and verify unsigned device IPA
         if: steps.device.outputs.mode == 'unsigned'
         run: ios/ci/package.sh unsigned
@@ -158,15 +253,19 @@ jobs:
             ios/build/MilesWrite-${{ steps.device.outputs.mode }}.ipa.sha256
           if-no-files-found: error
           retention-days: 14
+      - name: Release this job's generated files after collecting evidence
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')
     needs: [build, simulator]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
         with:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -176,8 +275,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum -c MilesWrite-unsigned.ipa.sha256
-          flags=()
+          shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
+          flags=(--verify-tag)
           version="${GITHUB_REF_NAME#ios-v}"
           if [[ ! "$GITHUB_REF_NAME" =~ ^ios-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then flags+=(--prerelease); fi
           notes=$(mktemp)
@@ -193,6 +292,6 @@ jobs:
           fi
           printf '\n支持 iOS / iPadOS 17 及以上。IPA 未签名，安装前需自行签名。\n\n[更新日志](https://github.com/%s/blob/%s/ios/CHANGELOG.md) · [兼容性与使用说明](https://github.com/%s/blob/%s/ios/README.md)\n' \
             "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$notes"
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
             --title "Goodnotebility iOS $version" --notes-file "$notes" \
             MilesWrite-unsigned.ipa MilesWrite-unsigned.ipa.sha256

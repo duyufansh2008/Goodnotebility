@@ -135,7 +135,7 @@ final class AssistantTests: XCTestCase {
         XCTAssertEqual(stream.answer.utf16.count, 64_000, "An over-budget fragment must not be retained")
     }
 
-    func testNoRequestBeforeSendAndServerSchema() throws {
+    func testManagedRequestEndpointHeadersAndBodyLimit() throws {
         let request = try Tutor.request("ask", ["language": "zh-Hans", "question": "你好"], admin: "fixture-admin")
         XCTAssertEqual(request.url?.absoluteString, "https://miles.bar/write/api/admin/ask")
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Write-Subject"), "fixture-admin")
@@ -710,4 +710,74 @@ extension AssistantTests {
         XCTAssertThrowsError(try TutorDiagram.template(["layout": "line", "values": [1.0, Double.infinity]]))
     }
 
+}
+
+extension AssistantTests {
+    @MainActor
+    func testPermissionAndProviderDispatchOnlySendTheApprovedFieldsToTheCurrentReceiver() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let permissions = TutorPermissions(defaults: defaults)
+        let profile = try TutorProfile(endpoint: "https://provider.invalid", key: UUID().uuidString,
+                                       assistant: "model", naming: "title")
+        let receiver = profile.base.absoluteString
+        let question: TutorJSON = ["question": "public-fixture-1", "language": "en"]
+        let material: TutorJSON = ["question": "private-fixture-2", "pages": ["data:image/jpeg;base64,AAAA"],
+            "board": ["items": [["kind": "recording", "name": "recording-fixture"]]]]
+        var requests = [URLRequest]()
+        let disclosure = TutorDisclosure.content(material, naming: false)
+        XCTAssertEqual(disclosure, [.question, .materials, .transcript])
+        _ = try TutorProvider.payload(profile, naming: false, body: question)
+        XCTAssertTrue(requests.isEmpty)
+        enum Change { case none, workspace, recipient, revoke }
+        final class Context {
+            var scope = "guest"
+            var recipient: String
+            init(_ value: String) { recipient = value }
+        }
+        func dispatch(_ body: TutorJSON, allow: Bool, change: Change = .none) async throws {
+            let context = Context(receiver)
+            let data = TutorDisclosure.content(body, naming: false)
+            let verify = try await permissions.approve(data, scope: "guest", receiver: receiver, label: receiver,
+                validate: {
+                    guard context.scope == "guest", context.recipient == receiver else { throw CancellationError() }
+                }, prompt: { _, _ in
+                    switch change {
+                    case .workspace: context.scope = "other"
+                    case .recipient: context.recipient = "https://other.invalid"
+                    case .revoke: permissions.revoke("guest")
+                    case .none: break
+                    }
+                    return allow
+                })
+            _ = try await TutorProvider.respond(profile, naming: false, body: body, verify: verify, transport: { request in
+                requests.append(request)
+                return Data(#"{"choices":[{"message":{"role":"assistant","content":"ok"}}]}"#.utf8)
+            }, update: { _ in })
+        }
+        do { try await dispatch(material, allow: false); XCTFail("Denied") } catch is TutorError {}
+        for change in [Change.workspace, .recipient, .revoke] {
+            do { try await dispatch(material, allow: true, change: change); XCTFail("Stale route") }
+            catch is CancellationError {}
+            XCTAssertFalse(permissions.permits(disclosure, scope: "guest", receiver: receiver))
+        }
+        XCTAssertTrue(requests.isEmpty)
+        try await dispatch(question, allow: true)
+        XCTAssertEqual(requests.count, 1)
+        let sent = try XCTUnwrap(requests.first)
+        XCTAssertEqual(sent.url?.host, "provider.invalid")
+        let data = try XCTUnwrap(sent.httpBody)
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? TutorJSON)
+        let messages = try XCTUnwrap(payload["messages"] as? [TutorJSON])
+        let user = try XCTUnwrap(messages.last)
+        let content = String(decoding: try JSONSerialization.data(withJSONObject: user), as: UTF8.self)
+        XCTAssertTrue(content.contains("public-fixture-1"))
+        for token in ["recording-fixture", "data:image/", "private-fixture-2"] {
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(token))
+        }
+        permissions.revoke("guest")
+        do { try await dispatch(question, allow: false); XCTFail("Revoked") } catch is TutorError {}
+        XCTAssertEqual(requests.count, 1)
+    }
 }

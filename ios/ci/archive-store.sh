@@ -11,9 +11,8 @@ team=$2 build=$3 archive=$4
 [[ -d $(dirname "$archive") && -w $(dirname "$archive") ]] || exit 2
 cd "$(dirname "$0")/.."
 source_revision=$(bash ci/source-revision.sh)
-xcode_major=$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p')
-sdk=$(xcrun --sdk iphoneos --show-sdk-version)
-[[ $xcode_major =~ ^[0-9]+$ && ${sdk%%.*} =~ ^[0-9]+$ && $xcode_major -ge 26 && ${sdk%%.*} -ge 26 ]] || exit 2
+[[ $(xcodebuild -version | head -n 1) == 'Xcode 27.3' &&
+   $(xcrun --sdk iphoneos --show-sdk-version) == 27.3 ]] || { echo 'Xcode 27.3 with iOS SDK 27.3 required.' >&2; exit 2; }
 umask 077
 work=$(mktemp -d "${TMPDIR:-/tmp}/MilesWrite-store.XXXXXXXX")
 trap '[[ -z ${work:-} ]] || rm -rf -- "$work"' EXIT
