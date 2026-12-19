@@ -9,6 +9,7 @@ from pr_tests import DOMAINS, UI, UI_SUITES, UNIT
 from test_shards import partition
 
 EDITOR = f"{UI}/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard"
+TEXT_EDITOR = f"{UI}/SettingsNavigationTests/testCanvasTextCommitsAndUndoesFromPaper"
 PAIR = [f"{UI}/HomeTests/testNativeDemoAndOpenLocalBoard",
         f"{UI}/WritingTests/testFingerDrawUndoAndReopen"]
 UI_GROUPS = {"writing": "WritingTests", "settings": "SettingsNavigationTests", "home": "HomeTests"}
@@ -20,7 +21,7 @@ def selection(suite, part="0"):
     if suite == "smoke":
         filters = [f"{UNIT}/{method}" for method in SMOKE.read_text().splitlines()]
     elif suite == "editor":
-        filters = [EDITOR]
+        filters = [EDITOR, TEXT_EDITOR]
     elif suite == "pair":
         if part not in ("0", "1", "2"):
             raise ValueError("Unknown diagnostic part")

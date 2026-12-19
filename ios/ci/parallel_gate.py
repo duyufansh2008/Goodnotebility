@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import time
 
 from offline_gate import LIVE, inventory, promotion, require, sample, validate
@@ -37,6 +38,14 @@ def selected_cases(selectors, available):
     if not only:
         expected = available
     return expected
+
+
+def validate_log(log, summary, cases, report):
+    with log.open(errors="replace") as lines:
+        skipped = validate(summary, lines, cases)
+    report(f"iPad 核对 {len(cases)} 项，通过 {summary['passedTests']} 项，跳过 {len(skipped)} 项")
+    for case in skipped:
+        report(f"独立文件保护探测未通过，跳过 {case}")
 
 
 def device_env():
@@ -129,8 +138,7 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
         return status
     summary = json.loads(subprocess.check_output(
         ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
-    with log.open(errors="replace") as lines:
-        validate(summary, lines, cases)
+    validate_log(log, summary, cases, report)
     (out / "lane-0.json").write_text(json.dumps(summary))
     (out / "summary.json").write_text(json.dumps(summary))
     if prior:
@@ -139,3 +147,11 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
         with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
             print("device_verified=" + os.environ["GITHUB_SHA"], file=outputs)
     return 0
+
+
+if __name__ == "__main__":
+    # Legacy serial jobs and direct CLI runs do not enter run(). Apply the
+    # identical inventory gate to their xcresult before writing any evidence.
+    out = Path(sys.argv[1])
+    expected = selected_cases(sys.argv[2:], inventory())
+    validate_log(out / "xcodebuild.log", json.loads((out / "summary.json").read_text()), expected, print)

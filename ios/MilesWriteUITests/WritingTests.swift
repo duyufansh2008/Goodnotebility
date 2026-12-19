@@ -57,7 +57,7 @@ final class WritingTests: XCTestCase {
     }
 
     @MainActor
-    func testFingerDrawUndoAndReopen() {
+    func testFingerDrawUndoAndReopen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -74,6 +74,7 @@ final class WritingTests: XCTestCase {
         whiteboard.tap()
         let pencil = app.buttons["tool-pencil"].firstMatch
         XCTAssertTrue(pencil.appears(within: 8))
+        let boardID = try XCTUnwrap(UUID(uuidString: app.buttons["go-home"].firstMatch.value as? String ?? ""))
         XCTAssertTrue(app.buttons["note-page-count"].waitForNonExistence(timeout: 8))
         if !pencil.isSelected { pencil.tap() }
         pencil.tap()
@@ -123,7 +124,11 @@ final class WritingTests: XCTestCase {
         app.launch()
         let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-")).firstMatch
         XCTAssertTrue(recent.appears(within: 12))
-        recent.tap()
+        let identifier = "library-board-\(boardID)"
+        XCTAssertEqual(recent.identifier, identifier, "Edited whiteboard should sort first")
+        let saved = app.buttons[identifier].firstMatch
+        XCTAssertTrue(saved.becomesHittable(within: 8))
+        saved.tap()
         XCTAssertTrue(ink.appears(within: 10))
         XCTAssertEqual(zoom.value as? String, "13")
         XCTAssertEqual(ink.value as? String, "2")
@@ -132,7 +137,7 @@ final class WritingTests: XCTestCase {
 
 extension WritingTests {
     @MainActor
-    func testGraphToolEdgesAndInkDoNotDependOnLayerCount() {
+    private func openGraph(defaultSize: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -143,9 +148,33 @@ extension WritingTests {
         let graph = app.buttons["graph-tool"].firstMatch
         XCTAssertTrue(graph.appears(within: 12))
         graph.tap()
-        let place = app.buttons["默认大小"].firstMatch
-        XCTAssertTrue(place.appears(within: 6))
-        place.tap()
+        if defaultSize {
+            let place = app.buttons["默认大小"].firstMatch
+            XCTAssertTrue(place.appears(within: 6))
+            place.tap()
+        }
+        return app
+    }
+
+    @MainActor
+    private func revealApply(in app: XCUIApplication) -> XCUIElement {
+        let apply = app.buttons["graph-sketch-apply"].firstMatch
+        let forms = app.collectionViews.containing(.segmentedControl, identifier: "graph-sketch-mode")
+        XCTAssertTrue(forms.firstMatch.appears(within: 6))
+        // The form can recycle the picker as soon as a long review scrolls.
+        if let form = forms.allElementsBoundByAccessibilityElement.first {
+            for _ in 0..<3 {
+                if apply.exists && apply.isHittable { break }
+                form.swipeUp()
+            }
+        }
+        XCTAssertTrue(apply.becomesHittable(within: 8))
+        return apply
+    }
+
+    @MainActor
+    func testGraphToolEdgesAndInkDoNotDependOnLayerCount() {
+        let app = openGraph()
         let ink = app.buttons["graph-ink"].firstMatch
         XCTAssertTrue(ink.appears(within: 6))
         XCTAssertEqual(ink.value as? String, "黑色")
@@ -168,27 +197,18 @@ extension WritingTests {
             start.press(forDuration: 0.12, thenDragTo: end)
             XCTAssertEqual(ink.value as? String, "紫色")
         }
-        app.buttons["AI 整理草图"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["graph-sketch-apply"].firstMatch.appears(within: 8))
+        let tidy = app.buttons["AI 整理草图"].firstMatch
+        XCTAssertTrue(tidy.becomesHittable(within: 6))
+        tidy.tap()
+        XCTAssertTrue(app.buttons["沿稿描点"].firstMatch.appears(within: 8))
         XCTAssertTrue(app.staticTexts["全部草图"].firstMatch.exists ||
                       app.buttons["整理范围"].firstMatch.value as? String == "全部草图")
+        _ = revealApply(in: app)
     }
 
     @MainActor
     func testFormulaPadCanEraseWithoutClearingAndSwitchBackToWriting() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
-        app.launch()
-        let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.appears(within: 15))
-        create.tap()
-        let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.appears(within: 12))
-        graph.tap()
-        let place = app.buttons["默认大小"].firstMatch
-        XCTAssertTrue(place.appears(within: 6))
-        place.tap()
+        let app = openGraph()
         let formula = app.buttons["graph-formula"].firstMatch
         XCTAssertTrue(formula.appears(within: 6))
         formula.tap()
@@ -217,16 +237,7 @@ extension WritingTests {
 
     @MainActor
     func testSketchReviewSwitchesBetweenRecognitionAndTracingLocally() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
-        app.launch()
-        let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.appears(within: 15))
-        create.tap()
-        let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.appears(within: 12))
-        graph.tap()
+        let app = openGraph()
         let sketch = app.buttons["草图"].firstMatch
         XCTAssertTrue(sketch.appears(within: 6))
         sketch.tap()
@@ -236,32 +247,26 @@ extension WritingTests {
         let tidy = app.buttons["AI 整理草图"].firstMatch
         XCTAssertTrue(tidy.appears(within: 6))
         tidy.tap()
-        let accept = app.buttons["graph-sketch-apply"].firstMatch
-        XCTAssertTrue(accept.appears(within: 8))
+        let preview = app.descendants(matching: .any)["graph-sketch-preview"].firstMatch
+        XCTAssertTrue(preview.appears(within: 8))
         attachPreview(app, "Recognized sketch")
         let trace = app.buttons["沿稿描点"].firstMatch
         XCTAssertTrue(trace.appears(within: 5))
         trace.tap()
-        XCTAssertTrue(app.buttons["24"].firstMatch.appears(within: 5))
+        XCTAssertTrue(preview.hasValue("24", within: 6), "The fitted spline must contain the requested sample count")
+        let accept = revealApply(in: app)
         attachPreview(app, "Traced sketch")
         accept.tap()
         XCTAssertTrue(accept.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.navigationBars["数学助教"].firstMatch.waitForNonExistence(timeout: 6))
         app.buttons["graph-done"].firstMatch.tap()
         XCTAssertTrue(app.buttons["undo-action"].firstMatch.becomesEnabled(within: 6))
+        XCTAssertTrue(app.buttons["graph-tool"].firstMatch.hasValue("1", within: 6))
     }
 
     @MainActor
     func testGraphToolCreatesEditableBoardObject() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
-        app.launch()
-        let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.appears(within: 15))
-        create.tap()
-        let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.appears(within: 12))
-        graph.tap()
+        let app = openGraph(defaultSize: false)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.22))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.67))
         start.press(forDuration: 0.1, thenDragTo: end)
@@ -287,6 +292,11 @@ extension WritingTests {
         let undo = app.buttons["undo-action"].firstMatch
         XCTAssertTrue(undo.becomesEnabled(within: 6))
         undo.tap()
-        XCTAssertTrue(app.buttons["redo-action"].firstMatch.becomesEnabled(within: 6))
+        let graph = app.buttons["graph-tool"].firstMatch
+        XCTAssertTrue(graph.hasValue("0", within: 6))
+        let redo = app.buttons["redo-action"].firstMatch
+        XCTAssertTrue(redo.becomesEnabled(within: 6))
+        redo.tap()
+        XCTAssertTrue(graph.hasValue("1", within: 6))
     }
 }

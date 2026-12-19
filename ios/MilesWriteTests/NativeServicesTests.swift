@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import PencilKit
 @testable import MilesWrite
 
 private actor RelayRequestLedger {
@@ -405,17 +406,41 @@ final class NativeServicesTests: XCTestCase {
     func testRelayCancellationDoesNotPublishSuccessOrTryAnotherProtocol() async throws {
         let profile = try TutorProfile(endpoint: "https://api.example.com", key: "test-secret", assistant: "test", naming: "test")
         let response = relayFixture(search: true, annotations: true)
+        let ledger = RelayRequestLedger()
+        // Non-throwing stream intentionally lets a late successful reply through after cancellation.
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (replies, release) = AsyncStream<Void>.makeStream()
+        defer { signal.finish(); release.finish() }
         let task = Task {
-            try await TutorRelayWeb.verify(profile, exchange: { _ in
-                try await Task.sleep(for: .seconds(2))
+            defer { signal.finish() }
+            return try await TutorRelayWeb.verify(profile, exchange: { request in
+                await ledger.record(request)
+                signal.yield(())
+                for await _ in replies { break }
                 return .init(status: 200, content: response)
             })
         }
+        var first = started.makeAsyncIterator()
+        let received: Void? = await first.next()
+        XCTAssertNotNil(received)
         task.cancel()
+        release.finish()
         do {
             _ = try await task.value
             XCTFail("Canceled configuration should not verify")
         } catch is CancellationError {}
+        let requests = await ledger.requests
+        XCTAssertEqual(requests.count, 1)
+
+        do {
+            _ = try await TutorRelayWeb.verify(profile, validate: { throw CancellationError() }, exchange: { request in
+                await ledger.record(request)
+                return .init(status: 200, content: response)
+            })
+            XCTFail("Validation canceled before dispatch")
+        } catch is CancellationError {}
+        let final = await ledger.requests
+        XCTAssertEqual(final.count, 1)
     }
 
     func testApplePublicLookupAllowsOnlyOneAttempt() async throws {
@@ -771,7 +796,13 @@ final class NativeServicesTests: XCTestCase {
         let audio = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 7, count: 256)
         note.clips = [.init(duration: 1, audio: audio)]
         var board = Board.notebook()
-        board.blocks = [BoardBlock(kind: .recording, recording: note)]
+        board.blocks = [BoardBlock(kind: .recording, recording: note), BoardBlock(kind: .text, text: "portable")]
+        let path = (0...3).map { i in
+            PKStrokePoint(location: CGPoint(x: 4096 + i, y: 4096), timeOffset: Double(i) / 60,
+                          size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        board.drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .blue),
+            path: PKStrokePath(controlPoints: path, creationDate: Date()))])
         try old.store.save(board)
         let archive = try NotebookBackup.archive(try old.store.load())
         let date = Date(timeIntervalSince1970: 100), id = UUID()
@@ -779,7 +810,21 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertEqual(url.deletingLastPathComponent().standardizedFileURL.path, root.standardizedFileURL.path)
         XCTAssertThrowsError(try NotebookBackup.write(Data([0]), to: root, title: "../Test/📓", date: date, id: id))
         XCTAssertEqual(try Data(contentsOf: url), archive)
-        let second = try NotebookBackup.write(archive, to: root, title: "../Test/📓", date: date)
+        let before = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+        let retryID = UUID()
+        XCTAssertThrowsError(try NotebookBackup.write(archive, to: root, title: "../Test/📓", date: date, id: retryID,
+            stageWrite: { data, stage in
+                try data.prefix(data.count / 2).write(to: stage)
+                throw CocoaError(.fileWriteOutOfSpace)
+            })) { XCTAssertEqual(($0 as? CocoaError)?.code, .fileWriteOutOfSpace) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted(), before)
+        XCTAssertEqual(try Data(contentsOf: url), archive)
+        let second = try NotebookBackup.write(archive, to: root, title: "../Test/📓", date: date, id: retryID)
+        let retried = try NotebookBackup.read(second)
+        XCTAssertEqual(retried.blocks.first?.recording, note)
+        XCTAssertEqual(retried.blocks.last?.text, "portable")
+        XCTAssertEqual(retried.drawing.strokes.first?.path.count, path.count)
+        XCTAssertEqual(retried.pages, board.pages)
         XCTAssertNotEqual(url, second)
         let restored = try NotebookBackup.read(url)
         XCTAssertEqual(restored.blocks.first?.recording?.clips.first?.audio, audio)

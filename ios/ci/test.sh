@@ -86,6 +86,8 @@ full|preview)
   checks=("-skip-testing:$live_ocr")
   ;;
 esac
+# Preserve just the XCTest filters, before adding driver or package flags.
+selection=("${checks[@]}")
 export TEST_RUNNER_MILESWRITE_PREVIEWS=0
 if [[ "$suite" == preview ]]; then export TEST_RUNNER_MILESWRITE_PREVIEWS=1; fi
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
@@ -121,6 +123,12 @@ jq -e --argjson count "$count" '
   .result == "Passed" and .failedTests == 0 and (.passedTests | type == "number")
   and .passedTests > 0 and ($count == 0 or .passedTests == $count)
 ' "$out/summary.json" >/dev/null || { cat "$out/summary.json" >&2; exit 1; }
+
+if [[ "$suite" == preview || ( ( "$suite" == full || "$suite" == changed ) && ${MILES_ADAPTIVE:-} != true ) ]]; then
+  verification=$(python3 -B ci/parallel_gate.py "$out" "${selection[@]}")
+  printf '%s\n' "$verification"
+  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then printf '%s\n' "$verification" >> "$GITHUB_STEP_SUMMARY"; fi
+fi
 
 if [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"

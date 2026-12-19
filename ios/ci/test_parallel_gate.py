@@ -47,6 +47,8 @@ class Gates(unittest.TestCase):
         self.assertEqual(gate.validate(summary(3, 1), passed + [line(gate.WIDGET, "skipped")],
                                        cases | {gate.WIDGET}), [gate.WIDGET])
         for info, lines in [(summary(2), passed[:1]), (summary(2), passed + passed),
+                            (summary(2), [line(UNIT), line(gate.WIDGET)]),
+                            (summary(3), passed + [line(gate.WIDGET)]),
                             (summary(2, 1), [line(UI, "skipped"), line(UNIT)]),
                             (summary(1), passed), (dict(summary(2), failedTests=1), passed),
                             (dict(summary(2), expectedFailures=1), passed)]:
