@@ -1,5 +1,5 @@
 #!/bin/bash
-# Only the owner's fixed main workflow may install these two repository runners.
+# Only the owner's fixed main workflow may install these repository runners.
 set -euo pipefail
 set +x
 umask 077
@@ -29,10 +29,26 @@ if [[ "$1" == download ]]; then exit 0; fi
 
 registration=$LIGHT_REGISTRATION
 unset LIGHT_REGISTRATION
-for slot in 1 2; do
-  name="Goodnotebility-Light-$slot"
+case "${RUNNER_SETUP:-install}" in
+  install) slots=(1 2) ;;
+  install-simulator) slots=(simulator) ;;
+  *) exit 2 ;;
+esac
+for slot in "${slots[@]}"; do
+  if [[ "$slot" == simulator ]]; then
+    name=Goodnotebility-Simulator-2
+    # Keep this service out of legacy, signing and release workflows.
+    labels=miles-sim-2
+    gate="$volume/Goodnotebility-Simulator-Slots"
+    if [[ ! -e "$gate" ]]; then mkdir -m 700 "$gate"; fi
+    [[ -d "$gate" && -O "$gate" && ! -L "$gate" && "$(cd "$gate" && pwd -P)" == "$gate" ]]
+    [[ "$(stat -f %Lp "$gate")" == 700 ]]
+  else
+    name="Goodnotebility-Light-$slot"
+    labels="miles-light,miles-light-$slot"
+  fi
   root="$volume/$name"
-  echo "准备轻量运行器 $slot"
+  echo "准备运行器 $name"
   if [[ ! -e "$root" ]]; then
     stage=$(mktemp -d "$volume/.$name.XXXXXXXX")
     tar -xzf "$archive" -C "$stage"
@@ -45,7 +61,7 @@ for slot in 1 2; do
   [[ $(pwd -P) == "$root" && ! -L _work && ! -L .runner && ! -L .service ]]
   if [[ ! -e .runner ]]; then
     ACTIONS_RUNNER_INPUT_TOKEN="$registration" ./config.sh --unattended \
-      --url "https://github.com/$repo" --name "$name" --work _work --labels "miles-light,miles-light-$slot"
+      --url "https://github.com/$repo" --name "$name" --work _work --labels "$labels"
   fi
   jq -e --arg name "$name" --arg repo "https://github.com/$repo" \
     '.agentName == $name and .gitHubUrl == $repo and .workFolder == "_work"' .runner >/dev/null

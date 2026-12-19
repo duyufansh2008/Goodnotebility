@@ -1,2 +1,2 @@
 self-hosted-runner:
-  labels: [miles-ci, miles-web, miles-light, miles-light-1, miles-light-2]
+  labels: [miles-ci, miles-simulator, miles-sim-1, miles-sim-2, miles-web, miles-light, miles-light-1, miles-light-2]

@@ -18,9 +18,10 @@ concurrency:
 jobs:
   batch:
     if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 60
     env:
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
       BATCH_PRS: ${{ inputs.prs }}
       PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
@@ -49,7 +50,7 @@ jobs:
       - name: 验证完整离线用例与未签名设备构建
         id: tests
         env:
-          MILES_ADAPTIVE: ${{ vars.MILES_SERIAL != 'true' }}
+          MILES_ADAPTIVE: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') }}
         run: |
           python3 -B ios/ci/check-test-plans.py
           ios/ci/test.sh full
