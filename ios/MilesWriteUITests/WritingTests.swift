@@ -309,6 +309,7 @@ extension WritingTests {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["GOODNOTEBILITY_FILES_LIFECYCLE_UI_TEST"] = "1"
         app.launch()
 
         func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -399,7 +400,29 @@ extension WritingTests {
             tap(rows.firstMatch)
             let open = root.buttons["DOCPicker.actionButton"].firstMatch
             if open.isHittable && ["Open", "打开", "開啟"].contains(open.label) { tap(open) }
-            XCTAssertTrue(split.becomesHittable(within: 12))
+            let splitVisible = split.becomesHittable(within: 12)
+            if !splitVisible {
+                let trace = app.descendants(matching: .any)["ui-test-native-file-import-trace"].firstMatch
+                let allowed: Set<String> = [
+                    "began", "callbackEmpty", "callbackPicked", "callbackStale", "callbackPanelClosed", "callbackAccepted",
+                    "dismissCleared", "dismissPanelPresent", "finishNoSelection", "finishNoURL", "finishWrongDestination",
+                    "finishRejected", "finishAccepted", "loadRejected", "loadStarted", "loadResultStale",
+                    "pdfOne", "pdfTwo", "pdfOther", "notPDF", "splitAllowed", "splitUnavailable", "boardNotReady", "pageEditBlocked",
+                    "choiceSet", "placementSet", "noChoiceStaged", "choiceBindingCleared", "loadOrStageFailed", "failedButStale"
+                ]
+                var receipt = "unavailable"
+                if trace.exists, let value = trace.value as? String, value.utf8.count <= 600 {
+                    let events = value.components(separatedBy: " > ")
+                    if events.first == "began", events.count <= 24, events.allSatisfy(allowed.contains) {
+                        receipt = events.joined(separator: " > ")
+                    }
+                }
+                let attachment = XCTAttachment(string: receipt)
+                attachment.name = "Native Files import lifecycle (fixed events)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            XCTAssertTrue(splitVisible)
         }
         try openSyntheticPDF()
         tap(button("取消")) // Cancel the app's explicit split/import choice, not the system picker.

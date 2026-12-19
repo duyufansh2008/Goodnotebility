@@ -489,7 +489,15 @@ struct WritingDesk: View {
     private var deskWithDialogs: some View {
         deskWithSheets
             .confirmationDialog("讲义要怎样放进笔记？", isPresented: Binding(
-                get: { importedPDFChoice != nil && !importPickerDismissing }, set: { if !$0 && !importPickerDismissing { importedPDFChoice = nil } }
+                get: { importedPDFChoice != nil && !importPickerDismissing },
+                set: { presented in
+                    if !presented && !importPickerDismissing {
+                        #if DEBUG && targetEnvironment(simulator)
+                        if importedPDFChoice != nil { DeskFileImportTrace.record(.choiceBindingCleared) }
+                        #endif
+                        importedPDFChoice = nil
+                    }
+                }
             ), titleVisibility: .visible, presenting: importedPDFChoice) { choice in
                 if choice.allowsPDFPageInsertion {
                     Button("把 \(Documents.pageCount(choice.block)) 页插入笔记") { insertHandoutPages(choice) }
@@ -526,6 +534,13 @@ struct WritingDesk: View {
 
     var body: some View {
         deskWithDialogs
+            #if DEBUG && targetEnvironment(simulator)
+            .background(alignment: .topLeading) {
+                if DeskFileImportTrace.enabled {
+                    DeskFileImportTraceAnchor().frame(width: 1, height: 1)
+                }
+            }
+            #endif
             .onChange(of: phase) { _, next in
                 if next == .active {
                     OfflineMaintenance.cancel(); board.synchronizeAppearance()

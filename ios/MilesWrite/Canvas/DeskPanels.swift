@@ -79,8 +79,19 @@ extension WritingDesk {
         case .importFile:
             if let selection = fileImportSelection {
                 BoardFilePicker { url in
+                    #if DEBUG && targetEnvironment(simulator)
+                    DeskFileImportTrace.record(url == nil ? .callbackEmpty : .callbackPicked)
+                    #endif
                     guard panel == .importFile, var pending = fileImportSelection,
-                          pending.receive(url, id: selection.id) else { return }
+                          pending.receive(url, id: selection.id) else {
+                        #if DEBUG && targetEnvironment(simulator)
+                        DeskFileImportTrace.record(panel == .importFile ? .callbackStale : .callbackPanelClosed)
+                        #endif
+                        return
+                    }
+                    #if DEBUG && targetEnvironment(simulator)
+                    DeskFileImportTrace.record(.callbackAccepted)
+                    #endif
                     fileImportSelection = pending
                     panel = nil
                 }.ignoresSafeArea()
@@ -143,6 +154,9 @@ extension WritingDesk {
 
     func panelDidDismiss() {
         importPickerDismissing = false
+        #if DEBUG && targetEnvironment(simulator)
+        DeskFileImportTrace.record(panel == nil ? .dismissCleared : .dismissPanelPresent)
+        #endif
         if panel == nil { finishDeskFileImport() }
         shortcutQuery = ""
         searchResume = nil

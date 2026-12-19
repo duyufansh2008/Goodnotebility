@@ -623,6 +623,9 @@ extension WritingDesk {
         guard panel == nil, fileImportSelection == nil, fileImportJob == nil, !busy, !showLibrary,
               library.current.id == book.id, library.current.directory == book.directory,
               !account.workspaceLocked else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        DeskFileImportTrace.begin()
+        #endif
         filesOpen = false
         fileImportSelection = DeskFileImportSelection(context: backupContext, canvas: library.canvasID)
         panel = .importFile
@@ -652,18 +655,37 @@ extension WritingDesk {
     }
 
     func finishDeskFileImport() {
-        guard let selection = fileImportSelection else { return }
+        guard let selection = fileImportSelection else {
+            #if DEBUG && targetEnvironment(simulator)
+            DeskFileImportTrace.record(.finishNoSelection)
+            #endif
+            return
+        }
         fileImportSelection = nil
-        guard let url = selection.url else { return } // Cancellation is not an import error.
+        guard let url = selection.url else { // Cancellation is not an import error.
+            #if DEBUG && targetEnvironment(simulator)
+            DeskFileImportTrace.record(.finishNoURL)
+            #endif
+            return
+        }
         guard isCurrentImportDestination(selection) else {
+            #if DEBUG && targetEnvironment(simulator)
+            DeskFileImportTrace.record(.finishWrongDestination)
+            #endif
             discardPickedCopy(url)
             return
         }
         guard !busy, fileImportJob == nil, selection.context == backupContext, url.isFileURL else {
+            #if DEBUG && targetEnvironment(simulator)
+            DeskFileImportTrace.record(.finishRejected)
+            #endif
             discardPickedCopy(url)
             showFileImportRetry()
             return
         }
+        #if DEBUG && targetEnvironment(simulator)
+        DeskFileImportTrace.record(.finishAccepted)
+        #endif
         load(url, importedCopy: true, picker: selection)
     }
 
@@ -697,7 +719,15 @@ extension WritingDesk {
 
     func load(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false,
               picker: DeskFileImportSelection? = nil) {
-        guard url.isFileURL, !busy, !account.workspaceLocked, library.current.id == book.id else { return }
+        guard url.isFileURL, !busy, !account.workspaceLocked, library.current.id == book.id else {
+            #if DEBUG && targetEnvironment(simulator)
+            if picker != nil { DeskFileImportTrace.record(.loadRejected) }
+            #endif
+            return
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if picker != nil { DeskFileImportTrace.record(.loadStarted) }
+        #endif
         discardPendingPDFPages()
         busy = true
         let context = backupContext
@@ -737,17 +767,52 @@ extension WritingDesk {
                     }
                 } else {
                     let candidate = try await Documents.loadForPlacement(url, ownedTemporaryCopy: importedCopy)
-                    guard canFinishFileImport(picker, context: context) else { return }
+                    guard canFinishFileImport(picker, context: context) else {
+                        #if DEBUG && targetEnvironment(simulator)
+                        if picker != nil { DeskFileImportTrace.record(.loadResultStale) }
+                        #endif
+                        return
+                    }
                     if picker != nil {
                         let file = candidate.block
                         let insertsPage = file.kind == .pdf && board.pages != nil && Documents.pageCount(file) == 1
-                        guard board.ready, !insertsPage || board.canEditPages else { showFileImportRetry(); return }
+                        #if DEBUG && targetEnvironment(simulator)
+                        if DeskFileImportTrace.enabled {
+                            if file.kind == .pdf {
+                                // The already parsed metadata is enough; never reopen the PDF for telemetry.
+                                let pages = file.pdfSizes?.count
+                                DeskFileImportTrace.record(pages == 1 ? .pdfOne : (pages == 2 ? .pdfTwo : .pdfOther))
+                                DeskFileImportTrace.record(candidate.allowsPDFPageInsertion ? .splitAllowed : .splitUnavailable)
+                            } else { DeskFileImportTrace.record(.notPDF) }
+                        }
+                        #endif
+                        guard board.ready, !insertsPage || board.canEditPages else {
+                            #if DEBUG && targetEnvironment(simulator)
+                            DeskFileImportTrace.record(board.ready ? .pageEditBlocked : .boardNotReady)
+                            #endif
+                            showFileImportRetry()
+                            return
+                        }
                     }
                     try stageDocument(candidate)
+                    #if DEBUG && targetEnvironment(simulator)
+                    if picker != nil {
+                        if importedPDFChoice != nil { DeskFileImportTrace.record(.choiceSet) }
+                        else if staged != nil { DeskFileImportTrace.record(.placementSet) }
+                        else { DeskFileImportTrace.record(.noChoiceStaged) }
+                    }
+                    #endif
                 }
             } catch {
                 if canFinishFileImport(picker, context: context) {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if picker != nil { DeskFileImportTrace.record(.loadOrStageFailed) }
+                    #endif
                     board.issue = error.localizedDescription
+                } else {
+                    #if DEBUG && targetEnvironment(simulator)
+                    if picker != nil { DeskFileImportTrace.record(.failedButStale) }
+                    #endif
                 }
             }
         }
@@ -994,3 +1059,52 @@ struct BoardFilePicker: UIViewControllerRepresentable {
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(nil) }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// Temporary diagnostic for one native Files integration fixture. Never holds source data.
+@MainActor enum DeskFileImportTrace {
+    enum Event: String {
+        case began, callbackEmpty, callbackPicked, callbackStale, callbackPanelClosed, callbackAccepted
+        case dismissCleared, dismissPanelPresent, finishNoSelection, finishNoURL, finishWrongDestination
+        case finishRejected, finishAccepted, loadRejected, loadStarted, loadResultStale
+        case pdfOne, pdfTwo, pdfOther, notPDF, splitAllowed, splitUnavailable, boardNotReady, pageEditBlocked
+        case choiceSet, placementSet, noChoiceStaged, choiceBindingCleared, loadOrStageFailed, failedButStale
+    }
+    static let enabled = ProcessInfo.processInfo.environment["GOODNOTEBILITY_FILES_LIFECYCLE_UI_TEST"] == "1"
+    private static var events: [Event] = []
+
+    static func begin() {
+        guard enabled else { return }
+        events = [.began]
+    }
+
+    static func record(_ event: Event) {
+        guard enabled, !events.isEmpty, events.count < 24 else { return }
+        events.append(event)
+    }
+
+    static var value: String { events.map(\.rawValue).joined(separator: " > ") }
+}
+
+struct DeskFileImportTraceAnchor: UIViewRepresentable {
+    final class Anchor: UIView {
+        override var accessibilityValue: String? {
+            get { DeskFileImportTrace.value }
+            set {}
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.backgroundColor = .clear
+        anchor.isUserInteractionEnabled = false
+        anchor.isAccessibilityElement = true
+        anchor.accessibilityIdentifier = "ui-test-native-file-import-trace"
+        anchor.accessibilityLabel = "Native Files test lifecycle"
+        anchor.accessibilityTraits = .staticText
+        return anchor
+    }
+
+    func updateUIView(_ uiView: Anchor, context: Context) {}
+}
+#endif
