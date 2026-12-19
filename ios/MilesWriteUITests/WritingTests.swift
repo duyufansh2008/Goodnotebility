@@ -159,11 +159,14 @@ extension WritingTests {
     @MainActor
     private func revealApply(in app: XCUIApplication) -> XCUIElement {
         let apply = app.buttons["graph-sketch-apply"].firstMatch
-        if !apply.exists || !apply.isHittable {
-            // SketchReview is a lazy Form. Longer recognition results push the action below the fold.
-            let form = app.collectionViews.firstMatch
-            if form.exists { form.swipeUp() }
-            else { app.swipeUp() }
+        let forms = app.collectionViews.containing(.segmentedControl, identifier: "graph-sketch-mode")
+        XCTAssertTrue(forms.firstMatch.appears(within: 6))
+        // The form can recycle the picker as soon as a long review scrolls.
+        if let form = forms.allElementsBoundByAccessibilityElement.first {
+            for _ in 0..<3 {
+                if apply.exists && apply.isHittable { break }
+                form.swipeUp()
+            }
         }
         XCTAssertTrue(apply.becomesHittable(within: 8))
         return apply
@@ -244,16 +247,18 @@ extension WritingTests {
         let tidy = app.buttons["AI 整理草图"].firstMatch
         XCTAssertTrue(tidy.appears(within: 6))
         tidy.tap()
-        XCTAssertTrue(app.switches["叠加虚线原稿"].firstMatch.appears(within: 8))
+        let preview = app.descendants(matching: .any)["graph-sketch-preview"].firstMatch
+        XCTAssertTrue(preview.appears(within: 8))
         attachPreview(app, "Recognized sketch")
         let trace = app.buttons["沿稿描点"].firstMatch
         XCTAssertTrue(trace.appears(within: 5))
         trace.tap()
-        XCTAssertTrue(trace.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(preview.hasValue("24", within: 6), "The fitted spline must contain the requested sample count")
         let accept = revealApply(in: app)
         attachPreview(app, "Traced sketch")
         accept.tap()
         XCTAssertTrue(accept.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.navigationBars["数学助教"].firstMatch.waitForNonExistence(timeout: 6))
         app.buttons["graph-done"].firstMatch.tap()
         XCTAssertTrue(app.buttons["undo-action"].firstMatch.becomesEnabled(within: 6))
         XCTAssertTrue(app.buttons["graph-tool"].firstMatch.hasValue("1", within: 6))
