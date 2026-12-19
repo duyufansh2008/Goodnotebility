@@ -27,7 +27,12 @@ def download(command, **kwargs):
     # Only repeat a dependency fetch after a transport error. No build/test retries.
     for attempt in range(2):
         with tempfile.TemporaryFile() as log:
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=360, **kwargs)
+            try:
+                result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=360, **kwargs)
+            except subprocess.TimeoutExpired:
+                log.seek(0)
+                print(log.read().decode(errors="replace")[-2500:], flush=True)
+                raise
             log.seek(0)
             output = log.read().decode(errors="replace")
         if result.returncode == 0:
@@ -73,10 +78,12 @@ def warm(root):
         command = ["xcodebuild", "-resolvePackageDependencies", "-project", "MilesWrite.xcodeproj",
                    "-scheme", "MilesWrite", "-derivedDataPath", str(derived),
                    "-packageCachePath", os.environ["MILES_PACKAGE_CACHE_PATH"], "-skipPackageUpdates"]
+        if os.environ.get("https_proxy", "").startswith("http://127.0.0.1:"):
+            command.extend(["-scmProvider", "system"])
         if graph:
             command.append("-onlyUsePackageVersionsFromResolvedFile")
         stamp.unlink(missing_ok=True)
-        report(f"{label}开始准备 SwiftPM 依赖")
+        report(f"{label} 开始准备 SwiftPM 依赖")
         download(command)
         current, count, names = verify(derived, LOCK, PROJECT / "project.pbxproj")
         require(graph is None or graph == current, "package graph changed")
@@ -84,7 +91,7 @@ def warm(root):
         # The existing build driver reads this key only to skip remote updates.
         with stamp.open("x") as marker:
             marker.write(key)
-        report(f"{label}已解析 {count} 个远程包，核对直接依赖 {names}，依赖清单 {graph[:12]}")
+        report(f"{label} 已解析 {count} 个远程包，核对直接依赖 {names}，依赖清单 {graph[:12]}")
 
 
 def pods():
@@ -106,7 +113,8 @@ def pods():
 
 def main():
     env = os.environ
-    require(env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env["RECHECK_SUITE"] == "dependencies"
+    require(env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env["RECHECK_SUITE"] in {
+                "dependencies", "dependencies-1", "dependencies-2"}
             and env["GITHUB_SHA"] == subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
             "unexpected dependency job")
     scope = "main" if env["GITHUB_REF"] == "refs/heads/main" else "review"
@@ -118,6 +126,7 @@ def main():
         require(Path(env[key]).resolve() == dest, "unexpected cache location")
     report(f"只准备 {scope} 依赖，不构建、不启动模拟器、不产生测试结论")
     warm(root)
+    report("开始准备 CocoaPods 下载缓存")
     pods()
 
 

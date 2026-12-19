@@ -26,7 +26,7 @@ class Recheck(unittest.TestCase):
     def test_only_known_offline_cases_and_no_overlaps(self):
         choices = ["smoke", "editor", "home", "settings", "writing", "ink", "assistant", "sync", "documents", "pair"]
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ios-recheck.yml").read_text()
-        self.assertIn("options: [" + ", ".join(choices + ["dependencies"]) + "]", workflow)
+        self.assertIn("options: [" + ", ".join(choices + ["dependencies", "dependencies-1", "dependencies-2"]) + "]", workflow)
         self.assertIn("needs.plan.outputs.execute == 'true'", workflow)
         self.assertNotIn("contents: write", workflow)
         self.assertNotIn("package.sh", workflow)
