@@ -7,7 +7,16 @@ struct VoiceSettings: View {
 
     var body: some View {
         NavigationStack {
-            Form { VoicePreferences(voice: voice) }
+            Form {
+                if let take = voice.activeTakeForControls {
+                    Section {
+                        LiveRecordingCommands(voice: voice, take: take, paused: voice.paused)
+                    } header: {
+                        if voice.paused { Text("已暂停") } else { Text("正在录音") }
+                    }
+                }
+                VoicePreferences(voice: voice)
+            }
                 .navigationTitle("录音设置")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("完成") { voice.error = ""; dismiss() } }

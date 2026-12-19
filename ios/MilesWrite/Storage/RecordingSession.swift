@@ -203,6 +203,30 @@ final class RecordingSession: ObservableObject {
     var note: Recording? { item?.recording }
     func isCapturing(_ id: String) -> Bool { capturing && id == (appendID ?? targetID) }
 
+    // An exposed accessibility/menu action can run after an interruption or a
+    // different take has started. It must never mark a saved item or flip a
+    // newly resumed recorder because a stale menu still says "Resume".
+    enum ActiveCommand { case pause, resume, mark, finish }
+    var activeTakeForControls: String? { capturing && !targetID.isEmpty ? targetID : nil }
+
+    static func accepts(_ command: ActiveCommand, for expected: String, active: String?, paused: Bool) -> Bool {
+        guard !expected.isEmpty, active == expected else { return false }
+        switch command {
+        case .pause: return !paused
+        case .resume: return paused
+        case .mark, .finish: return true
+        }
+    }
+
+    func perform(_ command: ActiveCommand, for take: String) {
+        guard Self.accepts(command, for: take, active: activeTakeForControls, paused: paused) else { return }
+        switch command {
+        case .pause, .resume: togglePause()
+        case .mark: mark()
+        case .finish: finish()
+        }
+    }
+
     func savePlacement(_ block: BoardBlock) {
         guard isCapturing(block.id) else { return }
         placement = block.frame

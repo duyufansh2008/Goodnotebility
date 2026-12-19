@@ -501,6 +501,27 @@ struct VoiceShare: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
+/// The visible form and VoiceOver actions share native buttons and the same
+/// per-take guard. No global shortcuts intercept typing or Pencil input.
+@MainActor
+struct LiveRecordingCommands: View {
+    let voice: RecordingSession
+    let take: String
+    let paused: Bool
+
+    var body: some View {
+        if paused {
+            Button("继续录音", systemImage: "play.fill") { voice.perform(.resume, for: take) }
+                .accessibilityIdentifier("capture-resume")
+        } else {
+            Button("暂停录音", systemImage: "pause.fill") { voice.perform(.pause, for: take) }
+                .accessibilityIdentifier("capture-pause")
+        }
+        Button("标记重点", systemImage: "bookmark") { voice.perform(.mark, for: take) }
+            .accessibilityIdentifier("capture-mark")
+    }
+}
+
 struct RecordButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var voice: RecordingSession
@@ -509,10 +530,12 @@ struct RecordButton: View {
     let closePopups: () -> Void
 
     var body: some View {
+        let take = voice.activeTakeForControls
+        let paused = voice.paused
         Button {
             closePopups()
-            if voice.capturing { voice.finish() }
-            else { voice.begin() }
+            if let take { voice.perform(.finish, for: take) }
+            else if !voice.capturing && !voice.preparing { voice.begin() }
         } label: {
             Group {
                 if voice.capturing {
@@ -529,11 +552,18 @@ struct RecordButton: View {
         .disabled(voice.preparing || !voice.busy.isEmpty)
         .accessibilityIdentifier("record-audio")
         .accessibilityLabel(buttonLabel)
+        .accessibilityValue(take == nil ? Text(verbatim: "") :
+                            (paused ? Text("已暂停") : Text("正在录音")))
+        .accessibilityActions {
+            if let take { LiveRecordingCommands(voice: voice, take: take, paused: paused) }
+        }
         .contextMenu {
-            if voice.capturing {
-                Button("定位录音卡片") { voice.locateRecording() }
-                Button("暂停或继续") { voice.togglePause() }
-                Button("标记重点") { voice.mark() }
+            if let take {
+                Button("定位录音卡片") {
+                    guard voice.activeTakeForControls == take else { return }
+                    voice.locateRecording()
+                }
+                LiveRecordingCommands(voice: voice, take: take, paused: paused)
             }
             Button("录音设置") { voice.settings = true }
         }
