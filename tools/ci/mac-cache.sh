@@ -2,7 +2,7 @@
 # One persistent runner, one job at a time. No cache lives inside the checkout.
 set -euo pipefail
 umask 077
-[[ ${GITHUB_ACTIONS:-} == true && $RUNNER_OS == macOS && $RUNNER_ARCH == ARM64 ]]
+[[ ${GITHUB_ACTIONS:-} == true && $RUNNER_OS == macOS && $RUNNER_ARCH == ARM64 ]] || exit 1
 volume=/Volumes/CI-Storage
 mount | grep -F " on $volume (" >/dev/null
 for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE"; do
@@ -24,7 +24,7 @@ scope=review
 if [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF == refs/tags/ios-v* ]]; then scope=main; fi
 root="$RUNNER_TOOL_CACHE/Goodnotebility/v1/$scope"
 mkdir -p "$root"
-[[ "$(cd "$root" && pwd -P)" == "$volume/"* ]]
+[[ "$(cd "$root" && pwd -P)" == "$volume/"* ]] || exit 1
 echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
 case "$1" in
@@ -44,7 +44,7 @@ case "$1" in
     fi
     ;;
   web)
-    [[ $(node -p 'process.versions.node.split(".")[0]') == 26 ]]
+    [[ $(node -p 'process.versions.node.split(".")[0]') == 26 ]] || exit 1
     web="$root/web"
     mkdir -p "$web"
     bun="$web/bun-1.4.5"
@@ -52,13 +52,13 @@ case "$1" in
       archive="$RUNNER_TEMP/bun.tgz"
       curl -fsSL --retry 3 --max-time 180 --proto '=https' \
         https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.5.tgz -o "$archive"
-      [[ $(openssl dgst -sha512 -binary "$archive" | openssl base64 -A) == '4MIFXHmctH2EhAxLXm2/qxNtv17dFtLJylvaOCsrgq6KSqHTs6eW5YSrJjRbJxYUJaR901fsN8JfZOa+CsWpWQ==' ]]
+      [[ $(openssl dgst -sha512 -binary "$archive" | openssl base64 -A) == '4MIFXHmctH2EhAxLXm2/qxNtv17dFtLJylvaOCsrgq6KSqHTs6eW5YSrJjRbJxYUJaR901fsN8JfZOa+CsWpWQ==' ]] || exit 1
       mkdir -p "$bun"
       tar -xzf "$archive" -C "$RUNNER_TEMP" package/bin/bun
       mv "$RUNNER_TEMP/package/bin/bun" "$bun/bun"
     fi
     export PATH="$bun:$PATH" BUN_INSTALL_CACHE_DIR="$web/packages"
-    [[ $(bun --version) == 1.4.5 ]]
+    [[ $(bun --version) == 1.4.5 ]] || exit 1
     echo "$bun" >> "$GITHUB_PATH"
     {
       echo "BUN_INSTALL_CACHE_DIR=$BUN_INSTALL_CACHE_DIR"

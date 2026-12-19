@@ -38,7 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number || inputs.number }}
         run: |
-          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]]
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || exit 1
           gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/pr.json"
           sha=$(jq -er '.head.sha' "$RUNNER_TEMP/pr.json")
           echo "sha=$sha" >> "$GITHUB_OUTPUT"

@@ -47,7 +47,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
           case "$GITHUB_EVENT_NAME" in
             merge_group)
               jq -e --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" '
@@ -55,9 +55,9 @@ jobs:
                 .merge_group.head_sha == $sha and .merge_group.head_ref == $ref
               ' "$GITHUB_EVENT_PATH" >/dev/null ;;
             push)
-              [[ "$GITHUB_REF_NAME" =~ ^ci/merge-preview/pr-([1-9][0-9]*)/([0-9a-f]{40})$ ]]
+              [[ "$GITHUB_REF_NAME" =~ ^ci/merge-preview/pr-([1-9][0-9]*)/([0-9a-f]{40})$ ]] || exit 1
               number="${BASH_REMATCH[1]}"
-              [[ "${BASH_REMATCH[2]}" == "$GITHUB_SHA" ]]
+              [[ "${BASH_REMATCH[2]}" == "$GITHUB_SHA" ]] || exit 1
               python3 ios/ci/merge_candidate.py verify --pr "$number" --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
               echo "pr=$number" >> "$GITHUB_OUTPUT" ;;
             *) exit 1 ;;

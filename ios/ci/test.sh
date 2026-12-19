@@ -30,7 +30,7 @@ if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
   kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
     'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
   device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$kind" "$runtime")
-  [[ "$device" =~ ^[A-Fa-f0-9-]{36}$ ]]
+  [[ "$device" =~ ^[A-Fa-f0-9-]{36}$ ]] || exit 1
   cleanup_device() {
     xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
     xcrun simctl delete "$device"

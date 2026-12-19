@@ -48,10 +48,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == duyufansh2008/Goodnotebility && "$GITHUB_REF" == refs/heads/main ]]
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == duyufansh2008/Goodnotebility && "$GITHUB_REF" == refs/heads/main ]] || exit 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          [[ "$current" == "$GITHUB_SHA" ]]
+          [[ "$current" == "$GITHUB_SHA" ]] || exit 1
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   plan:
@@ -212,7 +212,7 @@ jobs:
           PLAN_ATTEMPT: ${{ needs.plan.outputs.attempt }}
         run: |
           set -euo pipefail
-          [[ "$PRODUCT_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" == "$PRODUCT_ATTEMPT" && "$GITHUB_RUN_ATTEMPT" == "$PLAN_ATTEMPT" ]]
+          [[ "$PRODUCT_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" == "$PRODUCT_ATTEMPT" && "$GITHUB_RUN_ATTEMPT" == "$PLAN_ATTEMPT" ]] || exit 1
           work=$(mktemp -d "$RUNNER_TEMP/split-shard.XXXXXXXX")
           echo "work=$work" >> "$GITHUB_OUTPUT"
           python3 ios/ci/test_shards.py plan --mode full > "$work/plan.json"
@@ -233,7 +233,7 @@ jobs:
           PRODUCT_SHA256: ${{ needs.products.outputs.sha256 }}
         run: |
           set -euo pipefail
-          [[ "$PRODUCT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$PRODUCT_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
           python3 ios/ci/split_pilot.py run "$WORK"
       - name: Remove this shard's temporary simulator
         if: always() && steps.setup.outputs.work != ''

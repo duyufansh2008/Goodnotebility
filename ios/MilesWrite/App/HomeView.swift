@@ -730,23 +730,7 @@ private struct PersonalShelf: View {
                         .frame(width: min(270, max(216, width * 0.26)))
                     Divider()
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if !showsSidebar { header(compact: width <= 570) }
-                        shelfHeading(compact: width <= 570)
-                        if !showsSidebar {
-                            questionButton
-                            if !inventory.categories.isEmpty { filters(inventory) }
-                        }
-                        shelf(visible: inventory.visible, categories: inventory.categories, compact: width <= 570,
-                              singleColumn: width < 320 || typeSize.isAccessibilitySize)
-                    }
-                    .padding(.horizontal, width <= 570 ? 16 : 24)
-                    .padding(.top, width <= 570 ? 12 : 20)
-                    .padding(.bottom, 48)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .scrollPosition(id: scrollTarget(ids: inventory.visibleIDs, first: inventory.visible.first?.id), anchor: .top)
+                shelfScroll(inventory, width: width, showsSidebar: showsSidebar)
             }
         }
         .buttonStyle(.plain)
@@ -790,6 +774,29 @@ private struct PersonalShelf: View {
         .alert("Goodnotebility", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(failure ?? "") }
+    }
+
+    private func shelfScroll(_ inventory: ShelfInventory, width: CGFloat, showsSidebar: Bool) -> some View {
+        let compact = width <= 570
+        let singleColumn = width < 320 || typeSize.isAccessibilitySize
+        let target = scrollTarget(ids: inventory.visibleIDs, first: inventory.visible.first?.id)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if !showsSidebar { header(compact: compact) }
+                shelfHeading(compact: compact)
+                if !showsSidebar {
+                    questionButton
+                    if !inventory.categories.isEmpty { filters(inventory) }
+                }
+                shelf(visible: inventory.visible, categories: inventory.categories,
+                      compact: compact, singleColumn: singleColumn)
+            }
+            .padding(.horizontal, compact ? 16 : 24)
+            .padding(.top, compact ? 12 : 20)
+            .padding(.bottom, 48)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollPosition(id: target, anchor: .top)
     }
 
     private func shelfHeading(compact: Bool) -> some View {

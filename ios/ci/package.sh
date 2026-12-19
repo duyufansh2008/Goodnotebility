@@ -14,7 +14,7 @@ artifact="MilesWrite-$mode.ipa"
 # All IPA exports, signing material and local builds stay in disposable directories.
 if [[ $mode == verify && -n ${MILES_DEVICE_CACHE:-} ]]; then
   work="$MILES_DEVICE_CACHE"
-  [[ "$work" == "${RUNNER_TOOL_CACHE:?}/Goodnotebility/v1/"*/Xcode-27C47/device && -n "$source_revision" ]]
+  [[ "$work" == "${RUNNER_TOOL_CACHE:?}/Goodnotebility/v1/"*/Xcode-27C47/device && -n "$source_revision" ]] || exit 1
   mkdir -p "$work"
   key=$( { git ls-tree -r HEAD -- Podfile Podfile.lock MilesWrite.xcodeproj ci/package.sh; pod --version; } |
     shasum -a 256 | cut -d' ' -f1)
@@ -102,10 +102,10 @@ check_product() {
   expect_plist "$plist" CFBundleVersion "${GITHUB_RUN_NUMBER:-1}"
   xcrun lipo "$product/$executable" -verify_arch arm64
   if [[ $mode != adhoc ]]; then
-    [[ ! -e "$product/_CodeSignature" && ! -e "$product/embedded.mobileprovision" ]]
+    [[ ! -e "$product/_CodeSignature" && ! -e "$product/embedded.mobileprovision" ]] || exit 1
     if codesign -d "$product" 2>/dev/null; then echo "Unexpected signature in $executable" >&2; exit 1; fi
   else
-    [[ -s "$product/embedded.mobileprovision" ]]
+    [[ -s "$product/embedded.mobileprovision" ]] || exit 1
   fi
 }
 check_product "$app" bar.miles.MilesWrite MilesWrite
@@ -113,13 +113,13 @@ check_product "$widget" bar.miles.MilesWrite.StudyWidget StudyWidget
 if [[ $mode == adhoc ]]; then codesign --verify --deep --strict "$app"; fi
 expect_plist "$widget/Info.plist" NSExtension.NSExtensionPointIdentifier com.apple.widgetkit-extension
 app_version=$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")
-[[ -n "$app_version" ]]
+[[ -n "$app_version" ]] || exit 1
 expect_plist "$widget/Info.plist" CFBundleShortVersionString "$app_version"
-[[ -d "$app/MLKitDigitalInkRecognition_resource.bundle" ]]
+[[ -d "$app/MLKitDigitalInkRecognition_resource.bundle" ]] || exit 1
 cmp ../shared/tutor-prompts.json "$app/tutor-prompts.json"
 math="$app/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math"
-[[ -s "$math.otf" && $(plutil -extract version raw "$math.plist") == 1.3 ]]
-[[ -n "$(plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist")" ]]
+[[ -s "$math.otf" && $(plutil -extract version raw "$math.plist") == 1.3 ]] || exit 1
+[[ -n "$(plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist")" ]] || exit 1
 if [[ $mode == verify ]]; then
   echo 'Verified unsigned device app and widget; no IPA created.'
   exit 0
