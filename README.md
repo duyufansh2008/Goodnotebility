@@ -45,7 +45,7 @@ bun run dev --host 127.0.0.1 --port 5173 --strictPort
 
 ### iPhone 和 iPad
 
-在 macOS 上用 Xcode 27.1 打开工程，选择 `MilesWrite` 方案和 iOS 17 或更高版本的模拟器，按 ⌘R 运行。工程名和应用标识沿用旧版，详见 [iOS 指南](ios/README.md)。
+在 macOS 上用 Xcode 27.3 打开工程，选择 `MilesWrite` 方案和 iOS 17 或更高版本的模拟器，按 ⌘R 运行。工程名和应用标识沿用旧版，详见 [iOS 指南](ios/README.md)。
 
 ```bash
 open ios/MilesWrite.xcodeproj

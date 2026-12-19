@@ -39,14 +39,14 @@ final class WritingTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
         let home = app.buttons["go-home"].firstMatch
         let picker = app.buttons["board-picker"].firstMatch
         let handle = app.descendants(matching: .any)["toolbar-handle"].firstMatch
-        XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        XCTAssertTrue(home.becomesHittable(within: 10))
+        XCTAssertTrue(picker.becomesHittable(within: 5))
+        XCTAssertTrue(handle.appears(within: 5))
         let initial = [home.frame, picker.frame]
         func checkCorner(file: StaticString = #filePath, line: UInt = #line) {
             for (button, expected) in zip([home, picker], initial) {
@@ -80,7 +80,7 @@ final class WritingTests: XCTestCase {
         checkCorner()
         pencil.tap()
         let palette = app.switches["finger-input"].firstMatch
-        XCTAssertTrue(palette.waitForExistence(timeout: 5))
+        XCTAssertTrue(palette.appears(within: 5))
         checkCorner()
         pencil.tap()
         XCTAssertTrue(palette.waitForNonExistence(timeout: 5))
@@ -88,7 +88,7 @@ final class WritingTests: XCTestCase {
     }
 
     @MainActor
-    func testFingerDrawUndoAndReopen() {
+    func testFingerDrawUndoAndReopen() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -96,21 +96,22 @@ final class WritingTests: XCTestCase {
         // The primary shelf action creates a paged notebook. The neighboring
         // menu creates the infinite board needed to exercise native ink at 13%.
         let more = app.buttons["library-create-more"].firstMatch
-        XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertTrue(more.becomesHittable(within: 15))
         more.tap()
         // Some UIKit menu presentations expose the action label, not its ID.
         let whiteboard = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
             "library-create-whiteboard", "新建无限白板")).firstMatch
-        XCTAssertTrue(whiteboard.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        XCTAssertTrue(whiteboard.becomesHittable(within: 10), app.debugDescription)
         whiteboard.tap()
         let pencil = app.buttons["tool-pencil"].firstMatch
-        XCTAssertTrue(pencil.waitForExistence(timeout: 8))
+        XCTAssertTrue(pencil.appears(within: 8))
+        let boardID = try XCTUnwrap(UUID(uuidString: app.buttons["go-home"].firstMatch.value as? String ?? ""))
         XCTAssertTrue(app.buttons["note-page-count"].waitForNonExistence(timeout: 8))
         if !pencil.isSelected { pencil.tap() }
         pencil.tap()
         let finger = app.switches["finger-input"].firstMatch
         attachPreview(app, "Brush palette")
-        XCTAssertTrue(finger.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(finger.appears(within: 6), app.debugDescription)
         if (finger.value as? String) == "1" { pencil.tap() }
         else { finger.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.5)).tap() }
         XCTAssertTrue(finger.waitForNonExistence(timeout: 4), app.debugDescription)
@@ -118,20 +119,20 @@ final class WritingTests: XCTestCase {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.58))
         start.press(forDuration: 0.08, thenDragTo: end)
         let ink = app.descendants(matching: .any)["writing-surface"].firstMatch
-        XCTAssertTrue(ink.waitForExistence(timeout: 4))
+        XCTAssertTrue(ink.appears(within: 4))
         XCTAssertEqual(ink.value as? String, "1")
         let undo = app.buttons["undo-action"].firstMatch
-        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(undo.becomesEnabled(within: 5))
         attachPreview(app, "Stroke")
         undo.tap()
         XCTAssertEqual(ink.value as? String, "0", app.debugDescription)
         let redo = app.buttons["redo-action"].firstMatch
-        XCTAssertTrue(redo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(redo.becomesEnabled(within: 5))
         redo.tap()
-        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(undo.becomesEnabled(within: 5))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)], timeout: 6), .completed)
         let zoom = app.buttons["view-zoom"].firstMatch
-        XCTAssertTrue(zoom.waitForExistence(timeout: 4))
+        XCTAssertTrue(zoom.appears(within: 4))
         ink.pinch(withScale: 1.8, velocity: 1.3)
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", "100"), object: zoom)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 4), .completed)
@@ -153,9 +154,13 @@ final class WritingTests: XCTestCase {
         app.terminate()
         app.launch()
         let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-")).firstMatch
-        XCTAssertTrue(recent.waitForExistence(timeout: 12))
-        recent.tap()
-        XCTAssertTrue(ink.waitForExistence(timeout: 10))
+        XCTAssertTrue(recent.appears(within: 12))
+        let identifier = "library-board-\(boardID)"
+        XCTAssertEqual(recent.identifier, identifier, "Edited whiteboard should sort first")
+        let saved = app.buttons[identifier].firstMatch
+        XCTAssertTrue(saved.becomesHittable(within: 8))
+        saved.tap()
+        XCTAssertTrue(ink.appears(within: 10))
         XCTAssertEqual(zoom.value as? String, "13")
         XCTAssertEqual(ink.value as? String, "2")
     }
@@ -163,31 +168,55 @@ final class WritingTests: XCTestCase {
 
 extension WritingTests {
     @MainActor
-    func testGraphToolEdgesAndInkDoNotDependOnLayerCount() {
+    private func openGraph(defaultSize: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
         let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        XCTAssertTrue(graph.appears(within: 12))
         graph.tap()
-        let place = app.buttons["默认大小"].firstMatch
-        XCTAssertTrue(place.waitForExistence(timeout: 6))
-        place.tap()
+        if defaultSize {
+            let place = app.buttons["默认大小"].firstMatch
+            XCTAssertTrue(place.appears(within: 6))
+            place.tap()
+        }
+        return app
+    }
+
+    @MainActor
+    private func revealApply(in app: XCUIApplication) -> XCUIElement {
+        let apply = app.buttons["graph-sketch-apply"].firstMatch
+        let forms = app.collectionViews.containing(.segmentedControl, identifier: "graph-sketch-mode")
+        XCTAssertTrue(forms.firstMatch.appears(within: 6))
+        // The form can recycle the picker as soon as a long review scrolls.
+        if let form = forms.allElementsBoundByAccessibilityElement.first {
+            for _ in 0..<3 {
+                if apply.exists && apply.isHittable { break }
+                form.swipeUp()
+            }
+        }
+        XCTAssertTrue(apply.becomesHittable(within: 8))
+        return apply
+    }
+
+    @MainActor
+    func testGraphToolEdgesAndInkDoNotDependOnLayerCount() {
+        let app = openGraph()
         let ink = app.buttons["graph-ink"].firstMatch
-        XCTAssertTrue(ink.waitForExistence(timeout: 6))
+        XCTAssertTrue(ink.appears(within: 6))
         XCTAssertEqual(ink.value as? String, "黑色")
         ink.tap()
         let purple = app.buttons["graph-ink-4"].firstMatch
-        XCTAssertTrue(purple.waitForExistence(timeout: 5))
+        XCTAssertTrue(purple.appears(within: 5))
         purple.tap()
         XCTAssertTrue(purple.waitForNonExistence(timeout: 5))
         for name in ["直线", "抛物线", "擦除", "草图"] {
             let button = app.buttons[name].firstMatch
-            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            XCTAssertTrue(button.appears(within: 5))
             XCTAssertGreaterThanOrEqual(button.frame.width, 44)
             XCTAssertGreaterThanOrEqual(button.frame.height, 44)
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.22)).tap()
@@ -199,32 +228,23 @@ extension WritingTests {
             start.press(forDuration: 0.12, thenDragTo: end)
             XCTAssertEqual(ink.value as? String, "紫色")
         }
-        app.buttons["AI 整理草图"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["graph-sketch-apply"].firstMatch.waitForExistence(timeout: 8))
+        let tidy = app.buttons["AI 整理草图"].firstMatch
+        XCTAssertTrue(tidy.becomesHittable(within: 6))
+        tidy.tap()
+        XCTAssertTrue(app.buttons["沿稿描点"].firstMatch.appears(within: 8))
         XCTAssertTrue(app.staticTexts["全部草图"].firstMatch.exists ||
                       app.buttons["整理范围"].firstMatch.value as? String == "全部草图")
+        _ = revealApply(in: app)
     }
 
     @MainActor
     func testFormulaPadCanEraseWithoutClearingAndSwitchBackToWriting() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
-        app.launch()
-        let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
-        create.tap()
-        let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.waitForExistence(timeout: 12))
-        graph.tap()
-        let place = app.buttons["默认大小"].firstMatch
-        XCTAssertTrue(place.waitForExistence(timeout: 6))
-        place.tap()
+        let app = openGraph()
         let formula = app.buttons["graph-formula"].firstMatch
-        XCTAssertTrue(formula.waitForExistence(timeout: 6))
+        XCTAssertTrue(formula.appears(within: 6))
         formula.tap()
-        let pad = app.descendants(matching: .any)["formula-ink"].firstMatch
-        XCTAssertTrue(pad.waitForExistence(timeout: 8))
+        let pad = app.scrollViews["formula-ink"].firstMatch
+        XCTAssertTrue(pad.appears(within: 8))
         func drag(_ start: CGVector, _ end: CGVector) {
             pad.coordinate(withNormalizedOffset: start).press(forDuration: 0.15,
                 thenDragTo: pad.coordinate(withNormalizedOffset: end))
@@ -248,58 +268,43 @@ extension WritingTests {
 
     @MainActor
     func testSketchReviewSwitchesBetweenRecognitionAndTracingLocally() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
-        app.launch()
-        let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
-        create.tap()
-        let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.waitForExistence(timeout: 12))
-        graph.tap()
+        let app = openGraph()
         let sketch = app.buttons["草图"].firstMatch
-        XCTAssertTrue(sketch.waitForExistence(timeout: 6))
+        XCTAssertTrue(sketch.appears(within: 6))
         sketch.tap()
         let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.58))
         let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.42))
         a.press(forDuration: 0.12, thenDragTo: b)
         let tidy = app.buttons["AI 整理草图"].firstMatch
-        XCTAssertTrue(tidy.waitForExistence(timeout: 6))
+        XCTAssertTrue(tidy.appears(within: 6))
         tidy.tap()
-        let accept = app.buttons["graph-sketch-apply"].firstMatch
-        XCTAssertTrue(accept.waitForExistence(timeout: 8))
+        let preview = app.descendants(matching: .any)["graph-sketch-preview"].firstMatch
+        XCTAssertTrue(preview.appears(within: 8))
         attachPreview(app, "Recognized sketch")
         let trace = app.buttons["沿稿描点"].firstMatch
-        XCTAssertTrue(trace.waitForExistence(timeout: 5))
+        XCTAssertTrue(trace.appears(within: 5))
         trace.tap()
-        XCTAssertTrue(app.buttons["24"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(preview.hasValue("24", within: 6), "The fitted spline must contain the requested sample count")
+        let accept = revealApply(in: app)
         attachPreview(app, "Traced sketch")
         accept.tap()
         XCTAssertTrue(accept.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.navigationBars["数学助教"].firstMatch.waitForNonExistence(timeout: 6))
         app.buttons["graph-done"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["undo-action"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        XCTAssertTrue(app.buttons["undo-action"].firstMatch.becomesEnabled(within: 6))
+        XCTAssertTrue(app.buttons["graph-tool"].firstMatch.hasValue("1", within: 6))
     }
 
     @MainActor
     func testGraphToolCreatesEditableBoardObject() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
-        app.launch()
-        let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
-        create.tap()
-        let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.waitForExistence(timeout: 12))
-        graph.tap()
+        let app = openGraph(defaultSize: false)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.22))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.67))
         start.press(forDuration: 0.1, thenDragTo: end)
         let done = app.buttons["graph-done"].firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        XCTAssertTrue(done.appears(within: 6))
         let line = app.buttons["直线"].firstMatch
-        XCTAssertTrue(line.waitForExistence(timeout: 6))
+        XCTAssertTrue(line.appears(within: 6))
         line.tap()
         let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.54))
         let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.32))
@@ -312,12 +317,17 @@ extension WritingTests {
         }
         captureBoard("Graph on board")
         let surface = app.descendants(matching: .any)["writing-surface"].firstMatch
-        XCTAssertTrue(surface.waitForExistence(timeout: 6))
+        XCTAssertTrue(surface.appears(within: 6))
         surface.pinch(withScale: 1.45, velocity: 1.5)
         captureBoard("Graph after zoom")
         let undo = app.buttons["undo-action"].firstMatch
-        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        XCTAssertTrue(undo.becomesEnabled(within: 6))
         undo.tap()
-        XCTAssertTrue(app.buttons["redo-action"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        let graph = app.buttons["graph-tool"].firstMatch
+        XCTAssertTrue(graph.hasValue("0", within: 6))
+        let redo = app.buttons["redo-action"].firstMatch
+        XCTAssertTrue(redo.becomesEnabled(within: 6))
+        redo.tap()
+        XCTAssertTrue(graph.hasValue("1", within: 6))
     }
 }

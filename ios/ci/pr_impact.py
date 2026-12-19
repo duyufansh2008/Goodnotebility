@@ -6,6 +6,7 @@ by merely living next to a reviewed file. Cross-domain edits always use full.
 
 # Stems of existing files reviewed for this route (not glob patterns).
 SOURCES = {
+    "App": frozenset(("HomeCopy", "HomeView", "ShelfThumbnail")),
     "Assistant": frozenset((
         "AssistantBlocks AssistantInteractive AssistantPanel AssistantService "
         "AssistantTools AssistantWorkbook OnDeviceTutor QuestionBoard QuestionIntake "
@@ -23,6 +24,7 @@ SOURCES = {
     "Documents": frozenset((
         "DocsImport DocsPackage DocsReader DocsRender Notability"
     ).split()),
+    "Journal": frozenset(("JournalCanvas", "JournalModel", "JournalView")),
     "Settings": frozenset((
         "DeviceReport DiagnosticSamples PerformanceDiagnostics ReleaseNotice "
         "SettingsScreen SettingsTutorial VersionSettings"

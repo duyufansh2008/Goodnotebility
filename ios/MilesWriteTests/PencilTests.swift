@@ -930,7 +930,7 @@ extension PencilTests {
     }
 
     @MainActor
-    func testIdleMonitorAndNativeDrawingTools() async throws {
+    func testNativeDrawingTools() throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
         let c = CanvasController(store: BoardStore(url: path))
@@ -945,18 +945,61 @@ extension PencilTests {
         XCTAssertEqual((c.canvas.tool as? PKInkingTool)?.inkType, .marker)
         c.instrument = .eraser
         XCTAssertTrue(c.canvas.tool is PKEraserTool)
-        c.meter.tick(lowPower: false)
-        XCTAssertTrue(c.meter.driving)
-        try await Task.sleep(for: .milliseconds(500))
-        XCTAssertFalse(c.meter.driving)
-        XCTAssertEqual(c.meter.fps, 0)
-        c.meter.setActive(false)
-        c.meter.tick(lowPower: false)
-        XCTAssertFalse(c.meter.driving)
+    }
+
+    @MainActor
+    func testIdleMonitorStopsAndReactivates() async throws {
+        let meter = FrameMonitor()
+        meter.observePower()
+        defer { meter.stop() }
+        meter.tick(lowPower: false)
+        XCTAssertTrue(meter.driving)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while meter.driving && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(meter.driving)
+        XCTAssertEqual(meter.fps, 0)
+        meter.setActive(false)
+        meter.tick(lowPower: false)
+        XCTAssertFalse(meter.driving)
+        meter.setActive(true)
+        meter.tick(lowPower: false)
+        XCTAssertTrue(meter.driving)
     }
 }
 
 extension PencilTests {
+    @MainActor
+    func testGraphCanBeSelectedEditedUndoneRedoneAndReopened() throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString).appending(path: "graph.mwpk")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let creator = makeBoard(url)
+        let item = try MathGraph.market.block(BoardBlock(kind: .image, frame: .init(x: 0, y: 0, width: 560, height: 320)))
+        creator.apply(item)
+        creator.save()
+        XCTAssertEqual(creator.status, .saved)
+        // An insertion and an edit in the same run loop form one UndoManager group.
+        // Select the saved object in a new editing session with its own undo stack.
+        let editor = makeBoard(url)
+        let placed = try XCTUnwrap(editor.blocks.first)
+        XCTAssertEqual(placed.id, item.id)
+        editor.selected = placed.id
+        var graph = try XCTUnwrap(placed.mathGraph)
+        let previous = graph.width
+        graph.width = previous * 1.25
+        editor.apply(try graph.block(placed), centerNew: false)
+        XCTAssertEqual(editor.blocks.first?.mathGraph?.width, graph.width)
+        editor.undo()
+        XCTAssertEqual(editor.blocks.first?.mathGraph?.width, previous)
+        editor.redo()
+        editor.save()
+        let reopened = makeBoard(url)
+        XCTAssertEqual(reopened.blocks.map(\.id), [placed.id])
+        XCTAssertEqual(reopened.blocks.first?.frame, placed.frame)
+        XCTAssertEqual(reopened.blocks.first?.mathGraph, graph)
+    }
+
     @MainActor func testEditableMathGraphSurvivesBothBoardFormatsAndPDF() throws {
         let graph = MathGraph.market
         let frame = CGRect(x: 220, y: 230, width: 540, height: 360)
