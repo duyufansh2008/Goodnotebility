@@ -18,7 +18,7 @@ check_space() {
     exit 1
   fi
 }
-check_space "$HOME" "System volume" 16
+check_space "$HOME" "System volume" 15
 check_space "$volume" "CI volume" 20
 scope=review
 if [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF == refs/tags/ios-v* ]]; then scope=main; fi

@@ -18,8 +18,10 @@ bundle="$out/Test.xcresult"
 printf 'XCTest %s: %s\n' "$suite" "$out"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'dir=ios/%s\n' "$out" >> "$GITHUB_OUTPUT"; fi
 
+driver=(xcodebuild)
 derived=build/TestData
 if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
+  driver=(python3 ci/cached_xcodebuild.py)
   derived="$MILES_SIMULATOR_CACHE/DerivedData"
   mkdir -p "$derived"
   if [[ -d "$derived/Build" ]]; then echo 'Reusing simulator DerivedData'; fi
@@ -81,7 +83,7 @@ if [[ "$suite" == preview ]]; then export TEST_RUNNER_MILESWRITE_PREVIEWS=1; fi
 if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then
   checks+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH")
 fi
-xcodebuild test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
+"${driver[@]}" test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
   -derivedDataPath "$derived" -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
 

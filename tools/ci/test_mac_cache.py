@@ -23,7 +23,7 @@ class MacCache(unittest.TestCase):
                         GITHUB_ACTIONS="true", RUNNER_OS="macOS", RUNNER_ARCH="ARM64",
                         RUNNER_TOOL_CACHE=str(self.volume), RUNNER_TEMP=str(self.volume),
                         GITHUB_WORKSPACE=str(self.volume), GITHUB_REF="refs/heads/main",
-                        GITHUB_ENV=str(self.env_file), SYS_GIB="16", CI_GIB="20")
+                        GITHUB_ENV=str(self.env_file), SYS_GIB="15", CI_GIB="20")
         for tool, script in {
             "mount": 'echo "fixture on ${RUNNER_TOOL_CACHE%/*} (apfs)"',
             "df": '''n=$CI_GIB
@@ -49,7 +49,7 @@ echo "fixture 0 0 $((n * 1024 * 1024))"''',
         self.assertIsNotNone(self.prepare("device"))
         other = self.volume / "symlink"
         other.symlink_to(self.root, target_is_directory=True)
-        for env in [dict(CI_GIB="19"), dict(SYS_GIB="15"), dict(RUNNER_TEMP=str(other)),
+        for env in [dict(CI_GIB="19"), dict(SYS_GIB="14"), dict(RUNNER_TEMP=str(other)),
                     dict(GITHUB_WORKSPACE=str(self.root)), dict(RUNNER_ARCH="X64")]:
             with self.subTest(env=env):
                 self.assertIsNone(self.prepare("device", **env))

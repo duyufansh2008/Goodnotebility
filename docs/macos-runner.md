@@ -22,7 +22,7 @@ GitHub Actions 接收事件、调度、保存日志和必要产物。所有任�
 - 运行器会保留本机文件。工作流条件无法阻止拥有写权限的人更改工作流。只给受信任的人写权限。建议使用独立的非管理员 CI 账户，隔离个人钥匙串。开放仓库或允许不受信任的贡献者前，先移除这台运行器。参见 [GitHub 自托管安全说明](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)。
 - 当前统一使用 Apple Silicon、Xcode 27.3 (27C47)、模拟器 SDK 27.3 (24C60)、iOS 27.3 runtime (24C64)，保留一台名为 `iPad Pro 13-inch (M4)` 的模板设备。命令只用工作流的 `DEVELOPER_DIR`，不切换系统的 Xcode。
 - 工具包括 Node.js 26、Homebrew 的 `gh`、`jq`、`cocoapods`、`python@3.13`、`icu4c`（提供 uconv）。网页任务校验并在本地准备 Bun 1.4.5。检出使用本次任务的令牌，禁用交互，不保存凭据。
-- 工作目录、工具目录和临时目录必须位于 `/Volumes/CI-Storage`。开始重任务前，`tools/ci/mac-cache.sh` 检查挂载点、真实路径和空间。系统卷至少留 16 GiB，CI 卷至少留 20 GiB。空间不足时停止启动任务，不清理其他数据。iOS 任务还用 `tools/ci/mac_host_preflight.py` 核对工具链、CPU 和内存。
+- 工作目录、工具目录和临时目录必须位于 `/Volumes/CI-Storage`。开始重任务前，`tools/ci/mac-cache.sh` 检查挂载点、真实路径和空间。启动时要求系统卷至少空余 15 GiB，CI 卷至少空余 20 GiB。常规设备验证与模拟器运行时，每 10 秒复查一次。系统卷低于 10 GiB 或 CI 卷低于 8 GiB 时会停止本次 Xcode 命令。空间不足时停止启动任务，不清理其他数据。iOS 任务还用 `tools/ci/mac_host_preflight.py` 核对工具链、CPU 和内存。
 - 主工程从本地 `NoteOCR` 包链接同一份 iOS 静态推理库。版本及校验值见[依赖来源](../ios/NoteOCR/Vendor/sherpa-onnx/README.md)。避免解析上游多平台清单里带无效资源链接的 macOS 包。
 - macOS 上 Playwright WebKit 26.6 在重载并销毁后台 GPU 设备时崩溃。仅该 CI 浏览器使用画板已有的主线程 GPU 回退，仍执行重载、离线和笔迹断言。该结果不覆盖 WebKit 的后台 GPU 路径。Chromium 和产品运行时不变。
 
@@ -37,7 +37,7 @@ GitHub Actions 接收事件、调度、保存日志和必要产物。所有任�
 | 设备编译 | 普通验证保留独立的设备 DerivedData 和 CocoaPods 工程。工程、打包脚本、Podfile、锁文件或 pod 版本变化会重建该工程 | 同步最新源码，编译并检查本次应用和组件 |
 | 手动分片、诊断、IPA | 可以使用依赖下载缓存 | 诊断、分片生产和 IPA 仍用新构建目录。分片间仅传同次运行的受检产物。签名仍限手动 main 请求 |
 
-首次构建、依赖或工具链变化都可能触发重新下载或编译。Xcode 决定哪些目标可以增量构建。测试结果沿用原先的验证规则，只有标签任务能按同提交、同次运行的完整主分支记录复用 XCTest 证明。
+首次构建、依赖或工具链变化都可能触发重新下载或编译。常规验证限制 Xcode 同时执行五个构建操作。上次构建成功、工程和依赖定义未变且 SwiftPM 的解析状态仍在时，跳过远端更新检查。Xcode 决定哪些目标可以增量构建。测试结果沿用原先的验证规则，只有标签任务能按同提交、同次运行的完整主分支记录复用 XCTest 证明。
 
 ## 核验和维护
 

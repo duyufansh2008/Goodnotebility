@@ -66,6 +66,9 @@ build=(xcodebuild -workspace "$work/device/MilesWrite.xcworkspace" -scheme Miles
 if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then
   build+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH")
 fi
+if [[ $mode == verify && -n ${MILES_DEVICE_CACHE:-} ]]; then
+  build=(python3 ci/cached_xcodebuild.py "${build[@]:1}")
+fi
 if [[ $mode != adhoc ]]; then
   "${build[@]}" build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
   app="$work/DerivedData/Build/Products/Release-iphoneos/MilesWrite.app"
