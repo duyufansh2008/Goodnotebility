@@ -67,7 +67,7 @@ enum NotebookBackup {
     /// Caller holds the selected folder's security scope for the entire operation.
     /// Stage on the destination volume and move (never replace) after a successful write.
     static func write(_ data: Data, to folder: URL, title: String, date: Date = Date(), id: UUID = UUID(),
-                      stageWrite: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .withoutOverwriting) }) throws -> URL {
+                      stageWrite: @escaping (Data, URL) throws -> Void = { try $0.write(to: $1, options: .withoutOverwriting) }) throws -> URL {
         try Task.checkCancellation()
         let attributes = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard attributes.isDirectory == true, attributes.isSymbolicLink != true else { throw CocoaError(.fileWriteNoPermission) }

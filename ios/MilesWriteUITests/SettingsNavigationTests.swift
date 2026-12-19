@@ -44,8 +44,9 @@ final class SettingsNavigationTests: XCTestCase {
         }
         XCTAssertFalse(app.buttons["text-done"].exists)
         XCTAssertFalse(app.buttons["text-cancel"].exists)
-        editor.typeText("Miles")
-        XCTAssertEqual(editor.value as? String, "Miles")
+        let term = "Miles\(Int.random(in: 100000...999999))"
+        editor.typeText(term)
+        XCTAssertEqual(editor.value as? String, term)
         capture("Inline text")
         button("tool-pencil").tap() // no confirmation or second toolbar tap
         XCTAssertTrue(editor.waitForNonExistence(timeout: 4))
@@ -56,6 +57,19 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertTrue(redo.becomesEnabled(within: 4))
         redo.tap()
         XCTAssertTrue(undo.becomesEnabled(within: 4))
+        // A redone edit must reach the searchable notebook, including a return to the same query.
+        button("go-home").tap()
+        button("library-search").tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.becomesHittable(within: 8))
+        field.tap()
+        field.typeText(term)
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", term)).firstMatch
+        XCTAssertTrue(row.becomesHittable(within: 12))
+        row.tap()
+        button("返回搜索结果").tap()
+        XCTAssertTrue(field.hasValue(term, within: 8))
+        XCTAssertTrue(row.becomesHittable(within: 10))
     }
 
     @MainActor
@@ -260,7 +274,7 @@ extension SettingsNavigationTests {
         XCTAssertTrue(app.buttons["chat-minimize"].waitForNonExistence(timeout: 6))
         XCTAssertEqual(app.state, .runningForeground)
         button("tool-search").tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.appears(within: 8))
         for manual in ["数学与经济学作图", "AI 整理草图", "AI 模型", "搜索画板", "chat-capture"] {
             XCTAssertFalse(app.buttons[manual].firstMatch.exists, "Unexpected front-row control: \(manual)")
         }
@@ -379,7 +393,7 @@ extension SettingsNavigationTests {
         let preview = app.navigationBars["版本预览"].firstMatch
         XCTAssertTrue(preview.appears(within: 8))
         let restore = preview.buttons["history-preview-restore"].firstMatch
-        XCTAssertTrue(restore.wait(for: \.isEnabled, toEqual: true, timeout: 12))
+        XCTAssertTrue(restore.becomesEnabled(within: 12))
         tap(restore)
         XCTAssertTrue(containsText("另存到当前空间？").appears(within: 8))
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@",

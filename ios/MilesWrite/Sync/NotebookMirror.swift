@@ -42,6 +42,7 @@ struct MirrorReceipt: Codable {
     /// A server acknowledgement can outlive a crash before the receipt write.
     /// Re-check identity before adopting the remote tag. Never re-upload a match.
     static func reconcile(_ remote: MirrorHead?, previous: String?, snapshot: ICloudBackupSnapshot,
+                          isolation: isolated (any Actor)? = #isolation,
                           verify: () async throws -> Void, persist: (MirrorHead) throws -> Void) async throws -> Bool {
         if let remote, remote.id == snapshot.book, remote.hash == snapshot.digest,
            remote.name == snapshot.title, remote.bytes == snapshot.data.count {

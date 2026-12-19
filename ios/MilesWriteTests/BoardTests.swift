@@ -2034,12 +2034,16 @@ extension BoardTests {
             for point in [BoardStore.WritePoint.checkpoint, .journal] {
                 store = BoardStore(url: store.url.deletingLastPathComponent().appending(path: UUID().uuidString))
                 let block = BoardBlock(kind: .text, text: "before")
-                try store.save(Board(drawing: sample(), blocks: [block]))
+                let rect = CGRect(x: 0, y: 0, width: 240, height: 300)
+                let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { $0.beginPage() }
+                let pdf = BoardBlock(kind: .pdf, frame: rect, data: data, pdfSizes: [rect.size])
+                try store.save(Board(drawing: sample(), blocks: [block, pdf]))
                 let old = try store.journalFiles()
                 let fail = OSAllocatedUnfairLock(initialState: true)
                 let attempts = OSAllocatedUnfairLock(initialState: 0)
                 store.beforeWrite = { actual in
-                    guard actual == point, fail.withLock({ $0 }) else { return }
+                    guard fail.withLock({ $0 }) else { return }
+                    if attempts.withLock({ $0 }) == 0, actual != point { return }
                     attempts.withLock { $0 += 1 }
                     throw CocoaError(code)
                 }
@@ -2069,16 +2073,31 @@ extension BoardTests {
                 XCTAssertEqual(attempts.withLock { $0 }, 1)
                 XCTAssertEqual(try store.journalFiles(), old)
                 XCTAssertEqual(try store.load().drawing.strokes.count, 1)
-                XCTAssertEqual(try store.load().blocks.map(\.text), ["before"])
+                XCTAssertEqual(try store.load().blocks.first?.text, "before")
+                XCTAssertEqual(try store.load().blocks.last?.data, data)
+                // Switching notebooks requires a synchronous checkpoint, even after a journal failure.
+                editor.save()
+                XCTAssertEqual(editor.status, .failed)
+                XCTAssertEqual(attempts.withLock { $0 }, 2)
+                XCTAssertEqual(try store.journalFiles(), old)
+                editor.saveForInactivity()
+                let limit = ContinuousClock.now + .seconds(5)
+                while attempts.withLock({ $0 }) < 3 && ContinuousClock.now < limit {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                XCTAssertEqual(attempts.withLock { $0 }, 3)
+                XCTAssertEqual(try store.journalFiles(), old)
                 let text = point == .checkpoint ? "after" : "before"
                 let count = point == .journal ? 2 : 1
-                XCTAssertEqual(editor.blocks.map(\.text), [text])
+                XCTAssertEqual(editor.blocks.first?.text, text)
                 XCTAssertEqual(editor.drawing.strokes.count, count)
                 fail.withLock { $0 = false }
                 editor.save()
                 XCTAssertEqual(editor.status, .saved)
                 let saved = try store.load()
-                XCTAssertEqual(saved.blocks.map(\.text), [text])
+                XCTAssertEqual(saved.blocks.map(\.id), [block.id, pdf.id])
+                XCTAssertEqual(saved.blocks.first?.text, text)
+                XCTAssertEqual(saved.blocks.last?.data, data)
                 XCTAssertEqual(saved.drawing.strokes.count, count)
             }
         }

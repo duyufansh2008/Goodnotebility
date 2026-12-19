@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import PencilKit
 @testable import MilesWrite
 
 private actor RelayRequestLedger {
@@ -795,7 +796,13 @@ final class NativeServicesTests: XCTestCase {
         let audio = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 7, count: 256)
         note.clips = [.init(duration: 1, audio: audio)]
         var board = Board.notebook()
-        board.blocks = [BoardBlock(kind: .recording, recording: note)]
+        board.blocks = [BoardBlock(kind: .recording, recording: note), BoardBlock(kind: .text, text: "portable")]
+        let path = (0...3).map { i in
+            PKStrokePoint(location: CGPoint(x: 4096 + i, y: 4096), timeOffset: Double(i) / 60,
+                          size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        board.drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .blue),
+            path: PKStrokePath(controlPoints: path, creationDate: Date()))])
         try old.store.save(board)
         let archive = try NotebookBackup.archive(try old.store.load())
         let date = Date(timeIntervalSince1970: 100), id = UUID()
@@ -813,7 +820,11 @@ final class NativeServicesTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted(), before)
         XCTAssertEqual(try Data(contentsOf: url), archive)
         let second = try NotebookBackup.write(archive, to: root, title: "../Test/📓", date: date, id: retryID)
-        XCTAssertEqual(try NotebookBackup.read(second).blocks.first?.recording, note)
+        let retried = try NotebookBackup.read(second)
+        XCTAssertEqual(retried.blocks.first?.recording, note)
+        XCTAssertEqual(retried.blocks.last?.text, "portable")
+        XCTAssertEqual(retried.drawing.strokes.first?.path.count, path.count)
+        XCTAssertEqual(retried.pages, board.pages)
         XCTAssertNotEqual(url, second)
         let restored = try NotebookBackup.read(url)
         XCTAssertEqual(restored.blocks.first?.recording?.clips.first?.audio, audio)

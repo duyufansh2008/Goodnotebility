@@ -419,8 +419,14 @@ final class DocsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = BoardStore(url: folder.appending(path: "original.mwpk"))
         let original = BoardBlock(kind: .text, text: "unchanged")
-        try store.save(Board(blocks: [original]))
+        let points = (0...3).map { index in
+            PKStrokePoint(location: CGPoint(x: 4096 + index, y: 4096), timeOffset: Double(index) / 60,
+                          size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .red), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        try store.save(Board(drawing: PKDrawing(strokes: [stroke]), blocks: [original]))
         let files = try store.journalFiles()
+        let contents = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
         let board = CanvasController(store: store)
         board.view.frame = CGRect(x: 0, y: 0, width: 740, height: 560)
         board.view.layoutIfNeeded()
@@ -444,6 +450,9 @@ final class DocsTests: XCTestCase {
             XCTAssertEqual(board.blocks, [original])
             XCTAssertEqual(try store.journalFiles(), files)
             XCTAssertFalse(board.undoManager?.canUndo == true)
+            XCTAssertEqual(board.drawing.strokes.count, 1)
+            try FileManager.default.removeItem(at: url)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), contents)
         }
         let pdf = folder.appending(path: "test.pdf")
         let bytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 300))
@@ -462,7 +471,10 @@ final class DocsTests: XCTestCase {
         XCTAssertEqual(board.blocks.map(\.id), [original.id, item.block.id])
         board.undo()
         board.save()
-        XCTAssertEqual(try store.load().blocks, [original])
+        let reopened = try store.load()
+        XCTAssertEqual(reopened.blocks, [original])
+        XCTAssertEqual(reopened.drawing.strokes.count, 1)
+        XCTAssertEqual(reopened.drawing.strokes.first?.path.count, points.count)
         XCTAssertEqual(try Data(contentsOf: pdf), bytes)
     }
 }

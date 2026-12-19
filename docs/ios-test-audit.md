@@ -19,7 +19,7 @@
 | A18 | BoardTests 中的 NotebookChunkLab | 五项实验存储验证仍纳入全量。正式历史恢复单独查看 SettingsNavigationTests。 |
 | A20、A21 | PencilTests、ci/parallel_gate.py | 空闲停表及重新激活与工具类型分开。核对方法集合、结果包与跳过项。 |
 | B04、B05 | BoardTests、ICloudAutoBackupTests | 合成短音频恢复失败保留草稿。保存后清理前崩溃不重复追加。云端加载期间换号、换空间或取消均不写入。 |
-| B08、B09 | SearchTests、NotebookMirrorTests | 同词命中保留页码、录音小数秒和返回位置。过期查询与目录隔离。服务器已确认时只补本地回执，换版不采纳。 |
+| B08、B09 | SettingsNavigationTests、SearchTests、NotebookMirrorTests | 重做纸上文字后从书架搜索、打开结果再返回，核对查询和结果。另用同词命中检查页码、录音小数秒和返回位置。过期查询与目录隔离。服务器已确认时只补本地回执，换版不采纳。 |
 
 ## 需单列证据的设备专项
 
