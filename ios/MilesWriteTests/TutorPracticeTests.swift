@@ -368,10 +368,12 @@ extension TutorPracticeTests {
         ]
 
         let primary: [QuestionFilter] = [.all, .unanswered, .due, .screened]
-        XCTAssertEqual(Array(QuestionFilter.displayOrder.prefix(primary.count)), primary)
-        XCTAssertEqual(Array(QuestionFilter.displayOrder.dropFirst(primary.count)),
+        XCTAssertEqual(QuestionFilter.primaryFilters, primary)
+        XCTAssertEqual(QuestionFilter.otherFilters,
                        QuestionFilter.allCases.filter { !primary.contains($0) })
-        XCTAssertEqual(Set(QuestionFilter.displayOrder), Set(QuestionFilter.allCases))
+        XCTAssertTrue(Set(QuestionFilter.primaryFilters).isDisjoint(with: Set(QuestionFilter.otherFilters)))
+        XCTAssertEqual(QuestionFilter.otherFilters.count, 8)
+        XCTAssertEqual(Set(QuestionFilter.primaryFilters + QuestionFilter.otherFilters), Set(QuestionFilter.allCases))
         let first = QuestionFilter.snapshot(cards, selected: .all, at: now)
         XCTAssertEqual(first.taskCounts, [.unanswered: 1, .due: 2, .screened: 1])
         for filter in QuestionFilter.allCases {

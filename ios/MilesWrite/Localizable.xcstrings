@@ -1004,6 +1004,23 @@
         }
       }
     },
+    "更多筛选": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More Filters"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多篩選"
+          }
+        }
+      }
+    },
     "清除筛选": {
       "extractionState": "manual",
       "localizations": {

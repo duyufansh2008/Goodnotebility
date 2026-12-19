@@ -22,10 +22,8 @@ enum QuestionFilter: String, CaseIterable {
     case screened = "待筛选"
 
     static let taskFilters: [Self] = [.unanswered, .due, .screened]
-    static let displayOrder: [Self] = {
-        let leading: [Self] = [.all] + taskFilters
-        return leading + allCases.filter { !leading.contains($0) }
-    }()
+    static let primaryFilters: [Self] = [.all] + taskFilters
+    static let otherFilters: [Self] = allCases.filter { !primaryFilters.contains($0) }
 
     func includes(_ card: TutorMistake, at now: Date) -> Bool {
         includes(card, at: now, screening: QuestionIntake.needsScreening(card))
@@ -140,6 +138,8 @@ struct QuestionSaveNavigation: Equatable {
 
 @MainActor
 struct QuestionBoard: View {
+    @Environment(\.dynamicTypeSize) private var filterTextSize
+    @Environment(\.horizontalSizeClass) private var filterWidth
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     let seed: TutorFocus?
@@ -408,32 +408,63 @@ struct QuestionBoard: View {
 
     private var filters: some View {
         let available = canSelectFilter
-        return ScrollView(.horizontal) {
-            HStack(spacing: 16) {
-                ForEach(QuestionFilter.displayOrder, id: \.self) { value in
-                    Button {
-                        selectFilter(value)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(LocalizedStringKey(value.rawValue))
-                            if available, let count = (filter == value ? matches.count : taskCounts[value]) {
-                                Text(count, format: .number).monospacedDigit()
+        let advanced = QuestionFilter.otherFilters.contains(filter)
+        let layout = filterTextSize.isAccessibilitySize || filterWidth == .compact
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            ScrollView(.horizontal) {
+                HStack(spacing: 16) {
+                    ForEach(QuestionFilter.primaryFilters, id: \.self) { value in
+                        Button { selectFilter(value) } label: {
+                            HStack(spacing: 5) {
+                                Text(LocalizedStringKey(value.rawValue))
+                                if available, let count = (filter == value ? matches.count : taskCounts[value]) {
+                                    Text(count, format: .number).monospacedDigit()
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .font(.subheadline.weight(filter == value ? .semibold : .regular))
+                            .foregroundStyle(filter == value ? QuestionText.accent : QuestionText.secondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                if filter == value { Rectangle().fill(Color.accentColor).frame(height: 2) }
                             }
                         }
-                        .accessibilityElement(children: .combine)
-                        .font(.subheadline.weight(filter == value ? .semibold : .regular))
-                        .foregroundStyle(filter == value ? QuestionText.accent : QuestionText.secondary)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .overlay(alignment: .bottom) {
-                            if filter == value { Rectangle().fill(Color.accentColor).frame(height: 2) }
-                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(value == filter ? .isSelected : [])
+                        .accessibilityIdentifier("questions-" + value.rawValue)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(value == filter ? .isSelected : [])
-                    .accessibilityIdentifier("questions-" + value.rawValue)
                 }
-            }.padding(.horizontal, 18)
-        }.disabled(!available)
+            }
+            HStack(spacing: 4) {
+                Menu {
+                    ForEach(QuestionFilter.otherFilters, id: \.self) { value in
+                        Button { selectFilter(value) } label: {
+                            if filter == value {
+                                Label(LocalizedStringKey(value.rawValue), systemImage: "checkmark")
+                            } else { Text(LocalizedStringKey(value.rawValue)) }
+                        }
+                        .accessibilityIdentifier("questions-" + value.rawValue)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                        Text(advanced ? LocalizedStringKey(filter.rawValue) : LocalizedStringKey("更多筛选"))
+                        if advanced && available { Text(matches.count, format: .number).monospacedDigit() }
+                    }
+                    .font(.subheadline.weight(advanced ? .semibold : .regular))
+                    .frame(minWidth: 44, minHeight: 44)
+                }.accessibilityIdentifier("questions-other-filters")
+                if advanced {
+                    Button { selectFilter(.all) } label: {
+                        Image(systemName: "xmark.circle").frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("清除筛选").accessibilityIdentifier("questions-clear-filter")
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .disabled(!available)
     }
 
     private var selected: TutorMistake? {
