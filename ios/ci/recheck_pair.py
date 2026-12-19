@@ -33,13 +33,12 @@ def pressure_level():
 
 
 def recovered(report, settle):
-    # A cold compilation distorts the one-minute load average. At warning
-    # level require two quiet intervals and keep watching swap during XCTest.
+    # High CPU idle and quiet swap did not predict enough memory for a second
+    # iPad on the 16 GiB host. Require normal pressure before booting it.
     deadline = time.monotonic() + settle
     report(f"编译结束后重新采样，最多等待 {settle} 秒")
     try:
         _, previous = memory_sample()
-        stable = 0
         while time.monotonic() < deadline:
             time.sleep(3)
             idle = idle_cpu()
@@ -49,11 +48,7 @@ def recovered(report, settle):
             previous = swapped
             report(f"压力等级 {pressure}，CPU 空闲 {idle:.1f}%，空闲页与文件页合计 {cache // 2**20} MiB，"
                    f"本次采样换出 {delta / 2**20:.1f} MiB")
-            if pressure == 1 and idle >= 50:
-                return True
-            quiet = pressure == 2 and idle >= 65 and cache >= 1536 * 2**20 and 0 <= delta <= 4 * 2**20
-            stable = stable + 1 if quiet else 0
-            if stable == 2:
+            if pressure == 1 and idle >= 50 and 0 <= delta <= 4 * 2**20:
                 return True
             if pressure not in (1, 2):
                 break

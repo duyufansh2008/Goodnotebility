@@ -68,11 +68,20 @@ class Pair(unittest.TestCase):
     @patch("recheck_pair.idle_cpu", return_value=79)
     @patch("recheck_pair.memory_sample")
     @patch("subprocess.check_output")
-    def test_warning_requires_two_stable_intervals(self, probe, memory, cpu, load, sleep):
+    def test_warning_never_promotes_even_with_two_quiet_intervals(self, probe, memory, cpu, load, sleep):
         for delta in [0, 32 * 2**20]:
             probe.side_effect = ["10\n17179869184\n2", "2", "2", "4"]
             memory.side_effect = [(2**31, n * delta) for n in range(4)]
-            self.assertEqual(parallel.capacity((37, 163), self.report, settle=10)[0] == 2, delta == 0)
+            self.assertEqual(parallel.capacity((37, 163), self.report, settle=10), (1, False))
+
+    @patch("recheck_pair.pressure_level", return_value=2)
+    @patch("subprocess.check_output", return_value=B)
+    @patch("subprocess.run")
+    def test_pressure_after_boot_deletes_companion_before_serial_start(self, run, create, pressure):
+        with parallel.extra_ipad(A, True, self.report) as device:
+            self.assertIsNone(device)
+            self.assertEqual([c.args[0][2:4] for c in run.call_args_list],
+                             [["bootstatus", B], ["shutdown", B], ["delete", B]])
 
     def test_short_ui_methods_never_leave_a_device_without_ui(self):
         for name in ("pair", "settings", "writing"):
