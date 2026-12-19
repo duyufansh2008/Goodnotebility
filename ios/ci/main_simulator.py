@@ -38,7 +38,8 @@ def git(*args):
 
 def remote_refs(ref):
     main_ref = "refs/heads/main"
-    out = git("ls-remote", "--exit-code", "--refs", "origin", main_ref, ref)
+    out = git("-c", "credential.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential",
+              "ls-remote", "--exit-code", "--refs", "origin", main_ref, ref)
     lines = out.splitlines()
     results = dict(line.split("\t")[::-1] for line in lines)
     require(len(lines) == 2 and set(results) == {main_ref, ref}, "missing or ambiguous remote refs")

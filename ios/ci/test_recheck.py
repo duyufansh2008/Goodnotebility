@@ -1,0 +1,92 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import recheck
+import recheck_products as products
+
+
+class Recheck(unittest.TestCase):
+    def test_compilation_cache_requires_capacity_and_is_local(self):
+        with tempfile.TemporaryDirectory() as td:
+            derived = Path(td) / "DerivedData"
+            self.assertFalse(products.compilation_cache(derived, 23, 90))
+            self.assertFalse(products.compilation_cache(derived, 40, 59))
+            cache = derived.parent / "FocusedCompilationCache.noindex"
+            self.assertFalse(cache.exists())
+            flags = products.compilation_cache(derived, 24, 60)
+            self.assertIn("COMPILATION_CACHE_CAS_PATH=" + str(cache), flags)
+            self.assertIn("COMPILATION_CACHE_REMOTE_SERVICE_PATH=", flags)
+            self.assertIn("COMPILATION_CACHE_ENABLE_PLUGIN=NO", flags)
+            self.assertEqual(products.compilation_cache(derived, 40, 80), flags)
+
+    def test_only_known_offline_cases_and_no_overlaps(self):
+        choices = ["smoke", "editor", "home", "settings", "writing", "ink", "assistant", "sync", "documents"]
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ios-recheck.yml").read_text()
+        self.assertIn("options: [" + ", ".join(choices) + "]", workflow)
+        self.assertIn("needs.plan.outputs.execute == 'true'", workflow)
+        self.assertNotIn("contents: write", workflow)
+        self.assertNotIn("package.sh", workflow)
+        self.assertIn("ios/ci/test.sh focused", workflow)
+        for suite in choices:
+            filters, expected = recheck.selection(suite)
+            self.assertTrue(filters and expected)
+            self.assertFalse(any("testLivePaddle" in case for case in expected))
+        self.assertEqual(recheck.selection("editor")[1], {recheck.EDITOR})
+        self.assertEqual(len(recheck.selection("smoke")[1]), 8)
+        self.assertEqual(recheck.selection("writing")[0], ["MilesWriteUITests/WritingTests"])
+        for invalid in ("", "ocr", "full", "-only-testing:foo"):
+            with self.assertRaises(ValueError):
+                recheck.selection(invalid)
+
+    def test_exact_method_and_summary_required(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            log = out / "xcodebuild.log"
+            passed = "Test Case '-[MilesWriteUITests.SettingsNavigationTests testFilesTutorialAndJournalReturnToBoard]' passed (2.1 seconds).\n"
+            summary = out / "summary.json"
+            data = dict(result="Passed", skippedTests=0, passedTests=1, failedTests=0)
+            summary.write_text(json.dumps(data))
+            for wrong in ("", passed * 2, passed.replace("testFiles", "testSomething"), "info: " + passed):
+                log.write_text(wrong)
+                with self.assertRaises(ValueError):
+                    recheck.verify(out, {recheck.EDITOR})
+            log.write_text(passed)
+            recheck.verify(out, {recheck.EDITOR})
+            summary.write_text(json.dumps(dict(data, skippedTests=1)))
+            with self.assertRaises(ValueError):
+                recheck.verify(out, {recheck.EDITOR})
+
+    def test_cache_is_bound_to_checkout_packages_plan_and_every_product(self):
+        sha = "a" * 40
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, GITHUB_SHA=sha), \
+             patch.object(products.subprocess, "check_output", return_value=sha), \
+             patch.object(products.subprocess, "run"), patch.object(products, "validate_products"):
+            root = Path(td).resolve()
+            folder = root / "Build/Products"
+            folder.mkdir(parents=True)
+            app = folder / "fixture.app"
+            app.mkdir()
+            binary = app / "fixture"
+            plan = folder / "current.xctestrun"
+            state = root / "SourcePackages/workspace-state.json"
+            state.parent.mkdir()
+            for path in (binary, plan, state):
+                path.write_text("original")
+            self.assertIsNone(products.lookup(root))
+            products.remember(root)
+            self.assertEqual(products.lookup(root), plan)
+            for path in (binary, plan, state):
+                path.write_text("rewritten")
+                self.assertIsNone(products.lookup(root))
+                path.write_text("original")
+            binary.chmod(binary.stat().st_mode | 0o100)
+            self.assertIsNone(products.lookup(root))
+            with patch.dict(os.environ, GITHUB_SHA="b" * 40):
+                self.assertIsNone(products.lookup(root))
+            (app / "outside").symlink_to(state)
+            with self.assertRaises(ValueError):
+                products.lookup(root)

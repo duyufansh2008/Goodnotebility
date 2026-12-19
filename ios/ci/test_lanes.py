@@ -25,6 +25,7 @@ class TestLanes(unittest.TestCase):
         self.unit = "Test Case '-[MilesWriteTests.AssistantTests testOne]' passed (0.006 seconds)."
         self.ui = "Test Case '-[MilesWriteUITests.HomeTests testOpen]' passed (48.705 seconds)."
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
+                        MILES_SIMULATOR_CACHE="", MILES_PACKAGE_CACHE_PATH="", GITHUB_STEP_SUMMARY="",
                         GITHUB_OUTPUT=str(self.output), TRACE=str(self.trace), TEST_LOG=f"{self.unit}\n{self.ui}",
                         GITHUB_REPOSITORY="test/app", COMMIT="a" * 40)
         self.stub("git", '''printf '%s\\n' "$COMMIT"''')
@@ -83,6 +84,37 @@ exit "${BUILD_EXIT:-0}"''')
         self.assertEqual(proof["commit"], self.env["COMMIT"])
         self.assertEqual(proof["distinctPassedXCTestCasesObserved"], {"MilesWriteTests": 1, "MilesWriteUITests": 1})
         self.assertEqual(proof["xcresult"]["failedTests"], 0)
+
+    def test_cached_full_keeps_results_and_deletes_only_the_current_device_on_failure(self):
+        device = "01234567-1234-5678-90AB-0123456789AB"
+        runtime = "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
+        devices = {"devices": {runtime: [{"name": "iPad Pro 13-inch (M4)", "deviceTypeIdentifier": "ipad"}]}}
+        runtimes = {"runtimes": [{"identifier": runtime, "buildversion": "24C64", "isAvailable": True}]}
+        self.stub("xcrun", '''case "$1 $2" in
+"simctl list") if [ "$3" = runtimes ]; then echo "$RUNTIMES"; else echo "$DEVICES"; fi;;
+"simctl create") echo "$DEVICE";;
+"simctl shutdown"|"simctl delete") echo "$2 $3" >> "$TRACE";;
+"xcresulttool get") echo '{"result":"Passed","failedTests":0,"passedTests":2}';;
+*) exit 9;;
+esac''')
+        (self.root / "ios/ci/cached_xcodebuild.py").write_text('''
+import os, sys
+with open(os.environ["TRACE"], "w") as trace:
+    print(*sys.argv[1:], sep="\\n", file=trace)
+print(os.environ["TEST_LOG"])
+sys.exit(int(os.environ["BUILD_EXIT"]))
+''')
+        for status in (0, 65):
+            run = self.lane("full", MILES_SIMULATOR_CACHE=str(self.root / "cache"), DEVICE=device,
+                            GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="1", DEVICES=json.dumps(devices),
+                            RUNTIMES=json.dumps(runtimes), BUILD_EXIT=str(status))
+            self.assertEqual(run.returncode, status, run.stdout)
+            args = self.trace.read_text().splitlines()
+            self.assertEqual(args[:2], ["--simulator", device])
+            self.assertEqual(args[-2:], ["shutdown " + device, "delete " + device])
+            self.assertIn("-skip-testing:MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse", args)
+            evidence = self.root / self.output.read_text().splitlines()[-1].removeprefix("dir=")
+            self.assertEqual((evidence / "full-test-evidence.json").exists(), status == 0)
 
     def test_live_ocr_not_part_of_the_release_gate(self):
         test = "testLivePaddleModelsAndVerifiedCacheReuse"

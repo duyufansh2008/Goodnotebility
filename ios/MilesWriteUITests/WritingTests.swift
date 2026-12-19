@@ -8,14 +8,14 @@ final class WritingTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
         let home = app.buttons["go-home"].firstMatch
         let picker = app.buttons["board-picker"].firstMatch
         let handle = app.descendants(matching: .any)["toolbar-handle"].firstMatch
-        XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        XCTAssertTrue(home.becomesHittable(within: 10))
+        XCTAssertTrue(picker.becomesHittable(within: 5))
+        XCTAssertTrue(handle.appears(within: 5))
         let initial = [home.frame, picker.frame]
         func checkCorner(file: StaticString = #filePath, line: UInt = #line) {
             for (button, expected) in zip([home, picker], initial) {
@@ -49,7 +49,7 @@ final class WritingTests: XCTestCase {
         checkCorner()
         pencil.tap()
         let palette = app.switches["finger-input"].firstMatch
-        XCTAssertTrue(palette.waitForExistence(timeout: 5))
+        XCTAssertTrue(palette.appears(within: 5))
         checkCorner()
         pencil.tap()
         XCTAssertTrue(palette.waitForNonExistence(timeout: 5))
@@ -65,21 +65,21 @@ final class WritingTests: XCTestCase {
         // The primary shelf action creates a paged notebook. The neighboring
         // menu creates the infinite board needed to exercise native ink at 13%.
         let more = app.buttons["library-create-more"].firstMatch
-        XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertTrue(more.becomesHittable(within: 15))
         more.tap()
         // Some UIKit menu presentations expose the action label, not its ID.
         let whiteboard = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
             "library-create-whiteboard", "新建无限白板")).firstMatch
-        XCTAssertTrue(whiteboard.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
+        XCTAssertTrue(whiteboard.becomesHittable(within: 10), app.debugDescription)
         whiteboard.tap()
         let pencil = app.buttons["tool-pencil"].firstMatch
-        XCTAssertTrue(pencil.waitForExistence(timeout: 8))
+        XCTAssertTrue(pencil.appears(within: 8))
         XCTAssertTrue(app.buttons["note-page-count"].waitForNonExistence(timeout: 8))
         if !pencil.isSelected { pencil.tap() }
         pencil.tap()
         let finger = app.switches["finger-input"].firstMatch
         attachPreview(app, "Brush palette")
-        XCTAssertTrue(finger.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(finger.appears(within: 6), app.debugDescription)
         if (finger.value as? String) == "1" { pencil.tap() }
         else { finger.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.5)).tap() }
         XCTAssertTrue(finger.waitForNonExistence(timeout: 4), app.debugDescription)
@@ -87,20 +87,20 @@ final class WritingTests: XCTestCase {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.58))
         start.press(forDuration: 0.08, thenDragTo: end)
         let ink = app.descendants(matching: .any)["writing-surface"].firstMatch
-        XCTAssertTrue(ink.waitForExistence(timeout: 4))
+        XCTAssertTrue(ink.appears(within: 4))
         XCTAssertEqual(ink.value as? String, "1")
         let undo = app.buttons["undo-action"].firstMatch
-        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(undo.becomesEnabled(within: 5))
         attachPreview(app, "Stroke")
         undo.tap()
         XCTAssertEqual(ink.value as? String, "0", app.debugDescription)
         let redo = app.buttons["redo-action"].firstMatch
-        XCTAssertTrue(redo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(redo.becomesEnabled(within: 5))
         redo.tap()
-        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(undo.becomesEnabled(within: 5))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: ink)], timeout: 6), .completed)
         let zoom = app.buttons["view-zoom"].firstMatch
-        XCTAssertTrue(zoom.waitForExistence(timeout: 4))
+        XCTAssertTrue(zoom.appears(within: 4))
         ink.pinch(withScale: 1.8, velocity: 1.3)
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", "100"), object: zoom)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 4), .completed)
@@ -122,9 +122,9 @@ final class WritingTests: XCTestCase {
         app.terminate()
         app.launch()
         let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-")).firstMatch
-        XCTAssertTrue(recent.waitForExistence(timeout: 12))
+        XCTAssertTrue(recent.appears(within: 12))
         recent.tap()
-        XCTAssertTrue(ink.waitForExistence(timeout: 10))
+        XCTAssertTrue(ink.appears(within: 10))
         XCTAssertEqual(zoom.value as? String, "13")
         XCTAssertEqual(ink.value as? String, "2")
     }
@@ -138,25 +138,25 @@ extension WritingTests {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
         let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        XCTAssertTrue(graph.appears(within: 12))
         graph.tap()
         let place = app.buttons["默认大小"].firstMatch
-        XCTAssertTrue(place.waitForExistence(timeout: 6))
+        XCTAssertTrue(place.appears(within: 6))
         place.tap()
         let ink = app.buttons["graph-ink"].firstMatch
-        XCTAssertTrue(ink.waitForExistence(timeout: 6))
+        XCTAssertTrue(ink.appears(within: 6))
         XCTAssertEqual(ink.value as? String, "黑色")
         ink.tap()
         let purple = app.buttons["graph-ink-4"].firstMatch
-        XCTAssertTrue(purple.waitForExistence(timeout: 5))
+        XCTAssertTrue(purple.appears(within: 5))
         purple.tap()
         XCTAssertTrue(purple.waitForNonExistence(timeout: 5))
         for name in ["直线", "抛物线", "擦除", "草图"] {
             let button = app.buttons[name].firstMatch
-            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            XCTAssertTrue(button.appears(within: 5))
             XCTAssertGreaterThanOrEqual(button.frame.width, 44)
             XCTAssertGreaterThanOrEqual(button.frame.height, 44)
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.22)).tap()
@@ -169,7 +169,7 @@ extension WritingTests {
             XCTAssertEqual(ink.value as? String, "紫色")
         }
         app.buttons["AI 整理草图"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["graph-sketch-apply"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["graph-sketch-apply"].firstMatch.appears(within: 8))
         XCTAssertTrue(app.staticTexts["全部草图"].firstMatch.exists ||
                       app.buttons["整理范围"].firstMatch.value as? String == "全部草图")
     }
@@ -181,19 +181,19 @@ extension WritingTests {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
         let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        XCTAssertTrue(graph.appears(within: 12))
         graph.tap()
         let place = app.buttons["默认大小"].firstMatch
-        XCTAssertTrue(place.waitForExistence(timeout: 6))
+        XCTAssertTrue(place.appears(within: 6))
         place.tap()
         let formula = app.buttons["graph-formula"].firstMatch
-        XCTAssertTrue(formula.waitForExistence(timeout: 6))
+        XCTAssertTrue(formula.appears(within: 6))
         formula.tap()
-        let pad = app.descendants(matching: .any)["formula-ink"].firstMatch
-        XCTAssertTrue(pad.waitForExistence(timeout: 8))
+        let pad = app.scrollViews["formula-ink"].firstMatch
+        XCTAssertTrue(pad.appears(within: 8))
         func drag(_ start: CGVector, _ end: CGVector) {
             pad.coordinate(withNormalizedOffset: start).press(forDuration: 0.15,
                 thenDragTo: pad.coordinate(withNormalizedOffset: end))
@@ -222,32 +222,32 @@ extension WritingTests {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
         let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        XCTAssertTrue(graph.appears(within: 12))
         graph.tap()
         let sketch = app.buttons["草图"].firstMatch
-        XCTAssertTrue(sketch.waitForExistence(timeout: 6))
+        XCTAssertTrue(sketch.appears(within: 6))
         sketch.tap()
         let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.58))
         let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.42))
         a.press(forDuration: 0.12, thenDragTo: b)
         let tidy = app.buttons["AI 整理草图"].firstMatch
-        XCTAssertTrue(tidy.waitForExistence(timeout: 6))
+        XCTAssertTrue(tidy.appears(within: 6))
         tidy.tap()
         let accept = app.buttons["graph-sketch-apply"].firstMatch
-        XCTAssertTrue(accept.waitForExistence(timeout: 8))
+        XCTAssertTrue(accept.appears(within: 8))
         attachPreview(app, "Recognized sketch")
         let trace = app.buttons["沿稿描点"].firstMatch
-        XCTAssertTrue(trace.waitForExistence(timeout: 5))
+        XCTAssertTrue(trace.appears(within: 5))
         trace.tap()
-        XCTAssertTrue(app.buttons["24"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["24"].firstMatch.appears(within: 5))
         attachPreview(app, "Traced sketch")
         accept.tap()
         XCTAssertTrue(accept.waitForNonExistence(timeout: 6))
         app.buttons["graph-done"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["undo-action"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        XCTAssertTrue(app.buttons["undo-action"].firstMatch.becomesEnabled(within: 6))
     }
 
     @MainActor
@@ -257,18 +257,18 @@ extension WritingTests {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
         let graph = app.buttons["graph-tool"].firstMatch
-        XCTAssertTrue(graph.waitForExistence(timeout: 12))
+        XCTAssertTrue(graph.appears(within: 12))
         graph.tap()
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.22))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.67))
         start.press(forDuration: 0.1, thenDragTo: end)
         let done = app.buttons["graph-done"].firstMatch
-        XCTAssertTrue(done.waitForExistence(timeout: 6))
+        XCTAssertTrue(done.appears(within: 6))
         let line = app.buttons["直线"].firstMatch
-        XCTAssertTrue(line.waitForExistence(timeout: 6))
+        XCTAssertTrue(line.appears(within: 6))
         line.tap()
         let a = app.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.54))
         let b = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.32))
@@ -281,12 +281,201 @@ extension WritingTests {
         }
         captureBoard("Graph on board")
         let surface = app.descendants(matching: .any)["writing-surface"].firstMatch
-        XCTAssertTrue(surface.waitForExistence(timeout: 6))
+        XCTAssertTrue(surface.appears(within: 6))
         surface.pinch(withScale: 1.45, velocity: 1.5)
         captureBoard("Graph after zoom")
         let undo = app.buttons["undo-action"].firstMatch
-        XCTAssertTrue(undo.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        XCTAssertTrue(undo.becomesEnabled(within: 6))
         undo.tap()
-        XCTAssertTrue(app.buttons["redo-action"].firstMatch.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        XCTAssertTrue(app.buttons["redo-action"].firstMatch.becomesEnabled(within: 6))
+    }
+}
+
+extension WritingTests {
+    @MainActor
+    func testLocalFilesPDFSelectCancelInsertAndReopenInTheSameNotebook() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_UDID"] != nil,
+                          "The PDF fixture is made entirely inside a disposable iPad simulator.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+
+        func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(control.becomesHittable(within: 12), "Missing or obstructed: \(control)", file: file, line: line)
+            control.tap()
+        }
+        func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+        let picker = button("board-picker")
+        let ink = app.descendants(matching: .any)["writing-surface"].firstMatch
+        func equals(_ value: String, on control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            let check = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: 10), .completed,
+                           "Expected \(value), saw \(control.value ?? "nil").", file: file, line: line)
+        }
+        func page(_ current: Int, of total: Int) {
+            // The editor includes one trailing scratch sheet; the exported PDF
+            // includes only the two materialized pages, not that scratch sheet.
+            equals("第 \(current) 页，共 \(total) 页", on: button("note-page-count"))
+        }
+        func name(_ suffix: String) throws -> String {
+            tap(picker); tap(button("重命名"))
+            let rename = app.alerts["重命名画板"].firstMatch
+            let field = rename.textFields.firstMatch
+            tap(field); field.typeText(suffix)
+            let title = try XCTUnwrap(field.value as? String)
+            XCTAssertTrue(title.contains(suffix) && title.count < 50)
+            tap(rename.buttons["保存"].firstMatch)
+            return title
+        }
+        let pen = button("tool-pencil")
+        func enableFingerInk() {
+            XCTAssertTrue(pen.becomesHittable(within: 8))
+            if !pen.isSelected { tap(pen) }
+            tap(pen)
+            let finger = app.switches["finger-input"].firstMatch
+            XCTAssertTrue(finger.appears(within: 6))
+            if finger.value as? String == "1" { tap(pen) }
+            else { finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap() }
+            XCTAssertTrue(finger.waitForNonExistence(timeout: 6))
+        }
+        func draw(_ height: CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: .init(dx: 0.38, dy: height))
+            let end = app.coordinate(withNormalizedOffset: .init(dx: 0.55, dy: height + 0.07))
+            start.press(forDuration: 0.10, thenDragTo: end)
+        }
+
+        let nonce = String(UUID().uuidString.prefix(12)), sourceTag = "F02S-" + nonce
+        tap(button("library-create"))
+        let sourceTitle = try name(sourceTag)
+        enableFingerInk()
+        page(1, of: 2); draw(0.38); equals("1", on: ink)
+        tap(button("tool-file")); tap(button("页面操作")); tap(button("在下方插入空白页"))
+        page(2, of: 3); draw(0.48); equals("2", on: ink)
+        tap(button("tool-file")); tap(button("分享整本 PDF · 2 页"))
+        let saveLabels = ["Save to Files", "存储到“文件”", "存储到「文件」", "儲存到「檔案」",
+                          "com.apple.DocumentManagerUICore.SaveToFiles"]
+        let shareAction = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label IN %@ OR identifier IN %@", saveLabels, saveLabels)
+        ).firstMatch
+        tap(shareAction)
+        let saveRoot = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
+        let save = saveRoot.buttons["DOCPicker.actionButton"].firstMatch
+        XCTAssertTrue(save.becomesHittable(within: 10))
+        XCTAssertTrue(["Save", "存储", "儲存", "保存"].contains(save.label))
+        tap(save)
+        XCTAssertTrue(save.waitForNonExistence(timeout: 12))
+        addTeardownBlock {
+            await WritingTests.removeSyntheticPDFImportFile(fromLocalFiles: sourceTitle, nonce: nonce)
+        }
+        if shareAction.isHittable { tap(button("关闭")) }
+        tap(button("go-home"))
+
+        tap(button("library-create"))
+        let destination = try name("F02D-" + nonce)
+        XCTAssertNotEqual(sourceTitle, destination)
+        enableFingerInk()
+        page(1, of: 2); draw(0.51); equals("1", on: ink)
+
+        let split = button("把 2 页插入笔记")
+        func openSyntheticPDF() throws {
+            tap(button("tool-file")); tap(button("file-import"))
+            let root = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
+            let rows = WritingTests.localPDFImportRows(in: root, title: sourceTitle)
+            XCTAssertTrue(rows.firstMatch.becomesHittable(within: 12))
+            XCTAssertEqual(rows.count, 1, "Only the UUID-named PDF created by this test may be selected.")
+            tap(rows.firstMatch)
+            let open = root.buttons["DOCPicker.actionButton"].firstMatch
+            if open.isHittable && ["Open", "打开", "開啟"].contains(open.label) { tap(open) }
+            XCTAssertTrue(split.becomesHittable(within: 12))
+        }
+        try openSyntheticPDF()
+        tap(button("取消")) // Cancel the app's explicit split/import choice, not the system picker.
+        XCTAssertTrue(split.waitForNonExistence(timeout: 8))
+        page(1, of: 2); equals("1", on: ink); equals(destination, on: picker)
+
+        try openSyntheticPDF()
+        tap(split)
+        page(2, of: 4); equals("1", on: ink); equals(destination, on: picker)
+        tap(button("undo-action"))
+        page(1, of: 2); equals("1", on: ink); equals(destination, on: picker)
+        tap(button("redo-action"))
+        page(2, of: 4); equals("1", on: ink)
+
+        // The source file can still be chosen and PDFKit still finds two pages.
+        // Cancellation must not add a second copy of the same source.
+        try openSyntheticPDF(); tap(button("取消"))
+        XCTAssertTrue(split.waitForNonExistence(timeout: 8))
+        page(2, of: 4); equals(destination, on: picker)
+        tap(button("go-home"))
+        let note = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@",
+                                                    "library-board-", destination)).firstMatch
+        XCTAssertTrue(note.becomesHittable(within: 10))
+        let id = note.identifier
+        app.terminate()
+        app.launch()
+        tap(button(id)); equals(destination, on: picker); equals("1", on: ink)
+        let count = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ENDSWITH %@", "共 4 页"),
+                                               object: button("note-page-count"))
+        XCTAssertEqual(XCTWaiter.wait(for: [count], timeout: 10), .completed)
+        tap(button("tool-file"))
+        for page in [1, 2] {
+            let matching = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@",
+                                                            sourceTag, " · \(page)"))
+            XCTAssertTrue(matching.firstMatch.appears(within: 8))
+            XCTAssertEqual(matching.count, 1)
+        }
+    }
+
+    @MainActor private static func localPDFImportRoot(in app: XCUIApplication) -> XCUIElement? {
+        let titles = ["On My iPad", "我的iPad", "我的 iPad", "在我的 iPad 上", "在我的 iPad", "我的 iPad 上"]
+        let prefix = "DOC.browsingRoot Source: com.apple.FileProvider.LocalStorage, Title: "
+        let roots = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", titles.map { prefix + $0 }))
+        func confirmed() -> XCUIElement? {
+            let root = roots.firstMatch
+            guard roots.count == 1, root.exists, let title = titles.first(where: { root.identifier == prefix + $0 }),
+                  root.navigationBars[title].exists || root.navigationBars.staticTexts[title].exists else { return nil }
+            return root
+        }
+        if let root = confirmed() { return root }
+        let location = app.cells.matching(NSPredicate(format: "identifier IN %@", titles.map { "DOC.sidebar.item." + $0 })).firstMatch
+        if !location.isHittable {
+            let browse = app.buttons.matching(NSPredicate(format: "label IN %@", ["Browse", "浏览", "瀏覽"])).firstMatch
+            if browse.isHittable { browse.tap() }
+        }
+        if location.becomesHittable(within: 8) { location.tap() }
+        guard roots.firstMatch.appears(within: 8) else { return nil }
+        return confirmed()
+    }
+
+    @MainActor private static func localPDFImportRows(in root: XCUIElement, title: String) -> XCUIElementQuery {
+        let name = title + ".pdf"
+        return root.collectionViews["File View"].cells.matching(NSPredicate(
+            format: "label IN %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", [title, name], name + ",", title + ","
+        ))
+    }
+
+    @MainActor private static func removeSyntheticPDFImportFile(fromLocalFiles title: String, nonce: String) {
+        // No arbitrary path, Recents, trash or external provider: just this fixture.
+        guard nonce.count == 12, title.contains("F02S-" + nonce) else { return XCTFail("Unexpected fixture identity.") }
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        files.activate()
+        guard let root = localPDFImportRoot(in: files) else { return XCTFail("The test could not identify the local volume.") }
+        let rows = localPDFImportRows(in: root, title: title)
+        guard rows.firstMatch.becomesHittable(within: 8), rows.count == 1 else {
+            return XCTFail("The test did not find exactly one local PDF it created.")
+        }
+        rows.firstMatch.press(forDuration: 1)
+        let remove = files.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "删除", "刪除"])).firstMatch
+        guard remove.becomesHittable(within: 6) else { return XCTFail("Native cleanup unavailable.") }
+        remove.tap()
+        if files.alerts.firstMatch.exists {
+            let confirmation = files.alerts.firstMatch
+            let named = confirmation.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", nonce)).firstMatch
+            let confirm = confirmation.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "删除", "刪除"])).firstMatch
+            guard named.exists, confirm.isHittable else { return XCTFail("Ambiguous cleanup confirmation.") }
+            confirm.tap()
+        }
+        XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 8))
     }
 }

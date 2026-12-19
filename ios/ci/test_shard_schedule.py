@@ -13,7 +13,7 @@ class Schedule(unittest.TestCase):
     def setUpClass(cls):
         cls.plan = test_shards.checkout_plan("full")
         cls.rows = sched.rows_for(cls.plan)
-        cls.identity = {"xcode": "Xcode 27.1\nBuild version A", "sdk": "B", "arch": "arm64", "config": "Debug"}
+        cls.identity = {"xcode": "Xcode 27.3\nBuild version A", "sdk": "B", "arch": "arm64", "config": "Debug"}
         cls.sim = {"type": "iPad-T", "runtime": "iOS-R", "build": "C"}
         cls.device = sched.profile(cls.identity, cls.sim)
         cls.env = dict(GITHUB_REPOSITORY=sched.REPO, GITHUB_EVENT_NAME="workflow_dispatch",
@@ -30,7 +30,7 @@ class Schedule(unittest.TestCase):
         start = datetime(2025, 1, 1, tzinfo=timezone.utc)
         return dict(name=f"iPad {row['id']} [t1:{self.device}:{row['inventory']}]",
                     status="completed", conclusion="success", run_id=run["id"], head_branch="main",
-                    run_attempt=run["run_attempt"], head_sha=run["head_sha"], labels=["xcode-27"],
+                    run_attempt=run["run_attempt"], head_sha=run["head_sha"], labels=["miles-ci"],
                     started_at=start.isoformat(), completed_at=(start + timedelta(seconds=seconds)).isoformat())
 
     def test_live_inventory_and_sha_proof_are_unchanged(self):
