@@ -72,6 +72,22 @@ def idle_cpu():
     return float(values[-1])
 
 
+def memory_sample():
+    raw = subprocess.check_output(["/usr/bin/vm_stat"], env=dict(os.environ, LC_ALL="C"), text=True, timeout=5)
+    size = re.search(r"page size of (\d+) bytes", raw)
+    if not size or int(size[1]) not in (4096, 16384):
+        raise ValueError("Unknown VM page size")
+    pages = {key: int(count) * int(size[1]) for key, count in
+             re.findall(r"^([^:\n]+):\s*(\d+)\.?\s*$", raw, re.MULTILINE)}
+    # File-backed pages are an indicator of cache size, not guaranteed free RAM.
+    return pages["Pages free"] + pages["File-backed pages"], pages["Swapouts"]
+
+
+def pressure_level():
+    return int(subprocess.check_output(
+        ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"], text=True, timeout=5))
+
+
 def capacity(free, report, *, settle=0):
     system, storage = free
     if os.environ.get("MILES_SERIAL") == "true":
@@ -99,24 +115,31 @@ def capacity(free, report, *, settle=0):
     if not settle or pressure not in (1, 2):
         report("内存压力或负载偏高")
         return False
-    # A cold compilation distorts the one-minute load average. Do not relax
-    # the memory gate. Confirm recovery with a fresh idle sample instead.
+    # A cold compilation distorts the one-minute load average. At warning
+    # level require two quiet intervals and keep watching swap during XCTest.
     deadline = time.monotonic() + settle
-    idle = 0.0
     report(f"编译结束后重新采样，最多等待 {settle} 秒")
     try:
+        _, previous = memory_sample()
+        stable = 0
         while time.monotonic() < deadline:
             time.sleep(3)
             idle = idle_cpu()
-            pressure = int(subprocess.check_output(
-                ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"], text=True, timeout=5))
+            pressure = pressure_level()
+            cache, swapped = memory_sample()
+            delta = swapped - previous
+            previous = swapped
+            report(f"压力等级 {pressure}，CPU 空闲 {idle:.1f}%，空闲页与文件页合计 {cache // 2**20} MiB，"
+                   f"本次采样换出 {delta / 2**20:.1f} MiB")
             if pressure == 1 and idle >= 50:
-                report(f"内存压力已正常，当前 CPU 空闲 {idle:.1f}%")
+                return True
+            quiet = pressure == 2 and idle >= 65 and cache >= 1536 * 2**20 and 0 <= delta <= 4 * 2**20
+            stable = stable + 1 if quiet else 0
+            if stable == 2:
                 return True
             if pressure not in (1, 2):
                 break
-        report(f"压力等级 {pressure}，当前 CPU 空闲 {idle:.1f}%，双机要求压力正常且空闲至少 50%")
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
         report(f"无法确认当前负载（{type(error).__name__}）")
     return False
 
@@ -156,6 +179,8 @@ def execute(devices, plan, result, assigned, free, report, selectors=None):
     second = result.parent / "second"
     second.mkdir()
     jobs = []
+    _, swapped = memory_sample()
+    sample_at = start + 5
     try:
         filters = (first_filters(selectors, assigned), ["-only-testing:" + c for c in sorted(assigned[1])])
         for device, bundle, flags in zip(devices, (result, second / result.name), filters, strict=True):
@@ -177,6 +202,12 @@ def execute(devices, plan, result, assigned, free, report, selectors=None):
             minimum = min(minimum[0], system), min(minimum[1], storage)
             if system < 10 or storage < 8:
                 raise RuntimeError("双机复测磁盘余量不足")
+            if pending and time.monotonic() >= sample_at:
+                _, current = memory_sample()
+                if pressure_level() not in (1, 2) or current - swapped >= 256 * 2**20:
+                    raise RuntimeError("内存压力过高或换出量骤增，停止本次双机任务")
+                swapped = current
+                sample_at = time.monotonic() + 5
             if pending:
                 time.sleep(1)
     finally:
@@ -213,7 +244,7 @@ def attempt(primary, derived, result, cached, free, report, selectors=None):
     if sum(c.startswith(recheck.UI + "/") for c in expected) < 2:
         return serial("界面用例少于两项")
     probe = selectors is None and os.environ.get("RECHECK_SUITE") == "pair"
-    if not capacity(free(derived), report, settle=90 if probe else 10):
+    if not capacity(free(derived), report, settle=24 if probe else 10):
         return serial("未满足双机条件")
     system, storage = free(derived)
     if system < 30 or storage < 60:
@@ -236,6 +267,8 @@ def attempt(primary, derived, result, cached, free, report, selectors=None):
         with companion(primary, report) as other:
             if not other:
                 return serial("第二台设备不可用")
+            if pressure_level() not in (1, 2):
+                return serial("第二台启动后内存压力过高")
             report("两台临时 iPad 共用本次核验的一个测试包，各自执行独立用例")
             path = derived.parent / "ui-seconds.json"
             durations = history(path)

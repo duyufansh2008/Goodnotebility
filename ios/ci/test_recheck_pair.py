@@ -97,12 +97,30 @@ class Pair(unittest.TestCase):
     @patch("time.sleep")
     @patch("os.getloadavg", return_value=(57.9, 20, 10))
     @patch("recheck_pair.idle_cpu", return_value=71)
+    @patch("recheck_pair.memory_sample", return_value=(0, 0))
     @patch("subprocess.check_output")
-    def test_post_build_recovery_needs_normal_pressure(self, probe, cpu, load, sleep):
+    def test_post_build_recovery_with_low_cache_needs_normal_pressure(self, probe, memory, cpu, load, sleep):
         for last in (1, 4):
             probe.side_effect = ["10\n17179869184\n2", "2", str(last)]
             self.assertEqual(pair.capacity((34, 165), self.report, settle=10), last == 1)
         self.assertEqual(cpu.call_count, 4)
+
+    @patch("subprocess.check_output")
+    def test_vm_stats_use_actual_page_size(self, probe):
+        probe.return_value = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+                              "Pages free:    1024.\nFile-backed pages:    65536.\nSwapouts:    6.\n")
+        self.assertEqual(pair.memory_sample(), ((1024 + 65536) * 16384, 6 * 16384))
+
+    @patch("time.sleep")
+    @patch("os.getloadavg", return_value=(73, 20, 10))
+    @patch("recheck_pair.idle_cpu", return_value=79)
+    @patch("recheck_pair.memory_sample")
+    @patch("subprocess.check_output")
+    def test_warning_requires_two_stable_intervals(self, probe, memory, cpu, load, sleep):
+        for delta in [0, 32 * 2**20]:
+            probe.side_effect = ["10\n17179869184\n2", "2", "2", "4"]
+            memory.side_effect = [(2**31, n * delta) for n in range(4)]
+            self.assertEqual(pair.capacity((37, 163), self.report, settle=10), delta == 0)
 
     @patch("subprocess.check_output")
     @patch("subprocess.run")
@@ -118,9 +136,10 @@ class Pair(unittest.TestCase):
         self.assertEqual([c.args[0][2:4] for c in run.call_args_list],
                          [["bootstatus", B], ["shutdown", B], ["delete", B]])
 
+    @patch("recheck_pair.memory_sample", return_value=(2**31, 0))
     @patch("subprocess.Popen")
     @patch("subprocess.run")
-    def test_failed_lane_is_not_retried(self, run, popen):
+    def test_failed_lane_is_not_retried(self, run, popen, memory):
         popen.side_effect = [Mock(returncode=0), Mock(returncode=65)]
         result = pair.execute((A, B), "plan.xctestrun", self.result, pair.groups(recheck.PAIR),
                               lambda: (36, 100), self.report)
