@@ -3,6 +3,50 @@ import XCTest
 @testable import MilesWrite
 
 final class SearchTests: XCTestCase {
+    func testSearchCoverageIsSpecificToTheChosenSource() {
+        typealias Coverage = SearchRecognitionCoverage
+        func notice(_ source: BoardSearchIndex.Source, ink: Bool = true, images: Bool = true,
+                    ready: Bool = true, failed: Bool = false, partial: Bool = false, missing: Bool = false, paused: Bool = false) -> Coverage? {
+            Coverage.notice(source: source, handwriting: ink, images: images, imageModelReady: ready,
+                            imageModelFailed: failed, partialImageCache: partial, missingIndex: missing, paused: paused)
+        }
+        XCTAssertEqual(notice(.image, images: false, ready: false, missing: true), .imagesOff)
+        XCTAssertEqual(notice(.ink, ink: false, missing: true), .handwritingOff)
+        XCTAssertNil(notice(.body, images: false, ready: false))
+        XCTAssertNil(notice(.image, ink: false))
+        XCTAssertEqual(notice(.image, ready: false, partial: true), .imageModelUnavailable)
+        XCTAssertEqual(notice(.image, ready: false, failed: true, missing: true), .imageModelFailed)
+        XCTAssertEqual(notice(.image, ready: false, partial: true, paused: true), .imageModelPaused)
+        XCTAssertEqual(notice(.all, missing: true), .pending)
+        XCTAssertEqual(notice(.image, missing: true, paused: true), .paused)
+        XCTAssertEqual(notice(.all, ready: false, partial: true), .imageModelUnavailable)
+        XCTAssertEqual(notice(.all, partial: true), .pending)
+        XCTAssertNil(notice(.ink, partial: true))
+        XCTAssertNil(notice(.body, partial: true))
+        XCTAssertNil(notice(.image, ready: false)) // A complete cache remains searchable offline.
+        XCTAssertNil(notice(.all))
+    }
+
+    func testCurrentSearchCacheDistinguishesPartialImagesFromCompleteAndStale() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        let key = "synthetic:course:ink", other = "synthetic:other:ink", stamp = "current"
+        func lookup(_ key: String, _ stamp: String, allowFallback: Bool = true) throws -> BoardSearchIndex.CacheCoverage? {
+            try BoardSearchIndex.CacheCoverage.location(revision: stamp, allowHandwritingOnly: allowFallback) {
+                try store.center(key, revision: $0)
+            }?.coverage
+        }
+        XCTAssertNil(try lookup(key, stamp))
+        try store.commit(key, revision: stamp + "-handwriting-only", center: .zero, keep: [], changes: [:])
+        XCTAssertEqual(try lookup(key, stamp), .handwritingOnly)
+        XCTAssertNil(try lookup(key, stamp, allowFallback: false))
+        XCTAssertNil(try lookup(key, "changed"))
+        XCTAssertNil(try lookup(other, stamp))
+        try store.commit(key, revision: stamp, center: CGPoint(x: 5, y: 7), keep: [], changes: [:])
+        XCTAssertEqual(try lookup(key, stamp, allowFallback: false), .complete)
+    }
+
     func testBackgroundInkWaitsForLastManualRequestAndRechecksNewRequests() async throws {
         // Fail rather than hanging the suite if a release stops delivering events.
         func didFinish(_ signal: AsyncStream<Void>) async -> Bool {

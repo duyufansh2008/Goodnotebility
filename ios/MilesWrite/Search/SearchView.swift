@@ -15,6 +15,44 @@ enum BoardSearchScope: Hashable {
     }
 }
 
+/// A limitation on the current result set, not a claim that recognition is running.
+enum SearchRecognitionCoverage: Equatable {
+    case handwritingOff, imagesOff, imageModelUnavailable, imageModelPaused, imageModelFailed, pending, paused
+
+    static func notice(source: BoardSearchIndex.Source, handwriting: Bool, images: Bool,
+                       imageModelReady: Bool, imageModelFailed: Bool, partialImageCache: Bool, missingIndex: Bool,
+                       paused: Bool) -> Self? {
+        if source == .ink && !handwriting { return .handwritingOff }
+        if source == .image && !images { return .imagesOff }
+        let searchesImages = images && (source == .image || source == .all)
+        guard missingIndex || (partialImageCache && searchesImages) else { return nil }
+        if searchesImages && !imageModelReady {
+            if imageModelFailed { return .imageModelFailed }
+            return paused ? .imageModelPaused : .imageModelUnavailable
+        }
+        return paused ? .paused : .pending
+    }
+
+    var message: String {
+        switch self {
+        case .handwritingOff: return searchText("手写识别未开启，未查找手写笔迹。")
+        case .imagesOff: return searchText("图片识别未开启，未查找图片和扫描页中的文字。")
+        case .imageModelUnavailable: return searchText("图片识别尚未就绪，目前只能查找已识别的图片文字。")
+        case .imageModelPaused: return searchText("图片识别已暂停，目前只能查找已识别的图片文字。")
+        case .imageModelFailed: return searchText("图片识别暂时不可用，可到搜索设置查看原因。")
+        case .pending: return searchText("部分资料尚未识别，当前只显示已有结果。")
+        case .paused: return searchText("识别已暂停，目前只显示已有结果。")
+        }
+    }
+
+    var offersSettings: Bool {
+        switch self {
+        case .handwritingOff, .imagesOff, .imageModelUnavailable, .imageModelFailed: return true
+        case .pending, .paused, .imageModelPaused: return false
+        }
+    }
+}
+
 struct SearchResume {
     let query: String
     let area: BoardSearchScope
@@ -44,6 +82,7 @@ struct BoardSearch: View {
     @State private var area = BoardSearchScope.all
     @State private var source = BoardSearchIndex.Source.all
     @State private var missingInk = [Notebook]()
+    @State private var partialImageCache = false
     private var pendingInk: Bool { !missingInk.isEmpty }
     @AppStorage("imageOCR") private var images = false
     @AppStorage("inkEngine") private var engine = "pencil"
@@ -102,6 +141,10 @@ struct BoardSearch: View {
 
     var body: some View {
         let choices = categories
+        let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let coverage = hasQuery ? SearchRecognitionCoverage.notice(source: source, handwriting: recognize, images: images,
+            imageModelReady: documents.ready, imageModelFailed: documents.error != nil, partialImageCache: partialImageCache, missingIndex: pendingInk,
+            paused: request.paused) : nil
         NavigationStack {
             ScrollViewReader { scroll in
             List {
@@ -127,9 +170,15 @@ struct BoardSearch: View {
                         }
                     }
                 }.pickerStyle(.menu).labelsHidden().buttonStyle(.borderless)
-                if pendingInk {
-                    Text(LocalizedStringKey(request.paused ? "识别已暂停，当前仅显示有效索引。" : "手写或图片索引将在空闲时更新。"))
-                        .font(.footnote).foregroundStyle(.secondary)
+                if let coverage {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(coverage.message).font(.subheadline).foregroundStyle(.secondary)
+                        if coverage.offersSettings {
+                            Button(searchText("查看识别设置")) { settingsOpen = true }
+                                .buttonStyle(.borderless)
+                                .frame(minHeight: 44)
+                        }
+                    }
                 }
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     actions
@@ -151,13 +200,17 @@ struct BoardSearch: View {
                     } header: {
                         Text(hits.count >= BoardSearchIndex.resultLimit ? searchText("仅显示前 100 条结果") : searchText("找到 %d 条", hits.count))
                     }
-                } else if progress.isEmpty && !incomplete && !pendingInk {
+                } else if progress.isEmpty && !incomplete {
                     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         ContentUnavailableView("搜索所有未归档画板", systemImage: "doc.text.magnifyingglass",
                                                description: Text("试试搜课程名称或「机会成本」，查找笔记或讲义。"))
                     } else {
-                        ContentUnavailableView.search(text: query)
-                        if !recognize { Button("启用手写搜索") { recognize = true } }
+                        if coverage == nil {
+                            ContentUnavailableView.search(text: query)
+                            if !recognize && (source == .all || source == .annotation) {
+                                Button("启用手写搜索") { recognize = true }
+                            }
+                        }
                         if area != .all || source != .all {
                             Button("改查整个书架") { area = .all; source = .all }
                         }
@@ -316,6 +369,7 @@ struct BoardSearch: View {
         hits.removeAll()
         incomplete = false
         missingInk = []
+        partialImageCache = false
         engineError = nil
         progress = ""
         let text = String(key.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(96))
@@ -325,7 +379,13 @@ struct BoardSearch: View {
         var active = books.filter { key.area.includes($0, currentID: scopeBook) }
         if let i = active.firstIndex(where: { $0.id == current?.id }) { active.swapAt(0, i) }
         let term = BoardSearchIndex.fold(text)
-        let modes = key.recognize || key.images ? [false, true] : [false]
+        // An explicit handwriting/image search must not schedule the other source's index.
+        let includeRecognition = switch key.source {
+        case .ink: key.recognize
+        case .image: key.images
+        default: key.recognize || key.images
+        }
+        let modes = includeRecognition ? [false, true] : [false]
         let worker = BoardSearchIndex.shared
         var direct = [SearchHit](), recognized = [SearchHit]()
         var missing = [Notebook]()
@@ -346,9 +406,19 @@ struct BoardSearch: View {
                     if ink && [.body, .voice, .formula].contains(key.source) { continue }
                     if !ink && [.ink, .image].contains(key.source) { continue }
                     do {
-                        if cached, try await worker.cached(book, ink: ink) == false {
-                            if ink { missingInk.append(book) } else { missing.append(book) }
-                            continue
+                        if cached {
+                            let coverage = try await worker.cacheCoverage(book, ink: ink)
+                            guard !Task.isCancelled, key == request else { return }
+                            if coverage == .missing {
+                                if ink { missingInk.append(book) } else { missing.append(book) }
+                                continue
+                            }
+                            if coverage == .handwritingOnly && (key.source == .all || key.source == .image) {
+                                partialImageCache = true
+                                // Keep existing handwriting hits. Model preparation and cache upgrades
+                                // remain owned by the normal background indexer, not a search query.
+                                if key.source == .image { continue }
+                            }
                         }
                         if !cached { progress = "\(searchText("正在搜索")) · \(index + 1)/\(queue.count)  \(book.name)" }
                         let rows = try await worker.search(book, query: term, recognize: ink, limit: BoardSearchIndex.resultLimit,
@@ -357,7 +427,7 @@ struct BoardSearch: View {
                         guard !Task.isCancelled && key == request else { return }
                         if !rows.isEmpty { publish(rows, ink: ink) }
                     } catch {
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, key == request else { return }
                         incomplete = true
                     }
                 }
