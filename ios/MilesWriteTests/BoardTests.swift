@@ -839,7 +839,10 @@ extension BoardTests {
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
         startup.begin(at: now)
-        XCTAssertNotNil(startup.consumeEarlyLoss(empty: true, at: now))
+        let loss = now.advanced(by: .milliseconds(920))
+        let handoff = startup.consumeEarlyLoss(empty: true, at: loss)
+        XCTAssertEqual(handoff, loss.advanced(by: .seconds(2)))
+        XCTAssertTrue(handoff.map { now.advanced(by: .milliseconds(1500)) < $0 } == true)
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
         startup.begin(at: now)
@@ -851,7 +854,7 @@ extension BoardTests {
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
         startup.begin(at: now)
-        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now.advanced(by: .seconds(2))))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now.advanced(by: .seconds(1))))
     }
 
     @MainActor

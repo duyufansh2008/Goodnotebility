@@ -2994,7 +2994,10 @@ struct CanvasTextFocusStartup {
         -> ContinuousClock.Instant? {
         defer { settle() }
         guard empty, let deadline, now < deadline else { return nil }
-        return deadline
+        // Eligibility is measured when UIKit reports the loss. A cold keyboard
+        // can keep the main queue busy past that deadline before the next turn.
+        // Only this already-consumed handoff gets a separate bounded lifetime.
+        return now.advanced(by: .seconds(2))
     }
 }
 
@@ -3189,9 +3192,7 @@ extension CanvasController {
                                         to: nil, from: probe, for: nil)
         guard let current = probe.responder else { traceTextEntry("no responder"); return false }
         traceTextEntry("responder \(type(of: current)) active \(current.isFirstResponder)")
-        // PencilKit can take back the default responder slot while the keyboard is attaching.
-        // The same canvas is not a competing editor. Never take another control's focus.
-        return current !== editor && current !== canvas && current.isFirstResponder
+        return current !== editor && current.isFirstResponder
     }
 
     private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
