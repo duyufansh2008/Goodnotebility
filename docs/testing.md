@@ -68,7 +68,7 @@ xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWriteFocused \
 | `bun run test:render` | 兼容渲染、GPU 与帧统计，部分测试需要可用的 Vulkan 或 SwiftShader |
 | `bun run test:all` | 上述全部网页与服务端测试组，按各脚本默认引擎运行，不包含 XCTest |
 
-新测试放入相应的 `tests/<分组>/`，支持独立执行的 .mjs 或 .ts。复用的测试服务与断言放在 `tests/fixtures/`。CI 在 PR 和 main 上分别运行当前和原版的类型检查、共享资源、双构建、服务端回归、文件兼容和浏览器冒烟测试。按改动补跑对应的完整分组。
+新测试放入相应的 `tests/<分组>/`，支持独立执行的 .mjs 或 .ts。复用的测试服务与断言放在 `tests/fixtures/`。[专用 Mac](macos-runner.md) 在同仓 PR 和 main 上分别运行当前和原版的类型检查、共享资源、双构建、服务端回归、文件兼容和浏览器冒烟测试。按改动补跑对应的完整分组。
 
 同一仓库的 PR 涉及 `ios/` 或 iOS 工作流时，Xcode 构建会验证资源、编译设备版并检查未签名的应用包。iPad 模拟器的选测和全量回退规则见[拉取请求的测试影响范围](#拉取请求的测试影响范围)，不会访问真实 OCR 模型 CDN；不做整套 UI 预览、不上传 IPA、不签名或发布。main、标签及正式预览的验证策略见 [iOS 指南](../ios/README.md#验证)。来自 fork 的 PR 不使用专用 Xcode 运行器。
 

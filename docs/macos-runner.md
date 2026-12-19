@@ -1,38 +1,37 @@
-# 私有 macOS 测试机：接入前检查
+# Goodnotebility 的 Mac 构建机
 
-**当前未启用此通道。** 本页不改变任何工作流、分支保护、合并门禁或发布行为。公开仓库现有 iOS CI 继续使用原来的 `xcode-27` 标签；标签本身不能证明机器是 GitHub 托管还是自托管，也不能限制谁可以把任务送给它。不要给新机器添加这个标签并注册到本公开仓库。能用 GitHub 托管机满足工具链时优先使用托管机。
+本私有仓库的工作流都使用 `[self-hosted, macOS, ARM64, miles-ci]`。GitHub Actions 继续接收事件、调度、保存日志和需要的产物。Mac 负责网页、服务端、合并请求说明、设备编译、模拟器和发布任务。没有托管机回退。机器离线时任务会排队。一台机器仅注册一个运行器，同一时间只执行一个任务。同一个 PR 的新提交可以取消旧验证。
 
-## 谁可以给机器发任务
+## 运行条件
 
-GitHub [不建议在公开仓库使用自托管运行器](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)：运行器可能保留前一项工作的状态。只改 `runs-on`、排除 fork 或使用一次性注册，都不能证明主机安全。
+- 在仓库的 **Settings → Actions → Runners** 确认这台机器在线，四个标签都在。只允许仓库所有者触发普通任务，同仓 PR 还要核对来源。原生合并队列使用仓库的 `merge_group` 事件。说明检查仍只检出 main，标题和正文只作数据。
+- 运行器会保留本机文件。工作流条件无法阻止拥有写权限的人更改工作流。只给受信任的人写权限。建议使用独立的非管理员 CI 账户，隔离个人钥匙串。开放仓库或允许不受信任的贡献者前，先移除这台运行器。参见 [GitHub 自托管安全说明](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)。
+- 当前基线为 Apple Silicon、Xcode 27.3 (27C47)、模拟器 SDK 27.3 (24C60)、iOS 27.3 runtime (24C64)，保留一台名为 `iPad Pro 13-inch (M4)` 的模板设备。命令只用工作流的 `DEVELOPER_DIR`，不切换系统的 Xcode。
+- 工具包括 Node.js 26、Homebrew 的 `gh`、`jq`、`cocoapods`、`python@3.13`、`icu4c`（提供 uconv）。网页任务校验并在本地准备 Bun 1.4.5。检出使用本次任务的令牌，禁用交互，不保存凭据。
+- 工作目录、工具目录和临时目录必须位于 `/Volumes/CI-Storage`。开始重任务前，`tools/ci/mac-cache.sh` 检查挂载点、真实路径和空间。系统卷至少留 16 GiB，CI 卷至少留 20 GiB。空间不足时停止启动任务，不清理其他数据。iOS 任务还用 `tools/ci/mac_host_preflight.py` 核对工具链、CPU 和内存。
 
-若维护者日后**另外批准**试点，使用独立私有调度仓库、受限写权限、受审查的受保护默认分支和一次一台的干净 macOS VM；公开仓库不能访问该运行器。私有调度端只接受获准维护者主动请求，验证要测的完整 SHA 正是受信任上游 main 经审查的版本；不接受 PR、fork、任意分支/脚本或其他工作流上传的产物。固定依赖与第三方 Actions；使用只读权限及无持久凭据的 checkout。不接入个人 Mac、登录账户/钥匙串、签名密钥、内网资源、特权套接字或上一任务的可写缓存。无法保证上述隔离就不启用，不把等待此机器加入现有门禁。
+## 复用范围
 
-## 工具链与容量
+`$RUNNER_TOOL_CACHE/Goodnotebility/v1/` 下的 `main` 用于主分支和发布标签，`review` 用于其他分支及 PR。检出仍清理工作区。缓存目录彼此分开，无法提供不同系统账户之间的安全隔离。
 
-先从**已知可信的基线机器**记录版本；不能在候选机上读取后原样填回。切换仅作用于当前命令环境，不调用全局 `xcode-select`：
+| 工作 | 可以复用 | 每次重新执行 |
+| --- | --- | --- |
+| Web 和服务端 | 用 package.json、bun.lock、Node 和 Bun 版本核对依赖，命中后在 APFS 上克隆副本。另存浏览器和经过校验的 OCR、语音模型 | 类型检查、构建、兼容性及浏览器测试 |
+| iPad | 按 Xcode 构建版本分开的 SwiftPM 下载和模拟器 DerivedData | 创建临时 iPad、运行选定用例、核对本次结果，在退出时删除本次设备 |
+| 设备编译 | 普通验证保留独立的设备 DerivedData 和 CocoaPods 工程。工程、打包脚本、Podfile、锁文件或 pod 版本变化会重建该工程 | 同步最新源码，编译并检查本次应用和组件 |
+| 手动分片、诊断、IPA | 可以使用依赖下载缓存 | 诊断、分片生产和 IPA 仍用新构建目录。分片间仅传同次运行的受检产物。签名仍限手动 main 请求 |
+
+首次构建、依赖或工具链变化都可能触发重新下载或编译。Xcode 决定哪些目标可以增量构建。测试结果沿用原先的验证规则，只有标签任务能按同提交、同次运行的完整主分支记录复用 XCTest 证明。
+
+## 核验和维护
+
+在 Actions 打开一个任务，检查运行器标签，以及日志中是否有 `Reusing locked Web dependencies`、`Reusing CocoaPods workspace`、`Reusing device DerivedData` 或 `Reusing simulator DerivedData`。这些消息表示找到了上次的输入，实际编译量应结合 Xcode 日志检查。比较相同提交时，将排队、准备依赖、编译和执行用例的耗时分开。
+
+可以在仓库根目录离线运行以下检查。
 
 ```sh
-export DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer
-/usr/bin/xcodebuild -version
-/usr/bin/xcrun --sdk iphonesimulator --show-sdk-version
-/usr/bin/xcrun --sdk iphonesimulator --show-sdk-build-version
+python3 -B -m unittest discover -s tools/ci -p 'test_*.py'
+python3 -B -m unittest discover -s ios/ci -p 'test_*.py'
 ```
 
-保存三项值（Xcode build ID、SDK 版本、SDK build ID）。在候选 VM 上，以将来运行任务的非管理员账号执行以下检查，参数替换为可信记录与已存在的工作目录：
-
-```sh
-python3 tools/ci/mac_host_preflight.py \
-  --xcode-build "$BASELINE_XCODE_BUILD" --sdk-version "$BASELINE_SIM_SDK" \
-  --sdk-build "$BASELINE_SIM_SDK_BUILD" --work-volume "$JOB_WORKSPACE" --host-job-slots 1
-```
-
-预检要求原生 arm64 macOS、固定路径 Xcode 27.1、与基线完全一致的模拟器 SDK、至少 4 个物理核心、16 GiB RAM、工作卷至少 64 GiB 可用。这些是**本试点的初始预算，不是 Apple 最低要求或性能保证**；工作目录、DerivedData 与产物都放在所检查的卷上。每台物理 Mac 同时只允许一个任务（包括它的所有 VM）；参数只是核对规划，**不是锁**，私有调度器仍须统一限制。需要更多并行度时优先加独立主机，不能把分片数直接当成单机承载能力。
-
-返回 0 仅表示上述条件满足；非零则保留现有路径。预检不注册机器、不拉代码、不编译、不启动模拟器。它不证明安装了指定 iPad runtime、业务测试通过或隔离生效。将来第一次验证要单独核对 runtime/设备类型、依赖安装和 VM 销毁策略，再用获准的同一 main SHA 对比现有通道的发现/通过用例数、排队与运行时间；证据相符前不作为必需检查，不用于签名或发布。
-
-夹具可在 Linux 或 macOS 离线运行：`python3 -B tools/ci/test_mac_host_preflight.py`。所有系统/工具链信息均为模拟值，不代表实测 Mac。
-
-## 结束或回退
-
-停止私有调度；取消尚未开始的试点任务，等待活动任务安全结束。销毁每个用过的 VM、工作目录、模拟器数据、DerivedData 和本地缓存，检查 GitHub 侧的临时运行器登记已失效，并按既定期限删除私有试验产物。保留脱敏的核验摘要；不把异常产物提升为正式测试证据。原有公共仓库流程不需要改动。参见 [GitHub 一次性运行器与日志](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#ephemeral-runners-for-autoscaling) 和 [Apple 命令行工具设置](https://developer.apple.com/documentation/xcode/configuring-command-line-tools-settings)。
+变更工具链时同步更新工作流、预检、模拟器型号和分片试点的版本检查。出现缓存异常时，先停止投递并等待当前任务结束，再把受影响的本项目缓存目录改名保留，下一次会冷启动。若要回退调度规则，回退迁移 PR。旧任务重跑仍使用原始工作流，旧分支需要同步 main 才能采用这里的配置。
