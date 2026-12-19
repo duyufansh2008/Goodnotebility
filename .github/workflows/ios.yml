@@ -84,10 +84,15 @@ jobs:
     if: needs.plan.outputs.simulator == 'true'
     runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 45
+    outputs:
+      device_verified: ${{ steps.tests.outputs.device_verified }}
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     env:
+      MILES_OVERLAP: ${{ vars.MILES_SERIAL != 'true' && needs.plan.outputs.device == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+      MILES_SERIAL: ${{ vars.MILES_SERIAL }}
       IOS_SUITE: ${{ github.event_name == 'pull_request' && 'changed' || ((github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')) && 'preview') || 'full' }}
       PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -106,16 +111,33 @@ jobs:
       - name: Prepare isolated simulator build cache
         if: steps.prior.outputs.run == ''
         run: bash tools/ci/mac-cache.sh simulator
+      - name: Check trusted full PR evidence before main verification
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.MILES_SERIAL != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 -B ios/ci/offline_gate.py fetch
       - name: Test on iPad simulator
         id: tests
         if: steps.prior.outputs.run == ''
+        env:
+          MILES_ADAPTIVE: ${{ vars.MILES_SERIAL != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+          MILES_CAS: ${{ vars.MILES_SERIAL != 'true' && vars.MILES_DISABLE_CAS != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         run: ios/ci/test.sh "$IOS_SUITE"
+      - name: Upload full PR receipt
+        if: github.event_name == 'pull_request' && steps.tests.outputs.receipt == 'true' && steps.tests.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: offline-pr-${{ github.run_attempt }}
+          path: ${{ steps.tests.outputs.dir }}/offline-receipt.json
+          if-no-files-found: error
+          retention-days: 3
       # The tag gate checks both this step and its job in the successful main push attempt.
       - name: Record verified full iPad XCTest
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && steps.tests.outcome == 'success'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push' && steps.tests.outcome == 'success' && steps.tests.outputs.reused == ''
         run: echo "Full simulator tests passed at $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - name: Save verified full iPad test counts
-        if: success() && env.IOS_SUITE == 'full' && steps.tests.outcome == 'success'
+        if: success() && env.IOS_SUITE == 'full' && steps.tests.outcome == 'success' && steps.tests.outputs.reused == ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: iPad-full-test-evidence-${{ github.run_attempt }}
@@ -152,8 +174,8 @@ jobs:
       group: ios-device-${{ github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main' && 'sign-main' || github.run_id }}
       queue: max
     # The Xcode runner only accepts PRs from branches in this repository.
-    needs: plan
-    if: needs.plan.outputs.device == 'true'
+    needs: [plan, simulator]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.device == 'true' }}
     runs-on: [self-hosted, macOS, ARM64, miles-ci]
     timeout-minutes: 25
     steps:
@@ -195,8 +217,13 @@ jobs:
       - name: Check CocoaPods for device build
         run: pod --version
       - name: Verify unsigned device build without producing an IPA
-        if: steps.device.outputs.mode == 'verify'
+        if: steps.device.outputs.mode == 'verify' && (needs.simulator.result != 'success' || needs.simulator.outputs.device_verified != github.sha)
+        env:
+          MILES_CAS: ${{ vars.MILES_SERIAL != 'true' && vars.MILES_DISABLE_CAS != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         run: ios/ci/package.sh verify
+      - name: Confirm device verification in the same simulator job
+        if: steps.device.outputs.mode == 'verify' && needs.simulator.result == 'success' && needs.simulator.outputs.device_verified == github.sha
+        run: echo "本次运行已在模拟器测试期间完成当前提交的未签名设备与组件验证。" >> "$GITHUB_STEP_SUMMARY"
       - name: Build and verify unsigned device IPA
         if: steps.device.outputs.mode == 'unsigned'
         run: ios/ci/package.sh unsigned
