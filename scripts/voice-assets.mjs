@@ -7,7 +7,9 @@ import {model,revision,weights} from '../src/voice/model.ts';
 
 const dir='public/'+model+'/';
 const upstream='https://huggingface.co/lorneluo/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05/resolve/'+revision+'/';
+const cache=process.env.WRITE_VOICE_CACHE;
 mkdirSync(dir,{recursive:true});
+if(cache)mkdirSync(cache,{recursive:true});
 for(const [name,size,hash] of weights){
   const path=dir+name;
   function verified(file){
@@ -16,9 +18,12 @@ for(const [name,size,hash] of weights){
     return data.length===size && createHash('sha256').update(data).digest('hex')===hash;
   }
   if(verified(path))continue;
-  const tmp=path+'.'+process.pid;
+  const source=cache ? cache+'/'+name : path;
+  if(cache && verified(source)){copyFileSync(source,path);continue;}
+  const tmp=source+'.'+process.pid;
   execFileSync('curl',['-fsSL','--proto','=https','--retry','2','--max-time','300',upstream+name,'-o',tmp]);
   if(!verified(tmp))throw Error('X-ASR model digest mismatch: '+name);
-  renameSync(tmp,path);
+  renameSync(tmp,source);
+  if(cache)copyFileSync(source,path);
 }
 copyFileSync('node_modules/@sherpaw/asr/LICENSE',dir+'LICENSE.txt');

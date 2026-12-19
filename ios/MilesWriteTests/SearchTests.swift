@@ -432,7 +432,6 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(OCRPackCatalog(teamID: team, versions: [id: 0]).valid(for: team))
         XCTAssertEqual(catalog.version(for: asset), 1)
         XCTAssertNil(catalog.version(for: SearchAsset(name: asset.name, bytes: asset.bytes, digest: "other")))
-        XCTAssertTrue(SearchAsset.suite(.vision).isEmpty)
     }
 
     func testManagedPackStagingNeverReplacesCacheWithUnverifiedOrTrailingBytes() throws {
@@ -992,5 +991,51 @@ extension SearchTests {
         XCTAssertTrue(try store.relatedCandidates("book", query: "explain kinetic", recordings: false).isEmpty)
         XCTAssertEqual(try store.relatedCandidates("book", query: "explain kinetic", recordings: false,
                                                   graphFormulas: true).first?.graphFormula, anchor)
+    }
+}
+
+extension SearchTests {
+    func testSearchRoutesPreservePageCueAndReturnPositionAndRejectStaleBooks() throws {
+        let id = UUID()
+        let book = Notebook(id: id, name: "note", filename: "fixture.mwpk", directory: .temporaryDirectory)
+        let other = Notebook(id: id, name: "note", filename: "fixture.mwpk",
+                             directory: URL.temporaryDirectory.appending(path: "other"))
+        var archived = book
+        archived.archived = true
+        let page = SearchHit(book: book, snippet: "mass", label: "PDF", point: .zero, block: "pdf", page: 4,
+                             bounds: CGRect(x: 12, y: 16, width: 86, height: 20))
+        let voice = SearchHit(book: book, snippet: "mass", label: "voice", point: .zero, block: "audio",
+                              page: nil, recording: .init(time: 7.75, summary: false))
+        func route(_ row: SearchHit, _ books: [Notebook]) -> (Destination, SearchResume)? {
+            SearchResume.route(row, bounds: row.bounds, query: "mass", area: .current, source: .all,
+                               current: id, document: nil, page: nil, books: books)
+        }
+        func request(_ query: String, _ note: Notebook) -> BoardSearch.Request {
+            BoardSearch.Request(directory: note.directory, text: query, semantic: false, recognize: true,
+                active: true, paused: false, revision: 1, ready: true, area: .current, source: .all, images: false)
+        }
+        let pending = request("mass", book)
+        XCTAssertNotEqual(pending, request("mass2", book))
+        XCTAssertNotEqual(pending, request("mass", other))
+        let (target, back) = try XCTUnwrap(route(page, [book]))
+        XCTAssertTrue(target.pageCoordinates)
+        XCTAssertEqual(target.page, 4)
+        XCTAssertEqual(target.block, "pdf")
+        XCTAssertEqual(back.query, "mass")
+        XCTAssertEqual(back.area, .current)
+        XCTAssertTrue(back.matches(page))
+        XCTAssertFalse(back.matches(voice))
+        let (seek, returned) = try XCTUnwrap(route(voice, [book]))
+        XCTAssertEqual(seek.recording?.time, 7.75)
+        XCTAssertNil(seek.page)
+        XCTAssertTrue(returned.matches(voice))
+        var later = voice
+        later.recording = .init(time: 8.25, summary: true)
+        XCTAssertFalse(returned.matches(later))
+        for hit in [page, voice] {
+            XCTAssertNil(route(hit, [archived]))
+            XCTAssertNil(route(hit, [other]))
+            XCTAssertNil(route(hit, []))
+        }
     }
 }

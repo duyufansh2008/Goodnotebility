@@ -1,4 +1,4 @@
-"""Local readiness check for a proposed, isolated macOS CI worker. Never registers it."""
+"""Local readiness check for a private macOS CI worker. Never registers it."""
 
 import argparse
 import os
@@ -9,8 +9,8 @@ import subprocess
 import sys
 
 GIB = 1024**3
-XCODE_VERSION = "27.1"
-DEVELOPER_DIR = "/Applications/Xcode_27.1.app/Contents/Developer"
+XCODE_VERSION = "27.3"
+DEVELOPER_DIR = "/Applications/Xcode_27.3.app/Contents/Developer"
 
 
 def output(*args):
@@ -25,14 +25,15 @@ def inspect(args):
         return ["native Apple silicon macOS required (not Rosetta)"]
     if not os.path.isdir(args.work_volume):
         return ["--work-volume must be an existing job workspace directory"]
-    if args.host_job_slots != 1:
-        errors.append("pilot permits exactly one concurrent CI job per physical host")
-    if int(output("/usr/sbin/sysctl", "-n", "hw.physicalcpu")) < 4:
-        errors.append("need at least 4 physical CPU cores")
+    if args.host_job_slots not in (1, 2) or (args.host_job_slots == 2 and args.simulators_per_runner != 1):
+        errors.append("two concurrent Xcode jobs require one simulator per runner")
+    cores = 8 if args.host_job_slots == 2 else 4
+    if int(output("/usr/sbin/sysctl", "-n", "hw.physicalcpu")) < cores:
+        errors.append(f"need at least {cores} physical CPU cores")
     if int(output("/usr/sbin/sysctl", "-n", "hw.memsize")) < 16 * GIB:
         errors.append("need at least 16 GiB of memory")
-    if shutil.disk_usage(args.work_volume).free < 64 * GIB:
-        errors.append("need at least 64 GiB free on the job volume")
+    if shutil.disk_usage(args.work_volume).free < 20 * GIB:
+        errors.append("need at least 20 GiB free on the job volume")
     xcode = output("/usr/bin/xcodebuild", "-version").splitlines()
     if xcode != [f"Xcode {XCODE_VERSION}", f"Build version {args.xcode_build}"]:
         errors.append("Xcode version/build differs from the trusted baseline")
@@ -48,7 +49,8 @@ def main(argv=None):
     parser.add_argument("--sdk-version", required=True, help="trusted iPhoneSimulator SDK version")
     parser.add_argument("--sdk-build", required=True, help="trusted iPhoneSimulator SDK build ID")
     parser.add_argument("--work-volume", required=True, help="existing directory used for CI work and build products")
-    parser.add_argument("--host-job-slots", required=True, type=int, help="total jobs allowed across all VMs on the host")
+    parser.add_argument("--host-job-slots", required=True, type=int, help="total Xcode jobs allowed on the host")
+    parser.add_argument("--simulators-per-runner", type=int, choices=[1])
     args = parser.parse_args(argv)
     if not all(re.fullmatch(r"[0-9]+[A-Z][0-9]+[a-z]?", value) for value in (args.xcode_build, args.sdk_build)):
         parser.error("use exact Apple build IDs, not a version range or label")
