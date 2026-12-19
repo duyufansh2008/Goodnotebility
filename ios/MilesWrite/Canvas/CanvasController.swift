@@ -2942,9 +2942,149 @@ extension CanvasController {
     }
 }
 
+#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+// Synthetic simulator only. Capture the first newly-created inline field, not
+// later edits or other UIKit responders. No private selectors, no swizzling,
+// no new delegate methods, no requests to identify or change first responder.
+@MainActor private enum CanvasFocusQA {
+    enum Stage: String {
+        case armed, overflow, nativeBegin, nativeBegan, nativeResign, nativeResigned
+        case windowWillMove, windowDidMove, delegateEnd, finish, context
+        // The following are stack presence bits, NOT proof of who owns focus.
+        case stackFrames, stackAppAndPublic, stackFrameworks, stackPublicExit, stackPublicSubsystem
+        case nearestPencil, nearestSwiftUI, nearestInput, nearestApp, nearestUIKit, nearestUnknown
+    }
+    private static weak var subject: CanvasTypingView?
+    private static var seq = 0
+    private static var sourceSites = Set<Stage>()
+    private static var start: UInt64 = 0
+    private static let log = Logger(subsystem: "bar.miles.MilesWrite.qa", category: "Interaction")
+
+    static func arm(_ editor: CanvasTypingView) {
+        guard seq == 0 else { return }
+        start = DispatchTime.now().uptimeNanoseconds
+        subject = editor
+        emit(.armed)
+    }
+
+    static func state(_ editor: CanvasTypingView, _ stage: Stage, _ flag: Bool? = nil) {
+        guard editor === subject else { return }
+        emit(stage, flag, editor.isFirstResponder, editor.window != nil)
+    }
+
+    static func ended(_ editor: CanvasTypingView, _ controller: UIViewController, canvas: UIView) {
+        guard editor === subject else { return }
+        state(editor, .delegateEnd)
+        let window = editor.window
+        emit(.context, window != nil && window === controller.viewIfLoaded?.window,
+             window?.isKeyWindow == true && window?.windowScene?.activationState == .foregroundActive,
+             canvas.isFirstResponder)
+        classifyOnce(.delegateEnd, editor)
+    }
+
+    static func classifyOnce(_ site: Stage, _ editor: CanvasTypingView) {
+        guard editor === subject, sourceSites.insert(site).inserted else { return }
+        var pencil = false, ui = false, input = false, appFinish = false
+        var endEditing = false, become = false, remove = false, changeWindow = false, resign = false
+        var menu = false, gesture = false, focus = false
+        var sawUIKit = false, sampled = false, aboveOwnEntry = false, foundEntry = false
+        var nearest: Stage?
+        // Inspect at most one stack per site (nativeResign and delegateEnd).
+        // Strings live only within this call. Nothing derived from arbitrary
+        // symbols, paths, or addresses can pass the fixed Stage/Bool output.
+        for frame in Thread.callStackSymbols.prefix(48) {
+            let fields = frame.split(maxSplits: 2, whereSeparator: { $0.isWhitespace })
+            guard fields.count == 3 else { continue }
+            sampled = true
+            let image = fields[1], symbol = fields[2]
+            let app = image == "MilesWrite" || image == "MilesWrite.debug.dylib"
+            let stockFinish = app && (symbol.contains("finishCanvasText") || symbol.contains("collapseTutor"))
+            if stockFinish {
+                appFinish = true
+                if foundEntry && nearest == nil { nearest = .nearestApp }
+            }
+            if !aboveOwnEntry {
+                // Skip diagnostic/helper/bridge frames. Anchor on the first
+                // non-App frame; don't label our observer as its own caller.
+                if app {
+                    if symbol.contains("CanvasTypingView") || symbol.contains("CanvasText")
+                        || symbol.contains("canvasText") || symbol.contains("textViewDidEndEditing") {
+                        foundEntry = true
+                    }
+                    continue
+                }
+                guard foundEntry else { continue }
+                aboveOwnEntry = true
+            }
+            let pk = image == "PencilKit"
+            let swiftUI = image == "SwiftUI" || image == "SwiftUICore"
+            let textInput = image == "TextInput" || image == "TextInputUI" || image == "KeyboardServices"
+            let uikit = image == "UIKitCore" || image == "UIKit"
+            pencil = pencil || pk
+            ui = ui || swiftUI
+            input = input || textInput
+            sawUIKit = sawUIKit || uikit
+            // Match only public UIKit methods appearing in a UIKit frame.
+            if uikit {
+                menu = menu || symbol.contains("[UIEditMenuInteraction ")
+                gesture = gesture || symbol.contains("[UIGestureRecognizer ")
+                    || symbol.contains("[UIScrollView ")
+                focus = focus || symbol.contains("[UIFocusSystem ")
+                    || symbol.contains("[UIInputViewController ") || symbol.contains("[UIKeyboardLayoutGuide ")
+                endEditing = endEditing || symbol.contains(" endEditing:]")
+                become = become || symbol.contains(" becomeFirstResponder]")
+                remove = remove || symbol.contains(" removeFromSuperview]")
+                changeWindow = changeWindow || symbol.contains(" willMoveToWindow:]")
+                    || symbol.contains(" didMoveToWindow]")
+                resign = resign || symbol.contains(" resignFirstResponder]")
+            }
+            if nearest == nil {
+                if pk { nearest = .nearestPencil }
+                else if swiftUI { nearest = .nearestSwiftUI }
+                else if textInput { nearest = .nearestInput }
+                else if uikit { nearest = .nearestUIKit }
+                else if stockFinish { nearest = .nearestApp }
+            }
+        }
+        emit(.stackFrames, sampled, aboveOwnEntry, sawUIKit)
+        emit(nearest ?? .nearestUnknown)
+        emit(.stackAppAndPublic, appFinish, become, endEditing)
+        emit(.stackFrameworks, pencil, ui, input)
+        emit(.stackPublicExit, resign, remove, changeWindow)
+        emit(.stackPublicSubsystem, menu, gesture, focus)
+    }
+
+    private static func emit(_ wanted: Stage, _ a: Bool? = nil, _ b: Bool? = nil, _ c: Bool? = nil) {
+        guard seq < 64 else { return }
+        seq += 1
+        let stage = seq == 64 ? Stage.overflow.rawValue : wanted.rawValue
+        let us = (DispatchTime.now().uptimeNanoseconds - start) / 1_000
+        func bit(_ flag: Bool?) -> String { flag.map { $0 ? "1" : "0" } ?? "-" }
+        let aa = bit(a), bb = bit(b), cc = bit(c), index = seq
+        log.notice("seq=\(index, privacy: .public) time_us=\(us, privacy: .public) stage=\(stage, privacy: .public) a=\(aa, privacy: .public) b=\(bb, privacy: .public) c=\(cc, privacy: .public)")
+    }
+}
+#endif
 // The editor is a transient sibling of PencilKit, not a window/sheet. Its bounds
 // are in document points; the very same world transform as BlockLayer positions it.
 @MainActor private final class CanvasTypingView: UITextView {
+#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+    override func resignFirstResponder() -> Bool {
+        CanvasFocusQA.state(self, .nativeResign)
+        CanvasFocusQA.classifyOnce(.nativeResign, self)
+        let resigned = super.resignFirstResponder()
+        CanvasFocusQA.state(self, .nativeResigned, resigned)
+        return resigned
+    }
+    override func willMove(toWindow newWindow: UIWindow?) {
+        CanvasFocusQA.state(self, .windowWillMove, newWindow != nil)
+        super.willMove(toWindow: newWindow)
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        CanvasFocusQA.state(self, .windowDidMove)
+    }
+#endif
     private let typingHistory = UndoManager()
     var escape: (() -> Void)?
     override var undoManager: UndoManager? { typingHistory }
@@ -3063,6 +3203,9 @@ extension CanvasController {
         s.editorInk = Self.canvasTypingInk(block.color.tutorColor ?? .black,
                                          on: paper.background.resolvedColor(with: background.paperTraits))
         let input = s.editor
+#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        if !existing { CanvasFocusQA.arm(input) }
+#endif
         input.isOpaque = false
         input.backgroundColor = .clear
         input.isScrollEnabled = false
@@ -3099,6 +3242,9 @@ extension CanvasController {
         }
         s.rich.canvasEnd = { [weak self, weak s] in
             guard let self, let s, self.inlineText === s else { return }
+#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+            CanvasFocusQA.ended(s.editor, self, canvas: self.canvas)
+#endif
             self.canvasTextFocusEnded(s)
         }
         s.rich.dismissCanvasEditor = { [weak self, weak s] in
@@ -3173,7 +3319,13 @@ extension CanvasController {
 
     private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
         let input = s.editor
+#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        CanvasFocusQA.state(input, .nativeBegin)
+#endif
         guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
+#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        CanvasFocusQA.state(input, .nativeBegan)
+#endif
         guard inlineText === s else { return }
         if s.startupWindow != nil { s.focusStartup.begin() }
         if let point {
@@ -3309,6 +3461,9 @@ extension CanvasController {
 
     func finishCanvasText(cancel: Bool = false) {
         guard let s = inlineText else { return }
+#if DEBUG && targetEnvironment(simulator) && MW_QA_INTERACTION_TRACE
+        CanvasFocusQA.state(s.editor, .finish, cancel)
+#endif
         if !cancel {
             if s.editor.markedTextRange != nil { s.editor.unmarkText() }
             updateCanvasText(s)
