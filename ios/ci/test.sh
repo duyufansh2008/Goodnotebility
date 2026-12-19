@@ -18,10 +18,8 @@ bundle="$out/Test.xcresult"
 printf 'XCTest %s: %s\n' "$suite" "$out"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'dir=ios/%s\n' "$out" >> "$GITHUB_OUTPUT"; fi
 
-driver=(xcodebuild)
 derived=build/TestData
 if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
-  driver=(python3 ci/cached_xcodebuild.py)
   derived="$MILES_SIMULATOR_CACHE/DerivedData"
   mkdir -p "$derived"
   if [[ -d "$derived/Build" ]]; then echo 'Reusing simulator DerivedData'; fi
@@ -32,7 +30,7 @@ if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
   kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
     'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
   device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$kind" "$runtime")
-  [[ "$device" =~ ^[A-Fa-f0-9-]{36}$ ]] || exit 1
+  [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
   cleanup_device() {
     xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
     xcrun simctl delete "$device"
@@ -80,12 +78,24 @@ full|preview)
 esac
 export TEST_RUNNER_MILESWRITE_PREVIEWS=0
 if [[ "$suite" == preview ]]; then export TEST_RUNNER_MILESWRITE_PREVIEWS=1; fi
-if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then
-  checks+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH")
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  printf '本次 XCTest 范围为 `%s`，受测提交为 `%s`。\n' "$suite" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+  if [[ "$suite" == changed ]]; then
+    echo "保留核心冒烟测试，追加以下套件。" >> "$GITHUB_STEP_SUMMARY"
+    sed 's/^/- /' "$out/pr-suites.txt" >> "$GITHUB_STEP_SUMMARY"
+  fi
 fi
-"${driver[@]}" test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
-  -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-  -derivedDataPath "$derived" -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
+if [[ -n ${MILES_SIMULATOR_CACHE:-} && ( "$suite" == full || "$suite" == changed ) ]]; then
+  python3 -B ci/cached_xcodebuild.py --simulator "$device" "$derived" "$bundle" "${checks[@]}" \
+    2>&1 | tee "$out/xcodebuild.log"
+else
+  driver=(xcodebuild)
+  if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then driver=(python3 -B ci/cached_xcodebuild.py); fi
+  if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then checks+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH"); fi
+  "${driver[@]}" test "${checks[@]}" -resultBundlePath "$bundle" -project MilesWrite.xcodeproj -scheme MilesWrite \
+    -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+    -derivedDataPath "$derived" -configuration Debug 2>&1 | tee "$out/xcodebuild.log"
+fi
 
 # A stale selector or empty test plan must not silently produce a green check.
 xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
