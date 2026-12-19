@@ -39,6 +39,10 @@ def isolate(numbers, attempt):
 def prepare(base, selected):
     current = pending(base)
     need(all(current.get(m["pr"]) == m for m in selected), "batch changed before checkout")
+    fetch_members(selected)
+
+
+def fetch_members(selected):
     need(1 <= len(selected) <= 4, "invalid group")
     subprocess.run(["git", "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
                     "origin", *[f"refs/pull/{m['pr']}/head" for m in selected]], check=True, timeout=120)
@@ -63,17 +67,24 @@ def checkout(sha):
     subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], check=True)
 
 
-def run(base, selected):
+def run(base, selected, *, backlog=None):
     evidence = Path(os.environ["RUNNER_TEMP"]) / "batch-evidence"
     evidence.mkdir()
     summary(f"主线 {base}，本批提交 " + "、".join(f"#{m['pr']} {m['head']}" for m in selected))
 
     def attempt(group):
-        plan = candidate(base, selected, group)
+        if backlog:
+            plan = backlog()
+            need(plan["base"] == base and [m["pr"] for m in plan["ordered_members"]] == group, "changed group")
+        else:
+            plan = candidate(base, selected, group)
         sha, tree = plan["combined_commit"], plan["combined_tree"]
         checkout(sha)
         summary(f"验证 {group}，临时提交 {sha}，源码树 {tree}。")
         subprocess.run(["python3", "-B", "ios/ci/check-test-plans.py"], check=True)
+        if backlog:
+            sources = [p for m in selected for p in m["paths"] if p.endswith(".swift")]
+            subprocess.run(["xcrun", "swiftc", "-frontend", "-parse", *sources], timeout=120, check=True)
         outputs = evidence.parent / "batch-step-output"
         outputs.write_text("")
         test = subprocess.run(["ios/ci/test.sh", "full"], env=dict(os.environ, GITHUB_OUTPUT=str(outputs)))
@@ -82,6 +93,8 @@ def run(base, selected):
         out = Path(directories[0])
         if test.returncode:
             log = (out / "xcodebuild.log").read_text(errors="replace")
+            if backlog:
+                raise RuntimeError("积压批次失败，保留证据，不重复启动模拟器")
             if re.search(r"Test Case .+ failed \(|\.swift:\d+:\d+: error:", log):
                 summary(f"{group} 出现用例或编译错误。仅对失败组合分组定位。")
                 return None
@@ -98,7 +111,8 @@ def run(base, selected):
         summary(f"{group} 完整离线用例和未签名设备验证通过。")
         return tree
 
-    result = isolate([m["pr"] for m in selected], attempt)
+    numbers = [m["pr"] for m in selected]
+    result = {"passed": numbers, "tree": attempt(numbers)} if backlog else isolate(numbers, attempt)
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print("result=" + json.dumps(result, separators=(",", ":")), file=out)
 

@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import auto_batch
+import backlog
 import batch_queue
 import batch_rules
 
@@ -59,6 +60,34 @@ class AutomaticTests(unittest.TestCase):
                 batch_queue.publish("f"*40, [item(1)], {"passed": [1], "tree": "b"*40})
                 write.assert_not_called()
 
+    def test_backlog_pins_singletons_and_overlaps(self):
+        self.assertEqual(backlog.pins("12@" + "a"*40), {12: "a"*40})
+        for bad in ["12@main", "4@" + "a"*40 + ",4@" + "b"*40, "8@" + "c"*40 + ",9@" + "c"*40]:
+            with self.assertRaises(ValueError):
+                backlog.pins(bad)
+        items = [item(1), item(2, "1.swift"), item(3), item(4), item(5), dict(item(6), solo=True)]
+        groups = backlog.group(items)
+        self.assertEqual(sorted(m["pr"] for g in groups for m in g), list(range(1, 7)))
+        self.assertEqual(groups[-1], [items[-1]])
+        self.assertTrue(all(len(g) <= 4 and len({m["paths"][0] for m in g}) == len(g) for g in groups))
+
+    def test_backlog_refuses_moved_closed_or_already_queued_heads(self):
+        commit = dict(oid="a"*40, status=dict(text=dict(state="SUCCESS", creator=dict(login="github-actions"))),
+                      statusCheckRollup=dict(contexts=dict(pageInfo=dict(hasNextPage=False),
+                                 nodes=[dict(name="simulator", status="COMPLETED", conclusion="FAILURE")])))
+        pr = dict(number=1, isDraft=False, headRefOid="a"*40, reviewDecision=None,
+                  headRepository=dict(nameWithOwner=batch_queue.REPO), headRefName="feature", title="修复",
+                  author=dict(login=batch_queue.REPO.split("/")[0]), commits=dict(nodes=[dict(commit=commit)]),
+                  labels=dict(nodes=[], pageInfo=dict(hasNextPage=False)),
+                  files=dict(pageInfo=dict(hasNextPage=False), nodes=[
+                      dict(path="ios/MilesWrite/Storage/BoardStore.swift", changeType="MODIFIED")]))
+        record = backlog.eligible(pr, "a"*40, "f"*40)
+        self.assertTrue(record["solo"])
+        for changed in [None, dict(pr, isDraft=True), dict(pr, headRefOid="c"*40), dict(pr, reviewDecision="CHANGES_REQUESTED")]:
+            self.assertFalse(backlog.matches("f"*40, {1: changed}, [record]))
+        commit["status"]["auto"] = dict(state="PENDING")
+        self.assertFalse(backlog.matches("f"*40, {1: pr}, [record]))
+
     def test_four_features_share_one_detached_tree_with_additive_notes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -93,3 +122,22 @@ class AutomaticTests(unittest.TestCase):
                 self.assertEqual(set(contents.splitlines()[1:]), {f"- {n}" for n in group})
                 self.assertFalse(result["merge_authorized"])
                 self.assertEqual(git("rev-parse", "HEAD"), base)
+
+            notes.write_text("## Updates\n- main\n")
+            git("commit", "-qam", "advance main")
+            newer = git("rev-parse", "HEAD")
+            members = [dict(pr=m["pr"], head=m["head"], solo=False,
+                            paths=[f"ios/MilesWrite/App/Feature{m['pr']}.swift"]) for m in selected]
+            preview = backlog.build(newer, members, checkout=directory)
+            actual = backlog.build(newer, members, materialize=True, checkout=directory)
+            self.assertEqual(preview, actual)
+            contents = git("show", actual["combined_commit"] + ":ios/CHANGELOG.md")
+            self.assertEqual(set(contents.splitlines()[1:]), {"- main", "- 1", "- 2", "- 3", "- 4"})
+            self.assertEqual(git("rev-parse", "HEAD"), newer)
+            source = root / "ios/MilesWrite/App/Feature1.swift"
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text("struct Different {}\n")
+            git("add", ".")
+            git("commit", "-qm", "conflicting source")
+            with self.assertRaisesRegex(ValueError, "合并冲突"):
+                backlog.build(git("rev-parse", "HEAD"), members, checkout=directory)

@@ -77,9 +77,10 @@ def plan(repo, numbers, checkout, read=snapshot, *, materialize=False):
     return compose(repo, numbers, checkout, read, materialize=materialize, automatic=False)
 
 
-def compose(repo, numbers, checkout, read, *, materialize, automatic):
+def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=False):
     """Only the automatic test lane can take one member. It grants no merge authority."""
     need(1 <= len(numbers) <= 4 and len(numbers) == len(set(numbers)), "invalid batch size")
+    need(not backlog or automatic, "backlog is test-only")
     initial = read(repo, numbers)
     base, members = initial
     need(len({m["head"] for m in members}) == len(members), "duplicate head")
@@ -116,8 +117,25 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic):
         for m in members:
             attributes.unlink(missing_ok=True)
             head = m["head"]
-            single = tree(base, head)
-            need(single == m["individual_tree"], f"#{m['pr']}: local tree differs from GitHub preview")
+            if backlog:
+                # An old GitHub preview may have a different first parent. Rebuild against
+                # pinned main. Only additive release notes may use the union driver.
+                fork = oid(run("merge-base", base, head).decode().strip())
+                stats = run("diff", "--numstat", "--no-renames", fork, head, "--", "CHANGELOG.md", "ios/CHANGELOG.md")
+                need(all(line.split(b"\t")[1] == b"0" for line in stats.splitlines()),
+                     f"#{m['pr']}: non-additive notes")
+                attributes.parent.mkdir(exist_ok=True)
+                attributes.write_text("/CHANGELOG.md merge=union\n/ios/CHANGELOG.md merge=union\n")
+            try:
+                single = tree(base, head)
+            except subprocess.CalledProcessError as exc:
+                if not backlog or exc.returncode != 1:
+                    raise
+                conflicts = exc.stdout.decode(errors="replace").splitlines()[1:]
+                paths = sorted({p.split("\t")[-1] for p in conflicts})
+                raise ValueError("合并冲突 " + ", ".join(paths)) from exc
+            if not backlog or m.get("individual_tree"):
+                need(single == m["individual_tree"], f"#{m['pr']}: local tree differs from preview")
             paths = set(run("diff", "--no-renames", "--no-ext-diff", "--name-only", "-z",
                             base, single, "--").split(b"\0")) - {b""}
             need(paths and not (paths.intersection(used) - notes), f"#{m['pr']}: empty or overlapping changes")
@@ -125,7 +143,12 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic):
                 from batch_rules import policy
                 # The trusted coordinator stays on main. Recheck actual source paths
                 # and regular-file modes, independent of the API's list of changed files.
-                need(policy(os.fsdecode(p) for p in paths) == "batch", "unexpected automatic batch delta")
+                scope = policy(os.fsdecode(p) for p in paths)
+                need(scope == "batch" or (backlog and scope == "full" and len(numbers) == 1),
+                     "unexpected automatic batch delta")
+                if backlog:
+                    need(sorted(os.fsdecode(path) for path in paths - notes) == m["paths"],
+                         f"#{m['pr']}: changed source path set")
                 for name in paths:
                     entry = run("ls-tree", "-z", single, "--", os.fsdecode(name))
                     need(entry.startswith(b"100644 blob "), "unexpected file type or deletion")
@@ -133,7 +156,7 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic):
                     notes_only_added &= line.split(b"\t")[1] == b"0"
                 # Agents normally add bullets at the same point in both logs. Union only
                 # these additive markdown edits inside this temporary bare repository.
-                if notes_only_added and current != base:
+                if notes_only_added and current != base and not backlog:
                     attributes.parent.mkdir(exist_ok=True)
                     attributes.write_text("CHANGELOG.md merge=union\nios/CHANGELOG.md merge=union\n")
             elif materialize:
