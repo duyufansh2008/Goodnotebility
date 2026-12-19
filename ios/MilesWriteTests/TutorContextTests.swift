@@ -2,6 +2,19 @@ import XCTest
 @testable import MilesWrite
 
 final class TutorContextTests: XCTestCase {
+    func testHistoryExportAcceptsOnlyTheShownConversationInTheOriginalUnlockedSession() {
+        let book = UUID(), conversation = UUID()
+        let scope = TutorHistoryTicket.Scope(generation: 1, workspace: "guest", book: book, board: "page")
+        let ticket = TutorHistoryTicket(scope: scope, displayed: [conversation])
+        XCTAssertTrue(ticket.permits(conversation, in: scope))
+        XCTAssertFalse(ticket.permits(UUID(), in: scope))
+        XCTAssertFalse(ticket.permits(conversation, in: nil))
+        XCTAssertFalse(ticket.permits(conversation, in: .init(generation: 2, workspace: "guest", book: book, board: "page")))
+        XCTAssertFalse(ticket.permits(conversation, in: .init(generation: 1, workspace: "other", book: book, board: "page")))
+        XCTAssertFalse(ticket.permits(conversation, in: .init(generation: 1, workspace: "guest", book: UUID(), board: "page")))
+        XCTAssertFalse(ticket.permits(conversation, in: .init(generation: 1, workspace: "guest", book: book, board: "other-page")))
+    }
+
     func testAvailableToolsUseExactReadCountsAndIgnoreIneligibleItems() throws {
         func available(_ items: [TutorJSON], _ reads: [TutorJSON], adaptive: Bool = true) throws -> Set<String> {
             let board: TutorJSON = ["items": items, "reads": reads, "adaptive": adaptive, "canSearch": true]

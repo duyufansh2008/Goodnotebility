@@ -138,15 +138,29 @@ extension SettingsNavigationTests {
             XCTAssertFalse(app.buttons["助教模式"].exists)
             if round == 0 {
                 button("chat-more").tap()
-                // The native iPad menu exposes this row by its localized
-                // label, not the SwiftUI identifier attached to the action.
-                let preferences = button("助教偏好")
+                XCTAssertTrue(button("新对话").isHittable)
+                XCTAssertFalse(app.buttons["助教偏好"].exists)
+                button("历史对话").tap()
+                let history = app.navigationBars["历史对话"]
+                XCTAssertTrue(history.waitForExistence(timeout: 6))
+                button("完成").tap()
+                XCTAssertTrue(history.waitForNonExistence(timeout: 6))
+                XCTAssertFalse(app.buttons["chat-preferences"].exists)
+                button("学习工具与偏好").tap()
+                XCTAssertTrue(button("搜索画板").exists)
+                let transcript = app.scrollViews["chat-transcript"].firstMatch
+                let preferences = app.buttons["chat-preferences"].firstMatch
+                for _ in 0..<5 where !preferences.isHittable && transcript.exists { transcript.swipeUp() }
                 XCTAssertTrue(preferences.isHittable)
                 preferences.tap()
                 let sheet = app.navigationBars["助教偏好"]
                 XCTAssertTrue(sheet.waitForExistence(timeout: 6))
                 button("取消").tap()
                 XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
+                let shelf = app.buttons["学习工具与偏好"].firstMatch
+                for _ in 0..<5 where !shelf.isHittable && transcript.exists { transcript.swipeDown() }
+                XCTAssertTrue(shelf.isHittable)
+                shelf.tap()
             }
             if round == 1 {
                 XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.exists)
@@ -154,8 +168,10 @@ extension SettingsNavigationTests {
                     XCTAssertFalse(app.buttons[manual].firstMatch.exists, "Unexpected front-row control: \(manual)")
                 }
                 button("chat-more").tap()
-                XCTAssertTrue(button("搜索画板").exists)
-                button("本次提问资料").tap()
+                XCTAssertTrue(button("历史对话").isHittable)
+                XCTAssertFalse(app.buttons["搜索画板"].exists)
+                button("新对话").tap()
+                button("chat-scope-summary").tap()
                 XCTAssertTrue(app.images["chat-review-image"].firstMatch.waitForExistence(timeout: 8))
                 button("chat-review-done").tap()
             }
