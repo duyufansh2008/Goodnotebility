@@ -8,6 +8,23 @@ mount | grep -F " on $volume (" >/dev/null
 for dir in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE"; do
   [[ "$(cd "$dir" && pwd -P)" == "$volume/"* ]] || { echo 'CI volume required' >&2; exit 1; }
 done
+# Record only initially absent, disposable paths inside this checkout. The runner
+# removes its own temp directory after post-job steps. Never traverse a symlink.
+cd "$GITHUB_WORKSPACE"
+ledger="$RUNNER_TEMP/goodnotebility-outputs"
+outputs=(ios/build node_modules dist dist-server public/search-v1 public/voice-xasr-v1)
+if [[ $1 == cleanup ]]; then
+  [[ -f "$ledger" && ! -L "$ledger" ]] || exit 0
+  for path in "${outputs[@]}"; do
+    grep -Fqx "$path" "$ledger" || continue
+    [[ -d "$path" && ! -L "$path" && "$(cd "$path" && pwd -P)" == "$(pwd -P)/$path" ]] || continue
+    rm -rf -- "./$path"
+    echo "Cleaned job output $path"
+  done
+  rm -f -- "$ledger"
+  df -Pk "$HOME" "$volume" | awk 'NR>1 { print int($4/1024/1024), "GiB free after cleanup" }'
+  exit 0
+fi
 # Keep room for system updates and the per-job CoreSimulator device. Never prune user data.
 check_space() {
   local free
@@ -20,6 +37,15 @@ check_space() {
 }
 check_space "$HOME" "System volume" 15
 check_space "$volume" "CI volume" 20
+case "$1" in
+  device|simulator|web)
+    (set -C; : > "$ledger")
+    for path in "${outputs[@]}"; do
+      if [[ ! -e "$path" && ! -L "$path" ]]; then echo "$path" >> "$ledger"; fi
+    done
+    echo "MILES_OUTPUT_LEDGER=$ledger" >> "$GITHUB_ENV"
+    ;;
+esac
 scope=review
 if [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF == refs/tags/ios-v* ]]; then scope=main; fi
 root="$RUNNER_TOOL_CACHE/Goodnotebility/v1/$scope"

@@ -91,3 +91,6 @@ jobs:
               ;;
             *) exit 2 ;;
           esac
+      - name: Release this job's generated files after collecting evidence
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup

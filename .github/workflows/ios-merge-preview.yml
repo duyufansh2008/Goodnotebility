@@ -71,3 +71,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ steps.candidate.outputs.pr }}
         run: python3 ios/ci/merge_candidate.py verify --pr "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+      - name: Release this job's generated files after collecting evidence
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup

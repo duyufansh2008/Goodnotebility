@@ -38,6 +38,7 @@ echo "fixture 0 0 $((n * 1024 * 1024))"''',
 
     def prepare(self, target, **env):
         self.env_file.unlink(missing_ok=True)
+        (self.volume / "goodnotebility-outputs").unlink(missing_ok=True)
         result = subprocess.run(["bash", str(self.script), target], text=True, capture_output=True,
                                 env={**self.env, **env})
         if result.returncode:
@@ -53,6 +54,24 @@ echo "fixture 0 0 $((n * 1024 * 1024))"''',
                     dict(GITHUB_WORKSPACE=str(self.root)), dict(RUNNER_ARCH="X64")]:
             with self.subTest(env=env):
                 self.assertIsNone(self.prepare("device", **env))
+
+    def test_cleanup_is_scoped_to_new_physical_output_directories(self):
+        prior = self.volume / "dist"
+        prior.mkdir()
+        (prior / "keep").touch()
+        self.prepare("device")
+        (self.volume / "ios/build").mkdir(parents=True)
+        (self.volume / "node_modules").symlink_to(prior)
+        (self.volume / "public").symlink_to(self.root)
+        (self.root / "search-v1").mkdir()
+        with (self.volume / "goodnotebility-outputs").open("a") as stream:
+            stream.write("../search-v1\n")
+        for _ in range(2):
+            subprocess.run(["bash", str(self.script), "cleanup"], env=self.env, check=True)
+        self.assertFalse((self.volume / "ios/build").exists())
+        self.assertTrue((prior / "keep").exists())
+        self.assertTrue((self.volume / "node_modules").is_symlink())
+        self.assertTrue((self.root / "search-v1").exists())
 
     def test_distinct_scopes_and_outputs(self):
         main = self.prepare("simulator")

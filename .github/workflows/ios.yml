@@ -101,6 +101,9 @@ jobs:
             ${{ steps.tests.outputs.dir }}/interop-fixture.mileswrite
           if-no-files-found: error
           retention-days: 7
+      - name: Release this job's generated files after collecting evidence
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
 
   build:
     # Ad Hoc signing uses a keychain. Queue concurrent sign requests, don't replace them.
@@ -174,6 +177,9 @@ jobs:
             ios/build/MilesWrite-${{ steps.device.outputs.mode }}.ipa.sha256
           if-no-files-found: error
           retention-days: 14
+      - name: Release this job's generated files after collecting evidence
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
 
   release:
     if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ios-v')

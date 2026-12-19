@@ -56,3 +56,6 @@ jobs:
           path: ${{ steps.tests.outputs.dir }}/full-test-evidence.json
           if-no-files-found: error
           retention-days: 7
+      - name: Release this job's generated files after collecting evidence
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
