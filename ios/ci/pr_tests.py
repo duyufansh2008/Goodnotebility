@@ -16,12 +16,14 @@ UNIT = "MilesWriteTests"
 UI = "MilesWriteUITests"
 # Conservative directory-level dependency closure, including cross-feature readers.
 DOMAINS = {
+    "App": ("BoardTests", "SettingsTests", "HomeTests"),
     "Assistant": ("AssistantTests", "NativeServicesTests", "TutorContextTests",
                   "TutorPracticeTests", "TutorSourcesTests", "TutorStudioTests",
                   "SettingsNavigationTests"),
     "Ink": ("InkModelTests", "PencilTests", "BoardTests", "WebInkTests", "WritingTests"),
     "Documents": ("DocsTests", "InteropTests", "BoardTests", "TutorSourcesTests",
                   "SettingsNavigationTests"),
+    "Journal": ("JournalTests", "SettingsTests", "SettingsNavigationTests", "NativeServicesTests"),
     "Settings": ("SettingsTests", "SettingsNavigationTests", "WritingTests"),
     "Sync": ("CloudTests", "DriveV2ReplayTests", "ICloudAutoBackupTests",
              "NativeServicesTests", "NotebookMirrorTests", "InteropTests"),
@@ -34,10 +36,15 @@ DOCS = {"CHANGELOG.md", "ios/CHANGELOG.md", "README.md", "ios/README.md",
         "docs/testing.md", "docs/ios-test-audit.md"}
 
 
+def documentation(path):
+    return path in DOCS or path.startswith("docs/") or bool(
+        re.fullmatch(r"(?:ios/|ios/ci/)?[^/]+\.md", path))
+
+
 def select(paths):
     sources, tests, domains = set(), set(), set()
     for p in paths:
-        if p in DOCS:
+        if documentation(p):
             continue
         parts = p.split("/")
         if len(parts) == 4 and parts[:2] == ["ios", "MilesWrite"]:
@@ -57,9 +64,13 @@ def select(paths):
             tests.add(name)
         else:
             return None
-    if (sources and not tests <= sources) or (not sources and len(tests) > 1):
+    if (sources and not tests <= sources) or (not sources and len(tests) > 1 and not tests <= UI_SUITES):
         return None  # Test edits outside the declared impact require offline full.
     suites = sources | tests
+    # HomeTests.swift also contains the shared XCTestCase and XCUIElement helpers.
+    # For changes to multiple UI files, keep every UI case as well.
+    if "HomeTests" in tests or (not sources and len(tests) > 1):
+        suites.update(UI_SUITES)
     if "SearchTests" in suites:
         # Never combine a whole-class inclusion with a nested exclusion of
         # live OCR. The full offline lane uses only the exclusion.
@@ -88,7 +99,8 @@ def from_merge(root, expected_base, expected_head):
         if not raw.endswith(b"\0"):
             return None
         fields = raw[:-1].split(b"\0")
-        if len(fields) % 2 or any(status != b"M" for status in fields[::2]):
+        if len(fields) % 2 or any(status != b"M" and not documentation(os.fsdecode(path))
+                                  for status, path in zip(fields[::2], fields[1::2])):
             return None  # Added/removed/renamed/type-changed file: unknown dependency edges.
         paths = [os.fsdecode(p) for p in fields[1::2]]
         selected = select(paths)
@@ -96,7 +108,7 @@ def from_merge(root, expected_base, expected_head):
             return None
         # Names eligible for the hand-reviewed routing must also be actual
         # members of their expected Xcode target at this tested merge revision.
-        membership = {p: p.split("/")[1] for p in paths if p not in DOCS}
+        membership = {p: p.split("/")[1] for p in paths if not documentation(p)}
         membership.update({f"ios/{s}.swift": s.split("/")[0] for s in selected})
         return selected if owns(root, git, revision, membership) else None
     except (OSError, subprocess.CalledProcessError):

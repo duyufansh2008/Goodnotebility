@@ -355,6 +355,17 @@ final class TutorPermissions {
         defaults.set(updated, forKey: storageKey(scope))
     }
 
+    func approve(_ data: TutorDisclosure, scope: String, receiver: String, label: String,
+                 validate: @escaping @MainActor () throws -> Void, prompt: Prompt) async throws -> @MainActor () throws -> Void {
+        try await authorize(data, scope: scope, receiver: receiver, label: label, validate: validate, prompt: prompt)
+        return {
+            try validate()
+            guard self.permits(data, scope: scope, receiver: receiver) else {
+                throw TutorError("已撤回外部 AI 权限。")
+            }
+        }
+    }
+
     static func ask(destination: String, types: TutorDisclosure) async throws -> Bool {
         let prompt = TutorConsentPrompt()
         return try await withTaskCancellationHandler {
@@ -718,14 +729,8 @@ struct TutorRoute {
                 throw TutorError("暂时无法核实 AI 接收方，未发送。")
             }
         }
-        try await permissions.authorize(data, scope: scope, receiver: receiver, label: label,
+        return try await permissions.approve(data, scope: scope, receiver: receiver, label: label,
             validate: validate, prompt: TutorPermissions.ask)
-        return {
-            try validate()
-            guard permissions.permits(data, scope: self.scope, receiver: receiver) else {
-                throw TutorError("已撤回外部 AI 权限。")
-            }
-        }
     }
 
     @MainActor func check(_ account: CloudAccount) throws {
@@ -1032,6 +1037,7 @@ extension TutorProvider {
     @MainActor
     static func respond(_ profile: TutorProfile, naming: Bool, body: TutorJSON,
                         verify: @MainActor () throws -> Void,
+                        transport: (@MainActor (URLRequest) async throws -> Data)? = nil,
                         update: @MainActor (String) -> Void) async throws -> TutorStream {
         var message = try payload(profile, naming: naming, body: body)
         let bytes: Data
@@ -1043,7 +1049,12 @@ extension TutorProvider {
             attempts += 1
             sentBytes += request.httpBody?.count ?? 0
             do {
-                bytes = try await exchange(request, limit: 1_048_576, stream: stream, update: update)
+                try Task.checkCancellation()
+                if let transport {
+                    bytes = try await transport(request)
+                } else {
+                    bytes = try await exchange(request, limit: 1_048_576, stream: stream, update: update)
+                }
                 break
             } catch TutorCompatibility.tools where message["tools"] != nil {
                 if message.removeValue(forKey: "tool_choice") != nil { continue }

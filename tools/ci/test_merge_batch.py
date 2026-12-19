@@ -70,6 +70,18 @@ class BatchTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(self.path), "cat-file", "-e", a["combined_commit"]],
                            stderr=subprocess.DEVNULL, check=True)
 
+    def test_materialized_native_batch_matches_dry_run_without_moving_refs(self):
+        self.prs[3] = self.pr(3, "ios/MilesWrite/App/One.swift")
+        self.prs[4] = self.pr(4, "ios/MilesWriteUITests/Two.swift")
+        before = self.git("show-ref")
+        expected = self.plan(3, 4)
+        result = batch.plan(REPO, [3, 4], self.path, self.read, materialize=True)
+        self.assertEqual(result, expected)
+        self.assertEqual(self.git("rev-parse", result["combined_commit"] + "^{tree}"), expected["combined_tree"])
+        self.assertEqual(before, self.git("show-ref"))
+        with self.assertRaisesRegex(ValueError, "non-native"):
+            batch.plan(REPO, [1, 3], self.path, self.read, materialize=True)
+
     def test_overlapping_and_directory_file_conflicts(self):
         self.prs[3] = self.pr(3, "drawing")
         with self.assertRaisesRegex(ValueError, "overlap"):

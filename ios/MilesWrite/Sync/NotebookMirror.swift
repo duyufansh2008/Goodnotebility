@@ -39,6 +39,25 @@ struct MirrorReceipt: Codable {
 
     static func allow(previous: String?, remote: String?) -> Bool { previous == remote }
 
+    /// A server acknowledgement can outlive a crash before the receipt write.
+    /// Re-check identity before adopting the remote tag. Never re-upload a match.
+    static func reconcile(_ remote: MirrorHead?, previous: String?, snapshot: ICloudBackupSnapshot,
+                          isolation: isolated (any Actor)? = #isolation,
+                          verify: () async throws -> Void, persist: (MirrorHead) throws -> Void) async throws -> Bool {
+        if let remote, remote.id == snapshot.book, remote.hash == snapshot.digest,
+           remote.name == snapshot.title, remote.bytes == snapshot.data.count {
+            try await verify()
+            try persist(remote)
+            return true
+        }
+        guard allow(previous: previous, remote: remote?.tag) else { throw MirrorFailure.conflict }
+        return false
+    }
+
+    static func requireCurrent(_ wanted: MirrorHead, latest: MirrorHead?) throws {
+        guard latest == wanted else { throw MirrorFailure.conflict }
+    }
+
     static func file(for scope: MirrorScope, book: UUID) throws -> URL {
         var root = URL.applicationSupportDirectory.appendingPathComponent("NotebookMirrorReceipts", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
@@ -164,13 +183,9 @@ actor NotebookMirror {
         let id = CKRecord.ID(recordName: book.id.uuidString, zoneID: scope.zone)
         let existing = try await load(id)
         let remote = try existing.map { try head($0, scope: scope) }
-        if let remote, remote.hash == snap.digest, remote.name == snap.title, remote.bytes == snap.data.count {
-            // Covers an acknowledged server write followed by a crash before the local receipt.
-            try await verify(scope, lease)
-            try MirrorReceipt.save(scope, head: remote)
-            return
-        }
-        guard MirrorReceipt.allow(previous: previous, remote: remote?.tag) else { throw MirrorFailure.conflict }
+        if try await MirrorReceipt.reconcile(remote, previous: previous, snapshot: snap,
+            verify: { try await self.verify(scope, lease) },
+            persist: { try MirrorReceipt.save(scope, head: $0) }) { return }
         let record = existing ?? CKRecord(recordType: type, recordID: id)
         record["format"] = NSNumber(value: 1)
         record["title"] = snap.title as NSString
@@ -221,8 +236,8 @@ actor NotebookMirror {
     func confirm(_ wanted: MirrorHead, scope: MirrorScope, lease: Lease) async throws {
         try await verify(scope, lease)
         let id = CKRecord.ID(recordName: wanted.id.uuidString, zoneID: scope.zone)
-        guard let record = try await load(id), try head(record, scope: scope) == wanted
-        else { throw MirrorFailure.conflict }
+        let latest = try await load(id)
+        try MirrorReceipt.requireCurrent(wanted, latest: try latest.map { try head($0, scope: scope) })
         try await verify(scope, lease)
     }
 }

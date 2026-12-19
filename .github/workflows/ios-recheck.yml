@@ -1,0 +1,117 @@
+name: iPad focused diagnostics
+run-name: iPad recheck ${{ inputs.suite }}
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 只运行所选分组，不作为完整回归证明
+        type: choice
+        required: true
+        options: [smoke, editor, home, settings, writing, ink, assistant, sync, documents, pair]
+        default: smoke
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  RECHECK_SUITE: ${{ inputs.suite }}
+
+jobs:
+  plan:
+    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 5
+    outputs:
+      execute: ${{ steps.queue.outputs.execute }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: &checkout-auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 核对提交、用例范围和已在队列中的相同请求
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$RECHECK_SUITE" == pair && "${{ vars.MILES_SIM_POOL == 'true' }}" != true ]]; then
+            echo '::error::双运行器未启用，无法验证并行。'
+            exit 1
+          fi
+          python3 -B ios/ci/recheck.py "$RECHECK_SUITE"
+          python3 -B tools/ci/recheck_queue.py
+
+  simulator:
+    needs: plan
+    if: needs.plan.outputs.execute == 'true'
+    runs-on: [self-hosted, macOS, ARM64, "${{ inputs.suite == 'pair' && format('miles-sim-{0}', matrix.part) || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.suite == 'pair' && '[1,2]' || '[0]') }}
+    outputs:
+      first: ${{ steps.tests.outputs.first }}
+      second: ${{ steps.tests.outputs.second }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
+      RECHECK_PART: ${{ matrix.part }}
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: bash tools/ci/mac-cache.sh simulator
+      - name: 在本次临时 iPad 上执行专项检查
+        id: tests
+        run: |
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || exit 1
+          ios/ci/test.sh focused
+      - name: 保留失败证据
+        if: failure() && steps.tests.outputs.dir != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: iPad-recheck-failure-${{ matrix.part }}-${{ github.run_attempt }}
+          path: ${{ steps.tests.outputs.dir }}/
+          retention-days: 7
+      - name: 回收本次作业产生的临时文件
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
+
+  overlap:
+    needs: simulator
+    if: inputs.suite == 'pair'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 3
+    steps:
+      - name: 以两份界面测试的实际起止时间核对重叠
+        working-directory: ${{ runner.temp }}
+        env:
+          FIRST: ${{ needs.simulator.outputs.first }}
+          SECOND: ${{ needs.simulator.outputs.second }}
+        run: |
+          python3 -I - <<'PY'
+          from datetime import datetime
+          import os
+          a, b = [[datetime.fromisoformat(t) for t in os.environ[k].split(",")] for k in ("FIRST", "SECOND")]
+          seconds = (min(a[1], b[1]) - max(a[0], b[0])).total_seconds()
+          print(f"两台运行器的界面测试实际重叠 {max(0, seconds):.2f} 秒")
+          if seconds <= 0:
+              raise SystemExit("两项测试均通过，本次未观测到同时运行。")
+          PY
