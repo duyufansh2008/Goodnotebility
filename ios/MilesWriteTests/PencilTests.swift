@@ -548,12 +548,69 @@ extension PencilTests {
     private final class InitialObjectDrag: UIPanGestureRecognizer {
         weak var surface: UIView?
         var center = CGPoint.zero
+        var offset = CGPoint.zero
+        override func translation(in view: UIView?) -> CGPoint { offset }
         var phase: UIGestureRecognizer.State = .began
         override var state: UIGestureRecognizer.State {
             get { phase }
             set { phase = newValue }
         }
         override func location(in view: UIView?) -> CGPoint { surface?.convert(center, to: view) ?? .zero }
+    }
+
+    @MainActor
+    private final class FirstRotation: UIRotationGestureRecognizer {
+        weak var surface: UIView?
+        var center = CGPoint.zero
+        var phase: UIGestureRecognizer.State = .began
+        override var state: UIGestureRecognizer.State {
+            get { phase }
+            set { phase = newValue }
+        }
+        override var numberOfTouches: Int { phase == .ended ? 0 : 2 }
+        override func location(in view: UIView?) -> CGPoint { surface?.convert(center, to: view) ?? .zero }
+        override func location(ofTouch i: Int, in view: UIView?) -> CGPoint {
+            surface?.convert(CGPoint(x: center.x + (i == 0 ? -18 : 18), y: center.y), to: view) ?? .zero
+        }
+    }
+
+    @MainActor
+    func testFirstRotationDoesNotSelectAndCompletedOneFingerTextDragStillUndoesWithoutResurrection() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        c.apply(BoardBlock(kind: .text, text: "Lesson"))
+        let item = try XCTUnwrap(c.activeBlock)
+        let z = c.canvas.zoomScale
+        let centre = c.canvas.convert(CGPoint(x: (item.frame.midX + c.inkOrigin.x) * z,
+                                               y: (item.frame.midY + c.inkOrigin.y) * z), to: c.view)
+        c.selected = nil
+        c.undoManager?.removeAllActions()
+        let turn = FirstRotation()
+        turn.surface = c.view; turn.center = centre
+        c.turnObject(turn)
+        turn.rotation = .pi / 6
+        turn.phase = .changed; c.turnObject(turn)
+        turn.phase = .ended; c.turnObject(turn)
+        XCTAssertEqual(c.blocks, [item]); XCTAssertNil(c.selected)
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
+        let drag = InitialObjectDrag()
+        drag.surface = c.view; drag.center = centre
+        c.dragBlock(drag)
+        drag.offset = CGPoint(x: 24, y: 10); drag.phase = .changed; c.dragBlock(drag)
+        drag.phase = .ended; c.dragBlock(drag)
+        let moved = try XCTUnwrap(c.activeBlock)
+        XCTAssertEqual(moved.id, item.id)
+        XCTAssertEqual(moved.frame.minX, item.frame.minX + 24 / z, accuracy: 0.001)
+        c.undo()
+        XCTAssertEqual(c.blocks, [item])
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
+        c.selected = nil
+        drag.phase = .began; c.dragBlock(drag)
+        c.change(item.id, to: nil)
+        drag.phase = .ended; c.dragBlock(drag)
+        XCTAssertTrue(c.blocks.isEmpty)
+        XCTAssertNil(c.selected)
     }
 
     @MainActor
