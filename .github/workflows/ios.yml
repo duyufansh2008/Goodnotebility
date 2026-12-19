@@ -91,6 +91,7 @@ jobs:
       IOS_SUITE: ${{ github.event_name == 'pull_request' && 'changed' || ((github.ref == 'refs/heads/feature/write-ios' || startsWith(github.ref, 'refs/heads/release/ios-')) && 'preview') || 'full' }}
       PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      MILES_UI_PAIR: ${{ vars.MILES_SERIAL != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         env: *checkout-auth

@@ -96,10 +96,8 @@ if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
 fi
 if [[ -n ${MILES_SIMULATOR_CACHE:-} && ( "$suite" == full || "$suite" == changed || "$suite" == focused ) ]]; then
   mode=--simulator
-  if [[ "$suite" == focused ]]; then
-    mode=--focused
-    export MILES_RECHECK_KIND="$kind"
-  fi
+  if [[ "$suite" == focused ]]; then mode=--focused; fi
+  export MILES_RECHECK_KIND="$kind"
   python3 -B ci/cached_xcodebuild.py "$mode" "$device" "$derived" "$bundle" "${checks[@]}" \
     2>&1 | tee "$out/xcodebuild.log"
 else
@@ -112,7 +110,12 @@ else
 fi
 
 # A stale selector or empty test plan must not silently produce a green check.
-xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
+if [[ -d "$out/second" ]]; then
+  # The driver verified both fresh bundles and combined their counts.
+  [[ -s "$out/summary.json" ]] || exit 1
+else
+  xcrun xcresulttool get test-results summary --path "$bundle" > "$out/summary.json"
+fi
 jq -e --argjson count "$count" '
   .result == "Passed" and .failedTests == 0 and (.passedTests | type == "number")
   and .passedTests > 0 and ($count == 0 or .passedTests == $count)

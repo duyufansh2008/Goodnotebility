@@ -117,11 +117,14 @@ def simulator(device, derived_path, result, *selectors, focused=False):
     status = watched(["xcrun", "simctl", "bootstatus", device], derived, "编译后等待 iPad 就绪", timeout=180)
     if status:
         return status
-    if focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings"}:
+    diagnostic_pair = focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings"}
+    normal_pair = not focused and os.environ.get("MILES_UI_PAIR") == "true"
+    if diagnostic_pair or normal_pair:
         import recheck_pair
-        paired = recheck_pair.attempt(device, derived, Path(result), plan, free_space, report)
+        paired = recheck_pair.attempt(device, derived, Path(result), plan, free_space, report,
+                                      selectors if normal_pair else None)
         if paired is not None:
-            if plan is None and paired in (0, 65):
+            if plan is None and (paired == 65 or (focused and paired == 0)):
                 remember_products(derived)
             return paired
     # The normal gate always uses this job's build. Diagnostics still require
