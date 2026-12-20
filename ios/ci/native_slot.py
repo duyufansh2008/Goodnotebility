@@ -87,7 +87,12 @@ def can_join():
     return allowed
 
 
-def admit(start, primary):
+def stable(previous, current, pressure):
+    return (pressure == 1 and current is not None and previous is not None
+            and 0 <= current - previous < 256 * 2**20)
+
+
+def admit(start, primary, *, parallel=True):
     # The primary owns only primary, even while booting and compiling.
     # The second job holds start until it exits or takes over primary.
     if not take(start):
@@ -96,6 +101,9 @@ def admit(start, primary):
     if take(primary):
         release(start)
         return "first"
+    if not parallel:
+        release(start)
+        return None
     limit = thermal_limit()
     if limit is not None and limit < 100:
         print(f"等待系统解除热限速，CPU 上限 {limit}%", flush=True)
@@ -112,7 +120,8 @@ def guard(previous):
     if available < MIN_MEMORY:
         burst = previous is not None and current is not None and current - previous >= 256 * 2**20
         if burst or sensors.pressure_level() not in (1, 2):
-            raise RuntimeError("内存保护触发，可用内存不足 2 GiB 且出现高压或大量换出，仅停止后启动的任务")
+            raise RuntimeError(f"内存保护触发，可用内存 {available // 2**20} MiB，"
+                               f"换出突增 {burst}，仅停止后启动的任务")
     return current
 
 
@@ -120,7 +129,8 @@ def supervise(role, start, primary, suite):
     extra = role == "second"
     env = dict(os.environ, MILES_GATE_HELD="1", MILES_EXTRA_JOB="1" if extra else "0")
     previous = None
-    child = subprocess.Popen(["/bin/bash", "ci/test.sh", suite], env=env, start_new_session=True)
+    command = ["ci/package.sh", "verify"] if suite == "device" else ["ci/test.sh", suite]
+    child = subprocess.Popen(["/bin/bash", *command], env=env, start_new_session=True)
     try:
         while extra:
             try:
@@ -153,13 +163,24 @@ def main(suite):
     signal.signal(signal.SIGTERM, stop)
     with lock_file(ROOT, "admission") as start, lock_file(ROOT, "primary") as primary:
         began = time.monotonic()
-        role = admit(start, primary)
-        if not role:
-            report("模拟器名额已满或并行资源不足，等待重试")
-        while not role:
+        previous = None
+        while True:
+            try:
+                _, current = sensors.memory_sample()
+                pressure = sensors.pressure_level()
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                pressure, current = None, None
+            parallel = stable(previous, current, pressure)
+            role = admit(start, primary, parallel=parallel)
+            if role:
+                break
+            if not parallel:
+                delta = None if previous is None or current is None else (current - previous) // 2**20
+                print(f"等待主任务结束或内存恢复，压力 {pressure}，本轮换出 {delta} MiB", flush=True)
+            previous = current
             time.sleep(6)
-            role = admit(start, primary)
-        report(f"本运行器仅启动一台 iPad，主机顺序 {role}，等待 {time.monotonic()-began:.1f} 秒")
+        lane = "未签名设备" if suite == "device" else "单台 iPad"
+        report(f"{lane}，主机顺序 {role}，等待 {time.monotonic()-began:.1f} 秒")
         stop_sample = threading.Event()
         threading.Thread(target=observe, args=(stop_sample,), daemon=True).start()
         try:

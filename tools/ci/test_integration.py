@@ -154,9 +154,90 @@ class Integration(unittest.TestCase):
         self.assertNotIn("needs: [plan, simulator]", device)
         self.assertIn("- *require-current", device)
         self.assertNotIn("secrets.", device)
-        self.assertIn("ios/ci/package.sh verify", device)
+        self.assertIn("python3 -B ci/native_slot.py device", device)
         self.assertIn("format('pr-{0}', github.event.pull_request.number)", ios)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request'", ios)
         auto = (workflows / "ios-auto-batch.yml").read_text()
         self.assertIn("cancel-in-progress: false", auto)
         self.assertNotIn("queue: max", auto)
+
+    def test_legacy_base_requires_matching_live_ref_and_rebuilt_tree(self):
+        old = row(328, base="9"*40)
+        self.assertFalse(q.ready(BASE, {328: old}))
+        old["baseRef"] = dict(target=dict(oid=BASE))
+        self.assertIsNone(q.entry(old, BASE))
+        candidate = q.ready(BASE, {328: old})[328]
+        self.assertIsNone(candidate["merge"])
+        self.assertIsNone(candidate["tree"])
+        with patch.object(ci.auto_batch, "snapshot", return_value={328: old}), \
+                patch.object(ci.auto_batch, "hydrate_batch_blobs", return_value=0), \
+                patch.object(ci.auto_batch, "fetch_members"), patch.object(ci, "summary"), \
+                patch.object(ci.auto_batch, "summary"), \
+                patch.object(ci.auto_batch.subprocess, "check_output", return_value=T2+"\n") as merge:
+            ci.auto_batch.prepare(BASE, [candidate])
+        self.assertEqual(merge.call_args.args[0][-2:], [BASE, candidate["head"]])
+        self.assertEqual(candidate["tree"], T2)
+        self.assertTrue(q.matches(old, BASE, candidate))
+        self.assertFalse(q.matches(row(328), BASE, candidate))
+        self.assertTrue(q.matches(row(328, tree=T2), BASE, candidate))
+        self.assertFalse(q.matches(dict(old, isDraft=True), BASE, candidate))
+
+    def test_new_compatible_pair_may_only_extend_the_proven_front(self):
+        rows = {**self.green, 331: row(331), 332: row(332), 333: row(333)}
+        state = ci.evaluate(BASE, rows, self.prior)
+        ready = q.choose(q.ready(BASE, rows).values())
+        with patch.dict(os.environ, LOOKAHEAD="true"):
+            predicted = ci.extend(state, ready, rows, BASE)
+            self.assertEqual([m["pr"] for m in predicted], [328, 330, 331, 332])
+            self.assertEqual(ci.extend(state, [dict(ready[0], solo=True)], rows, BASE), [])
+            self.assertEqual(ci.extend(state, [dict(ready[0], paths=predicted[0]["paths"])], rows, BASE), [])
+            self.assertEqual(ci.extend(state, [dict(ready[0], paths=["ios/MilesWriteTests/X.swift"])], rows, BASE), [])
+            self.assertEqual(ci.extend(dict(state, parent={"run": 1}), ready, rows, BASE), [])
+            rows[328]["reviewDecision"] = "REVIEW_REQUIRED"
+            self.assertEqual(ci.extend(state, ready, rows, BASE), [])
+        with patch.dict(os.environ, LOOKAHEAD="false"):
+            self.assertEqual(ci.extend(state, ready, rows, BASE), [])
+
+    def test_prediction_has_no_authority_before_parent_lands_or_on_wrong_tree(self):
+        head = row(331, base=AB, tree="f"*40)
+        member = q.entry(row(331), BASE)
+        order = dict(self.order, id="child", run=100, members=self.order["members"]+[member],
+                     parent=dict(order=[328, 330], id="batch", run=99),
+                     order=[328, 330, 331], trees=[T1, T2, "f"*40])
+        result = dict(id="child", passed=order["order"], trees=order["trees"], tree="f"*40)
+        child = order, result, "verified"
+        rows = {**self.green, 331: row(331)}
+        with patch.object(ci, "previous", side_effect=[child, self.prior]), patch.object(q, "snapshot", return_value=rows), \
+                patch.object(ci, "report") as report, patch.object(ci, "publish") as write:
+            ci.select(BASE)
+            write.assert_not_called()
+            self.assertEqual(report.call_args.args[2]["next_pr"], 328)
+        self.assertEqual(ci.evaluate(AB, {331: head}, child, github)["state"], "verified")
+        self.assertEqual(ci.remaining(order, {331: head}, AB)["trees"], ["f"*40])
+        self.assertIsNone(ci.remaining(order, {}, AB))
+        head["potentialMergeCommit"]["tree"]["oid"] = T1
+        self.assertEqual(ci.evaluate(AB, {331: head}, child, github)["reason"], "unexpected_prefix_tree")
+
+    def test_status_reports_device_wait_and_active_simulator_without_host_names(self):
+        run = dict(id=42, path=".github/workflows/ios.yml", run_attempt=1, head_repository=dict(full_name=q.REPO))
+        jobs = [dict(id=1, name="simulator", status="in_progress", runner_id=25, runner_name="do not publish",
+                     labels=["miles-sim-2"], created_at="now", started_at="now"),
+                dict(id=2, name="verify-device", status="queued", labels=["miles-ci"], created_at="now", started_at=None)]
+        with patch.object(ci, "read", side_effect=[dict(total_count=1, workflow_runs=[run]),
+                dict(total_count=2, jobs=jobs), dict(total_count=0, workflow_runs=[])]):
+            resources = ci.resources()
+        self.assertEqual([j["status"] for j in resources], ["in_progress", "queued"])
+        self.assertNotIn("do not publish", str(resources))
+        self.assertEqual(ci.next_step(ci.evaluate(BASE, self.green, self.prior), self.green)["pr"], 328)
+        self.assertIsNone(ci.next_step(dict(state="testing"), self.green))
+
+    def test_only_legacy_pass_on_another_base_is_reenrolled(self):
+        rows = {n: row(n, published=True) for n in [328, 330]}
+        for v in rows.values():
+            ci.ticket(v)["description"] = "离线回归与设备验证通过 [328,330]"
+        with patch.object(ci, "read", return_value=dict(status="completed", head_sha=A)), \
+                patch.object(ci, "trusted", return_value=True), patch.object(q, "post") as post, \
+                patch.dict(os.environ, GITHUB_RUN_ID="78"), patch.object(ci, "summary"):
+            self.assertTrue(ci.legacy(BASE, rows, {328}))
+            post.assert_called_once_with(rows[330]["headRefOid"], "pending", "等待拼批 #330", "78")
+            self.assertFalse(ci.legacy(A, rows, set()))

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from batch_queue import BaselineChanged, REPO, pending, summary
+from batch_queue import BaselineChanged, REPO, matches, snapshot, summary
 from merge_batch import compose, hydrate_batch_blobs, need, oid
 
 
@@ -38,14 +38,29 @@ def isolate(numbers, attempt):
     return {"passed": passed, "tree": run(passed) if passed else None}
 
 
-def prepare(base, selected):
-    current = pending(base)
-    if not all(current.get(m["pr"]) == m for m in selected):
+def prepare(base, selected, parent=None):
+    current = snapshot(base)
+    parent = parent or {}
+    if not all(m["pr"] in current and matches(current[m["pr"]], base, m,
+               published=parent.get("url") if m["pr"] in parent.get("order", []) else None)
+               for m in selected):
         raise BaselineChanged("成员、审批或合并快照变化")
     fetch_members(selected)
     hydrated = hydrate_batch_blobs(REPO, base, [m["head"] for m in selected], ".")
     if hydrated:
         summary(f"已按当前批次修复 {hydrated} 个缺少的 Git 文件对象。")
+    for m in selected:
+        if m["tree"] is None:
+            need(m["merge"] is None, "missing preview tree")
+            # Only main and pinned heads are used. No PR checkout, hooks, merge
+            # driver configuration, network or token in the merge-tree process.
+            local = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1",
+                     "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
+                     "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1"}
+            tree = subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", "merge-tree",
+                    "--write-tree", "--no-messages", oid(base), oid(m["head"])], env=local, text=True, timeout=60)
+            m["tree"] = oid(tree.strip())
+            summary(f"#{m['pr']} 服务端预览待更新，已按当前主线重建独立树 {m['tree']}。")
 
 
 def fetch_members(selected):
@@ -220,7 +235,12 @@ def run(base, selected, *, backlog=None):
         return tree
 
     numbers = [m["pr"] for m in selected]
-    result = {"passed": numbers, "tree": attempt(numbers)} if backlog else isolate(numbers, attempt)
+    if order and order.get("parent"):
+        # A rejected lookahead is discarded. Never bisect the verified front.
+        tree = attempt(numbers)
+        result = {"passed": numbers if tree else [], "tree": tree}
+    else:
+        result = {"passed": numbers, "tree": attempt(numbers)} if backlog else isolate(numbers, attempt)
     if order:
         verified = tested[tuple(result["passed"])] if result["passed"] else None
         result.update(id=order["id"], trees=verified["prefix_trees"] if verified else [])
@@ -240,8 +260,12 @@ if __name__ == "__main__":
         verify_device(plan["combined_commit"], plan["combined_tree"])
     else:
         try:
-            {"prepare": prepare, "run": run}[sys.argv[1]](oid(env["GITHUB_SHA"]), json.loads(env["BATCH"]))
-            if sys.argv[1] == "prepare":
+            base, selected = oid(env["GITHUB_SHA"]), json.loads(env["BATCH"])
+            need(sys.argv[1] in {"prepare", "run"}, "unexpected mode")
+            if sys.argv[1] == "run":
+                run(base, selected)
+            else:
+                prepare(base, selected, json.loads(env["ORDER"]).get("parent"))
                 with open(env["GITHUB_OUTPUT"], "a") as out:
                     print("current=true", file=out)
         except BaselineChanged as error:
