@@ -1959,6 +1959,24 @@ extension DocsTests {
         sameBounds(try markBounds(undoneOutput, page: 1), oldSecondBounds)
         let stale = try await DocumentMarkupDrafts(directory: draftFolder).read(key, base: base)
         XCTAssertNil(stale, "Undo must not revive a draft already consumed by a successful Save")
+
+        let current = try XCTUnwrap(canvas.blocks.first)
+        var outdatedReader = try canvas.beginReading(current)
+        outdatedReader.notes[1] = "Only in the old reader"
+        let newOriginal = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            context.beginPage()
+            context.beginPage()
+        }
+        var replacedInSameNotebook = current
+        replacedInSameNotebook.data = newOriginal
+        canvas.change(current.id, to: replacedInSameNotebook)
+        XCTAssertThrowsError(try canvas.commitReaderMarkup(from: outdatedReader, ink: ink))
+        canvas.finishReading(outdatedReader)
+        canvas.save()
+        let final = try XCTUnwrap(store.load().blocks.first)
+        XCTAssertEqual(final.id, current.id)
+        XCTAssertEqual(final.data, newOriginal, "Closing the obsolete reader must not restore the earlier PDF")
+        XCTAssertNil(final.notes[1])
     }
 }
 #endif

@@ -2310,6 +2310,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             readerLiveSource = nil
             readerContentRevision = nil
         }
+        // Closing a stale reader may apply navigation, notes and the source
+        // object. It must not restore a replaced or deleted attachment.
+        guard let source = readerLiveSource, source.id == input.id,
+              blocks.first(where: { $0.id == source.id }) == source
+        else { return }
         endReading(input)
     }
 
