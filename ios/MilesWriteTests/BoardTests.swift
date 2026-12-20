@@ -1054,7 +1054,8 @@ extension BoardTests {
                 $0.input == "z" && $0.modifierFlags == modifiers && $0.wantsPriorityOverSystemBehavior
             })
             // Nil target starts at the current responder, exactly as a keyboard action does.
-            XCTAssertTrue(UIApplication.shared.sendAction(command.action, to: nil, from: command, for: nil))
+            let action = try XCTUnwrap(command.action)
+            XCTAssertTrue(UIApplication.shared.sendAction(action, to: nil, from: command, for: nil))
             XCTAssertTrue(input.isFirstResponder)
             XCTAssertFalse(notebook.canUndo || notebook.canRedo)
         }
