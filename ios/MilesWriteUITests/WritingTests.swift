@@ -5,7 +5,8 @@ final class WritingTests: XCTestCase {
     func testNativeCommandUndoAndRedoStayInTheActiveInlineEditor() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES",
+                               "--diagnose-inline-undo"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.appears(within: 15))
@@ -26,15 +27,23 @@ final class WritingTests: XCTestCase {
         paper.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
         XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        func traceUndo(_ stage: String) {
+            let proof = editor.exists ? editor.label : ""
+            let pattern = #"^miles-inline-undo-v1 first=[01] marked=[01] commit=[01] undo=[01] reg=[01] group=(0|1|2|3plus) event=(none|will|did|redid) ticks=[0-7] accessory=(none|entered|calling|returned) accessoryMarked=(unknown|[01])$"#
+            let state = proof.range(of: pattern, options: .regularExpression) == nil ? "probe unavailable" : proof
+            print("Inline undo \(stage): \(state)")
+        }
         let originalText = editor.value as? String
         editor.typeText("x")
         XCTAssertTrue(editor.value as? String == "x", "Synthetic text did not reach the active editor.")
+        traceUndo("before command")
         app.typeKey("z", modifierFlags: .command)
         let privateExact = originalText.map { NSPredicate(format: "value == %@", $0) } ?? NSPredicate(format: "value == nil")
         // Do not expose the original value in XCTest's rendered predicate.
         let originalValue = NSPredicate { object, _ in privateExact.evaluate(with: object) }
         let removed = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
         let commandResult = XCTWaiter.wait(for: [removed], timeout: 4)
+        traceUndo("after command")
         guard commandResult == .completed else {
             let commandExists = editor.exists
             let afterCommand = commandExists ? editor.value as? String : nil
@@ -65,6 +74,7 @@ final class WritingTests: XCTestCase {
                 nativeUndo.tap()
                 let accessoryResult = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
                 let result = XCTWaiter.wait(for: [accessoryResult], timeout: 2)
+                traceUndo("after accessory")
                 let afterAccessory = editor.exists ? editor.value as? String : nil
                 accessoryObservation = "value=\(category(afterAccessory)), restored prior value=\(result == .completed)"
             }
@@ -75,6 +85,7 @@ final class WritingTests: XCTestCase {
         app.typeKey("z", modifierFlags: [.command, .shift])
         let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "x"), object: editor)
         XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 4), .completed)
+        traceUndo("after redo")
         XCTAssertTrue(editor.isHittable)
     }
 

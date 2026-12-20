@@ -3046,6 +3046,66 @@ extension CanvasController {
         escape?()
     }
     override func accessibilityPerformEscape() -> Bool { escape?(); return true }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var historyProbe = false
+    private var probeNativeUndo = "none"
+    private var probeUndoTicks = 0
+    private var probeAccessory = "none"
+    private var probeAccessoryMarked = "unknown"
+    private var probeUnmarkedChange = false
+
+    func enableSyntheticHistoryProbe() -> Bool {
+        guard !historyProbe, ProcessInfo.processInfo.arguments.contains("--diagnose-inline-undo") else { return false }
+        historyProbe = true
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(probeWillUndo(_:)),
+                           name: .NSUndoManagerWillUndoChange, object: typingHistory)
+        center.addObserver(self, selector: #selector(probeDidUndo(_:)),
+                           name: .NSUndoManagerDidUndoChange, object: typingHistory)
+        center.addObserver(self, selector: #selector(probeDidRedo(_:)),
+                           name: .NSUndoManagerDidRedoChange, object: typingHistory)
+        return true
+    }
+
+    @objc private func probeWillUndo(_ note: Notification) { probeHistoryEvent("will") }
+    @objc private func probeDidUndo(_ note: Notification) { probeHistoryEvent("did") }
+    @objc private func probeDidRedo(_ note: Notification) { probeHistoryEvent("redid") }
+
+    private func probeHistoryEvent(_ event: String) {
+        probeNativeUndo = event
+        probeUndoTicks = min(7, probeUndoTicks + 1)
+    }
+
+    func probeUnmarkedChangeReceived() {
+        if historyProbe { probeUnmarkedChange = true }
+    }
+
+    func probeUndoAccessory(_ edge: NativeRichEditor.Coordinator.UndoProbeEdge) {
+        probeAccessory = edge.rawValue
+        if edge == .entered { probeAccessoryMarked = markedTextRange == nil ? "0" : "1" }
+    }
+
+    // Use a separate label, never AX value or document text. Ordinary editors,
+    // release builds and devices keep the normal accessibility label and no observers.
+    override var accessibilityLabel: String? {
+        get {
+            guard historyProbe else { return super.accessibilityLabel }
+            let group = typingHistory.groupingLevel
+            let level = group >= 3 ? "3plus" : String(group)
+            let first = isFirstResponder ? 1 : 0
+            let marked = markedTextRange != nil ? 1 : 0
+            let undo = typingHistory.canUndo ? 1 : 0
+            // canRedo posts a checkpoint that may change pending native undo state.
+            // Observe completed redo rather than querying canRedo during this probe.
+            let registered = typingHistory.isUndoRegistrationEnabled ? 1 : 0
+            let committed = probeUnmarkedChange ? 1 : 0
+            return "miles-inline-undo-v1 first=\(first) marked=\(marked) commit=\(committed) undo=\(undo) reg=\(registered) group=\(level)"
+                + " event=\(probeNativeUndo) ticks=\(probeUndoTicks) accessory=\(probeAccessory) accessoryMarked=\(probeAccessoryMarked)"
+        }
+        set { super.accessibilityLabel = newValue }
+    }
+    #endif
 }
 
 private struct CanvasTextPromotion {
@@ -3181,8 +3241,16 @@ extension CanvasController {
             s.seedMinimumHeight = ceil(UIFont.systemFont(ofSize: block.size).lineHeight) + 12
         }
         s.rich.mount(input)
+        #if DEBUG && targetEnvironment(simulator)
+        if !existing, block.text.isEmpty, input.enableSyntheticHistoryProbe() {
+            s.rich.canvasUndoProbe = { [weak input] edge in input?.probeUndoAccessory(edge) }
+        }
+        #endif
         s.rich.canvasChange = { [weak self, weak s] _ in
             guard let self, let s, self.inlineText === s else { return }
+            #if DEBUG && targetEnvironment(simulator)
+            s.editor.probeUnmarkedChangeReceived()
+            #endif
             self.updateCanvasText(s)
         }
         s.rich.canvasSelection = { [weak self, weak s] in
