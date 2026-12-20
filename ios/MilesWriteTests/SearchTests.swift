@@ -3,6 +3,97 @@ import XCTest
 @testable import MilesWrite
 
 final class SearchTests: XCTestCase {
+    func testSearchCoverageIsSpecificToTheChosenSource() {
+        typealias Coverage = SearchRecognitionCoverage
+        func notice(_ source: BoardSearchIndex.Source, ink: Bool = true, images: Bool = true,
+                    ready: Bool = true, failed: Bool = false, partial: Bool = false, missing: Bool = false, paused: Bool = false) -> Coverage? {
+            Coverage.notice(source: source, handwriting: ink, images: images, imageModelReady: ready,
+                            imageModelFailed: failed, partialImageCache: partial, missingIndex: missing, paused: paused)
+        }
+        XCTAssertEqual(notice(.image, images: false, ready: false, missing: true), .imagesOff)
+        XCTAssertEqual(notice(.ink, ink: false, missing: true), .handwritingOff)
+        XCTAssertNil(notice(.body, images: false, ready: false))
+        // Text annotations are searchable without any recognition, and image OCR cannot
+        // generate the anchored handwriting rows an annotation search accepts.
+        XCTAssertFalse(Coverage.includesRecognition(.annotation, handwriting: false, images: true))
+        XCTAssertTrue(Coverage.includesRecognition(.annotation, handwriting: true, images: false))
+        XCTAssertNil(notice(.annotation, ink: false, images: true, missing: true))
+        XCTAssertEqual(notice(.annotation, ink: true, images: false, missing: true), .pending)
+        for source in [BoardSearchIndex.Source.body, .formula, .voice] {
+            XCTAssertFalse(Coverage.includesRecognition(source, handwriting: true, images: true))
+            XCTAssertNil(notice(source, missing: true))
+        }
+        XCTAssertNil(notice(.image, ink: false))
+        XCTAssertEqual(notice(.image, ready: false, partial: true), .imageModelUnavailable)
+        XCTAssertEqual(notice(.image, ready: false, failed: true, missing: true), .imageModelFailed)
+        XCTAssertEqual(notice(.image, ready: false, partial: true, paused: true), .imageModelPaused)
+        XCTAssertEqual(notice(.all, missing: true), .pending)
+        XCTAssertEqual(notice(.image, missing: true, paused: true), .paused)
+        XCTAssertEqual(notice(.all, ready: false, partial: true), .imageModelUnavailable)
+        XCTAssertEqual(notice(.all, partial: true), .pending)
+        XCTAssertNil(notice(.ink, partial: true))
+        XCTAssertNil(notice(.body, partial: true))
+        XCTAssertNil(notice(.image, ready: false)) // A complete cache remains searchable offline.
+        XCTAssertNil(notice(.all))
+    }
+
+    @MainActor
+    func testSearchPresentationDoesNotReportNoMatchesForAnUnfinishedOrPreviousRequest() {
+        func request(_ query: String = "F20-B", _ source: BoardSearchIndex.Source = .body, active: Bool = true,
+                     revision: Int = 0) -> BoardSearch.Request {
+            BoardSearch.Request(directory: nil, text: query, semantic: false, recognize: false,
+                                active: active, paused: false, revision: revision, ready: false,
+                                area: .all, source: source, images: source == .image)
+        }
+        let typed = request()
+        let scan = request("F20-B", .image)
+        let retry = request("F20-B", .image, revision: 1)
+        typealias State = SearchRequestPresentation<BoardSearch.Request>
+        XCTAssertFalse(State.none.didFinish(typed))
+        XCTAssertTrue(State.searching(typed).owns(typed))
+        XCTAssertFalse(State.searching(typed).didFinish(typed))
+        XCTAssertTrue(State.settled(typed).didFinish(typed))
+        for different in [scan, retry, request("F20-A"), request(active: false)] {
+            XCTAssertFalse(State.settled(typed).owns(different))
+            XCTAssertFalse(State.settled(typed).didFinish(different))
+        }
+        XCTAssertTrue(State.settled(scan).didFinish(scan))
+        XCTAssertFalse(State.settled(scan).didFinish(retry))
+
+        // The same synthetic lecture query is limited until the scanned page
+        // has completed OCR. A finished lookup against an incomplete index
+        // is not a completed search of that page.
+        func coverage(partial: Bool) -> SearchRecognitionCoverage? {
+            SearchRecognitionCoverage.notice(source: .image, handwriting: false, images: true,
+                imageModelReady: false, imageModelFailed: false, partialImageCache: partial, missingIndex: false, paused: false)
+        }
+        XCTAssertEqual(coverage(partial: true), .imageModelUnavailable)
+        XCTAssertNil(coverage(partial: false))
+        XCTAssertFalse(State.settled(scan).canReportNoMatches(for: scan, limitedCoverage: coverage(partial: true) != nil))
+        XCTAssertTrue(State.settled(scan).canReportNoMatches(for: scan, limitedCoverage: coverage(partial: false) != nil))
+        XCTAssertFalse(State.settled(scan).canReportNoMatches(for: retry, limitedCoverage: false))
+    }
+
+    func testCurrentSearchCacheDistinguishesPartialImagesFromCompleteAndStale() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try SearchStore(folder: folder)
+        let key = "synthetic:course:ink", other = "synthetic:other:ink", stamp = "current"
+        func lookup(_ key: String, _ stamp: String, allowFallback: Bool = true) throws -> BoardSearchIndex.CacheCoverage? {
+            try BoardSearchIndex.CacheCoverage.location(revision: stamp, allowHandwritingOnly: allowFallback) {
+                try store.center(key, revision: $0)
+            }?.coverage
+        }
+        XCTAssertNil(try lookup(key, stamp))
+        try store.commit(key, revision: stamp + "-handwriting-only", center: .zero, keep: [], changes: [:])
+        XCTAssertEqual(try lookup(key, stamp), .handwritingOnly)
+        XCTAssertNil(try lookup(key, stamp, allowFallback: false))
+        XCTAssertNil(try lookup(key, "changed"))
+        XCTAssertNil(try lookup(other, stamp))
+        try store.commit(key, revision: stamp, center: CGPoint(x: 5, y: 7), keep: [], changes: [:])
+        XCTAssertEqual(try lookup(key, stamp, allowFallback: false), .complete)
+    }
+
     func testBackgroundInkWaitsForLastManualRequestAndRechecksNewRequests() async throws {
         // Fail rather than hanging the suite if a release stops delivering events.
         func didFinish(_ signal: AsyncStream<Void>) async -> Bool {
