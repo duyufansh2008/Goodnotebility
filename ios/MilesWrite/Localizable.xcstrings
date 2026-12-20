@@ -8789,6 +8789,150 @@
         }
       }
     },
+    "草稿太大，无法保存在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft is too large to save on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿過大，無法儲存在此裝置。"
+          }
+        }
+      }
+    },
+    "题目已更改。请回到题目本重新打开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The question has changed. Reopen it from the question book."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "題目已變更。請回到題目本重新開啟。"
+          }
+        }
+      }
+    },
+    "暂时无法读取或保存草稿。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The draft couldn’t be opened or saved right now."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法讀取或儲存草稿。"
+          }
+        }
+      }
+    },
+    "草稿已保存在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft saved on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿已儲存在此裝置。"
+          }
+        }
+      }
+    },
+    "清空手写解答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Handwritten Answer"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除手寫解答"
+          }
+        }
+      }
+    },
+    "请先完成当前输入，再试一次。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish the current input, then try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先完成目前的輸入，再試一次。"
+          }
+        }
+      }
+    },
+    "评分已保存，但暂时无法刷新列表。请重新打开后查看。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The rating was saved, but the list couldn’t refresh. Reopen it to view the rating."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "評分已儲存，但暫時無法重新整理清單。請重新開啟後查看。"
+          }
+        }
+      }
+    },
+    "最新输入还未确认保存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The latest input hasn’t been saved yet"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新輸入尚未確認儲存"
+          }
+        }
+      }
+    },
+    "保留已保存的草稿并离开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave With Saved Draft"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留已儲存的草稿並離開"
+          }
+        }
+      }
+    },
     "待确认": {
       "extractionState": "manual",
       "localizations": {

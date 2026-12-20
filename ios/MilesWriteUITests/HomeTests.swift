@@ -386,3 +386,146 @@ extension HomeTests {
         XCTAssertTrue(open.isEnabled)
     }
 }
+
+extension HomeTests {
+    @MainActor
+    func testUnratedReviewCardRestoresNativeTextAndInkAfterCloseAndColdLaunch() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        let question = "Review \(Int.random(in: 100000...999999)): 7 plus 11"
+        let answer = "1"
+        let finalAnswer = "18"
+        let entry = app.buttons["library-questions"].firstMatch
+        let add = app.buttons["questions-add"].firstMatch
+        let reviewText = app.textViews["question-review-attempt"].firstMatch
+        let scratch = app.descendants(matching: .any)["question-review-scratch"].firstMatch
+        let reveal = app.buttons["question-reveal"].firstMatch
+        let reviewForm = app.collectionViews.firstMatch
+        let reviewHeader = app.navigationBars["待作答"].firstMatch
+
+        func openBoard() {
+            XCTAssertTrue(entry.becomesHittable(within: 12))
+            entry.tap()
+            XCTAssertTrue(add.becomesHittable(within: 10))
+        }
+
+        func openExactCard() {
+            let grid = app.buttons["紧凑网格"].firstMatch
+            if grid.exists && grid.isHittable { grid.tap() }
+            let item = app.buttons[question].firstMatch
+            XCTAssertTrue(item.becomesHittable(within: 8))
+            item.tap()
+            XCTAssertTrue(reviewText.becomesEnabled(within: 8))
+            XCTAssertEqual(app.collectionViews.count, 1)
+            XCTAssertTrue(reviewForm.textViews["question-review-attempt"].exists)
+        }
+
+        func isVisibleInReview(_ element: XCUIElement, interactive: Bool = true) -> Bool {
+            guard element.exists, !interactive || element.isHittable else { return false }
+            let frame = element.frame
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            return reviewForm.frame.contains(center) && center.y >= reviewHeader.frame.maxY
+        }
+
+        func scrollReview(towardBottom: Bool) {
+            XCTAssertTrue(reviewForm.exists)
+            XCTAssertTrue(reviewHeader.exists)
+            let gutter: CGFloat = 0.026
+            if scratch.exists {
+                let frame = reviewForm.frame
+                XCTAssertLessThan(frame.minX + frame.width * gutter, scratch.frame.minX,
+                                  "Scroll beside PencilKit; touching its canvas would add ink")
+            }
+            let upper = reviewForm.coordinate(withNormalizedOffset: CGVector(dx: gutter, dy: 0.23))
+            let lower = reviewForm.coordinate(withNormalizedOffset: CGVector(dx: gutter, dy: 0.79))
+            if towardBottom { lower.press(forDuration: 0.05, thenDragTo: upper) }
+            else { upper.press(forDuration: 0.05, thenDragTo: lower) }
+        }
+
+        func showUnrevealedAnswer() {
+            if !isVisibleInReview(reveal) { scrollReview(towardBottom: true) }
+            XCTAssertTrue(reveal.becomesHittable(within: 6))
+            XCTAssertTrue(isVisibleInReview(reveal), "The reveal button belongs to this visible review form")
+        }
+
+        // Use the real software keyboard. The simulator exposes this UIKit
+        // TextView as focused but XCTest's TextView.typeText cannot route to it.
+        func enterReviewDigit(_ digit: String, expecting value: String) {
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            let key = keyboard.keys[digit].firstMatch
+            if !key.isHittable {
+                let numbers = keyboard.keys["more"].firstMatch
+                XCTAssertTrue(numbers.becomesHittable(within: 4))
+                numbers.tap()
+            }
+            XCTAssertTrue(key.becomesHittable(within: 5))
+            key.tap()
+            XCTAssertTrue(reviewText.hasValue(value, within: 5), "The actual card answer must receive the key")
+        }
+
+        func hideReviewKeyboard() {
+            let keyboard = app.keyboards.firstMatch
+            guard keyboard.exists else { return }
+            let hide = keyboard.buttons["隐藏键盘"].firstMatch
+            XCTAssertTrue(hide.becomesHittable(within: 5))
+            hide.tap()
+            XCTAssertTrue(keyboard.wait(for: \.exists, toEqual: false, timeout: 5))
+        }
+
+        app.launch()
+        openBoard()
+        add.tap()
+        let prompt = app.descendants(matching: .any)["questions-prompt"].firstMatch
+        XCTAssertTrue(prompt.becomesHittable(within: 8))
+        prompt.tap()
+        prompt.typeText(question)
+        app.buttons["questions-save"].firstMatch.tap()
+        XCTAssertTrue(add.becomesHittable(within: 8))
+        openExactCard()
+
+        XCTAssertTrue(reviewText.becomesHittable(within: 6))
+        reviewText.tap()
+        enterReviewDigit("1", expecting: answer)
+        hideReviewKeyboard()
+        if !scratch.isHittable || scratch.frame.maxY > app.frame.maxY { app.swipeUp() }
+        XCTAssertTrue(scratch.becomesHittable(within: 8))
+        XCTAssertTrue(scratch.hasValue("0", within: 4))
+        scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.40)).press(forDuration: 0.08,
+            thenDragTo: scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.55)))
+        XCTAssertTrue(scratch.hasValue("1", within: 5))
+        showUnrevealedAnswer()
+        let saved = app.staticTexts["question-review-draft-saved"].firstMatch
+        XCTAssertTrue(saved.appears(within: 8))
+        XCTAssertTrue(isVisibleInReview(saved, interactive: false), "The saved receipt must be present in the visible form")
+
+        let close = app.buttons["question-review-close"].firstMatch
+        // Make an unsynced final change, then close via the regular button.
+        // Do not wait for the autosave indicator or seed storage.
+        if !isVisibleInReview(reviewText) { scrollReview(towardBottom: false) }
+        XCTAssertTrue(reviewText.becomesHittable(within: 6))
+        XCTAssertTrue(isVisibleInReview(reviewText))
+        XCTAssertTrue(scratch.hasValue("1", within: 5), "The form scroll must not add another stroke")
+        reviewText.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.30)).tap()
+        enterReviewDigit("8", expecting: finalAnswer)
+        hideReviewKeyboard()
+        XCTAssertTrue(scratch.becomesHittable(within: 8))
+        scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.64)).press(forDuration: 0.08,
+            thenDragTo: scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.69)))
+        close.tap()
+        XCTAssertTrue(close.wait(for: \.exists, toEqual: false, timeout: 8), "The reviewed card must actually close")
+        openExactCard()
+        XCTAssertTrue(reviewText.hasValue(finalAnswer, within: 6))
+        XCTAssertTrue(scratch.hasValue("2", within: 6))
+        showUnrevealedAnswer()
+
+        app.terminate()
+        app.launch()
+        openBoard()
+        openExactCard()
+        XCTAssertTrue(reviewText.hasValue(finalAnswer, within: 6))
+        XCTAssertTrue(scratch.hasValue("2", within: 6))
+        showUnrevealedAnswer()
+    }
+}
