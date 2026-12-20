@@ -130,7 +130,8 @@ jobs:
         env: *checkout-auth
         with:
           persist-credentials: false
-          fetch-depth: 2  # Keep both parents of the tested PR merge commit.
+          # PR checks need both parents; main also verifies up to four landed batch members.
+          fetch-depth: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '5' || '2' }}
       - name: Look for full XCTest on this tagged commit
         id: prior
         if: github.event_name == 'push' && github.ref_type == 'tag'

@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from batch_queue import REPO, pending, summary
-from merge_batch import compose, need, oid
+from merge_batch import compose, hydrate_batch_blobs, need, oid
 
 
 def isolate(numbers, attempt):
@@ -40,6 +40,9 @@ def prepare(base, selected):
     current = pending(base)
     need(all(current.get(m["pr"]) == m for m in selected), "batch changed before checkout")
     fetch_members(selected)
+    hydrated = hydrate_batch_blobs(REPO, base, [m["head"] for m in selected], ".")
+    if hydrated:
+        summary(f"已按当前批次修复 {hydrated} 个缺少的 Git 文件对象。")
 
 
 def fetch_members(selected):
@@ -109,6 +112,12 @@ def run(base, selected, *, backlog=None):
         record = {"plan": plan, "tests": result, "device_verified": True}
         (evidence / (sha + ".json")).write_text(json.dumps(record, indent=2))
         summary(f"{group} 完整离线用例和未签名设备验证通过。")
+        if not backlog and group == numbers:
+            try:
+                subprocess.run(["python3", "-B", "ios/ci/offline_gate.py", "record-batch", str(out)],
+                               input=json.dumps(plan), text=True, timeout=45, check=True)
+            except (OSError, subprocess.SubprocessError):
+                summary("未生成精确批次回执，主线须重新执行全量；已完成的本批验收不受影响。")
         return tree
 
     numbers = [m["pr"] for m in selected]
