@@ -365,7 +365,7 @@ extension HomeTests {
         app.buttons["tool-file"].firstMatch.tap()
         app.buttons["页面操作"].firstMatch.tap()
         let addPage = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
-            "note-add-following-page", "在下方插入空白页")).firstMatch
+            "note-add-following-page", "加一页同样的纸")).firstMatch
         XCTAssertTrue(addPage.wait(for: \.isHittable, toEqual: true, timeout: 6))
         addPage.tap()
         typeInPage(2, second)

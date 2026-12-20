@@ -416,7 +416,7 @@ extension WritingTests {
         let sourceTitle = try name(sourceTag)
         enableFingerInk()
         page(1, of: 2); draw(0.38); equals("1", on: ink)
-        tap(button("tool-file")); tap(button("页面操作")); tap(button("在下方插入空白页"))
+        tap(button("tool-file")); tap(button("页面操作")); tap(button("note-add-following-page"))
         page(2, of: 3); draw(0.48); equals("2", on: ink)
         tap(button("tool-file")); tap(button("file-export-notebook-pdf"))
         // Match the system activity cell, not its duplicate label or an app control.
@@ -669,7 +669,7 @@ extension WritingTests {
             XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 8), .completed)
         }
         expectCurrentPage(1); mark(0.39); inkCount(1)
-        tap(button("tool-file")); tap(button("页面操作")); tap(button("在下方插入空白页"))
+        tap(button("tool-file")); tap(button("页面操作")); tap(button("note-add-following-page"))
         expectCurrentPage(2); mark(0.50); inkCount(2)
         tap(button("go-home"))
         let original = shelf.matching(NSPredicate(format: "label == %@", title)).firstMatch

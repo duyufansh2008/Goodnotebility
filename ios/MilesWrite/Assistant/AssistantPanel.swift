@@ -168,7 +168,7 @@ struct AssistantPanel: View {
               !explicitWeb, !contextRequested, !pinScreenshot, request == nil, taskID == nil,
               delivery.pending == nil, delivery.retry == nil, interrupted.isEmpty, partial.isEmpty,
               edit == nil, plan == nil, !confirmFormula, !dictation.active, speech.current == nil else { return nil }
-        guard !picking, share == nil, source == nil, !modelSettings, !showHistory, !showingPages,
+        guard !picking, share == nil, source == nil, !modelSettings, historyTicket == nil, !showingPages,
               !showCapture, !styleSheet, practiceSheet == nil, handout == nil, studySession == nil,
               !offline, memoryKey == nil, noteProvider == nil, status.isEmpty, errorText.isEmpty else { return nil }
         return .init(generation: account.generation, workspace: library.workspace,

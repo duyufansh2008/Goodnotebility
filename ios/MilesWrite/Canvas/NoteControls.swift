@@ -50,7 +50,7 @@ extension WritingDesk {
                 if !board.applyPageListAction(.insertAfter(nil)), board.issue == nil {
                     board.issue = String(localized: "页面操作未完成，请确认当前页后重试。")
                 }
-            }
+            }.accessibilityIdentifier("note-add-following-page")
             Divider().frame(height: 20)
             pageAction("导入", "square.and.arrow.down", action: beginDeskFileImport)
                 .disabled(busy)
