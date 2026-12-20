@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "此安装渠道暂不支持联网检查更新。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This installation channel does not support online update checks."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此安裝管道暫不支援連線檢查更新。"
+          }
+        }
+      }
+    },
+    "无法访问更新来源，暂不能核实最新版本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The update source is unavailable, so the latest version cannot be verified."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法存取更新來源，暫時無法核實最新版本。"
+          }
+        }
+      }
+    },
+    "当前没有网络连接，恢复联网后可再检查。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You're offline. You can check again when you're connected."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前沒有網路連線，恢復連線後可以再檢查。"
+          }
+        }
+      }
+    },
     "与上次核实的正式版相同。": {
       "extractionState": "manual",
       "localizations": {

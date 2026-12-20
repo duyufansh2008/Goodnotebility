@@ -18,7 +18,7 @@ concurrency:
 jobs:
   batch:
     if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 60
     env:
       MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}

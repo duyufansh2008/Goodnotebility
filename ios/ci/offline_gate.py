@@ -118,13 +118,21 @@ def candidate(sha, before, tree, get=api):
     return receipt
 
 
+class ReceiptIneligible(ValueError):
+    """Policy exclusions are expected, even when the batch itself passed."""
+
+
 def product_delta(base, tested):
     # Match NUL-terminated paths and Git modes, not merely the resulting app binary.
     raw = subprocess.check_output(["git", "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff",
                                    oid(base), oid(tested), "--"])
     require(raw.endswith(b"\0"), "zero or unreadable delta")
     fields = raw[:-1].split(b"\0")
-    require(len(fields) % 2 == 0 and any(PRODUCT.fullmatch(p) for p in fields[1::2]), "not a product delta")
+    require(len(fields) % 2 == 0, "malformed git delta")
+    if any(p.startswith((b"ios/MilesWriteTests/", b"ios/MilesWriteUITests/")) for p in fields[1::2]):
+        raise ReceiptIneligible("test_changes")
+    if not any(PRODUCT.fullmatch(p) for p in fields[1::2]):
+        raise ReceiptIneligible("no_product_delta")
     for header, path in zip(fields[::2], fields[1::2]):
         mode0, mode1, _, _, change = header.split()
         require((mode0, mode1, change) in {(b":100644", b"100644", b"M"), (b":000000", b"100644", b"A")}
@@ -137,6 +145,8 @@ def batch_record(out, plan):
     try:
         base, tested, tree = (oid(plan[k]) for k in ("base", "combined_commit", "combined_tree"))
         members = [{"pr": number(m["pr"]), "head": oid(m["head"])} for m in plan["ordered_members"]]
+        if len(members) == 1:
+            raise ReceiptIneligible("single_member")
         require(2 <= len(members) <= 4 and len({m["pr"] for m in members}) == len(members)
                 and len({m["head"] for m in members}) == len(members)
                 and plan["repository"] == REPO and env["GITHUB_REPOSITORY"] == REPO
@@ -158,8 +168,10 @@ def batch_record(out, plan):
             json.dump(receipt, stream)
         with open(env["GITHUB_OUTPUT"], "a") as output:
             print("offline_batch=true", file=output)
+    except ReceiptIneligible as error:
+        print(f"批次不在主线复用范围（{error}），主线须独立验证。")
     except Exception as error:
-        print(f"Batch cannot issue a reuse receipt ({type(error).__name__}); main must test independently.")
+        print(f"::warning::批次回执核验未完成（{type(error).__name__}），主线须独立验证。")
 
 
 class BatchAttemptChanged(ValueError):
@@ -224,8 +236,13 @@ def find_batch(commits, tree, get=api, check_delta=product_delta):
     require(3 <= len(commits) <= 5 and len(set(commits)) == len(commits), "no recent integration chain")
     # The API shows the newest attempt of each run. Bound API load. An unavailable
     # or ambiguous lookup is only a cache miss, never proof of validation.
-    runs = get(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=8")["workflow_runs"]
+    runs = get(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=100")["workflow_runs"]
+    # Empty wakes and inspections can swamp the recent runs. Use the artifact
+    # index only to narrow the lookup, never as evidence. Still process newer
+    # cancellations/failures in order and re-read the exact attempt below.
+    indexed = {}
     blocked = set()
+    checked = 0
     for run in sorted(runs, key=lambda item: number(item["id"]), reverse=True):
         base = run.get("head_sha")
         if base not in commits[2:] or base in blocked:
@@ -234,6 +251,16 @@ def find_batch(commits, tree, get=api, check_delta=product_delta):
             # Be conservative about a newer unfinished or failed batch on the same base.
             blocked.add(base)
             continue
+        if len(runs) > 8:
+            name = f"{BATCH_ARTIFACT}-{number(run['run_attempt'])}"
+            if name not in indexed:
+                require(len(indexed) < 4, "too many distinct attempts")
+                entries = get(f"actions/artifacts?name={name}&per_page=100")["artifacts"]
+                indexed[name] = {item["workflow_run"]["id"] for item in entries if item["name"] == name}
+            if run["id"] not in indexed[name]:
+                continue
+        checked += 1
+        require(checked <= 8, "batch lookup budget exhausted")
         try:
             return batch_receipt(run, commits, tree, get, check_delta)
         except BatchAttemptChanged:

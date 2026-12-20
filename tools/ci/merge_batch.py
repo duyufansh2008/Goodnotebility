@@ -22,6 +22,18 @@ def oid(value):
     return value
 
 
+class MergeConflict(ValueError):
+    """A pinned head conflicts with main or an earlier member. Never auto-resolve."""
+
+    def __init__(self, pr, error):
+        lines = error.stdout.splitlines()[1:]
+        paths = {line.split(b"\t")[-1] for line in lines}
+        self.pr = pr
+        self.reason = ("changelog_conflict" if paths and paths <= {b"CHANGELOG.md", b"ios/CHANGELOG.md"}
+                       else "merge_conflict")
+        super().__init__(f"#{pr}: {self.reason}")
+
+
 FIELDS = """
 number state isDraft baseRefName baseRefOid headRefOid isCrossRepository
 headRepository { nameWithOwner } author { login } mergeable reviewDecision
@@ -183,15 +195,20 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
         def run(*args, data=None):
             return git(scratch, env, *args, data=data)
 
-        def tree(left, right):
-            return oid(run("merge-tree", "--write-tree", "--no-messages", left, right).decode().strip())
+        def tree(left, member):
+            try:
+                return oid(run("merge-tree", "--write-tree", "--no-messages", left, member["head"]).decode().strip())
+            except subprocess.CalledProcessError as exc:
+                if exc.returncode != 1 or backlog or not automatic:
+                    raise
+                raise MergeConflict(member["pr"], exc) from exc
 
         # Independent work often shares release notes. Permit that overlap only when Git
         # can reconcile it; changes to any shared source, tests or configuration stay separate.
         notes = {b"CHANGELOG.md", b"ios/CHANGELOG.md"}
-        current, used = base, set()
+        current, used, prefixes = base, set(), []
         attributes = Path(scratch) / "info/attributes"
-        notes_only_added = True
+        squash = base
         for m in members:
             attributes.unlink(missing_ok=True)
             head = m["head"]
@@ -205,7 +222,7 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
                 attributes.parent.mkdir(exist_ok=True)
                 attributes.write_text("/CHANGELOG.md merge=union\n/ios/CHANGELOG.md merge=union\n")
             try:
-                single = tree(base, head)
+                single = tree(base, m)
             except subprocess.CalledProcessError as exc:
                 if not backlog or exc.returncode != 1:
                     raise
@@ -230,13 +247,6 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
                 for name in paths:
                     entry = run("ls-tree", "-z", single, "--", os.fsdecode(name))
                     need(entry.startswith(b"100644 blob "), "unexpected file type or deletion")
-                for line in run("diff", "--numstat", base, single, "--", "CHANGELOG.md", "ios/CHANGELOG.md").splitlines():
-                    notes_only_added &= line.split(b"\t")[1] == b"0"
-                # Agents normally add bullets at the same point in both logs. Union only
-                # these additive markdown edits inside this temporary bare repository.
-                if notes_only_added and current != base and not backlog:
-                    attributes.parent.mkdir(exist_ok=True)
-                    attributes.write_text("CHANGELOG.md merge=union\nios/CHANGELOG.md merge=union\n")
             elif materialize:
                 # The workflow coordinator must remain byte-for-byte the trusted
                 # main copy. Only reviewed native sources and notes enter a batch.
@@ -246,7 +256,13 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
                     entry = run("ls-tree", "-z", single, "--", os.fsdecode(name))
                     need(not entry or entry.startswith(b"100644 blob "), "unexpected file type")
             used.update(paths)
-            combined = single if current == base else tree(current, head)
+            combined = single if current == base else tree(current, m)
+            if automatic and not backlog:
+                # GitHub squash does not record the previous PR head as a parent.
+                # No union attributes here, even for additive changelog edits.
+                if squash != base:
+                    need(tree(squash, m) == combined, f"#{m['pr']}: squash and merge trees differ")
+                squash = oid(run("commit-tree", combined, "-p", squash, data=b"squash\n").decode().strip())
             need(combined != run("rev-parse", current + "^{tree}").decode().strip(),
                  f"#{m['pr']}: no new change in the combined result")
             # Reject implicit directory moves or other interactions that silently change a
@@ -255,6 +271,7 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
             def delta(left, right):
                 return run("diff", "--raw", "--no-abbrev", "--no-renames", "-z", left, right, *args)
             need(delta(current, combined) == delta(base, single), f"#{m['pr']}: changed source delta")
+            prefixes.append(combined)
             current = oid(run("commit-tree", combined, "-p", current, "-p", head,
                               data=f"{'test' if automatic else 'reviewed'} batch step #{m['pr']}\n".encode()).decode().strip())
         if materialize:
@@ -267,6 +284,8 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
     payload = {"schema": 1, "mode": "dry-run", "merge_authorized": False, "tests_run": False,
                "repository": repo, "base": base, "ordered_members": members,
                "combined_commit": current, "combined_tree": combined}
+    if automatic:
+        payload["prefix_trees"] = prefixes
     payload["plan_sha256"] = hashlib.sha256(json.dumps(payload, sort_keys=True,
         separators=(",", ":")).encode()).hexdigest()
     return payload

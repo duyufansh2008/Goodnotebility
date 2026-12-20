@@ -1,7 +1,7 @@
 import SwiftUI
 
 @MainActor
-private final class UpdateNotice: ObservableObject {
+final class UpdateNotice: ObservableObject {
     struct Snapshot: Codable {
         let identity: String, version: String, releaseCheckedAt: Date, verified: ReleaseNoticeFeed.VerifiedCount?
     }
@@ -9,6 +9,9 @@ private final class UpdateNotice: ObservableObject {
     let version: String, build: String
     private let source: String
     private let identity: String
+    private let channel: ReleaseNoticeFeed.Channel
+    private let defaults: UserDefaults
+    private let makeFeed: () -> ReleaseNoticeFeed
     private let cache = "Goodnotebility.iOSUpdateNotice.v2", retry = "Goodnotebility.iOSUpdateNotice.retry"
     @Published private(set) var result: Snapshot?
     struct MainSnapshot: Codable {
@@ -33,32 +36,45 @@ private final class UpdateNotice: ObservableObject {
     private var nextAttempt = Date.distantPast
     private var lastAttempt = -Double.infinity, lastManualAttempt = -Double.infinity
 
-    private init() {
-        let info = Bundle.main.infoDictionary ?? [:]
+    init(info: [String: Any] = Bundle.main.infoDictionary ?? [:],
+         defaults: UserDefaults = .standard, channel: ReleaseNoticeFeed.Channel = .installed,
+         makeFeed: @escaping () -> ReleaseNoticeFeed = { ReleaseNoticeFeed.live() }) {
+        self.defaults = defaults
+        self.channel = channel
+        self.makeFeed = makeFeed
         version = info["CFBundleShortVersionString"] as? String ?? "—"
         build = info["CFBundleVersion"] as? String ?? "—"
         let candidate = info["GoodnotebilitySourceRevision"] as? String ?? ""
         source = ReleaseNoticeFeed.isSHA(candidate) ? candidate : ""
         identity = [version, build, source].joined(separator: "/")
-        if let bytes = UserDefaults.standard.data(forKey: cache),
+        if let bytes = defaults.data(forKey: cache),
            let saved = try? JSONDecoder().decode(Snapshot.self, from: bytes), saved.identity == identity,
-           ReleaseNoticeFeed.version(saved.version) != nil,
-           saved.verified.map({ $0.provenance.isValid && $0.value >= 0 }) ?? true { result = saved }
-        if !source.isEmpty, let bytes = UserDefaults.standard.data(forKey: mainCache),
+           ReleaseNoticeFeed.version(saved.version) != nil, saved.releaseCheckedAt <= Date() {
+            let verified = channel.canReadRepository
+                ? saved.verified.flatMap { $0.provenance.isValid && $0.value >= 0 ? $0 : nil }
+                : nil
+            // An old release version can still explain the last check, but it cannot authorize
+            // a private repository comparison or expose a cached PR count.
+            result = Snapshot(identity: saved.identity, version: saved.version,
+                              releaseCheckedAt: saved.releaseCheckedAt, verified: verified)
+        }
+        if channel.canReadRepository, !source.isEmpty, let bytes = defaults.data(forKey: mainCache),
            let saved = try? JSONDecoder().decode(MainSnapshot.self, from: bytes),
            saved.identity == identity, saved.gap.valid(for: source), saved.gap.verifiedAt <= saved.checkedAt, saved.checkedAt <= Date() {
             mainGap = saved.gap
             mainCheckedAt = saved.checkedAt
         }
-        if let date = UserDefaults.standard.object(forKey: retry) as? Date {
+        if channel.canCheckReleases, let date = defaults.object(forKey: retry) as? Date {
             nextAttempt = min(date, Date().addingTimeInterval(86_400))
         }
     }
     func check(manual: Bool, includeRelease: Bool = true) async {
         guard !checking else { return }
         let now = Date()
-        let releaseDue = includeRelease && (manual || !(result.map { (0..<21_600).contains(now.timeIntervalSince($0.releaseCheckedAt)) && ($0.verified?.isFresh(at: now) ?? true) } ?? false))
-        let mainDue = !source.isEmpty && (manual || (now >= nextAutomaticMainAttempt && (liveMain == nil || !(0..<21_600).contains(now.timeIntervalSince(mainCheckedAt)))))
+        let releaseDue = canCheckReleases && includeRelease
+            && (manual || !(result.map { (0..<21_600).contains(now.timeIntervalSince($0.releaseCheckedAt)) && ($0.verified?.isFresh(at: now) ?? true) } ?? false))
+        let mainDue = canCompareRepository
+            && (manual || (now >= nextAutomaticMainAttempt && (liveMain == nil || !(0..<21_600).contains(now.timeIntervalSince(mainCheckedAt)))))
         guard releaseDue || mainDue else { return }
         let uptime = ProcessInfo.processInfo.systemUptime
         let recent = manual ? lastManualAttempt : lastAttempt
@@ -83,7 +99,7 @@ private final class UpdateNotice: ObservableObject {
                 if manual { lastManualAttempt = -.infinity }
             }
         }
-        let feed = ReleaseNoticeFeed.live()
+        let feed = makeFeed()
         let knownRelease = releaseDue ? await checkRelease(feed, manual: manual) : nil
         guard mainDue, !Task.isCancelled else { return }
         guard Date() >= nextAttempt else { mainProblem = .rateLimit; return }
@@ -108,7 +124,7 @@ private final class UpdateNotice: ObservableObject {
             mainProblem = nil
             mainCheckedAt = Date()
             liveMain = .init(source: gap.source, head: gap.head, epoch: mainEpoch, checkedAt: mainCheckedAt)
-            if let bytes = try? JSONEncoder().encode(MainSnapshot(identity: identity, gap: gap, checkedAt: mainCheckedAt)) { UserDefaults.standard.set(bytes, forKey: mainCache) }
+            if let bytes = try? JSONEncoder().encode(MainSnapshot(identity: identity, gap: gap, checkedAt: mainCheckedAt)) { defaults.set(bytes, forKey: mainCache) }
         } catch ReleaseNoticeFeed.Failure.untrustedInstallation {
             // An explicit withdrawal or an attested different source is not a transient error.
             mainGap = nil
@@ -117,7 +133,7 @@ private final class UpdateNotice: ObservableObject {
             mainCheckedAt = .distantPast
             mainProblem = .untrusted
             nextAutomaticMainAttempt = Date().addingTimeInterval(900)
-            UserDefaults.standard.removeObject(forKey: mainCache)
+            defaults.removeObject(forKey: mainCache)
         } catch ReleaseNoticeFeed.Failure.rateLimited(let date) {
             mainProblem = .rateLimit
             rateLimited(until: date)
@@ -142,7 +158,7 @@ private final class UpdateNotice: ObservableObject {
             // Show the newly confirmed version immediately, before any paginated PR lookup.
             result = Snapshot(identity: identity, version: latest, releaseCheckedAt: releaseCheckedAt, verified: nil)
             var verified: ReleaseNoticeFeed.VerifiedCount?
-            if !source.isEmpty, let installed = ReleaseNoticeFeed.version(version), let published = ReleaseNoticeFeed.version(latest),
+            if canCompareRepository, let installed = ReleaseNoticeFeed.version(version), let published = ReleaseNoticeFeed.version(latest),
                !published.lexicographicallyPrecedes(installed) {
                 do {
                     let provenance = try await feed.verifiedProvenance(for: release)
@@ -162,24 +178,37 @@ private final class UpdateNotice: ObservableObject {
             // Reusing a verified count does not change its original verification time.
             let snapshot = Snapshot(identity: identity, version: latest, releaseCheckedAt: releaseCheckedAt, verified: verified)
             result = snapshot
-            if let bytes = try? JSONEncoder().encode(snapshot) { UserDefaults.standard.set(bytes, forKey: cache) }
+            if let bytes = try? JSONEncoder().encode(snapshot) { defaults.set(bytes, forKey: cache) }
         } catch ReleaseNoticeFeed.Failure.rateLimited(let date) { rateLimited(until: date) }
-        catch { if !Task.isCancelled { issue = "暂时无法连接 GitHub；已有数据是上次成功检查的结果。" } }
+        catch {
+            if !Task.isCancelled { issue = Self.releaseProblem(error) }
+        }
         return checkedInstallRelease
     }
+    private static func releaseProblem(_ error: Error) -> String {
+        switch error {
+        case ReleaseNoticeFeed.Failure.notFound, ReleaseNoticeFeed.Failure.unauthorized:
+            return "无法访问更新来源，暂不能核实最新版本。"
+        case let network as URLError where network.code == .notConnectedToInternet || network.code == .networkConnectionLost:
+            return "当前没有网络连接，恢复联网后可再检查。"
+        default:
+            return "尚未核实"
+        }
+    }
+
     private func rateLimited(until date: Date) {
         nextAttempt = date
-        UserDefaults.standard.set(date, forKey: retry)
+        defaults.set(date, forKey: retry)
         issue = "GitHub 暂时限制请求，请稍后刷新。"
     }
     func detail(for ticket: ReleaseNoticeFeed.DetailTicket, row: ReleaseNoticeFeed.Row) async throws -> ReleaseNoticeFeed.Detail {
         try Task.checkCancellation()
-        guard ticket.number == row.number, ticket.mergeSHA == row.mergeSHA,
+        guard canCompareRepository, ticket.number == row.number, ticket.mergeSHA == row.mergeSHA,
               mainGap?.accepts(ticket, epoch: mainEpoch) == true else { throw ReleaseNoticeFeed.Failure.incomplete }
         if let (date, detail) = details[ticket], (0..<900).contains(Date().timeIntervalSince(date)) { return detail }
         guard Date() >= nextAttempt else { throw ReleaseNoticeFeed.Failure.rateLimited(nextAttempt) }
         do {
-            let value = try await ReleaseNoticeFeed.live().detail(for: row)
+            let value = try await makeFeed().detail(for: row)
             try Task.checkCancellation()
             guard mainGap?.accepts(ticket, epoch: mainEpoch) == true else { throw ReleaseNoticeFeed.Failure.incomplete }
             if details.count >= 12, let oldest = details.min(by: { $0.value.0 < $1.value.0 })?.key { details.removeValue(forKey: oldest) }
@@ -192,9 +221,15 @@ private final class UpdateNotice: ObservableObject {
     }
 
     var hasSource: Bool { !source.isEmpty }
+    var canCheckReleases: Bool { channel.canCheckReleases }
+    var canCompareRepository: Bool { channel.canReadRepository && hasSource }
     var repositoryComparison: URL? {
-        guard hasSource else { return nil }
+        guard canCompareRepository else { return nil }
         return URL(string: "\(ReleaseNoticeFeed.site)/compare/\(source)...main")
+    }
+    var releaseNotesURL: URL? {
+        guard channel.canReadRepository, let version = result?.version else { return nil }
+        return URL(string: "\(ReleaseNoticeFeed.site)/releases/tag/ios-v\(version)")
     }
     var explanation: String {
         if source.isEmpty { return "此安装包没有可核实的源提交，因此不推算 PR 数量。" }
@@ -229,50 +264,69 @@ struct VersionSettings: View {
         SettingsCard("版本更新") {
             LabeledContent(settingText("当前版本"),
                            value: "\(model.version) (\(model.build))")
-            LabeledContent(settingText("最新正式版"), value: model.result?.version ?? settingText("尚未核实"))
-            if let saved = model.result {
-                Text(settingText(InstalledReleaseComparison.compare(installed: model.version, released: saved.version).rawValue))
-                    .font(.subheadline)
-                LabeledContent(settingText("版本上次检查")) {
-                    Text(saved.releaseCheckedAt.formatted(date: .abbreviated, time: .shortened))
-                }.font(.footnote).foregroundStyle(.secondary)
+            if model.canCheckReleases || model.result != nil {
+                if let saved = model.result {
+                    LabeledContent(settingText("版本上次检查")) {
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text(verbatim: saved.version).monospacedDigit()
+                            Text(saved.releaseCheckedAt.formatted(date: .abbreviated, time: .shortened))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    Text(settingText(InstalledReleaseComparison.compare(installed: model.version, released: saved.version).rawValue))
+                        .font(.subheadline)
+                } else {
+                    LabeledContent(settingText("最新正式版"), value: settingText("尚未核实"))
+                }
             }
             if let issue = model.issue { Text(settingText(issue)).font(.footnote).foregroundStyle(.secondary) }
-            Divider()
-            Button { showingPRs = true } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(settingText("此版本缺少的 PR")).font(.headline)
-                        Text(settingText("与 main 主分支比较")).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if let count = model.currentCount {
-                        Text(verbatim: count.formatted()).monospacedDigit()
-                    }
-                    Image(systemName: "chevron.forward").font(.footnote).accessibilityHidden(true)
-                }
-                .frame(minHeight: 44).contentShape(Rectangle())
+            if !model.canCheckReleases {
+                Text(settingText("此安装渠道暂不支持联网检查更新。")).font(.footnote).foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain).accessibilityIdentifier("open-main-pr-gap")
-            DisclosureGroup(settingText("正式版比较详情")) {
-                LabeledContent(settingText("正式版比此安装包多出的 PR"),
-                               value: model.result?.verified?.value.formatted() ?? settingText("尚未核实"))
-                Text(settingText(model.explanation)).font(.footnote).foregroundStyle(.secondary)
-                if let count = model.result?.verified {
-                    LabeledContent(settingText("正式版 PR 上次核实")) {
-                        Text(count.verifiedAt.formatted(date: .abbreviated, time: .shortened))
-                    }.font(.footnote).foregroundStyle(.secondary)
-                }
+            if model.canCompareRepository {
+                Divider()
+                repositoryControls
             }
-            Divider()
-            ViewThatFits(in: .horizontal) {
-                HStack { controls }
-                VStack(alignment: .leading) { controls }
+            if model.canCheckReleases {
+                Divider()
+                ViewThatFits(in: .horizontal) {
+                    HStack { controls }
+                    VStack(alignment: .leading) { controls }
+                }
             }
         }.task { await model.check(manual: false) }
         .sheet(isPresented: $showingPRs) {
-            if #available(iOS 18.0, *) { MainPRBrowser(model: model).presentationSizing(.page) }
-            else { MainPRBrowser(model: model) }
+            if model.canCompareRepository {
+                if #available(iOS 18.0, *) { MainPRBrowser(model: model).presentationSizing(.page) }
+                else { MainPRBrowser(model: model) }
+            }
+        }
+    }
+    @ViewBuilder private var repositoryControls: some View {
+        Button { showingPRs = true } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(settingText("此版本缺少的 PR")).font(.headline)
+                    Text(settingText("与 main 主分支比较")).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let count = model.currentCount {
+                    Text(verbatim: count.formatted()).monospacedDigit()
+                }
+                Image(systemName: "chevron.forward").font(.footnote).accessibilityHidden(true)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("open-main-pr-gap")
+        DisclosureGroup(settingText("正式版比较详情")) {
+            LabeledContent(settingText("正式版比此安装包多出的 PR"),
+                           value: model.result?.verified?.value.formatted() ?? settingText("尚未核实"))
+            Text(settingText(model.explanation)).font(.footnote).foregroundStyle(.secondary)
+            if let count = model.result?.verified {
+                LabeledContent(settingText("正式版 PR 上次核实")) {
+                    Text(count.verifiedAt.formatted(date: .abbreviated, time: .shortened))
+                }.font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
     @ViewBuilder private var controls: some View {
@@ -283,8 +337,7 @@ struct VersionSettings: View {
             else { Label(settingText("检查更新"), systemImage: "arrow.clockwise") }
         }
         .frame(minHeight: 44).disabled(model.checking).accessibilityIdentifier("check-for-updates")
-        if let latest = model.result?.version,
-           let url = URL(string: "\(ReleaseNoticeFeed.site)/releases/tag/ios-v\(latest)") {
+        if let url = model.releaseNotesURL {
             Link(settingText("在 GitHub 查看发布说明"), destination: url).frame(minHeight: 44)
         }
     }
