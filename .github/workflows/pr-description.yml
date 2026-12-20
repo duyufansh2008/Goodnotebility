@@ -28,7 +28,13 @@ env:
 jobs:
   check:
     name: 核对六项说明
-    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.user.login == github.repository_owner &&
+        github.event.pull_request.head.repo.id == github.event.repository.id &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 3
     steps:
@@ -40,7 +46,11 @@ jobs:
         run: |
           [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] || exit 1
           gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/pr.json"
-          sha=$(jq -er '.head.sha' "$RUNNER_TEMP/pr.json")
+          sha=$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg id "$GITHUB_REPOSITORY_ID" \
+            --arg owner "$GITHUB_REPOSITORY_OWNER" '
+              select(.user.login == $owner and .head.repo.full_name == $repo and
+                     (.head.repo.id | tostring) == $id) | .head.sha
+            ' "$RUNNER_TEMP/pr.json")
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" --silent \
             -f context='简体中文说明检查' -f state=pending -f description='正在核对标题和六项说明'

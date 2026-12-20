@@ -23,7 +23,7 @@ env:
 
 jobs:
   plan:
-    if: startsWith(inputs.suite, 'dependencies') == false && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
+    if: startsWith(inputs.suite, 'dependencies') == false && github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 5
     outputs:
@@ -120,7 +120,7 @@ jobs:
     if: >-
       (inputs.suite == 'dependencies' || inputs.suite == 'dependencies-1' ||
       (inputs.suite == 'dependencies-2' && vars.MILES_SIM_POOL == 'true')) &&
-      github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
     runs-on: [self-hosted, macOS, ARM64, "${{ matrix.part == 0 && 'miles-ci' || format('miles-sim-{0}', matrix.part) }}"]
     strategy:
       fail-fast: false

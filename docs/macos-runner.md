@@ -121,8 +121,10 @@ GitHub Actions 接收事件、调度、保存日志和必要产物。所有任�
 
 ## 运行条件
 
-- 在仓库的 **Settings → Actions → Runners** 确认各运行器在线并核对标签。只允许仓库所有者触发普通任务，同仓 PR 还要核对来源。原生合并队列使用仓库的 `merge_group` 事件。说明检查从 main 单独读取脚本，标题和正文只作数据。
-- 运行器会保留本机文件。工作流条件无法阻止拥有写权限的人更改工作流。只给受信任的人写权限。建议使用独立的非管理员 CI 账户，隔离个人钥匙串。开放仓库或允许不受信任的贡献者前，先移除这台运行器。参见 [GitHub 自托管安全说明](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)。
+- 在 **Settings → Actions → Runners** 确认各运行器在线并核对标签。工作流同时核对仓库全名和固定 ID。普通作业的发起人、重跑人必须是所有者，PR 还要求作者为所有者且来自同仓分支。自动批次核对上游工作流来源，队列及回执都检查仓库身份。说明检查只从 main 读取脚本，标题和正文只作数据，手动复查也核对作者和来源。
+- 在 **Settings → Actions → General** 选择 **Require approval for all external contributors**。可用 `gh api repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval --jq .approval_policy` 确认值为 `all_external_contributors`。不可批准外部 fork 工作流在专用 Mac 运行。外部改动先审查，再由所有者在同仓分支提交。不要直接推送外部提交到合并预览或其他自动执行的分支。
+- [GitHub 建议公开仓库避免使用持久自托管运行器](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)。审批和作业条件不能隔离系统。获得写权限或获准执行 fork 工作流的人可以改写工作流。保持只有所有者能写入，使用独立的非管理员 CI 账户并隔离个人数据。开放写权限或需要直接验证外部代码前，先将运行器迁到隔离环境。
+- 公开时保留同仓自动批次和所有者推送的单项合并预览。`merge_group` 事件无法逐项确认来源，只在私有仓库启用。公开的运行日志和产物可能被他人读取，禁止上传含设备信息的 Ad Hoc 签名包。该签名入口只在私有仓库的 main 手动启用。未签名验证、手动未签名包及标签发布沿用原有授权和检查。
 - 当前统一使用 Apple Silicon、Xcode 27.3 (27C47)、模拟器 SDK 27.3 (24C60)、iOS 27.3 runtime (24C64)，保留一台名为 `iPad Pro 13-inch (M4)` 的模板设备。命令只用工作流的 `DEVELOPER_DIR`，不切换系统的 Xcode。
 - 工具包括 Node.js 26、Homebrew 的 `gh`、`jq`、`cocoapods`、`python@3.13`、`icu4c`（提供 uconv）。网页任务校验并在本地准备 Bun 1.4.5。检出使用本次任务的令牌，禁用交互，不保存凭据。
 - 工作目录、工具目录和临时目录必须位于 `/Volumes/CI-Storage`。开始重任务前，`tools/ci/mac-cache.sh` 检查挂载点、真实路径和空间。启动前，模拟器池要求系统卷至少空余 10 GiB，其他任务要求 14 GiB。各任务的 CI 卷至少空余 20 GiB，第二台 iPad 启动时另需满足下文的并行条件。低于任一门槛时该卷最多等三分钟，每十秒复查一次。常规设备验证与模拟器运行时，每 10 秒复查一次。系统卷低于 10 GiB 或 CI 卷低于 8 GiB 时会停止本次 Xcode 命令。空间不足时停止启动任务，不清理其他数据。iOS 任务还用 `tools/ci/mac_host_preflight.py` 核对工具链。模拟器池按实时负载判断并行，其他原生任务保留物理核心数和总内存预检。
@@ -138,7 +140,7 @@ GitHub Actions 接收事件、调度、保存日志和必要产物。所有任�
 | Web 和服务端 | 用 package.json、bun.lock、Node 和 Bun 版本核对依赖，命中后在 APFS 上克隆副本。另存浏览器和经过校验的 OCR、语音模型 | 类型检查、构建、兼容性及浏览器测试 |
 | iPad | 按 Xcode 构建版本分开的 SwiftPM 下载和模拟器 DerivedData | 创建临时 iPad、运行选定用例、核对本次结果，在退出时删除本次设备 |
 | 设备编译 | 普通验证保留独立的设备 DerivedData 和 CocoaPods 工程。工程、打包脚本、Podfile、锁文件或 pod 版本变化会重建该工程 | 同步最新源码，编译并检查本次应用和组件 |
-| 手动分片、诊断、IPA | 可以使用依赖下载缓存 | 诊断、分片生产和 IPA 仍用新构建目录。分片间仅传同次运行的受检产物。签名仍限手动 main 请求 |
+| 手动分片、诊断、IPA | 可以使用依赖下载缓存 | 诊断、分片生产和 IPA 仍用新构建目录。分片间仅传同次运行的受检产物。签名仅限私有仓库的手动 main 请求 |
 
 普通作业在启动时记录尚不存在的输出目录，上传所需证据后，即使检查失败也只回收本次新建的临时编译产物、网页依赖副本、模型副本和打包目录。不会跟随符号链接或删除原有目录。运行器负责回收临时工作区。
 

@@ -12,17 +12,18 @@ from merge_batch import need, oid
 
 
 REPO = "duyufansh2008/Goodnotebility"
+REPO_ID = 1491332487
 RUNS = f"https://github.com/{REPO}/actions/runs/"
 CONTEXT = "iOS 批量回归"
 QUERY = """
 query ($cursor: String) {
   repository(owner:"duyufansh2008",name:"Goodnotebility") {
-    isPrivate ref(qualifiedName:"refs/heads/main"){target{oid}}
+    databaseId nameWithOwner ref(qualifiedName:"refs/heads/main"){target{oid}}
     pullRequests(states:OPEN,baseRefName:"main",first:50,after:$cursor) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title headRefName updatedAt isDraft baseRef {target{oid}} baseRefOid headRefOid author {login}
-        headRepository { nameWithOwner } reviewDecision mergeable mergeStateStatus
+        headRepository { databaseId nameWithOwner } reviewDecision mergeable mergeStateStatus
         labels(first:50) {nodes{name} pageInfo{hasNextPage}}
         files(first:13) {nodes{path} pageInfo{hasNextPage}}
         potentialMergeCommit {oid tree{oid} parents(first:2){totalCount nodes{oid}}}
@@ -37,6 +38,10 @@ query ($cursor: String) {
 """
 
 
+def local_repository(repo):
+    return isinstance(repo, dict) and repo.get("databaseId") == REPO_ID and repo.get("nameWithOwner") == REPO
+
+
 def entry(pr, base, *, published=None, rebuild=False):
     n, head = pr["number"], pr["headRefOid"]
     stale = pr["baseRefOid"] != base
@@ -44,7 +49,7 @@ def entry(pr, base, *, published=None, rebuild=False):
     if live not in (None, base) or (stale and (not rebuild or live != base)):
         return None
     if (pr["isDraft"] or pr["reviewDecision"] == "CHANGES_REQUESTED"
-            or (pr["headRepository"] or {}).get("nameWithOwner") != REPO
+            or not local_repository(pr["headRepository"])
             or (pr["author"] or {}).get("login") != REPO.split("/")[0]):
         return None
     commit = pr["commits"]["nodes"][-1]["commit"]
@@ -108,7 +113,7 @@ def snapshot(base):
         data = json.loads(read_api(args, timeout=40))
         need(not data.get("errors"), "incomplete PR snapshot")
         repo = data["data"]["repository"]
-        need(repo["isPrivate"], "private repository only")
+        need(local_repository(repo), "unexpected repository")
         if repo["ref"]["target"]["oid"] != base:
             raise BaselineChanged("主线已推进，等待新基线调度")
         page = repo["pullRequests"]

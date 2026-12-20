@@ -92,6 +92,22 @@ class AutomaticTests(unittest.TestCase):
                     dict(id="a", passed=[1], trees=["b"*40], tree="b"*40)))
                 write.assert_not_called()
 
+    def test_queue_and_backlog_pin_repository_instead_of_visibility(self):
+        base = "a"*40
+        repo = dict(databaseId=batch_queue.REPO_ID, nameWithOwner=batch_queue.REPO,
+                    ref=dict(target=dict(oid=base)), pullRequests=dict(nodes=[], pageInfo=dict(hasNextPage=False)))
+        for read, target in [(batch_queue.snapshot, "batch_queue.read_api"),
+                             (backlog.live, "backlog.subprocess.check_output")]:
+            for change in [dict(isPrivate=False), dict(isPrivate=True), dict(databaseId=None),
+                           dict(databaseId=123), dict(nameWithOwner="another/Goodnotebility")]:
+                data = json.dumps(dict(data=dict(repository=dict(repo, **change))))
+                with self.subTest(read=read, change=change), patch(target, return_value=data):
+                    if "isPrivate" in change:
+                        self.assertEqual(read(base), {})
+                    else:
+                        with self.assertRaisesRegex(ValueError, "unexpected repository"):
+                            read(base)
+
     def test_backlog_pins_singletons_and_overlaps(self):
         self.assertEqual(backlog.pins("12@" + "a"*40), {12: "a"*40})
         for bad in ["12@main", "4@" + "a"*40 + ",4@" + "b"*40, "8@" + "c"*40 + ",9@" + "c"*40]:
@@ -108,14 +124,17 @@ class AutomaticTests(unittest.TestCase):
                       statusCheckRollup=dict(contexts=dict(pageInfo=dict(hasNextPage=False),
                                  nodes=[dict(name="simulator", status="COMPLETED", conclusion="FAILURE")])))
         pr = dict(number=1, isDraft=False, headRefOid="a"*40, reviewDecision=None,
-                  headRepository=dict(nameWithOwner=batch_queue.REPO), headRefName="feature", title="修复",
+                  headRepository=dict(databaseId=batch_queue.REPO_ID, nameWithOwner=batch_queue.REPO),
+                  headRefName="feature", title="修复",
                   author=dict(login=batch_queue.REPO.split("/")[0]), commits=dict(nodes=[dict(commit=commit)]),
                   labels=dict(nodes=[], pageInfo=dict(hasNextPage=False)),
                   files=dict(pageInfo=dict(hasNextPage=False), nodes=[
                       dict(path="ios/MilesWrite/Storage/BoardStore.swift", changeType="MODIFIED")]))
         record = backlog.eligible(pr, "a"*40, "f"*40)
         self.assertTrue(record["solo"])
-        for changed in [None, dict(pr, isDraft=True), dict(pr, headRefOid="c"*40), dict(pr, reviewDecision="CHANGES_REQUESTED")]:
+        for changed in [None, dict(pr, isDraft=True), dict(pr, headRepository=None),
+                        dict(pr, headRepository=dict(pr["headRepository"], databaseId=123)),
+                        dict(pr, headRefOid="c"*40), dict(pr, reviewDecision="CHANGES_REQUESTED")]:
             self.assertFalse(backlog.matches("f"*40, {1: changed}, [record]))
         commit["status"]["auto"] = dict(state="PENDING")
         self.assertFalse(backlog.matches("f"*40, {1: pr}, [record]))

@@ -21,7 +21,12 @@ env:
 jobs:
   verify:
     name: Combined iPad XCTest
-    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && (github.event_name == 'merge_group' || (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.created && !github.event.deleted))
+    # A merge_group event does not establish the source of every member.
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      ((github.event_name == 'merge_group' && github.event.repository.private == true) ||
+       (github.event_name == 'push' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+        github.event.created && !github.event.deleted))
     # The personal preview lane is serial. A native queue owns its own group membership.
     concurrency:
       group: ios-combined-${{ github.event_name == 'push' && 'personal-main' || github.sha }}
