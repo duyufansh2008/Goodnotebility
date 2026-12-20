@@ -111,32 +111,79 @@ struct MilesWriteApp: App {
     }
 }
 
-// Multiple iPad scenes share a Library and CloudAccount. Only the original
-// editor may attach a sync source, restore drafts or save a live canvas.
+// Multiple iPad scenes share a Library and CloudAccount. Only the current
+// ordinary editor may attach a sync source, restore drafts or save a live canvas.
 @MainActor
-private final class EditorClaim: ObservableObject {
-    private static weak var owner: EditorClaim?
+final class EditorOwnership: ObservableObject {
+    static let shared = EditorOwnership()
+    private weak var owner: EditorClaim?
+    private var refreshScheduled = false
+
+    var occupied: Bool { owner != nil }
+
+    fileprivate func acquire(_ claim: EditorClaim) -> Bool {
+        guard owner == nil else { return false }
+        owner = claim
+        refreshAvailability()
+        return true
+    }
+
+    fileprivate func refreshAvailability() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.refreshScheduled = false
+            self.objectWillChange.send()
+        }
+    }
+}
+
+@MainActor
+final class EditorClaim: ObservableObject {
+    private nonisolated let ownership: EditorOwnership
     @Published private(set) var owns = false
-    init() { acquire() }
-    func acquire() {
-        guard Self.owner == nil else { return }
-        Self.owner = self
+
+    init(ownership: EditorOwnership = .shared) {
+        self.ownership = ownership
+        acquire()
+    }
+
+    @discardableResult
+    func acquire() -> Bool {
+        if owns { return true }
+        guard ownership.acquire(self) else { return false }
         owns = true
+        return true
+    }
+
+    deinit {
+        // Do not change the lock here: the weak owner clears by identity.
+        // A delayed refresh from this view can never invalidate another owner.
+        Task { @MainActor [ownership] in ownership.refreshAvailability() }
     }
 }
 
 private struct SingleEditor<Content: View>: View {
     @StateObject private var claim = EditorClaim()
+    @ObservedObject private var ownership = EditorOwnership.shared
     @ViewBuilder let content: () -> Content
+
     var body: some View {
-        if claim.owns { content() }
-        else {
+        if claim.owns {
+            content()
+        } else if ownership.occupied {
             ContentUnavailableView {
                 Label("画板正在另一个窗口中编辑", systemImage: "rectangle.on.rectangle")
             } description: {
-                Text("可从阅读器打开 PDF 参考窗口。关闭原编辑窗口后可在这里继续。")
+                Text("从 iPad 的窗口列表切回原窗口继续书写。想在这里继续时，请先确认原窗口已保存，再关闭它。")
+            }
+        } else {
+            ContentUnavailableView {
+                Label("可在此窗口继续书写", systemImage: "pencil")
             } actions: {
                 Button("继续书写") { claim.acquire() }
+                    .buttonStyle(.borderedProminent)
             }
         }
     }

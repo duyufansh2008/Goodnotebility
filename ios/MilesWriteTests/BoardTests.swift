@@ -2940,3 +2940,53 @@ extension BoardTests {
         XCTAssertFalse(request.matches(book: book, workspace: "example", generation: 5, take: nil))
     }
 }
+
+extension BoardTests {
+    @MainActor
+    func testOrdinaryEditorsRemainExclusiveAndRequireAnExplicitHandoff() {
+        let ownership = EditorOwnership()
+        var primary: EditorClaim? = EditorClaim(ownership: ownership)
+        weak var previous = primary
+        XCTAssertTrue(primary?.owns == true)
+        XCTAssertTrue(ownership.occupied)
+
+        let second = EditorClaim(ownership: ownership)
+        XCTAssertFalse(second.owns)
+        XCTAssertFalse(second.acquire())
+        var other: EditorClaim? = EditorClaim(ownership: ownership)
+        XCTAssertFalse(other?.owns == true)
+        other = nil
+        XCTAssertTrue(ownership.occupied)
+        XCTAssertFalse(second.acquire(), "Closing a non-writer must not release the writer")
+
+        primary = nil
+        XCTAssertNil(previous)
+        XCTAssertFalse(ownership.occupied)
+        XCTAssertFalse(second.owns, "Releasing the writer cannot automatically transfer another window")
+        XCTAssertTrue(second.acquire())
+        XCTAssertTrue(second.acquire(), "The same window can retain its own exclusive claim")
+        XCTAssertTrue(ownership.occupied)
+        let later = EditorClaim(ownership: ownership)
+        XCTAssertFalse(later.owns)
+        XCTAssertFalse(later.acquire())
+    }
+
+    @MainActor
+    func testOrdinaryWindowPublishesRealVacancyWithoutAcquiringForTheWaitingWindow() async {
+        let ownership = EditorOwnership()
+        var primary: EditorClaim? = EditorClaim(ownership: ownership)
+        XCTAssertTrue(primary?.owns == true)
+        let second = EditorClaim(ownership: ownership)
+        let vacancy = XCTestExpectation(description: "availability changed when the writer was released")
+        let subscription = ownership.objectWillChange.sink {
+            if !ownership.occupied { vacancy.fulfill() }
+        }
+        defer { subscription.cancel() }
+
+        primary = nil
+        let result = await XCTWaiter.fulfillment(of: [vacancy], timeout: 2)
+        XCTAssertEqual(result, .completed)
+        XCTAssertFalse(second.owns)
+        XCTAssertTrue(second.acquire())
+    }
+}
