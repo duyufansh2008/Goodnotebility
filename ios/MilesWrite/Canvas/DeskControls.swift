@@ -323,10 +323,15 @@ extension WritingDesk {
 
     @ViewBuilder private func contextualControls(_ layout: DeskLayout) -> some View {
         if !filesOpen && !board.palette && board.pencilMenu == nil &&
-            (board.requiresReadRetry || staged != nil || board.inkSelection != nil || board.activeBlock != nil) {
+            (board.requiresReadRetry || pendingPDFPages != nil || staged != nil ||
+             board.inkSelection != nil || board.activeBlock != nil) {
             if board.requiresReadRetry {
                 contextualBar.frame(width: layout.workWidth)
                     .position(x: layout.workCenter, y: layout.work.midY)
+            } else if let pending = pendingPDFPages {
+                pdfPageInsertionStatus(pending)
+                    .frame(maxWidth: min(392, layout.workWidth))
+                    .position(x: layout.workCenter, y: layout.work.maxY - 86)
             } else if staged == nil, board.instrument == .lasso, let ink = board.inkSelection {
                 ViewThatFits(in: .horizontal) {
                     lassoActions(ink, words: true).fixedSize(horizontal: true, vertical: false)
@@ -537,12 +542,35 @@ extension WritingDesk {
         }.padding(2).contentShape(Capsule()).deskMaterial()
     }
 
+    private func pdfPageInsertionStatus(_ pending: DeskPDFPageInsertion) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: pending.candidate.block.title).lineLimit(1)
+            if pending.status == .inserting {
+                ProgressView("正在处理…")
+            } else {
+                Text("PDF 还未放入笔记。请完成当前操作后再试。")
+            }
+            HStack {
+                Button("取消", role: .cancel) { cancelPDFPageInsertion(pending.selection.id) }
+                    .accessibilityIdentifier("pdf-import-retry-cancel")
+                    .frame(minHeight: 44)
+                if pending.status == .retry {
+                    Button("重试") { retryPDFPageInsertion(pending.selection.id) }
+                        .accessibilityIdentifier("pdf-import-retry")
+                        .frame(minHeight: 44)
+                }
+            }
+        }
+        .font(.footnote).padding(.horizontal, 12).padding(.vertical, 6)
+        .deskMaterial()
+    }
+
     @ViewBuilder private var contextualBar: some View {
         if board.requiresReadRetry {
             VStack {
                 Text(LocalizedStringKey(board.status.rawValue))
                 Button("重新读取") { board.restore() }.buttonStyle(.borderedProminent)
-                if board.status == .unreadable, book.store.hasPrevious {
+                if board.requiresReadRetry, book.store.hasPrevious {
                     Button("恢复上次保存的副本") { perform { try library.recoverPrevious(book) } }
                 }
             }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
@@ -870,7 +898,8 @@ extension WritingDesk {
                     if let staged {
                         if staged.kind == .pdf { clearPDFImportOffer(staged.id) }
                         else { self.staged = nil }
-                    } else if filesOpen || board.palette { closePopups() }
+                    } else if let pendingPDFPages { cancelPDFPageInsertion(pendingPDFPages.selection.id) }
+                    else if filesOpen || board.palette { closePopups() }
                     else { board.selected = nil; board.instrument = .pen }
                 }.keyboardShortcut(.escape, modifiers: [])
             }

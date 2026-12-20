@@ -315,3 +315,194 @@ extension WritingTests {
         XCTAssertTrue(graph.hasValue("1", within: 6))
     }
 }
+
+extension WritingTests {
+    @MainActor
+    func testLocalFilesPDFSelectCancelInsertAndReopenInTheSameNotebook() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_UDID"] != nil,
+                          "The PDF fixture is made entirely inside a disposable iPad simulator.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+
+        func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(control.becomesHittable(within: 12), "Missing or obstructed: \(control)", file: file, line: line)
+            control.tap()
+        }
+        func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+        let picker = button("board-picker")
+        let ink = app.descendants(matching: .any)["writing-surface"].firstMatch
+        func equals(_ value: String, on control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            let check = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: 10), .completed,
+                           "Expected \(value), saw \(control.value ?? "nil").", file: file, line: line)
+        }
+        func page(_ current: Int, of total: Int) {
+            // The editor includes one trailing scratch sheet; the exported PDF
+            // includes only the two materialized pages, not that scratch sheet.
+            equals("第 \(current) 页，共 \(total) 页", on: button("note-page-count"))
+        }
+        func name(_ suffix: String) throws -> String {
+            tap(button("note-title"))
+            let rename = app.alerts["重命名画板"].firstMatch
+            let field = rename.textFields.firstMatch
+            tap(field); field.typeText(suffix)
+            let title = try XCTUnwrap(field.value as? String)
+            XCTAssertTrue(title.contains(suffix) && title.count < 50)
+            tap(rename.buttons["保存"].firstMatch)
+            return title
+        }
+        let pen = button("tool-pencil")
+        func enableFingerInk() {
+            XCTAssertTrue(pen.becomesHittable(within: 8))
+            if !pen.isSelected { tap(pen) }
+            tap(pen)
+            let finger = app.switches["finger-input"].firstMatch
+            XCTAssertTrue(finger.appears(within: 6))
+            if finger.value as? String == "1" { tap(pen) }
+            else { finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap() }
+            XCTAssertTrue(finger.waitForNonExistence(timeout: 6))
+        }
+        func draw(_ height: CGFloat) {
+            let start = app.coordinate(withNormalizedOffset: .init(dx: 0.38, dy: height))
+            let end = app.coordinate(withNormalizedOffset: .init(dx: 0.55, dy: height + 0.07))
+            start.press(forDuration: 0.10, thenDragTo: end)
+        }
+
+        let nonce = String(UUID().uuidString.prefix(12)), sourceTag = "F02S-" + nonce
+        tap(button("library-create"))
+        let sourceTitle = try name(sourceTag)
+        enableFingerInk()
+        page(1, of: 2); draw(0.38); equals("1", on: ink)
+        tap(button("tool-file")); tap(button("页面操作")); tap(button("在下方插入空白页"))
+        page(2, of: 3); draw(0.48); equals("2", on: ink)
+        tap(button("tool-file")); tap(button("分享整本 PDF · 2 页"))
+        // Match the system activity cell, not its duplicate label or an app control.
+        let saveLabels = ["Save to Files", "保存到“文件”", "存储到“文件”", "存储到「文件」", "儲存到「檔案」"]
+        let nativeShare = app.collectionViews["activityCollectionView"].firstMatch
+        let shareAction = nativeShare.cells.matching(NSPredicate(
+            format: "(identifier == %@ AND label IN %@) OR identifier == %@",
+            "actionGroupCell", saveLabels, "com.apple.DocumentManagerUICore.SaveToFiles"
+        )).firstMatch
+        tap(shareAction)
+        let saveRoot = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
+        let save = saveRoot.buttons["DOCPicker.actionButton"].firstMatch
+        XCTAssertTrue(save.becomesHittable(within: 10))
+        XCTAssertTrue(["Save", "存储", "儲存", "保存"].contains(save.label))
+        tap(save)
+        XCTAssertTrue(save.waitForNonExistence(timeout: 12))
+        addTeardownBlock {
+            await WritingTests.removeSyntheticPDFImportFile(fromLocalFiles: sourceTitle, nonce: nonce)
+        }
+        if shareAction.isHittable { tap(button("关闭")) }
+        tap(button("go-home"))
+
+        tap(button("library-create"))
+        let destination = try name("F02D-" + nonce)
+        XCTAssertNotEqual(sourceTitle, destination)
+        enableFingerInk()
+        page(1, of: 2); draw(0.51); equals("1", on: ink)
+
+        let split = button("把 2 页插入笔记")
+        func openSyntheticPDF() throws {
+            tap(button("tool-file")); tap(button("file-import"))
+            let root = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
+            let rows = WritingTests.localPDFImportRows(in: root, title: sourceTitle)
+            XCTAssertTrue(rows.firstMatch.becomesHittable(within: 12))
+            XCTAssertEqual(rows.count, 1, "Only the UUID-named PDF created by this test may be selected.")
+            tap(rows.firstMatch)
+            let open = root.buttons["DOCPicker.actionButton"].firstMatch
+            if open.isHittable && ["Open", "打开", "開啟"].contains(open.label) { tap(open) }
+            XCTAssertTrue(split.becomesHittable(within: 12))
+        }
+        try openSyntheticPDF()
+        tap(button("取消")) // Cancel the app's explicit split/import choice, not the system picker.
+        XCTAssertTrue(split.waitForNonExistence(timeout: 8))
+        page(1, of: 2); equals("1", on: ink); equals(destination, on: picker)
+
+        try openSyntheticPDF()
+        tap(split)
+        page(2, of: 4); equals("1", on: ink); equals(destination, on: picker)
+        tap(button("undo-action"))
+        page(1, of: 2); equals("1", on: ink); equals(destination, on: picker)
+        tap(button("redo-action"))
+        page(2, of: 4); equals("1", on: ink)
+
+        // The source file can still be chosen and PDFKit still finds two pages.
+        // Cancellation must not add a second copy of the same source.
+        try openSyntheticPDF(); tap(button("取消"))
+        XCTAssertTrue(split.waitForNonExistence(timeout: 8))
+        page(2, of: 4); equals(destination, on: picker)
+        tap(button("go-home"))
+        let note = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@",
+                                                    "library-board-", destination)).firstMatch
+        XCTAssertTrue(note.becomesHittable(within: 10))
+        let id = note.identifier
+        app.terminate()
+        app.launch()
+        tap(button(id)); equals(destination, on: picker); equals("1", on: ink)
+        let count = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ENDSWITH %@", "共 4 页"),
+                                               object: button("note-page-count"))
+        XCTAssertEqual(XCTWaiter.wait(for: [count], timeout: 10), .completed)
+        tap(button("tool-file"))
+        for page in [1, 2] {
+            let matching = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@",
+                                                            sourceTag, " · \(page)"))
+            XCTAssertTrue(matching.firstMatch.appears(within: 8))
+            XCTAssertEqual(matching.count, 1)
+        }
+    }
+
+    @MainActor private static func localPDFImportRoot(in app: XCUIApplication) -> XCUIElement? {
+        let titles = ["On My iPad", "我的iPad", "我的 iPad", "在我的 iPad 上", "在我的 iPad", "我的 iPad 上"]
+        let prefix = "DOC.browsingRoot Source: com.apple.FileProvider.LocalStorage, Title: "
+        let roots = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", titles.map { prefix + $0 }))
+        func confirmed() -> XCUIElement? {
+            let root = roots.firstMatch
+            guard roots.count == 1, root.exists, let title = titles.first(where: { root.identifier == prefix + $0 }),
+                  root.navigationBars[title].exists || root.navigationBars.staticTexts[title].exists else { return nil }
+            return root
+        }
+        if let root = confirmed() { return root }
+        let location = app.cells.matching(NSPredicate(format: "identifier IN %@", titles.map { "DOC.sidebar.item." + $0 })).firstMatch
+        if !location.isHittable {
+            let browse = app.buttons.matching(NSPredicate(format: "label IN %@", ["Browse", "浏览", "瀏覽"])).firstMatch
+            if browse.isHittable { browse.tap() }
+        }
+        if location.becomesHittable(within: 8) { location.tap() }
+        guard roots.firstMatch.appears(within: 8) else { return nil }
+        return confirmed()
+    }
+
+    @MainActor private static func localPDFImportRows(in root: XCUIElement, title: String) -> XCUIElementQuery {
+        let name = title + ".pdf"
+        return root.collectionViews["File View"].cells.matching(NSPredicate(
+            format: "label IN %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", [title, name], name + ",", title + ","
+        ))
+    }
+
+    @MainActor private static func removeSyntheticPDFImportFile(fromLocalFiles title: String, nonce: String) {
+        // No arbitrary path, Recents, trash or external provider: just this fixture.
+        guard nonce.count == 12, title.contains("F02S-" + nonce) else { return XCTFail("Unexpected fixture identity.") }
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        files.activate()
+        guard let root = localPDFImportRoot(in: files) else { return XCTFail("The test could not identify the local volume.") }
+        let rows = localPDFImportRows(in: root, title: title)
+        guard rows.firstMatch.becomesHittable(within: 8), rows.count == 1 else {
+            return XCTFail("The test did not find exactly one local PDF it created.")
+        }
+        rows.firstMatch.press(forDuration: 1)
+        let remove = files.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "删除", "刪除"])).firstMatch
+        guard remove.becomesHittable(within: 6) else { return XCTFail("Native cleanup unavailable.") }
+        remove.tap()
+        if files.alerts.firstMatch.exists {
+            let confirmation = files.alerts.firstMatch
+            let named = confirmation.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", nonce)).firstMatch
+            let confirm = confirmation.buttons.matching(NSPredicate(format: "label IN %@", ["Delete", "删除", "刪除"])).firstMatch
+            guard named.exists, confirm.isHittable else { return XCTFail("Ambiguous cleanup confirmation.") }
+            confirm.tap()
+        }
+        XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 8))
+    }
+}

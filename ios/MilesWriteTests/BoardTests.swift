@@ -1241,7 +1241,7 @@ extension BoardTests {
         let (interrupted, _) = try beginWithoutSoftwareKeyboard()
         await nextViewUpdate()
         XCTAssertTrue(interrupted.isFirstResponder)
-        XCTAssertTrue(board.canvas.becomeFirstResponder())
+        XCTAssertFalse(board.canvas.becomeFirstResponder())
         await nextViewUpdate()
         XCTAssertTrue(interrupted.isFirstResponder)
         board.finishCanvasText()
