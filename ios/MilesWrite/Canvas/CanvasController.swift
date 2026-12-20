@@ -32,8 +32,35 @@ final class CanvasInkControlState {
     private(set) var offersShape = false
     private(set) var busy = false
     private(set) var recordingLocked = false
-    private(set) var canUndo = false
-    private(set) var canRedo = false
+    private var hasUndo = false
+    private var hasRedo = false
+    private var layoutBarrier: HistoryBarrier?
+
+    enum HistoryBarrier: Equatable {
+        case ink, recording, zoom, object, transaction
+        static func current(ink: Bool, recording: Bool, layout: Self?) -> Self? {
+            if ink { return .ink }
+            if recording { return .recording }
+            return layout
+        }
+        var hint: String {
+            switch self {
+            case .ink: return String(localized: "等这一笔完成后再试。")
+            case .recording: return String(localized: "当前音频操作结束后再试。")
+            case .zoom, .object: return String(localized: "等当前手势完成后再试。")
+            case .transaction: return String(localized: "等当前笔记操作完成后再试。")
+            }
+        }
+    }
+    var historyBarrier: HistoryBarrier? {
+        HistoryBarrier.current(ink: busy, recording: recordingLocked, layout: layoutBarrier)
+    }
+    var canUndo: Bool { hasUndo && historyBarrier == nil }
+    var canRedo: Bool { hasRedo && historyBarrier == nil }
+
+    func updateLayoutBarrier(_ next: HistoryBarrier?) {
+        if layoutBarrier != next { layoutBarrier = next }
+    }
 
     func updateShape(_ visible: Bool) {
         if offersShape != visible { offersShape = visible }
@@ -48,8 +75,8 @@ final class CanvasInkControlState {
     }
 
     func updateHistory(undo: Bool, redo: Bool) {
-        if canUndo != undo { canUndo = undo }
-        if canRedo != redo { canRedo = redo }
+        if hasUndo != undo { hasUndo = undo }
+        if hasRedo != redo { hasRedo = redo }
     }
 }
 
@@ -239,7 +266,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var pendingSave: Task<Void, Never>?
     private var firstDirty: ContinuousClock.Instant?
     private var saveDeadline = ContinuousClock.now
-    private(set) var committingNotebookEdit = false
+    private(set) var committingNotebookEdit = false {
+        didSet { if oldValue != committingNotebookEdit { refreshHistoryLayoutEdge() } }
+    }
     private(set) var lastNotebookEdit: NotebookEditReceipt?
     private let changeSession = UUID()
     private var changeSequence = 0
@@ -277,17 +306,24 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private var moving: BoardBlock? {
-        didSet { if moving == nil { movingSlot = nil } }
+        didSet {
+            if moving == nil { movingSlot = nil }
+            if (oldValue == nil) != (moving == nil) { refreshHistoryLayoutEdge() }
+        }
     }
     // A drag resolves the first committed ID both for the preview and for the
     // viewport's moving exception. Keep a slot only, never a stale block or array.
     private var movingSlot: (id: String, index: Int?)?
     private let pinch = UIPinchGestureRecognizer()
     private let turn = UIRotationGestureRecognizer()
-    private var transformSource: BoardBlock?
+    private var transformSource: BoardBlock? {
+        didSet { if (oldValue == nil) != (transformSource == nil) { refreshHistoryLayoutEdge() } }
+    }
     private weak var transformOwner: UIGestureRecognizer?
     private var transformFocus = CGPoint.zero
-    private var zoomingBoard = false
+    private var zoomingBoard = false {
+        didSet { if oldValue != zoomingBoard { refreshHistoryLayoutEdge() } }
+    }
     private var applyingViewport = false
     private var pinchStart: CGFloat = 1
     private var worldAnchor = CGPoint.zero
@@ -1764,11 +1800,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         replaceInk(result)
     }
 
+    private var historyLayoutBarrier: CanvasInkControlState.HistoryBarrier? {
+        if committingNotebookEdit { return .transaction }
+        if zoomingBoard { return .zoom }
+        if moving != nil || transformSource != nil { return .object }
+        return nil
+    }
+
+    private func refreshHistoryLayoutEdge() { inkControls.updateLayoutBarrier(historyLayoutBarrier) }
+
     // Refuse a transiently unsafe history request before UndoManager pops the
     // inverse. Finishing typing still checkpoints the IME exactly as before.
     private func prepareHistoryNavigation() -> Bool {
-        guard !committingNotebookEdit, !inkBusy, !zoomingBoard, moving == nil,
-              transformSource == nil, !voice.locked else { return false }
+        guard CanvasInkControlState.HistoryBarrier.current(ink: inkBusy, recording: voice.locked,
+                                                           layout: historyLayoutBarrier) == nil else { return false }
         finishCanvasText()
         captureNativeChanges()
         guard !hasUnreportedInk else { return false }
@@ -3250,12 +3295,24 @@ extension CanvasController {
     }
 }
 
-// The editor is a transient sibling of PencilKit, not a window/sheet. Its bounds
-// are in document points; the very same world transform as BlockLayer positions it.
+// Give UIKit's text view its normal undo lookup in a responder scope that
+// ends before the canvas controller's notebook history. A new inline session
+// gets a new fallback manager; the view never replaces UIKit's own manager.
+@MainActor private final class CanvasTypingUndoHost: UIView {
+    private let sessionHistory = UndoManager()
+    override var undoManager: UndoManager? { sessionHistory }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // The transparent overlay must never swallow paper or Pencil touches.
+        let result = super.hitTest(point, with: event)
+        return result === self ? nil : result
+    }
+}
+
+// The editor stays over the same paper, not in a separate window or sheet.
+// Its document-space bounds use the same world transform as BlockLayer.
 @MainActor private final class CanvasTypingView: UITextView {
-    private let typingHistory = UndoManager()
     var escape: (() -> Void)?
-    override var undoManager: UndoManager? { typingHistory }
     override var keyCommands: [UIKeyCommand]? {
         (super.keyCommands ?? []) + [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelTyping))]
     }
@@ -3310,6 +3367,7 @@ extension UIResponder {
     let seed: BoardBlock
     let original: BoardBlock?
     let editor = CanvasTypingView()
+    let undoHost = CanvasTypingUndoHost()
     let rich = NativeRichEditor.Coordinator(text: .constant(""))
     var draft: BoardBlock
     var checkpoint: Task<Void, Never>?
@@ -3420,7 +3478,12 @@ extension CanvasController {
         inlineText = s
         nativeCanvas.textEditor = input
         typingOnCanvas = true
-        view.addSubview(input)
+        s.undoHost.frame = view.bounds
+        s.undoHost.bounds = view.bounds
+        s.undoHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        s.undoHost.isOpaque = false
+        s.undoHost.addSubview(input)
+        view.addSubview(s.undoHost)
         positionObjects()
         view.keyboardLayoutGuide.followsUndockedKeyboard = true
         NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
@@ -3639,6 +3702,7 @@ extension CanvasController {
         s.editor.resignFirstResponder()
         s.editor.removeFromSuperview()
         nativeCanvas.textEditor = nil
+        s.undoHost.removeFromSuperview()
         typingOnCanvas = false
         if blocks.first(where: { $0.id == s.seed.id }) != after {
             applyCanvasTypingBlock(after, session: s)

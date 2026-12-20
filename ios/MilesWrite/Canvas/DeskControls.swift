@@ -1153,7 +1153,9 @@ struct InkHistoryAvailability: ViewModifier {
     let action: Action
 
     func body(content: Content) -> some View {
-        content.disabled(!(action == .undo ? ink.canUndo : ink.canRedo))
+        let available = action == .undo ? ink.canUndo : ink.canRedo
+        content.disabled(!available)
+            .accessibilityHint(Text(verbatim: ink.historyBarrier?.hint ?? ""))
     }
 }
 
