@@ -216,7 +216,9 @@ final class HomeTests: XCTestCase {
         pen.tap()
         let paletteFinger = app.switches["finger-input"].firstMatch
         XCTAssertTrue(paletteFinger.becomesHittable(within: 6), "Tapping the selected pen still opens its native palette.")
-        paletteFinger.tap()
+        XCTAssertEqual(paletteFinger.value as? String, fingerBeforePalette ? "1" : "0")
+        // Tap the native switch thumb, not the center of its labelled accessibility row.
+        paletteFinger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap()
         XCTAssertTrue(paletteFinger.waitForNonExistence(timeout: 6))
         XCTAssertTrue(finger.wait(for: \.isSelected, toEqual: !fingerBeforePalette, timeout: 5))
         XCTAssertEqual(tools.filter(\.isSelected).map(\.identifier), [pen.identifier],
