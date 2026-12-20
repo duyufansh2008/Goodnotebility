@@ -30625,6 +30625,57 @@
           }
         }
       }
+    },
+    "点按系统搜索结果会打开整本笔记。要找具体位置，可在打开后点「在本笔记中查找」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System search opens the whole notebook. To locate a passage, tap “Search This Notebook” after opening it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按系統搜尋結果會打開整本筆記。要找具體位置，可在打開後點「在本筆記中尋找」。"
+          }
+        }
+      }
+    },
+    "已打开整本笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened the whole notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已打開整本筆記"
+          }
+        }
+      }
+    },
+    "在本笔记中查找": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search This Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在本筆記中尋找"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

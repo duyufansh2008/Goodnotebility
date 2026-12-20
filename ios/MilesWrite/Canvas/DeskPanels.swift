@@ -50,10 +50,11 @@ extension WritingDesk {
                                            size: board.tools.textSize ?? 20), centerNew: false)
                 }
             }
-        case .search:
+        case .search, .searchCurrentBook:
             BoardSearch(books: library.books, current: book, document: board.activeBlock, navigate: { book, destination, resume in
                 searchSelection = (book, destination, resume)
-            }, ask: { showLibrary = false; showTutor(auto: false) }, initialQuery: shortcutQuery, resume: searchResume)
+            }, ask: { showLibrary = false; showTutor(auto: false) }, initialQuery: shortcutQuery, resume: searchResume,
+               initialArea: target == .searchCurrentBook ? .current : .all)
                 .safeAreaInset(edge: .top, spacing: 0) { LiveSearchRecordingStatus(voice: board.voice) }
         case .editor:
             NavigationStack {

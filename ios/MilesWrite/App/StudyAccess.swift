@@ -54,6 +54,33 @@ final class StudyAccess: ObservableObject {
         }
     }
 
+    /// In-memory, single-use receipt for a successful *notebook* open. The item
+    /// identifier contains no search phrase, text, page number or anchor.
+    struct SpotlightLanding: Equatable {
+        let id = UUID()
+        let link: SpotlightLink
+        let workspace: String, canvas: String
+        let generation: UInt64
+
+        func matches(_ book: Notebook, workspace: String, canvas: String, generation: UInt64,
+                     enabled: Bool, locked: Bool) -> Bool {
+            enabled && !locked && !book.archived && self.workspace == workspace && self.canvas == canvas &&
+                self.generation == generation && link.bookID == book.id
+        }
+    }
+
+    @Published private(set) var spotlightLanding: SpotlightLanding?
+
+    func rememberOpenedSpotlightItem(_ link: SpotlightLink, workspace: String, canvas: String, generation: UInt64) {
+        guard ready, requestWorkspace == workspace, link.owner == SpotlightLink.ownerKey(workspace) else { return }
+        spotlightLanding = SpotlightLanding(link: link, workspace: workspace, canvas: canvas, generation: generation)
+    }
+
+    func clearLanding(_ id: UUID? = nil) {
+        guard let current = spotlightLanding, id == nil || id == current.id else { return }
+        spotlightLanding = nil
+    }
+
     static func continuationText(_ value: String) -> String? {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
@@ -72,10 +99,14 @@ final class StudyAccess: ObservableObject {
 
     var request: Request? { requests.first }
 
-    func send(_ action: Action) { requests.append(Request(action: action)) }
+    func send(_ action: Action) {
+        clearLanding()
+        requests.append(Request(action: action))
+    }
 
     func updateRequestWorkspace(_ workspace: String) {
         if let previous = requestWorkspace, previous != workspace {
+            clearLanding()
             requests.removeAll()
             waitingForSave = nil
         }
@@ -211,6 +242,7 @@ final class StudyAccess: ObservableObject {
                 self.waitingForSave = nil
             }
         }
+        if !spotlight || (ready && books.isEmpty) { clearLanding() }
         let authorization = permissionRevision
         generation += 1
         let token = generation
@@ -353,6 +385,8 @@ struct SystemPreferences: View {
             }, set: { enabled in
                 if enabled { access.contentKeys.insert(key) } else { access.contentKeys.remove(key) }
             }))
+            Text("点按系统搜索结果会打开整本笔记。要找具体位置，可在打开后点「在本笔记中查找」。")
+                .font(.footnote).foregroundStyle(.secondary)
             Text("仅将本画板的部分文字和已识别笔迹加入系统搜索，不含录音。系统搜索可能显示这些内容。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
@@ -406,6 +440,24 @@ struct StudyIndexing: ViewModifier {
 extension WritingDesk {
     func systemActions<Content: View>(_ content: Content, busy: Bool) -> some View {
         content
+            .overlay(alignment: .bottomLeading) {
+                if let landing = access.spotlightLanding, !busy, !showLibrary, board.ready, searchOrigin == nil,
+                   library.current.id == book.id, access.request == nil,
+                   landing.matches(book, workspace: library.workspace, canvas: library.canvasID, generation: account.generation,
+                                   enabled: spotlightTitles, locked: account.workspaceLocked) {
+                    spotlightLookup(landing)
+                        .padding(.leading, 16).padding(.bottom, 96)
+                }
+            }
+            .onChange(of: library.canvasID, initial: true) { _, canvas in
+                if let landing = access.spotlightLanding, landing.canvas != canvas { access.clearLanding(landing.id) }
+            }
+            .onChange(of: account.generation) { _, _ in access.clearLanding() }
+            .onChange(of: account.workspaceLocked) { _, locked in if locked { access.clearLanding() } }
+            .onChange(of: spotlightTitles) { _, enabled in if !enabled { access.clearLanding() } }
+            .onChange(of: showLibrary) { _, showing in if showing { access.clearLanding() } }
+            .onChange(of: busy) { _, busy in if busy { access.clearLanding() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in access.clearLanding() }
             .onContinueUserActivity(CSSearchableItemActionType) { activity in
                 guard spotlightTitles, !account.workspaceLocked,
                       let value = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
@@ -434,6 +486,34 @@ extension WritingDesk {
                 activity.requiredUserInfoKeys = ["board", "x", "y"]
             }
             .task(id: systemRequestKey(busy: busy)) { await dispatchSystemRequest() }
+    }
+
+    private func spotlightLookup(_ landing: StudyAccess.SpotlightLanding) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                guard access.spotlightLanding?.id == landing.id, !editorBusy, !showLibrary, board.ready,
+                      library.current.id == book.id,
+                      landing.matches(book, workspace: library.workspace, canvas: library.canvasID, generation: account.generation,
+                                      enabled: spotlightTitles, locked: account.workspaceLocked),
+                      landing.link.resolve(in: library.books, workspace: library.workspace,
+                                           enabled: spotlightTitles, locked: account.workspaceLocked)?.id == book.id
+                else { access.clearLanding(landing.id); return }
+                access.clearLanding(landing.id)
+                shortcutQuery = "" // An item selection carries no trustworthy search phrase.
+                searchResume = nil
+                panel = .searchCurrentBook
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("已打开整本笔记").font(.caption).foregroundStyle(.secondary)
+                    Label("在本笔记中查找", systemImage: "magnifyingglass")
+                }.fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
+            }.accessibilityIdentifier("spotlight-search-this-book")
+            Button { access.clearLanding(landing.id) } label: {
+                Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44)
+            }.accessibilityLabel("关闭").accessibilityIdentifier("spotlight-dismiss-lookup")
+        }
+        .buttonStyle(.bordered).padding(4)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private struct SystemRequestKey: Equatable {
@@ -489,7 +569,12 @@ extension WritingDesk {
         case .spotlightItem(let link):
             guard let match = link.resolve(in: library.books, workspace: library.workspace,
                                            enabled: spotlightTitles, locked: account.workspaceLocked) else { return }
-            perform { try library.open(match); showLibrary = false }
+            perform {
+                try library.open(match)
+                showLibrary = false
+                access.rememberOpenedSpotlightItem(link, workspace: library.workspace, canvas: library.canvasID,
+                                                   generation: account.generation)
+            }
         case .scan:
             guard VNDocumentCameraViewController.isSupported else {
                 library.problem = String(localized: "此设备不支持文档扫描")
