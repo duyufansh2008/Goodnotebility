@@ -493,16 +493,21 @@ extension WritingDesk {
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }
             } else {
-                Text(verbatim: saveLabel).lineLimit(2).multilineTextAlignment(.center)
+                if board.status == .saved, !account.workspaceLocked, library.current == book {
+                    DeskSavedFeedback(book: book, savedEdition: board.savedContentRevision,
+                        drive: account.hasSource && account.backupEnabled ?
+                            DeskDriveFeedback(conflict: account.conflictingItems > 0 || account.remoteBoard != nil,
+                                              paused: account.syncPaused, syncing: account.syncing) : nil,
+                        driveDetail: account.backupMessage)
+                } else {
+                    Text(verbatim: saveLabel).lineLimit(2).multilineTextAlignment(.center)
+                }
                 Menu {
-                    if account.backupEnabled, !account.backupMessage.isEmpty {
-                        Text(verbatim: account.backupMessage)
-                    }
                     Button("适合页面", systemImage: "arrow.up.left.and.arrow.down.right") { board.fitPages() }
                 } label: {
                     Text("\(board.zoomPercent)%").monospacedDigit().fontWeight(.semibold)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                }.accessibilityLabel("缩放与同步详情")
+                }.accessibilityLabel("缩放")
                  .accessibilityValue(Text("\(board.zoomPercent)%"))
             }
         }
@@ -1008,6 +1013,107 @@ private struct ShapeOfferControl: View {
     }
 }
 
+
+// This is service activity, not evidence that Drive has this edition of this notebook.
+enum DeskDriveFeedback: Equatable {
+    case enabled, syncing, paused, attention
+    init(conflict: Bool, paused: Bool, syncing: Bool) {
+        self = conflict ? .attention : paused ? .paused : syncing ? .syncing : .enabled
+    }
+    var label: String {
+        switch self {
+        case .enabled: String(localized: "Drive 同步已开启", table: "Settings")
+        case .syncing: String(localized: "Drive 正在同步", table: "Settings")
+        case .paused: String(localized: "Drive 同步已暂停", table: "Settings")
+        case .attention: String(localized: "Drive 需要处理", table: "Settings")
+        }
+    }
+}
+
+struct DeskReceiptTicket: Equatable {
+    let book: Notebook
+    let savedEdition: Int
+    let identity: UUID
+    let owner: ICloudBackupOwner
+    let revision: UUID
+    let working: Bool
+
+    func receipt(from checked: (DeskReceiptTicket, ICloudAutoBackup.LocalReceipt)?) -> ICloudAutoBackup.LocalReceipt {
+        guard let checked, checked.0 == self else { return .unavailable }
+        return checked.1
+    }
+}
+
+private struct DeskSavedFeedback: View {
+    let book: Notebook
+    let savedEdition: Int
+    let drive: DeskDriveFeedback?
+    let driveDetail: String
+    @EnvironmentObject private var backup: ICloudAutoBackup
+    @Environment(\.scenePhase) private var phase
+
+    @State private var checked: (DeskReceiptTicket, ICloudAutoBackup.LocalReceipt)?
+    private var ticket: DeskReceiptTicket? {
+        guard backup.enabled, let owner = backup.owner, backup.accountFailure == nil, phase == .active else { return nil }
+        return DeskReceiptTicket(book: book, savedEdition: savedEdition, identity: backup.identityVersion,
+                                 owner: owner, revision: backup.receiptRevision, working: backup.working)
+    }
+
+    var body: some View {
+        let expected = ticket
+        let receipt = expected?.receipt(from: checked) ?? .unavailable
+        let local = String(localized: "已保存到本机")
+        let cloud: String? = if !backup.enabled { nil } else {
+            switch receipt {
+            case .confirmed: String(localized: "本版获 iCloud 确认", table: "Settings")
+            case .unconfirmed: String(localized: "本版未获 iCloud 确认", table: "Settings")
+            case .unavailable: String(localized: "本版 iCloud 状态未核实", table: "Settings")
+            }
+        }
+        let labels = [cloud, drive?.label].compactMap { $0 }
+        Group {
+            if labels.isEmpty {
+                Text(verbatim: local).lineLimit(2).multilineTextAlignment(.center)
+            } else {
+                Menu {
+                    Text(verbatim: local)
+                    if let cloud { Text(verbatim: cloud) }
+                    if case .confirmed(let date) = receipt {
+                        Text(date, format: .dateTime.year().month().day().hour().minute())
+                    }
+                    if let drive {
+                        Section {
+                            Text(verbatim: drive.label)
+                            Text(String(localized: "Drive 同步状态不代表本版已备份。", table: "Settings"))
+                            if !driveDetail.isEmpty { Text(verbatim: driveDetail) }
+                        } header: { Text(verbatim: "Google Drive") }
+                    }
+                } label: {
+                    VStack(spacing: 1) {
+                        Text(verbatim: local).lineLimit(1)
+                        ViewThatFits(in: .horizontal) {
+                            Text(verbatim: labels.joined(separator: " · ")).fixedSize()
+                            HStack(spacing: 3) {
+                                if cloud != nil { Image(systemName: "icloud") }
+                                if drive != nil { Image(systemName: "arrow.triangle.2.circlepath") }
+                                Image(systemName: "chevron.down")
+                            }
+                        }.foregroundStyle(.secondary)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text(verbatim: ([local] + labels).joined(separator: " · ")))
+                .accessibilityIdentifier("desk-save-details")
+                .privacySensitive()
+            }
+        }
+        .task(id: expected) {
+            guard let expected else { checked = nil; return }
+            let result = await backup.editorReceipt(for: book)
+            guard !Task.isCancelled, ticket == expected else { return }
+            checked = (expected, result)
+        }
+    }
+}
 
 // Evaluate Observation inside the leaf modifier, not inside the surrounding
 // GeometryReader or toolbar builder. Each button follows only its own edge.

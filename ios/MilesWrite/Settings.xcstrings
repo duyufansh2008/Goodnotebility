@@ -409,6 +409,142 @@
         }
       }
     },
+    "Drive 同步已开启": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive sync is on"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive 同步已開啟"
+          }
+        }
+      }
+    },
+    "Drive 正在同步": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive is syncing"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive 正在同步"
+          }
+        }
+      }
+    },
+    "Drive 同步已暂停": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive sync paused"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive 同步已暫停"
+          }
+        }
+      }
+    },
+    "Drive 需要处理": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive needs attention"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive 需要處理"
+          }
+        }
+      }
+    },
+    "Drive 同步状态不代表本版已备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive sync status does not confirm that this version is backed up."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drive 同步狀態不代表本版本已備份。"
+          }
+        }
+      }
+    },
+    "本版获 iCloud 确认": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version confirmed by iCloud"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本版本獲 iCloud 確認"
+          }
+        }
+      }
+    },
+    "本版未获 iCloud 确认": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version not confirmed by iCloud"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本版本未獲 iCloud 確認"
+          }
+        }
+      }
+    },
+    "本版 iCloud 状态未核实": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud status for this version unverified"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本版本 iCloud 狀態未核實"
+          }
+        }
+      }
+    },
     "可重试时间": {
       "extractionState": "manual",
       "localizations": {
