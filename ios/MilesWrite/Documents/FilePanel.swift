@@ -126,7 +126,7 @@ extension WritingDesk {
             .accessibilityIdentifier("photo-import")
             fileAction("题目本", "book.pages") {
                 filesOpen = false
-                if saveCurrent() { showQuestions = true }
+                openFullQuestions { showQuestions = true }
             }
             .accessibilityIdentifier("file-questions")
 

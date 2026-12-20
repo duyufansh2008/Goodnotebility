@@ -30545,6 +30545,86 @@
           }
         }
       }
+    },
+    "目标已变化，未结束录音。请重新查找。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The result changed. Your recording was not ended. Please search again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目標已變更，錄音並未結束。請重新搜尋。"
+          }
+        }
+      }
+    },
+    "录音仍在继续。要打开这个跨笔记或播放目标，请先在工具栏结束录音。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You are still recording. To open this result in another notebook or play it, end the recording in the toolbar first."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音仍在繼續。若要打開這個跨筆記或播放目標，請先在工具列結束錄音。"
+          }
+        }
+      }
+    },
+    "结束当前录音再打开？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End this recording before opening?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結束目前錄音再打開？"
+          }
+        }
+      }
+    },
+    "结束录音并打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End recording and open"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結束錄音並打開"
+          }
+        }
+      }
+    },
+    "继续录音会留在当前笔记，不会切断本次录音。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep recording to stay in this notebook without interrupting this take."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續錄音會留在目前的筆記，不會中斷本次錄音。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

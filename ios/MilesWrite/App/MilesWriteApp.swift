@@ -236,6 +236,8 @@ struct WritingDesk: View {
     @State var collectedQuestion: TutorMistake?
     @State var collectingQuestion = false
     @State var showQuestions = false
+    @State var liveNavigation: LiveRecordingNavigation?
+    var activeRecordingScene: Bool { phase == .active && !account.workspaceLocked && UIApplication.shared.isProtectedDataAvailable }
     @State var questionSeed: TutorFocus?
     @State var tutorVisible = false
     @State var tutorAuto = false
@@ -453,6 +455,7 @@ struct WritingDesk: View {
                 board.cancelOpeningWindow()
                 board.viewIfLoaded?.setNeedsLayout()
                 if locked {
+                    liveNavigation = nil
                     board.finishCanvasText()
                     cancelFileBackup()
                     OfflineMaintenance.cancel()
@@ -479,7 +482,7 @@ struct WritingDesk: View {
                 QuestionBoard(library: library, account: account, seed: questionSeed, resume: questionResume,
                               locate: { item, target, card in
                     tutorVisible = false
-                    if openResult(item, target) { studyReturn = .question(card) }
+                    openResult(item, target) { studyReturn = .question(card) }
                 }, compose: { prompt in
                     let key = (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString
                     TutorDraftCache.put(TutorInput(text: prompt), boardID: key)
@@ -523,6 +526,12 @@ struct WritingDesk: View {
 
     private var deskWithDialogs: some View {
         deskWithSheets
+            .confirmationDialog("结束当前录音再打开？", isPresented: Binding(
+                get: { liveNavigation != nil }, set: { if !$0 { liveNavigation = nil } }
+            ), titleVisibility: .visible, presenting: liveNavigation) { request in
+                Button("结束录音并打开") { finishRecordingAndNavigate(request) }
+                Button("继续录音", role: .cancel) {}
+            } message: { _ in Text("继续录音会留在当前笔记，不会切断本次录音。") }
             .confirmationDialog("讲义要怎样放进笔记？", isPresented: Binding(
                 get: { importedPDFChoice != nil && !importPickerDismissing }, set: { if !$0 && !importPickerDismissing { importedPDFChoice = nil } }
             ), titleVisibility: .visible, presenting: importedPDFChoice) { choice in
@@ -566,6 +575,7 @@ struct WritingDesk: View {
                     OfflineMaintenance.cancel(); board.synchronizeAppearance()
                     if account.usesApple { Task { await account.validateAppleCredential() } }
                 } else {
+                    liveNavigation = nil
                     board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()
                 }
                 if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
@@ -680,6 +690,7 @@ struct WritingDesk: View {
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
         .onDisappear {
+            liveNavigation = nil
             board.finishCanvasText()
             board.voice.leave()
             cancelFileBackup()
