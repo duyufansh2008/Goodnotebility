@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import zipfile
@@ -15,6 +16,13 @@ REPO = "duyufansh2008/Goodnotebility"
 OWNER = REPO.split("/")[0]
 WIDGET = "MilesWriteTests/SettingsTests/testRecentWidgetReusesOnlyUnchangedProtectedPublication"
 LIVE = "MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse"
+BATCH_WORKFLOW = "ios-auto-batch.yml"
+BATCH_ARTIFACT = "offline-auto-batch"
+BATCH_TEST_STEP = "验证临时组合，按需定位失败"
+BATCH_UPLOAD_STEP = "Upload exact full auto-batch receipt"
+BATCH_FILE = "offline-batch-receipt.json"
+NOTES = {b"CHANGELOG.md", b"ios/CHANGELOG.md"}
+PRODUCT = re.compile(rb"ios/MilesWrite/([A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.(swift|xcstrings)")
 CASE = re.compile(r"Test Case '-\[(MilesWrite(?:UI)?Tests)\.(\w+) (test\w+)\]' (passed|skipped) \([0-9.]+ seconds?\)\.")
 
 
@@ -42,8 +50,8 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def inputs():
-    stamp = fingerprint(os.environ["GITHUB_SHA"])
+def inputs(sha=None):
+    stamp = fingerprint(sha if sha is not None else os.environ["GITHUB_SHA"])
     del stamp["sha"]  # Bind commit identity separately. Simulator Debug embeds no device revision.
     stamp.update(tree=git("rev-parse", "HEAD^{tree}"), packages=pins(LOCK),
                  host=subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip(),
@@ -66,11 +74,13 @@ def api(path, binary=False):
     return data if binary else json.loads(data)
 
 
-def read_receipt(raw):
+def read_receipt(raw, filename="offline-receipt.json"):
     require(len(raw) < 65536, "oversize evidence")
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         entry, = archive.infolist()
-        require(entry.filename == "offline-receipt.json" and entry.file_size < 16384, "unexpected evidence")
+        mode = stat.S_IFMT(entry.external_attr >> 16)
+        require(entry.filename == filename and 0 < entry.file_size < 16384 and not entry.is_dir()
+                and mode in (0, stat.S_IFREG) and not (entry.flag_bits & 1), "unexpected evidence")
         return json.loads(archive.read(entry))
 
 
@@ -108,6 +118,133 @@ def candidate(sha, before, tree, get=api):
     return receipt
 
 
+def product_delta(base, tested):
+    # Match NUL-terminated paths and Git modes, not merely the resulting app binary.
+    raw = subprocess.check_output(["git", "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff",
+                                   oid(base), oid(tested), "--"])
+    require(raw.endswith(b"\0"), "zero or unreadable delta")
+    fields = raw[:-1].split(b"\0")
+    require(len(fields) % 2 == 0 and any(PRODUCT.fullmatch(p) for p in fields[1::2]), "not a product delta")
+    for header, path in zip(fields[::2], fields[1::2]):
+        mode0, mode1, _, _, change = header.split()
+        require((mode0, mode1, change) in {(b":100644", b"100644", b"M"), (b":000000", b"100644", b"A")}
+                and (path in NOTES or PRODUCT.fullmatch(path)), "batch changes workflow, tests, dependencies or file type")
+
+
+def batch_record(out, plan):
+    """Only the first, complete, unsplit auto-batch group can publish a receipt."""
+    env = os.environ
+    try:
+        base, tested, tree = (oid(plan[k]) for k in ("base", "combined_commit", "combined_tree"))
+        members = [{"pr": number(m["pr"]), "head": oid(m["head"])} for m in plan["ordered_members"]]
+        require(2 <= len(members) <= 4 and len({m["pr"] for m in members}) == len(members)
+                and len({m["head"] for m in members}) == len(members)
+                and plan["repository"] == REPO and env["GITHUB_REPOSITORY"] == REPO
+                and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_SHA"] == base and env["MILES_BATCH"] == "true"
+                and env.get("MILES_SIMULATOR_CACHE") and env.get("MILES_ADAPTIVE") == "true"
+                and env["GITHUB_WORKFLOW_REF"] == f"{REPO}/.github/workflows/{BATCH_WORKFLOW}@refs/heads/main"
+                and not (out / "reused-run").exists() and not (out / "reused-run").is_symlink(), "not a complete auto-batch")
+        product_delta(base, tested)
+        paths = [out / name for name in ("summary.json", "xcodebuild.log")]
+        require(all(p.is_file() and not p.is_symlink() for p in paths), "missing original XCTest output")
+        with paths[1].open(errors="replace") as log:
+            skipped = validate(read_json(paths[0]), log, inventory())
+        stamp = inputs(tested)
+        require(stamp["tree"] == tree, "batch checkout differs")
+        receipt = dict(version=2, kind="auto-batch", base=base, merge=tested, inputs=stamp,
+                       run=number(int(env["GITHUB_RUN_ID"])), attempt=number(int(env["GITHUB_RUN_ATTEMPT"])),
+                       members=members, skipped=skipped)
+        with (Path(env["RUNNER_TEMP"]) / BATCH_FILE).open("x") as stream:
+            json.dump(receipt, stream)
+        with open(env["GITHUB_OUTPUT"], "a") as output:
+            print("offline_batch=true", file=output)
+    except Exception as error:
+        print(f"Batch cannot issue a reuse receipt ({type(error).__name__}); main must test independently.")
+
+
+class BatchAttemptChanged(ValueError):
+    """The authoritative run no longer proves the attempt we read."""
+
+
+def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
+    rid, attempt = number(run["id"]), number(run["run_attempt"])
+    base = oid(run["head_sha"])
+    require(base in commits[2:5] and run["head_branch"] == "main"
+            and run["event"] in ("workflow_dispatch", "workflow_run", "schedule")
+            and run["path"] == f".github/workflows/{BATCH_WORKFLOW}"
+            and run["status"] == "completed" and run["conclusion"] == "success"
+            and all(run[k]["full_name"] == REPO and run[k]["private"] is True
+                    for k in ("repository", "head_repository"))
+            and all(run[k]["login"] == OWNER for k in ("actor", "triggering_actor")), "untrusted batch run")
+    jobs = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100")["jobs"]
+    job, = [j for j in jobs if j["name"] == "native"]
+    require(job["run_id"] == rid and job.get("run_attempt", attempt) == attempt and job["head_sha"] == base
+            and job["status"] == "completed" and job["conclusion"] == "success"
+            and {BATCH_TEST_STEP, BATCH_UPLOAD_STEP} <=
+            {s["name"] for s in job["steps"] if s["conclusion"] == "success"}, "batch native gate incomplete")
+    name = f"{BATCH_ARTIFACT}-{attempt}"
+    item, = get(f"actions/runs/{rid}/artifacts?name={name}")["artifacts"]
+    require(item["name"] == name and item["expired"] is False and 0 < item["size_in_bytes"] < 65536,
+            "missing or expired batch proof")
+    proof = read_receipt(get(f"actions/artifacts/{number(item['id'])}/zip", True), BATCH_FILE)
+    require(proof["version"] == 2 and proof["kind"] == "auto-batch" and proof["run"] == rid
+            and proof["attempt"] == attempt and proof["base"] == base
+            and proof["inputs"]["tree"] == oid(tree) and proof["skipped"] in ([], [WIDGET])
+            and oid(proof["merge"]) != base, "batch receipt did not test this final tree")
+    members = proof["members"]
+    depth = commits.index(base)
+    require(len(members) == depth and len({number(m["pr"]) for m in members}) == depth
+            and len({oid(m["head"]) for m in members}) == depth, "different batch length or members")
+    for i in range(depth):
+        check_delta(commits[i + 1], commits[i])
+    # GitHub's merge association proves that the tested ordered member heads
+    # actually landed; neither per-head status nor the candidate's own claim is enough.
+    for commit, member in zip(reversed(commits[:depth]), members):
+        pr, = get(f"commits/{oid(commit)}/pulls")
+        require(pr["merged_at"] and pr["merge_commit_sha"] == commit and pr["number"] == member["pr"]
+                and pr["head"]["sha"] == member["head"] and pr["base"]["ref"] == "main"
+                and all(pr[k]["repo"]["full_name"] == REPO for k in ("base", "head")), "batch member not merged as tested")
+    # A rerun may have started while reading the attempt-specific job/artifact.
+    # Recheck the authoritative run at the end, not its old successful attempt.
+    try:
+        newest = get(f"actions/runs/{rid}")
+        same = (all(newest[k] == run[k] for k in (
+                    "id", "run_attempt", "head_sha", "head_branch", "event", "path", "status", "conclusion"))
+                and all(newest[k]["full_name"] == REPO and newest[k]["private"] is True
+                        for k in ("repository", "head_repository"))
+                and all(newest[k]["login"] == OWNER for k in ("actor", "triggering_actor")))
+    except Exception as error:
+        raise BatchAttemptChanged("batch attempt no longer available") from error
+    if not same:
+        raise BatchAttemptChanged("batch attempt changed")
+    return proof
+
+
+def find_batch(commits, tree, get=api, check_delta=product_delta):
+    require(3 <= len(commits) <= 5 and len(set(commits)) == len(commits), "no recent integration chain")
+    # The API shows the newest attempt of each run. Bound API load. An unavailable
+    # or ambiguous lookup is only a cache miss, never proof of validation.
+    runs = get(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=8")["workflow_runs"]
+    blocked = set()
+    for run in sorted(runs, key=lambda item: number(item["id"]), reverse=True):
+        base = run.get("head_sha")
+        if base not in commits[2:] or base in blocked:
+            continue
+        if run.get("status") != "completed" or run.get("conclusion") not in ("success", "skipped"):
+            # Be conservative about a newer unfinished or failed batch on the same base.
+            blocked.add(base)
+            continue
+        try:
+            return batch_receipt(run, commits, tree, get, check_delta)
+        except BatchAttemptChanged:
+            blocked.add(base)
+        except Exception:
+            # A successful empty-queue wake or a distinct group on the same
+            # base has no matching receipt and must not hide the tested group.
+            continue
+    raise ValueError("no eligible exact auto-batch receipt")
+
+
 def fetch():
     env = os.environ
     try:
@@ -115,8 +252,14 @@ def fetch():
                 and env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_RUN_ATTEMPT"] == "1",
                 "not a first main push")
         sha, base = env["GITHUB_SHA"], env["PUSH_BEFORE"]
-        require(git("rev-parse", "HEAD") == sha and git("rev-parse", "HEAD^1") == base, "moved base")
-        proof = candidate(sha, base, git("rev-parse", "HEAD^{tree}"))
+        chain = git("rev-list", "--first-parent", "--max-count=5", "HEAD").splitlines()
+        require(chain and chain[0] == oid(sha) and oid(base) in chain[1:], "moved base")
+        tree = git("rev-parse", "HEAD^{tree}")
+        try:
+            require(chain[1] == base, "not one main merge")
+            proof = candidate(sha, base, tree)
+        except Exception:
+            proof = find_batch(chain, tree)
         path = Path(env["RUNNER_TEMP"]) / ("prior-" + env["GITHUB_RUN_ID"] + ".json")
         with path.open("x") as f:
             json.dump(proof, f)
@@ -132,7 +275,12 @@ def promotion():
             "push", "refs/heads/main", REPO) or not env.get("MILES_PRIOR_RECEIPT"):
         return None
     try:
-        proof = read_json(Path(env["MILES_PRIOR_RECEIPT"]))
+        path = Path(env["MILES_PRIOR_RECEIPT"])
+        require(path.is_file() and not path.is_symlink(), "unexpected main receipt")
+        proof = read_json(path)
+        if proof.get("kind") == "auto-batch":
+            require(path == Path(env["RUNNER_TEMP"]) / ("prior-" + env["GITHUB_RUN_ID"] + ".json"),
+                    "unexpected batch receipt path")
         if proof["inputs"] == inputs() and sample() <= inventory():
             return number(proof["run"])
     except Exception as error:
@@ -171,5 +319,7 @@ def record(out):
 if __name__ == "__main__":
     if sys.argv[1:] == ["fetch"]:
         fetch()
+    elif len(sys.argv) == 3 and sys.argv[1] == "record-batch":
+        batch_record(Path(sys.argv[2]), json.load(sys.stdin))
     else:
         record(Path(sys.argv[1]))
