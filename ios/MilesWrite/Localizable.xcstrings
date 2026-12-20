@@ -7703,6 +7703,38 @@
         }
       }
     },
+    "从 iPad 的窗口列表切回原窗口继续书写。想在这里继续时，请先确认原窗口已保存，再关闭它。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to the original window from the iPad window list to keep writing. To write here instead, make sure your work is saved before closing the original window."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 iPad 的視窗列表切回原視窗繼續書寫。想在這裡繼續時，請先確認原視窗已儲存，再關閉它。"
+          }
+        }
+      }
+    },
+    "可在此窗口继续书写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready to write in this window"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可在此視窗繼續書寫"
+          }
+        }
+      }
+    },
     "可从阅读器打开 PDF 参考窗口。关闭原编辑窗口后可在这里继续。": {
       "extractionState": "manual",
       "localizations": {
