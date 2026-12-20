@@ -109,6 +109,10 @@ struct QuestionTile: View {
 
 private enum QuestionSheet: Identifiable {
     case edit(TutorMistake, Bool), review(TutorMistake), index, concepts, settings, note(BoardBlock)
+    var isReview: Bool {
+        if case .review = self { return true }
+        return false
+    }
     var id: String {
         switch self {
         case .edit(let card, _): "edit-" + card.faceID
@@ -242,7 +246,7 @@ struct QuestionBoard: View {
         .onChange(of: library.workspace) { _, _ in dismiss() }
         .onChange(of: account.workspaceLocked) { _, locked in if locked { dismiss() } }
         .sheet(item: Binding(get: { sheet }, set: { sheet = $0 }), onDismiss: { initialImage = nil }) { page in
-            sheetContent(page).tint(QuestionText.accent).disabled(saving).interactiveDismissDisabled(saving)
+            sheetContent(page).tint(QuestionText.accent).disabled(saving).interactiveDismissDisabled(saving || page.isReview)
                 .alert("题目本", isPresented: hasError) { Button("好") {} } message: { Text(verbatim: error ?? "") }
         }
         .alert("题目本", isPresented: Binding(get: { sheet == nil && error != nil }, set: { if !$0 { error = nil } })) {
@@ -563,13 +567,18 @@ struct QuestionBoard: View {
                                         locate: { go(card.origin, returningTo: card.id) }, variation: {
                             if close() { compose(card.variant) }
                         }, save: { revised, draft in save(previous: card, next: revised, reviewDraft: draft) },
-                        remove: { save(previous: card, next: nil) }, sourceAction: { go($0, returningTo: card.id) }, listen: { go(card.origin, returningTo: card.id, listen: true) },
+                        remove: { save(previous: card, next: nil) }, closeLabel: "关闭", close: { sheet = nil },
+                        sourceAction: { go($0, returningTo: card.id) }, listen: { go(card.origin, returningTo: card.id, listen: true) },
                         sourceTitle: titleForSource)
                     default: EmptyView()
                     }
                 }
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { sheet = nil } } }
+                .toolbar {
+                    if !page.isReview {
+                        ToolbarItem(placement: .cancellationAction) { Button("关闭") { sheet = nil } }
+                    }
+                }
             }
         }
     }

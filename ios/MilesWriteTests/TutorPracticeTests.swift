@@ -659,4 +659,58 @@ extension TutorPracticeTests {
         let excludedDraft = try await store.detail(workspace, id: item.id)
         XCTAssertNil(excludedDraft)
     }
+
+    @MainActor
+    func testReviewDraftRealSQLiteWriteFailureRetriesWithoutReplacingPreviousAndRevokedAccessCannotCommit() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TutorMistakeStore(root: root)
+        let workspace = "student"
+        let question = TutorMistake(id: UUID(), book: UUID(), bounds: nil, prompt: "5 × 7", reason: "", solution: "35")
+        try await store.change(workspace, previous: nil, new: question)
+        let active = try await store.detail(workspace, id: question.id)
+        let original = try XCTUnwrap(active)
+        let access = QuestionReviewAccess()
+        let (ticket, _) = try await store.openReviewDraft(workspace, card: original, access: access)
+        let previous = QuestionReviewDraft(answer: "five groups", ink: nil)
+        let latest = QuestionReviewDraft(answer: "five groups of seven", ink: nil)
+        try await store.saveReviewDraft(previous, ticket: ticket, sequence: 1)
+
+        // An independent writer holds the synthetic database's real write lock.
+        var handle: OpaquePointer?
+        let file = store.folder(workspace).appending(path: "Questions.sqlite")
+        let status = sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READWRITE, nil)
+        XCTAssertEqual(status, SQLITE_OK)
+        let connection = try XCTUnwrap(handle)
+        defer { sqlite3_close(connection) }
+        XCTAssertEqual(sqlite3_exec(connection, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK)
+        do {
+            try await store.saveReviewDraft(latest, ticket: ticket, sequence: 2)
+            XCTFail("SQLite must reject the write rather than claim this edit was saved")
+        } catch is TutorError {}
+        XCTAssertEqual(sqlite3_exec(connection, "ROLLBACK", nil, nil, nil), SQLITE_OK)
+
+        let afterFailure = TutorMistakeStore(root: root)
+        let (_, preserved) = try await afterFailure.openReviewDraft(workspace, card: original)
+        XCTAssertEqual(preserved, previous)
+        try await store.saveReviewDraft(latest, ticket: ticket, sequence: 2)
+        let (_, recovered) = try await afterFailure.openReviewDraft(workspace, card: original)
+        XCTAssertEqual(recovered, latest)
+
+        access.revoke()
+        do {
+            try await store.saveReviewDraft(previous, ticket: ticket, sequence: 3)
+            XCTFail("A writer revoked before admission must not replace the private draft")
+        } catch is TutorError {}
+        var rated = original
+        rated.grade(.correct, attempt: latest.answer)
+        do {
+            try await store.change(workspace, previous: original, new: rated, reviewDraft: ticket)
+            XCTFail("A revoked review ticket cannot grade")
+        } catch is TutorError {}
+        let remaining = try await store.detail(workspace, id: question.id)
+        XCTAssertEqual(remaining, original)
+        let (_, stillLatest) = try await afterFailure.openReviewDraft(workspace, card: original)
+        XCTAssertEqual(stillLatest, latest)
+    }
 }

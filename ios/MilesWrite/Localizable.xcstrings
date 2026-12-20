@@ -65,6 +65,54 @@
         }
       }
     },
+    "批注还没保存。请点保存重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annotations aren’t saved yet. Tap Save to try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批註尚未儲存。請點「儲存」重試。"
+          }
+        }
+      }
+    },
+    "笔记或讲义已经变化。批注未写入原件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The notebook or handout has changed. The original wasn’t updated."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記或講義已變更。批註未寫入原件。"
+          }
+        }
+      }
+    },
+    "保留草稿并返回": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Draft and Go Back"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留草稿並返回"
+          }
+        }
+      }
+    },
     "本机空间不足。请保留当前笔记，腾出空间后重试。": {
       "localizations": {
         "en": {
@@ -8741,18 +8789,18 @@
         }
       }
     },
-    "草稿未能保存在本机。": {
+    "暂时无法读取或保存草稿。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The draft couldn’t be saved on this device."
+            "value": "The draft couldn’t be opened or saved right now."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "草稿未能儲存在此裝置。"
+            "value": "暫時無法讀取或儲存草稿。"
           }
         }
       }

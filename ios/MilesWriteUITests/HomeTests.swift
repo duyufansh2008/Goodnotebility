@@ -394,7 +394,8 @@ extension HomeTests {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         let question = "Review \(Int.random(in: 100000...999999)): 7 plus 11"
-        let answer = "7 + 11 = 18"
+        let answer = "7 + 11"
+        let finalAnswer = answer + " = 18"
         let entry = app.buttons["library-questions"].firstMatch
         let add = app.buttons["questions-add"].firstMatch
         let reviewText = app.descendants(matching: .any)["question-review-attempt"].firstMatch
@@ -439,20 +440,28 @@ extension HomeTests {
         XCTAssertTrue(app.staticTexts["question-review-draft-saved"].firstMatch.appears(within: 8))
         XCTAssertTrue(reveal.exists)
 
-        let close = app.buttons["关闭"].firstMatch
-        XCTAssertTrue(close.becomesHittable(within: 4))
+        let close = app.buttons["question-review-close"].firstMatch
+        // Make an unsynced final change, then close via the regular button.
+        // Do not wait for the autosave indicator or seed storage.
+        if !reviewText.isHittable { app.swipeDown() }
+        XCTAssertTrue(reviewText.becomesHittable(within: 6))
+        reviewText.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.30)).tap()
+        reviewText.typeText(" = 18")
+        if app.keyboards.firstMatch.exists { app.swipeUp() }
+        scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.64)).press(forDuration: 0.08,
+            thenDragTo: scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.69)))
         close.tap()
         openExactCard()
-        XCTAssertTrue(reviewText.hasValue(answer, within: 6))
-        XCTAssertTrue(scratch.hasValue("1", within: 6))
+        XCTAssertTrue(reviewText.hasValue(finalAnswer, within: 6))
+        XCTAssertTrue(scratch.hasValue("2", within: 6))
         XCTAssertTrue(reveal.exists)
 
         app.terminate()
         app.launch()
         openBoard()
         openExactCard()
-        XCTAssertTrue(reviewText.hasValue(answer, within: 6))
-        XCTAssertTrue(scratch.hasValue("1", within: 6))
+        XCTAssertTrue(reviewText.hasValue(finalAnswer, within: 6))
+        XCTAssertTrue(scratch.hasValue("2", within: 6))
         XCTAssertTrue(reveal.exists)
     }
 }

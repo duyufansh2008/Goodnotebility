@@ -68,6 +68,23 @@ struct QuestionReviewDraft: Codable, Equatable, Sendable {
     }
 }
 
+/// Synchronously revoked by the view's scope/protected-data notifications.
+final class QuestionReviewAccess: @unchecked Sendable {
+    private let lock = NSLock()
+    private var allowed = true
+    private let validateOwner: (@MainActor @Sendable () -> Bool)?
+
+    init(validateOwner: (@MainActor @Sendable () -> Bool)? = nil) { self.validateOwner = validateOwner }
+    var isAllowed: Bool { lock.withLock { allowed } }
+    func revoke() { lock.withLock { allowed = false } }
+
+    func admitsCurrentOwner() async -> Bool {
+        guard isAllowed else { return false }
+        if let validateOwner, !(await validateOwner()) { revoke(); return false }
+        return isAllowed
+    }
+}
+
 struct QuestionReviewTicket: Equatable, Sendable {
     struct Route: Hashable, Sendable {
         let workspace: String
@@ -76,6 +93,11 @@ struct QuestionReviewTicket: Equatable, Sendable {
     let route: Route
     let revision: String
     let session: UUID
+    let access: QuestionReviewAccess
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.route == rhs.route && lhs.revision == rhs.revision && lhs.session == rhs.session && lhs.access === rhs.access
+    }
 }
 
 final class QuestionLedger {
@@ -87,17 +109,23 @@ final class QuestionLedger {
     init(folder: URL) throws {
         directory = folder
         var folder = folder
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
-                                               attributes: [.protectionKey: FileProtectionType.complete])
+        let manager = FileManager.default
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true,
+                                    attributes: [.protectionKey: FileProtectionType.complete])
+        try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: folder.path)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
+        try Self.protectDatabaseFiles(in: folder)
         var handle: OpaquePointer?
         let path = folder.appending(path: "Questions.sqlite").path
-        guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let handle else {
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_FILEPROTECTION_COMPLETE
+        guard sqlite3_open_v2(path, &handle, flags, nil) == SQLITE_OK, let handle else {
             if let handle { sqlite3_close(handle) }
             throw TutorError("题目本未能读写，请检查可用空间后重试。")
         }
+        do { try Self.protectDatabaseFiles(in: folder) }
+        catch { sqlite3_close(handle); throw error }
         db = handle
         sqlite3_busy_timeout(handle, 2500)
         try run("CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload BLOB NOT NULL)")
@@ -153,6 +181,18 @@ final class QuestionLedger {
         }
     }
     deinit { sqlite3_close(db) }
+
+    private static func protectDatabaseFiles(in folder: URL) throws {
+        let manager = FileManager.default
+        for name in ["Questions.sqlite", "Questions.sqlite-journal", "Questions.sqlite-wal", "Questions.sqlite-shm"] {
+            let file = folder.appending(path: name)
+            let attributes: URLResourceValues
+            do { attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile { continue }
+            guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else { throw CocoaError(.fileReadInvalidFileName) }
+            try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+        }
+    }
 
     private func run(_ sql: String, _ args: [String] = [], data: Data? = nil,
                      row: (OpaquePointer) throws -> Void = { _ in }) throws {
