@@ -20,8 +20,8 @@ query ($cursor: String) {
     pullRequests(states:OPEN,baseRefName:"main",first:50,after:$cursor) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title headRefName isDraft baseRefOid headRefOid author {login}
-        headRepository { nameWithOwner } reviewDecision mergeable
+        number title headRefName updatedAt isDraft baseRefOid headRefOid author {login}
+        headRepository { nameWithOwner } reviewDecision mergeable mergeStateStatus
         labels(first:50) {nodes{name} pageInfo{hasNextPage}}
         files(first:13) {nodes{path} pageInfo{hasNextPage}}
         potentialMergeCommit {oid tree{oid} parents(first:2){totalCount nodes{oid}}}
@@ -36,7 +36,7 @@ query ($cursor: String) {
 """
 
 
-def entry(pr, base):
+def entry(pr, base, *, published=None):
     n, head = pr["number"], pr["headRefOid"]
     if (pr["isDraft"] or pr["baseRefOid"] != base or pr["reviewDecision"] == "CHANGES_REQUESTED"
             or (pr["headRepository"] or {}).get("nameWithOwner") != REPO
@@ -45,8 +45,9 @@ def entry(pr, base):
     commit = pr["commits"]["nodes"][-1]["commit"]
     status = commit["status"] or {}
     ticket, text = status.get("ticket"), status.get("text")
-    if (commit["oid"] != head or not ticket or ticket["state"] != "PENDING"
-            or ticket["description"] != f"等待拼批 #{n}"
+    if (commit["oid"] != head or not ticket
+            or not ((ticket["state"] == "PENDING" and ticket["description"] == f"等待拼批 #{n}")
+                    or (published and ticket["state"] == "SUCCESS" and ticket["targetUrl"] == published))
             or not re.fullmatch(re.escape(RUNS) + "[1-9][0-9]*", ticket["targetUrl"] or "")
             or not text or text["state"] != "SUCCESS"
             or any((s["creator"] or {}).get("login") != "github-actions" for s in (ticket, text))):
@@ -54,11 +55,11 @@ def entry(pr, base):
     merge = pr["potentialMergeCommit"]
     if (pr["mergeable"] != "MERGEABLE" or not merge or merge["parents"]["totalCount"] != 2
             or [p["oid"] for p in merge["parents"]["nodes"]] != [base, head]):
-        print(f"#{n} 等待当前主线的无冲突合并快照")
+        print(f"#{n} 等待当前主线的无冲突合并快照", file=sys.stderr)
         return None
     files = {item["path"] for item in pr["files"]["nodes"]}
     if pr["files"]["pageInfo"]["hasNextPage"] or policy(files) != "batch":
-        print(f"#{n} 范围变化，需更新分支重新规划")
+        print(f"#{n} 范围变化，需更新分支重新规划", file=sys.stderr)
         return None
     labels = [item["name"] for item in pr["labels"]["nodes"]]
     return dict(pr=n, head=oid(head), ticket=ticket["id"],
@@ -67,8 +68,12 @@ def entry(pr, base):
                 paths=sorted(files - NOTES), tree=oid(merge["tree"]["oid"]), merge=oid(merge["oid"]))
 
 
-def pending(base):
-    cursor, queue = None, {}
+class BaselineChanged(Exception):
+    pass
+
+
+def snapshot(base):
+    cursor, rows = None, {}
     while True:
         args = ["gh", "api", "graphql", "-f", "query=" + QUERY]
         if cursor:
@@ -76,15 +81,23 @@ def pending(base):
         data = json.loads(subprocess.check_output(args, timeout=40))
         need(not data.get("errors"), "incomplete PR snapshot")
         repo = data["data"]["repository"]
-        need(repo["isPrivate"] and repo["ref"]["target"]["oid"] == base, "main moved")
+        need(repo["isPrivate"], "private repository only")
+        if repo["ref"]["target"]["oid"] != base:
+            raise BaselineChanged("主线已推进，等待新基线调度")
         page = repo["pullRequests"]
         for pr in page["nodes"]:
-            item = entry(pr, base)
-            if item:
-                queue[item["pr"]] = item
+            rows[pr["number"]] = pr
         if not page["pageInfo"]["hasNextPage"]:
-            return queue
+            return rows
         cursor = page["pageInfo"]["endCursor"]
+
+
+def ready(base, rows):
+    return {n: item for n, pr in rows.items() if (item := entry(pr, base))}
+
+
+def pending(base):
+    return ready(base, snapshot(base))
 
 
 def choose(items):
@@ -110,46 +123,8 @@ def summary(line):
         print(line, file=out)
 
 
-def select(base):
-    queue = pending(base)
-    selected = choose(queue.values())
-    members = [m["pr"] for m in selected]
-    remaining = sorted(set(queue) - set(members))
-    summary(f"主线 {base}，已就绪 {sorted(queue)}，本批 {members}，留待下批 {remaining}。")
-    if selected:
-        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-            print("batch=" + json.dumps(selected, separators=(",", ":")), file=out)
-
-
-def publish(base, selected, result):
-    current = pending(base)
-    if not all(current.get(m["pr"]) == m for m in selected):
-        summary("队列、审批状态或合并快照发生变化。废弃本次结果，下一轮重新选择。")
-        return
-    passed = result.get("passed", [])
-    need(isinstance(passed, list) and set(passed) <= {m["pr"] for m in selected}, "wrong result")
-    if passed:
-        tree = oid(result["tree"])
-        summary(f"通过的精确组合为 {passed}，源码树 {tree}。分开验证的部分不能合并计算。")
-    for m in selected:
-        ok = m["pr"] in passed
-        message = (f"离线回归与设备验证通过 {passed} · main {base[:9]} · 树 {tree[:9]}"
-                   if ok else "批次验证失败或无法确认，请查阅分组记录后修正")
-        subprocess.run(["gh", "api", f"repos/{REPO}/statuses/{m['head']}", "--silent",
-                        "-f", f"context={CONTEXT}", "-f", "state=" + ("success" if ok else "failure"),
-                        "-f", "description=" + message, "-f", "target_url=" + RUNS + os.environ["GITHUB_RUN_ID"]],
-                       check=True, timeout=30)
-
-
-if __name__ == "__main__":
-    env = os.environ
-    need(env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REPOSITORY"] == REPO, "main only")
-    sha = oid(env["GITHUB_SHA"])
-    if sys.argv[1] == "select":
-        select(sha)
-    elif sys.argv[1] == "publish":
-        report = json.loads(env["RESULT"] or "{}") if env["JOB"] == "success" else {}
-        publish(sha, json.loads(env["BATCH"]), report)
-        need(len(report.get("passed", [])) == len(json.loads(env["BATCH"])), "batch failed or partially passed")
-    else:
-        sys.exit("unknown operation")
+def post(head, state, message, run):
+    subprocess.run(["gh", "api", f"repos/{REPO}/statuses/{oid(head)}", "--silent",
+                    "-f", f"context={CONTEXT}", "-f", "state=" + state,
+                    "-f", "description=" + message, "-f", "target_url=" + RUNS + str(run)],
+                   check=True, timeout=30)

@@ -189,7 +189,7 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
         # Independent work often shares release notes. Permit that overlap only when Git
         # can reconcile it; changes to any shared source, tests or configuration stay separate.
         notes = {b"CHANGELOG.md", b"ios/CHANGELOG.md"}
-        current, used = base, set()
+        current, used, prefixes = base, set(), []
         attributes = Path(scratch) / "info/attributes"
         notes_only_added = True
         for m in members:
@@ -255,6 +255,7 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
             def delta(left, right):
                 return run("diff", "--raw", "--no-abbrev", "--no-renames", "-z", left, right, *args)
             need(delta(current, combined) == delta(base, single), f"#{m['pr']}: changed source delta")
+            prefixes.append(combined)
             current = oid(run("commit-tree", combined, "-p", current, "-p", head,
                               data=f"{'test' if automatic else 'reviewed'} batch step #{m['pr']}\n".encode()).decode().strip())
         if materialize:
@@ -267,6 +268,8 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
     payload = {"schema": 1, "mode": "dry-run", "merge_authorized": False, "tests_run": False,
                "repository": repo, "base": base, "ordered_members": members,
                "combined_commit": current, "combined_tree": combined}
+    if automatic:
+        payload["prefix_trees"] = prefixes
     payload["plan_sha256"] = hashlib.sha256(json.dumps(payload, sort_keys=True,
         separators=(",", ":")).encode()).hexdigest()
     return payload

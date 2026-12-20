@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import auto_batch
+import integration
 import backlog
 import batch_queue
 import batch_rules
@@ -39,19 +40,23 @@ class AutomaticTests(unittest.TestCase):
 
     def test_select_outputs_immediate_batch_then_rechecks_remaining_tickets(self):
         queue = {n: item(n) for n in range(1, 7)}
-        with tempfile.TemporaryDirectory() as directory, patch.object(batch_queue, "summary"), \
-                patch.object(batch_queue, "pending", return_value=queue):
+        with tempfile.TemporaryDirectory() as directory, patch.object(integration, "summary"), \
+                patch.object(batch_queue, "snapshot", return_value={}), patch.object(integration, "previous"), \
+                patch.object(batch_queue, "ready", return_value=queue), patch.object(auto_batch, "prepare"), \
+                patch.object(auto_batch, "candidate", return_value=dict(plan_sha256="d"*64, prefix_trees=["c"*40])):
+            integration.previous.return_value = None
             for expected in ([1, 2, 3, 4], [5, 6], []):
                 output = Path(directory) / f"output-{len(expected)}"
-                output.touch()
-                with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
-                    batch_queue.select("f"*40)
+                with patch.dict(os.environ, GITHUB_OUTPUT=str(output), RUNNER_TEMP=directory,
+                                GITHUB_RUN_ID="99", GITHUB_RUN_ATTEMPT="1"):
+                    integration.select("f"*40)
+                outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
                 if not expected:
-                    self.assertEqual(output.read_text(), "")
+                    self.assertNotIn("batch", outputs)
+                    self.assertNotIn("plan", outputs)
                     continue
-                name, payload = output.read_text().split("=", 1)
-                self.assertEqual(name, "batch")
-                self.assertEqual(json.loads(payload), [queue.pop(n) for n in expected])
+                self.assertEqual(json.loads(outputs["batch"]), [queue.pop(n) for n in expected])
+                self.assertEqual(json.loads(outputs["plan"])["order"], expected)
 
     def test_only_ordinary_prs_enter_automatic_queue(self):
         pr = dict(draft=False, title="改进画布", base={"ref": "main"}, head={"ref": "feature/ink"}, labels=[])
@@ -80,9 +85,11 @@ class AutomaticTests(unittest.TestCase):
 
     def test_no_green_on_new_head_or_new_queue_ticket(self):
         for changed in (dict(head="a"*40), dict(ticket="new")):
-            with patch.object(batch_queue, "pending", return_value={1: dict(item(1), **changed)}), \
-                    patch.object(batch_queue, "summary"), patch.object(subprocess, "run") as write:
-                batch_queue.publish("f"*40, [item(1)], {"passed": [1], "tree": "b"*40})
+            with patch.object(batch_queue, "entry", return_value=dict(item(1), **changed)), \
+                    patch.object(integration, "ticket", return_value={}), patch.object(subprocess, "run") as write:
+                order = dict(id="a", run=1, members=[item(1)], trees=["b"*40])
+                self.assertFalse(integration.publish("f"*40, {1: dict(headRefOid=item(1)["head"])}, order,
+                    dict(id="a", passed=[1], trees=["b"*40], tree="b"*40)))
                 write.assert_not_called()
 
     def test_backlog_pins_singletons_and_overlaps(self):
@@ -284,6 +291,9 @@ class AutomaticTests(unittest.TestCase):
                 git("switch", "-q", "main")
             for group in [[1], [1, 2, 3, 4]]:
                 result = auto_batch.candidate(base, selected, group, directory)
+                self.assertEqual(result["prefix_trees"][-1], result["combined_tree"])
+                self.assertEqual(len(result["prefix_trees"]), len(group))
+                self.assertEqual(result, auto_batch.candidate(base, selected, group, directory, materialize=False))
                 contents = git("show", result["combined_commit"] + ":ios/CHANGELOG.md")
                 self.assertEqual(set(contents.splitlines()[1:]), {f"- {n}" for n in group})
                 self.assertFalse(result["merge_authorized"])

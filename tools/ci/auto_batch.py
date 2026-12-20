@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from batch_queue import REPO, pending, summary
+from batch_queue import BaselineChanged, REPO, pending, summary
 from merge_batch import compose, hydrate_batch_blobs, need, oid
 
 
@@ -40,7 +40,8 @@ def isolate(numbers, attempt):
 
 def prepare(base, selected):
     current = pending(base)
-    need(all(current.get(m["pr"]) == m for m in selected), "batch changed before checkout")
+    if not all(current.get(m["pr"]) == m for m in selected):
+        raise BaselineChanged("成员、审批或合并快照变化")
     fetch_members(selected)
     hydrated = hydrate_batch_blobs(REPO, base, [m["head"] for m in selected], ".")
     if hydrated:
@@ -55,7 +56,7 @@ def fetch_members(selected):
         subprocess.run(["git", "cat-file", "-e", oid(m["head"]) + "^{commit}"], check=True)
 
 
-def candidate(base, selected, numbers, checkout="."):
+def candidate(base, selected, numbers, checkout=".", *, materialize=True):
     by_number = {m["pr"]: m for m in selected}
 
     def snapshot(repo, group):
@@ -63,7 +64,7 @@ def candidate(base, selected, numbers, checkout="."):
         return base, [dict(pr=n, head=by_number[n]["head"], individual_tree=by_number[n]["tree"],
                            individual_candidate=by_number[n]["merge"]) for n in group]
 
-    return compose(REPO, numbers, checkout, snapshot, materialize=True, automatic=True)
+    return compose(REPO, numbers, checkout, snapshot, materialize=materialize, automatic=True)
 
 
 def checkout(sha):
@@ -165,12 +166,20 @@ def run(base, selected, *, backlog=None):
     evidence.mkdir()
     summary(f"主线 {base}，本批提交 " + "、".join(f"#{m['pr']} {m['head']}" for m in selected))
 
+    order = json.loads(os.environ["ORDER"]) if not backlog and os.environ.get("ORDER") else None
+    tested = {}
+
     def attempt(group):
         if backlog:
             plan = backlog()
             need(plan["base"] == base and [m["pr"] for m in plan["ordered_members"]] == group, "changed group")
         else:
             plan = candidate(base, selected, group)
+            if order and group == numbers:
+                need(order["base"] == base and order["members"] == selected and order["order"] == numbers
+                     and plan["plan_sha256"] == order["digest"] and plan["prefix_trees"] == order["trees"],
+                     "different preflight candidate")
+            tested[tuple(group)] = plan
         sha, tree = plan["combined_commit"], plan["combined_tree"]
         checkout(sha)
         summary(f"验证 {group}，临时提交 {sha}，源码树 {tree}。")
@@ -212,6 +221,10 @@ def run(base, selected, *, backlog=None):
 
     numbers = [m["pr"] for m in selected]
     result = {"passed": numbers, "tree": attempt(numbers)} if backlog else isolate(numbers, attempt)
+    if order:
+        verified = tested[tuple(result["passed"])] if result["passed"] else None
+        result.update(id=order["id"], trees=verified["prefix_trees"] if verified else [])
+        (evidence.parent / "ios-verdict-v1.json").write_text(json.dumps(result))
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print("result=" + json.dumps(result, separators=(",", ":")), file=out)
 
@@ -226,4 +239,10 @@ if __name__ == "__main__":
         need(plan["base"] == env["GITHUB_SHA"], "reviewed batch base changed")
         verify_device(plan["combined_commit"], plan["combined_tree"])
     else:
-        {"prepare": prepare, "run": run}[sys.argv[1]](oid(env["GITHUB_SHA"]), json.loads(env["BATCH"]))
+        try:
+            {"prepare": prepare, "run": run}[sys.argv[1]](oid(env["GITHUB_SHA"]), json.loads(env["BATCH"]))
+            if sys.argv[1] == "prepare":
+                with open(env["GITHUB_OUTPUT"], "a") as out:
+                    print("current=true", file=out)
+        except BaselineChanged as error:
+            summary(f"调度快照过期，跳过原生执行并重新规划。{error}")
