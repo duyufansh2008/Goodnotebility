@@ -170,6 +170,9 @@ struct DeskCanvas: UIViewControllerRepresentable {
     let fingerDrawing: Bool
     let hover, lowPower, meter, shapes, gesture, summon: Bool
     func makeUIViewController(context: Context) -> CanvasController { controller }
+    static func dismantleUIViewController(_ controller: CanvasController, coordinator: ()) {
+        controller.cancelOpeningWindow()
+    }
     func updateUIViewController(_ c: CanvasController, context: Context) {
         c.tapChoice = tapChoice
         c.squeezeChoice = squeezeChoice
@@ -316,14 +319,22 @@ struct WritingDesk: View {
         self._destination = destination
         self._showLibrary = showLibrary
         self._studyReturn = studyReturn
+        let identity = library.canvasID, workspace = library.workspace
         _board = StateObject(wrappedValue: CanvasController(
-            store: book.store, offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account)))
+            store: book.store,
+            offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account),
+            openingOwnerGeneration: { [weak library, weak account] in
+                guard let library, let account, !account.workspaceLocked, library.workspaceIsReadable,
+                      library.workspace == workspace, library.canvasID == identity,
+                      library.current.id == book.id, library.current.directory == book.directory else { return nil }
+                return account.generation
+            }))
     }
 
     var editorBusy: Bool {
         showQuestions || panel != nil || fileImportSelection != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
         graphLaunch != nil || staged != nil || importedPDFChoice != nil || sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
-        account.workspaceLocked || phase != .active
+        account.workspaceLocked || phase != .active || board.openingReadOnly
     }
 
     // Launch and browse the shelf without asking UIKit to load the current
@@ -332,7 +343,7 @@ struct WritingDesk: View {
     var canLeaveDesk: Bool { board.canLeaveWithoutLoading || board.canLeaveAfterLoad }
 
     @ViewBuilder private var mountedContent: some View {
-        if mountedDesk || wantsDesk { desk }
+        if mountedDesk || wantsDesk { desk.disabled(board.openingReadOnly) }
         else { Color.clear.ignoresSafeArea().statusBarHidden(true) }
     }
 
@@ -390,7 +401,11 @@ struct WritingDesk: View {
     private var deskWithSheets: some View {
         deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
-            .onChange(of: account.generation) { _, _ in cancelFileBackup() }
+            .onChange(of: account.generation) { _, _ in
+                board.cancelOpeningWindow()
+                board.viewIfLoaded?.setNeedsLayout()
+                cancelFileBackup()
+            }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
             .onReceive(library.$current) { current in
                 if current.id != book.id || current.directory != book.directory { cancelDeskFileImport() }
@@ -399,6 +414,8 @@ struct WritingDesk: View {
                 if showing { cancelDeskFileImport() }
             }
             .onChange(of: account.workspaceLocked) { _, locked in
+                board.cancelOpeningWindow()
+                board.viewIfLoaded?.setNeedsLayout()
                 if locked {
                     board.finishCanvasText()
                     cancelFileBackup()
@@ -458,7 +475,7 @@ struct WritingDesk: View {
                    let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
                 if url.isFileURL && !account.workspaceLocked {
                     showLibrary = false
-                    if board.canLeaveAfterLoad { load(url) }
+                    if board.canHandleQueuedOpen { load(url) }
                     else { openingFile = url }
                 }
             }
@@ -550,7 +567,7 @@ struct WritingDesk: View {
                 observeLocalEdits()
                 bindSync()
             }
-            .onChange(of: board.canLeaveAfterLoad && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
+            .onChange(of: board.canHandleQueuedOpen && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
                 if opened { finishOpen() }
             }
     }
@@ -575,7 +592,7 @@ struct WritingDesk: View {
     }
 
     private func finishOpen() {
-        guard library.current.id == book.id, library.current.directory == book.directory else { return }
+        guard board.canHandleQueuedOpen, library.current.id == book.id, library.current.directory == book.directory else { return }
         if let destination {
             self.destination = nil
             if board.ready, destination.notebook.id == book.id, destination.notebook.directory == book.directory {

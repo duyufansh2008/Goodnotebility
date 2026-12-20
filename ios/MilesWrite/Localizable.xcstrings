@@ -298,6 +298,23 @@
         }
       }
     },
+    "笔记正在更新，请重新读取": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This note is updating. Try opening it again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記正在更新，請重新讀取"
+          }
+        }
+      }
+    },
     "笔记备份": {
       "extractionState": "manual",
       "localizations": {

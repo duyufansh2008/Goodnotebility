@@ -45,6 +45,32 @@ struct NotePages: Codable, Equatable {
 
     func visible(_ rect: CGRect) -> ClosedRange<Int> { index(rect.minY)...index(rect.maxY) }
 
+    /// Physical ownership, not nearest centre: a stroke/object that crosses a
+    /// gutter, hangs outside the sheet, or belongs to the reserved blank
+    /// writing area must stay in the complete editor.
+    func ownedSheetIndex(for rect: CGRect) -> Int? {
+        guard !rect.isNull, !rect.isInfinite, !rect.isEmpty,
+              rect.minX.isFinite, rect.maxX.isFinite, rect.minY.isFinite, rect.maxY.isFinite else { return nil }
+        let sheet = index(rect.midY)
+        guard sheets.indices.contains(sheet), frame(sheet).contains(rect) else { return nil }
+        return sheet
+    }
+
+    /// Partial windows may paint only when they cover every actual sheet in
+    /// the viewport. Never paint a missing cold sheet as blank paper or reveal
+    /// a neighbour under a new geometry after rotation/Split View.
+    func coveredOpeningSheets(in viewport: CGRect, resident: ClosedRange<Int>) -> [Int]? {
+        guard !viewport.isNull, !viewport.isInfinite, !viewport.isEmpty,
+              viewport.minX.isFinite, viewport.maxX.isFinite, viewport.minY.isFinite, viewport.maxY.isFinite,
+              sheets.indices.contains(resident.lowerBound), sheets.indices.contains(resident.upperBound)
+        else { return nil }
+        let intersecting = visible(viewport).filter { i in
+            sheets.indices.contains(i) && frame(i).intersects(viewport)
+        }
+        guard !intersecting.isEmpty, intersecting.allSatisfy(resident.contains) else { return nil }
+        return intersecting
+    }
+
     static func fit(_ size: CGSize) -> CGFloat {
         let landscape = size.width > size.height && size.width >= 820
         let side: CGFloat = size.width > 700 ? 84 : 20
@@ -288,8 +314,9 @@ struct NoteRenderer {
         }
     }
 
-    private func draw(_ i: Int, in g: CGContext, width: CGFloat, raster: CGFloat, reading: Bool = false,
-                      onInvalidInk: () -> Void = {}) {
+    fileprivate func draw(_ i: Int, in g: CGContext, width: CGFloat, raster: CGFloat, reading: Bool = false,
+                          traits: UITraitCollection = UITraitCollection(userInterfaceStyle: .light),
+                          onInvalidInk: () -> Void = {}) {
         let rect = pages.frame(i)
         g.saveGState()
         defer { g.restoreGState() }
@@ -298,7 +325,6 @@ struct NoteRenderer {
         g.translateBy(x: 0, y: -rect.minY)
         g.clip(to: rect)
         let paper = Paper(pattern: pages.pattern(i), tone: scene.paper.tone)
-        let traits = UITraitCollection(userInterfaceStyle: .light)
         NotePages.paint(paper, in: rect, context: g, traits: traits)
         for item in objects[i] ?? [] {
             g.saveGState()
@@ -356,6 +382,70 @@ struct NoteRenderer {
         if let ink = strokes[i], !ink.isEmpty {
             let layer = Paper.displayDrawing(PKDrawing(strokes: ink), dark: paper.isDark(in: traits))
             traits.performAsCurrent { layer.image(from: rect, scale: raster).draw(in: rect) }
+        }
+    }
+}
+
+// Temporary read-only view, not a PKCanvasView and never a save/undo source.
+@MainActor
+final class OpeningPaperView: UIView {
+    private var renderer: NoteRenderer?
+    private var resident: ClosedRange<Int>?
+    private var savedCenter = CGPoint.zero
+    private var savedZoom: CGFloat = 1
+    private let indicator = UIActivityIndicatorView(style: .medium)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .systemGroupedBackground
+        contentMode = .redraw
+        isAccessibilityElement = true
+        accessibilityLabel = String(localized: "正在读取当前画面")
+        addSubview(indicator)
+        indicator.startAnimating()
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        indicator.center = CGPoint(x: bounds.midX, y: max(24, bounds.maxY - 42))
+    }
+
+    func clearPreview() {
+        renderer = nil
+        resident = nil
+        accessibilityLabel = String(localized: "正在读取当前画面")
+        setNeedsDisplay()
+    }
+
+    func show(_ window: PagedOpening.ProjectedPages) {
+        accessibilityLabel = String(localized: "只读快照")
+        renderer = window.renderer()
+        resident = window.range
+        savedCenter = window.center
+        savedZoom = window.zoom
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let renderer, let resident, let g = UIGraphicsGetCurrentContext(), !bounds.isEmpty else { return }
+        let pages = renderer.pages
+        let fit = NotePages.fit(bounds.size)
+        let z = savedCenter == .zero ? fit : max(fit, savedZoom)
+        let top = max(112, min(142, bounds.height * 0.132))
+        let center = savedCenter == .zero
+            ? CGPoint(x: NotePages.size.width / 2, y: (bounds.height / 2 - top) / z) : savedCenter
+        let width = NotePages.size.width * z, side = max(0, (bounds.width - width) / 2)
+        let x = min(max(-side, center.x*z - bounds.width/2), width - bounds.width + side)
+        let y = max(-top, min(center.y*z - bounds.height/2, pages.frame(pages.count - 1).maxY*z - bounds.height + 96))
+        let world = CGRect(x: x/z, y: y/z, width: bounds.width/z, height: bounds.height/z)
+        guard let visible = pages.coveredOpeningSheets(in: world, resident: resident) else { return }
+        for i in visible {
+            let f = pages.frame(i)
+            g.saveGState()
+            g.translateBy(x: f.minX*z-x, y: f.minY*z-y)
+            renderer.draw(i, in: g, width: width, raster: min(1.25, z), reading: true, traits: traitCollection)
+            g.restoreGState()
         }
     }
 }

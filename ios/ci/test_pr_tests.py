@@ -167,17 +167,26 @@ class PRRouting(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     membership.source_owners(project)
 
+    # git ls-tree resolves the project and source pathspecs relative to -C.
+    # Match the actual PR selector even when invoked from inside ios/ci.
+    repository = CI.parents[1]
+    targets = {
+        AI: "MilesWrite",
+        "ios/MilesWriteTests/AssistantTests.swift": "MilesWriteTests",
+        "ios/MilesWriteUITests/WritingTests.swift": "MilesWriteUITests",
+        "ios/StudyWidget/StudyWidget.swift": "StudyWidget",
+    }
+
+    def test_committed_membership_paths_resolve_from_repository_root(self):
+        paths = {membership.PROJECT, *self.targets}
+        entries = route.git(self.repository, "ls-tree", "--name-only", "-z", "HEAD", "--", *sorted(paths))
+        self.assertEqual(set(entries.decode().split("\0")[:-1]), paths)
+
     @unittest.skipUnless(sys.platform == "darwin", "Apple property-list converter not available")
     def test_apple_parser_on_actual_committed_project(self):
         # plutil and Git only; no Xcode project loading or Apple SDK.
-        root = CI.parents[1]
-        revision = route.git(root, "rev-parse", "HEAD").decode().strip()
-        self.assertTrue(membership.owns(root, route.git, revision, {
-            AI: "MilesWrite",
-            "ios/MilesWriteTests/AssistantTests.swift": "MilesWriteTests",
-            "ios/MilesWriteUITests/WritingTests.swift": "MilesWriteUITests",
-            "ios/StudyWidget/StudyWidget.swift": "StudyWidget",
-        }))
+        revision = route.git(self.repository, "rev-parse", "HEAD").decode().strip()
+        self.assertTrue(membership.owns(self.repository, route.git, revision, self.targets))
 
     def test_exact_pr_tree_and_real_cli_with_stub_sdk(self):
         f = test_lanes.TestLanes()
