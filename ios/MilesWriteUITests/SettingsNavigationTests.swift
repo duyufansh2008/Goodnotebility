@@ -347,7 +347,7 @@ extension SettingsNavigationTests {
 
         tap(button("library-create"))
         ink(0)
-        tap(button("board-picker")); tap(button("重命名"))
+        tap(button("note-title"))
         let rename = app.alerts["重命名画板"].firstMatch
         let name = rename.textFields.firstMatch, suffix = "F24-" + String(UUID().uuidString.prefix(12))
         tap(name); name.typeText(suffix)

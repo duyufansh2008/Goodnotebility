@@ -1534,6 +1534,90 @@ extension BoardTests {
     }
 
     @MainActor
+    func testShelfRestoreKeepsCurrentEditorAndTheOriginalNotebooks() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let first = library.current
+        try library.create(.notebook(), title: "Other")
+        let other = library.current
+        try library.create(.notebook(), title: "Stay here")
+        let active = library.current
+        var lecture = Board.notebook()
+        lecture.blocks = [BoardBlock(kind: .text, text: "Original lecture")]
+        try library.create(lecture, title: "Lecture")
+        try library.categorize(library.current, as: "Math")
+        let original = library.current
+        let bytes = try Data(contentsOf: original.store.url)
+        try library.archive(original)
+        let archived = try XCTUnwrap(library.books.first)
+        XCTAssertEqual(archived.id, original.id)
+        XCTAssertTrue(archived.archived)
+        XCTAssertEqual(library.books.map(\.id), [original.id, active.id, other.id, first.id])
+        XCTAssertEqual(library.current, active)
+        let editorID = library.canvasID
+        var currentEvents = 0
+        let observer = library.$current.dropFirst().sink { _ in currentEvents += 1 }
+        defer { observer.cancel() }
+
+        try library.restoreToShelf(archived)
+        XCTAssertEqual(library.current, active)
+        XCTAssertEqual(library.canvasID, editorID)
+        XCTAssertEqual(currentEvents, 0)
+        XCTAssertEqual(library.books.map(\.id), [active.id, original.id, other.id, first.id])
+        let restored = try XCTUnwrap(library.books.first { $0.id == original.id })
+        XCTAssertFalse(restored.archived)
+        XCTAssertEqual(restored.name, "Lecture")
+        XCTAssertEqual(restored.category, "Math")
+        XCTAssertEqual(try Data(contentsOf: restored.store.url), bytes)
+        let reloaded = Library(root: root)
+        XCTAssertEqual(reloaded.current.id, active.id)
+        XCTAssertEqual(reloaded.books, library.books)
+
+        let settled = library.books
+        XCTAssertThrowsError(try library.restoreToShelf(archived))
+        XCTAssertEqual(library.books, settled)
+        XCTAssertEqual(library.canvasID, editorID)
+        XCTAssertEqual(currentEvents, 0)
+
+        try library.archive(restored)
+        let guestRetry = try XCTUnwrap(library.books.first { $0.id == original.id })
+        try library.activate(subject: "other-synthetic-workspace")
+        let otherSpace = library.books
+        let otherEditor = library.canvasID
+        let eventsAfterSwitch = currentEvents
+        XCTAssertThrowsError(try library.restoreToShelf(guestRetry))
+        XCTAssertEqual(library.books, otherSpace)
+        XCTAssertEqual(library.canvasID, otherEditor)
+        XCTAssertEqual(currentEvents, eventsAfterSwitch)
+
+        let lastRoot = root.appending(path: "isolated-last-notebook", directoryHint: .isDirectory)
+        let last = Library(root: lastRoot)
+        let only = last.current
+        try only.store.save(lecture)
+        let onlyBytes = try Data(contentsOf: only.store.url)
+        try last.archive(only)
+        let replacement = last.current
+        XCTAssertNotEqual(replacement.id, only.id)
+        var writtenReplacement = Board.notebook()
+        writtenReplacement.blocks = [BoardBlock(kind: .text, text: "Keep work in the replacement")]
+        try replacement.store.save(writtenReplacement)
+        let replacementBytes = try Data(contentsOf: replacement.store.url)
+        let lastEditor = last.canvasID
+        let originalOrder = last.books.map(\.id)
+        let removedOnly = try XCTUnwrap(last.books.first { $0.id == only.id })
+
+        try last.restoreToShelf(removedOnly)
+        XCTAssertEqual(last.books.map(\.id), originalOrder)
+        XCTAssertEqual(last.current, replacement)
+        XCTAssertEqual(last.canvasID, lastEditor)
+        XCTAssertEqual(try Data(contentsOf: replacement.store.url), replacementBytes)
+        XCTAssertEqual(try Data(contentsOf: only.store.url), onlyBytes)
+        let cold = Library(root: lastRoot)
+        XCTAssertEqual(cold.current.id, replacement.id)
+        XCTAssertEqual(Set(cold.books.filter { !$0.archived }.map(\.id)), [replacement.id, only.id])
+    }
+
+    @MainActor
     func testShelfRenameDoesNotSwitchOrReviveAnotherBoard() throws {
         let root = store.url.deletingLastPathComponent()
         let library = Library(root: root)
