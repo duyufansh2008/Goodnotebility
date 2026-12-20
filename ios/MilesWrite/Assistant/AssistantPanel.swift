@@ -20,6 +20,24 @@ struct TutorCanvasShortcutScope: Equatable {
     }
 }
 
+/// A previously presented row must not become authority in a new account session.
+struct TutorHistoryTicket: Identifiable {
+    struct Scope: Equatable {
+        let generation: UInt64
+        let workspace: String
+        let book: UUID
+        let board: String
+    }
+    let id = UUID()
+    let scope: Scope
+    let displayed: Set<UUID>
+
+    func permits(_ conversation: UUID, in active: Scope?) -> Bool {
+        active == scope && displayed.contains(conversation)
+>>>>>>> refs/review1220/272
+    }
+}
+
 struct AssistantPanel: View {
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
@@ -62,7 +80,9 @@ struct AssistantPanel: View {
     @State private var capturedBoard: Board?
     @State private var preview: UIImage?
     @State private var photo: PhotosPickerItem?
-    @State private var showHistory = false
+    @State private var historyTicket: TutorHistoryTicket?
+    @State private var exportedHistoryFile: URL?
+    @State private var showLearningTools = false
     @State private var modelSettings = false
     @State private var destination = ""
     @State private var appleSelected = false
@@ -183,8 +203,9 @@ struct AssistantPanel: View {
                     } else { DocumentView(block: block).padding().presentationDragIndicator(.visible) }
                 }
                 .sheet(isPresented: $modelSettings, onDismiss: refreshDestination) { TutorModelSettings(account: account) }
-                .sheet(isPresented: $showHistory) {
-                    TutorHistory(threads: $history, selected: thread.id, boardID: boardID, choose: select)
+                .sheet(item: $historyTicket, onDismiss: clearHistoryExport) { ticket in
+                    TutorHistory(threads: $history, current: thread, boardID: ticket.scope.board,
+                                 choose: select, export: { try exportThread($0, ticket: ticket) })
                 }
                 .sheet(isPresented: $showingPages) {
                     TutorAttachmentReview(name: fileName, pages: $pages, item: attachment, numbers: $attachmentNumbers)
@@ -313,7 +334,13 @@ struct AssistantPanel: View {
         }
         .onChange(of: library.canvasID) { _, _ in studySession = nil }
         .onChange(of: library.workspace) { _, _ in studySession = nil }
-        .onChange(of: account.workspaceLocked) { _, locked in if locked { studySession = nil } }
+        .onChange(of: account.workspaceLocked) { _, locked in
+            if locked {
+                studySession = nil
+                historyTicket = nil
+                clearHistoryExport()
+            }
+        }
         .onChange(of: account.generation) { _, _ in
             studySession = nil
             cancel()
@@ -443,7 +470,9 @@ struct AssistantPanel: View {
         handout = nil
         attachment = nil
         attachmentNumbers = []
-        showHistory = false
+        historyTicket = nil
+        clearHistoryExport()
+        showLearningTools = false
         showingPages = false
         interrupted = ""
         textOnly = false
@@ -546,6 +575,13 @@ struct AssistantPanel: View {
                             }
                         }
                     }
+                }
+                Section {
+                    Button("联网查公开资料（仅发送查询）", systemImage: "globe") {
+                        contextRequested = false
+                        explicitWeb = true
+                        showCapture = false
+                    }.disabled(!pages.isEmpty || request != nil || !ready)
                 }
             }.navigationTitle("本次提问").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("完成") { showCapture = false }.accessibilityIdentifier("chat-review-done") }
@@ -665,19 +701,24 @@ struct AssistantPanel: View {
         let displaysPicture = plan.fields.contains(.picture)
         let isTextScope = !displaysPicture && plan.fields.intersection([.history, .memory, .attachments]).isEmpty
         return HStack(spacing:2) {
-            HStack(spacing:6) {
-                if displaysPicture {
-                    if let preview = preview ?? focus?.selectionImage {
-                        Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
-                            .clipShape(RoundedRectangle(cornerRadius:6)).accessibilityHidden(true)
-                    } else {
-                        Image(systemName: "viewfinder").frame(width: 28, height: 28).accessibilityHidden(true)
+            Button(action: openCapture) {
+                HStack(spacing:6) {
+                    if displaysPicture {
+                        if let preview = preview ?? focus?.selectionImage {
+                            Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
+                                .clipShape(RoundedRectangle(cornerRadius:6)).accessibilityHidden(true)
+                        } else {
+                            Image(systemName: "viewfinder").frame(width: 28, height: 28).accessibilityHidden(true)
+                        }
                     }
+                    Text(LocalizedStringKey(isTextScope && !plan.isBlocked ? "仅文字" : !displaysPicture ? "本次提问" : focus == nil ? "本次画面" : "圈选笔迹"))
+                        .font(.subheadline.weight(.medium)).lineLimit(1)
                 }
-                Text(LocalizedStringKey(isTextScope && !plan.isBlocked ? "仅文字" : !displaysPicture ? "本次提问" : focus == nil ? "本次画面" : "圈选笔迹"))
-                    .font(.subheadline.weight(.medium)).lineLimit(1)
-            }.frame(minHeight:44)
-                .accessibilityElement(children: .combine).accessibilityIdentifier("chat-scope-summary")
+                .frame(minHeight:44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(request != nil || !ready)
+            .accessibilityHint("查看或调整本次提问的资料范围")
+            .accessibilityIdentifier("chat-scope-summary")
             Spacer(minLength:0)
             historyMenu.disabled(request != nil || !ready)
             if let expand {
@@ -738,38 +779,75 @@ struct AssistantPanel: View {
 
     private var historyMenu: some View {
         Menu {
-            Section("对话") {
-                Button("助教偏好", systemImage: "slider.horizontal.3") { styleSheet = true }
-                    .accessibilityIdentifier("chat-preferences")
-                Button("本次提问资料", systemImage: "slider.horizontal.3", action: openCapture)
-                Button("联网查公开资料（仅发送查询）", systemImage: "globe") {
-                    contextRequested = false
-                    explicitWeb = true
-                }.disabled(!pages.isEmpty)
-                Button("开始新对话", systemImage: "square.and.pencil") { select(TutorThread()) }
-                Button("浏览历史对话", systemImage: "clock.arrow.circlepath") { showHistory = true }
-                if !thread.turns.isEmpty {
-                    Button("导出对话", systemImage: "square.and.arrow.up") {
-                        do { share = TutorShare(url: try thread.export()) }
-                        catch { errorText = error.localizedDescription }
-                    }
-                }
-            }
-            Section("学习资料") {
-                if let search { Button("搜索画板", systemImage: "magnifyingglass", action: search) }
-                Button("用笔记做自测", systemImage: "list.clipboard", action: openStudyPlan)
-                    .disabled(studySurface() == nil || account.workspaceLocked)
-                if let openQuestions { Button("打开题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
-                Button("按复习顺序练错题", systemImage: "book.closed") { practiceSheet = .library }
-                Button("个人记忆", systemImage: "person.crop.circle") {
-                    do { memoryKey = try TutorRoute(account: account).memoryKey }
-                    catch { errorText = error.localizedDescription; modelSettings = true }
-                }
-                Button("本机学习", systemImage: "iphone") { offline = true }
-                Button("学习笔记", systemImage: "bookmark") { openNotes("") }
+            Button("新对话", systemImage: "square.and.pencil") { select(TutorThread()) }
+            Button("历史对话", systemImage: "clock.arrow.circlepath") {
+                guard let scope = historyScope else { return }
+                historyTicket = TutorHistoryTicket(scope: scope, displayed: Set(history.map(\.id)).union([thread.id]))
             }
         } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
             .accessibilityLabel("更多助教操作").accessibilityIdentifier("chat-more")
+    }
+
+    /// Keep low-frequency notebook work out of the conversation menu and the input row.
+    /// Construct the secondary controls only while their labelled disclosure is open.
+    private var learningTools: some View {
+        DisclosureGroup(isExpanded: $showLearningTools) {
+            if showLearningTools {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("学习资料").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                    if let search { Button("搜索画板", systemImage: "magnifyingglass", action: search) }
+                    Button("学习笔记", systemImage: "bookmark") { openNotes("") }
+                    Button("本机学习", systemImage: "iphone") { offline = true }
+                    Text("练习与复习").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                    Button("用笔记做自测", systemImage: "list.clipboard", action: openStudyPlan)
+                        .disabled(studySurface() == nil || account.workspaceLocked)
+                    if let openQuestions { Button("打开题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
+                    Button("按复习顺序练错题", systemImage: "book.closed") { practiceSheet = .library }
+                    Text("本笔记的助教设置").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                    Button("助教偏好", systemImage: "slider.horizontal.3") { styleSheet = true }
+                        .accessibilityIdentifier("chat-preferences")
+                    Button("个人记忆", systemImage: "person.crop.circle") {
+                        do { memoryKey = try TutorRoute(account: account).memoryKey }
+                        catch { errorText = error.localizedDescription; modelSettings = true }
+                    }
+                }
+                .labelStyle(.titleAndIcon)
+                .buttonStyle(TutorShelfRowStyle())
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } label: {
+            Label("学习工具与偏好", systemImage: "books.vertical").frame(minHeight: 44)
+        }
+        .disabled(request != nil || !ready)
+    }
+
+    private struct TutorShelfRowStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle()).foregroundStyle(.tint)
+                .opacity(configuration.isPressed ? 0.65 : 1)
+        }
+    }
+
+    private var historyScope: TutorHistoryTicket.Scope? {
+        guard ready, request == nil, !account.workspaceLocked, draftID == boardID,
+              activeWorkspace == library.workspace, activeBook == library.current.id else { return nil }
+        return .init(generation: account.generation, workspace: library.workspace, book: library.current.id, board: boardID)
+    }
+
+    private func clearHistoryExport() {
+        if let url = exportedHistoryFile { try? FileManager.default.removeItem(at: url) }
+        exportedHistoryFile = nil
+    }
+
+    private func exportThread(_ id: UUID, ticket: TutorHistoryTicket) throws -> URL {
+        guard historyTicket?.id == ticket.id, ticket.permits(id, in: historyScope),
+              let item = id == thread.id ? thread : history.first(where: { $0.id == id }),
+              !item.turns.isEmpty else { throw CloudFailure.identity }
+        clearHistoryExport()
+        let url = try item.export()
+        exportedHistoryFile = url
+        return url
     }
 
     private func select(_ item: TutorThread) {
@@ -810,7 +888,7 @@ struct AssistantPanel: View {
                         }
                         Text(LocalizedStringKey(appleSelected
                             ? "仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。"
-                            : "直接提问即可。想查看这次提问会用到哪些资料，可打开「更多助教操作」里的「本次提问资料」。"))
+                            : "直接提问即可。点左上角的提问范围，可以查看或调整这次使用的资料。"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     ForEach(thread.turns) { turn in
@@ -910,9 +988,11 @@ struct AssistantPanel: View {
                         Text(errorText).foregroundStyle(.red).font(.callout)
                             .accessibilityIdentifier("chat-send-feedback")
                     }
+                    learningTools
                     Color.clear.frame(height: 1).id("latest")
                 }.padding()
             }
+            .accessibilityIdentifier("chat-transcript")
             .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { value in
                 if value.translation.height > 8 { following = false }
             })
@@ -2078,9 +2158,12 @@ private struct TutorAttachmentReview: View {
 
 private struct TutorHistory: View {
     @Binding var threads: [TutorThread]
-    let selected: UUID
+    let current: TutorThread
+    private var selected: UUID { current.id }
     let boardID: String
     let choose: (TutorThread) -> Void
+    let export: (UUID) throws -> URL
+    @State private var share: TutorShare?
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @State private var renaming: TutorThread?
@@ -2092,6 +2175,9 @@ private struct TutorHistory: View {
         NavigationStack {
             List {
                 if !error.isEmpty { Text(error).foregroundStyle(.red) }
+                if !current.turns.isEmpty && !threads.contains(where: { $0.id == current.id }) {
+                    Button("导出当前对话", systemImage: "square.and.arrow.up") { shareConversation(current.id) }
+                }
                 ForEach(threads.filter { $0.matches(search) }) { item in
                     HStack {
                         Button {
@@ -2114,6 +2200,8 @@ private struct TutorHistory: View {
                             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                         Menu {
+                            Button("导出对话", systemImage: "square.and.arrow.up") { shareConversation(item.id) }
+                                .disabled(item.turns.isEmpty)
                             Button("重命名", systemImage: "pencil") {
                                 title = item.title
                                 renaming = item
@@ -2128,12 +2216,13 @@ private struct TutorHistory: View {
                 }
             }
             .overlay {
-                if threads.isEmpty && error.isEmpty {
+                if threads.isEmpty && current.turns.isEmpty && error.isEmpty {
                     ContentUnavailableView("暂无对话", systemImage: "bubble.left.and.bubble.right")
-                } else if !threads.contains(where: { $0.matches(search) }) && error.isEmpty {
+                } else if !threads.isEmpty && !threads.contains(where: { $0.matches(search) }) && error.isEmpty {
                     ContentUnavailableView.search(text: search)
                 }
             }
+            .sheet(item: $share) { item in TutorShareSheet(url: item.url) }
             .searchable(text: $search, prompt: "搜索提问、回答或资料")
             .navigationTitle("历史对话").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
@@ -2155,6 +2244,11 @@ private struct TutorHistory: View {
                 Button("取消", role: .cancel) {}
             }
         }
+    }
+
+    private func shareConversation(_ id: UUID) {
+        do { share = TutorShare(url: try export(id)) }
+        catch { self.error = error.localizedDescription }
     }
 
     private func persist(_ next: [TutorThread]) -> Bool {

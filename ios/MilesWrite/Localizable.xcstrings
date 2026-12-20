@@ -30676,6 +30676,91 @@
           }
         }
       }
+    },
+    "导出当前对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Current Conversation"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出目前對話"
+          }
+        }
+      }
+    },
+    "练习与复习": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Practice and Review"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "練習與複習"
+          }
+        }
+      }
+    },
+    "本笔记的助教设置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tutor Settings for This Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此筆記的助教設定"
+          }
+        }
+      }
+    },
+    "学习工具与偏好": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study Tools and Preferences"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "學習工具與偏好"
+          }
+        }
+      }
+    },
+    "直接提问即可。点左上角的提问范围，可以查看或调整这次使用的资料。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask a question. Tap the scope at the top left to review or change which materials are used."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接提問即可。點左上角的提問範圍，即可查看或調整這次使用的資料。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -253,43 +253,62 @@ extension SettingsNavigationTests {
             return control
         }
         button("library-create").tap()
-        button("tool-search").tap()
-        let close = button("chat-close")
-        XCTAssertTrue(close.isHittable)
-        XCTAssertFalse(app.buttons["助教模式"].exists)
-        attachPreview(app, "Canvas assistant")
-        button("chat-more").tap()
-        // The native iPad menu exposes this row by its localized
-        // label, not the SwiftUI identifier attached to the action.
-        let preferences = button("助教偏好")
-        XCTAssertTrue(preferences.isHittable)
-        preferences.tap()
-        let sheet = app.navigationBars["助教偏好"]
-        XCTAssertTrue(sheet.appears(within: 6))
-        button("取消").tap()
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
-        let minimize = button("chat-minimize")
-        XCTAssertTrue(minimize.isHittable)
-        minimize.tap()
-        XCTAssertTrue(app.buttons["chat-minimize"].waitForNonExistence(timeout: 6))
-        XCTAssertEqual(app.state, .runningForeground)
-        button("tool-search").tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.appears(within: 8))
-        for manual in ["数学与经济学作图", "AI 整理草图", "AI 模型", "搜索画板", "chat-capture"] {
-            XCTAssertFalse(app.buttons[manual].firstMatch.exists, "Unexpected front-row control: \(manual)")
+        for round in 0..<2 {
+            button("tool-search").tap()
+            let close = button("chat-close")
+            XCTAssertTrue(close.isHittable)
+            XCTAssertFalse(app.buttons["助教模式"].exists)
+            if round == 0 {
+                attachPreview(app, "Canvas assistant")
+                button("chat-more").tap()
+                XCTAssertTrue(button("新对话").isHittable)
+                XCTAssertFalse(app.buttons["助教偏好"].exists)
+                button("历史对话").tap()
+                let history = app.navigationBars["历史对话"]
+                XCTAssertTrue(history.appears(within: 6))
+                button("完成").tap()
+                XCTAssertTrue(history.waitForNonExistence(timeout: 6))
+                XCTAssertFalse(app.buttons["chat-preferences"].exists)
+                button("学习工具与偏好").tap()
+                XCTAssertTrue(button("搜索画板").exists)
+                let transcript = app.scrollViews["chat-transcript"].firstMatch
+                let preferences = app.buttons["chat-preferences"].firstMatch
+                for _ in 0..<5 where !preferences.isHittable && transcript.exists { transcript.swipeUp() }
+                XCTAssertTrue(preferences.isHittable)
+                preferences.tap()
+                let sheet = app.navigationBars["助教偏好"]
+                XCTAssertTrue(sheet.appears(within: 6))
+                button("取消").tap()
+                XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
+                let shelf = app.buttons["学习工具与偏好"].firstMatch
+                for _ in 0..<5 where !shelf.isHittable && transcript.exists { transcript.swipeDown() }
+                XCTAssertTrue(shelf.isHittable)
+                shelf.tap()
+            }
+            if round == 1 {
+                XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.appears(within: 8))
+                for manual in ["数学与经济学作图", "AI 整理草图", "AI 模型", "搜索画板", "chat-capture"] {
+                    XCTAssertFalse(app.buttons[manual].firstMatch.exists, "Unexpected front-row control: \(manual)")
+                }
+                button("chat-more").tap()
+                XCTAssertTrue(button("历史对话").isHittable)
+                XCTAssertFalse(app.buttons["搜索画板"].exists)
+                button("新对话").tap()
+                button("chat-scope-summary").tap()
+                XCTAssertTrue(app.images["chat-review-image"].firstMatch.appears(within: 8))
+                button("chat-review-done").tap()
+            }
+            let minimize = button("chat-minimize")
+            XCTAssertTrue(minimize.isHittable)
+            minimize.tap()
+            XCTAssertTrue(app.buttons["chat-minimize"].waitForNonExistence(timeout: 6))
+            XCTAssertEqual(app.state, .runningForeground)
+            button("tool-search").tap()
+            XCTAssertTrue(button("chat-minimize").isHittable)
+            XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.appears(within: 8))
+            button("chat-close").tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         }
-        button("chat-more").tap()
-        XCTAssertTrue(button("搜索画板").exists)
-        button("本次提问资料").tap()
-        XCTAssertTrue(app.images["chat-review-image"].firstMatch.appears(within: 8))
-        button("chat-review-done").tap()
-        button("chat-close").tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        button("tool-search").tap()
-        XCTAssertTrue(button("chat-minimize").isHittable)
-        XCTAssertTrue(app.descendants(matching: .any)["chat-scope-summary"].firstMatch.exists)
-        button("chat-close").tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(button("tool-pencil").isHittable)
     }
     @MainActor
