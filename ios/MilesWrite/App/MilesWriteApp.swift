@@ -359,7 +359,7 @@ struct WritingDesk: View {
         // are only local instrument keys, never paste, delete, Return or a notebook switch.
         let safe = phase == .active && !account.workspaceLocked && !showLibrary && !showQuestions &&
             panel == nil && fileImportSelection == nil && !reading && !showSettings && !pickingPhoto && !rename && !busy &&
-            graphLaunch == nil && staged == nil && importedPDFChoice == nil && sheetInPlace == nil && sharing == nil &&
+            graphLaunch == nil && staged == nil && importedPDFChoice == nil && pendingPDFPages == nil && sheetInPlace == nil && sharing == nil &&
             !filesOpen && board.ready && !board.typingOnCanvas && !board.isFocused && !board.inkBusy && !board.voice.locked &&
             !board.voice.settings && !board.voice.expanded && board.voice.error.isEmpty &&
             board.status == .saved && board.issue == nil && library.problem == nil && board.selected == nil &&
@@ -716,9 +716,7 @@ struct WritingDesk: View {
             graphLaunch == nil && !board.typingOnCanvas && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
             deskShortcuts
         } }
-        // A key handler on this desk only, not a bare system-wide keyboardShortcut.
-        // In other scenes or while another editor owns the event, let it continue unchanged.
-        .onKeyPress(phases: .down, action: handleCollapsedTutorKey)
+        .background { if permitsCollapsedTutorToolKeys { collapsedToolShortcuts } }
         .statusBarHidden(true)
         .overlay {
             if busy && pendingPDFPages == nil { ProgressView("正在处理…").padding(20).deskMaterial() }

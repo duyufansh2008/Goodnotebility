@@ -896,19 +896,25 @@ extension WritingDesk {
         }.clipped().frame(width: size.width, height: size.height)
     }
 
-    func handleCollapsedTutorKey(_ press: KeyPress) -> KeyPress.Result {
-        guard press.modifiers.isEmpty, permitsCollapsedTutorToolKeys,
-              let tool = Instrument.allCases.first(where: { key($0) == press.key }),
-              let window = board.viewIfLoaded?.window, board.canvas.window === window else { return .ignored }
+    var collapsedToolShortcuts: some View {
+        ForEach(Instrument.allCases, id: \.self) { tool in
+            Button(LocalizedStringKey(tool.rawValue)) { selectCollapsedTool(tool) }
+                .keyboardShortcut(key(tool), modifiers: [])
+        }
+        .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private func selectCollapsedTool(_ tool: Instrument) {
+        guard permitsCollapsedTutorToolKeys, let window = board.viewIfLoaded?.window,
+              board.canvas.window === window else { return }
         // Check only the window physically hosting this canvas. Never query UIApplication,
         // activate a scene, or ask a responder to surrender/become first responder.
         let presented = window.rootViewController?.presentedViewController != nil || board.presentedViewController != nil
         let active = window.isKeyWindow && !window.isHidden && window.windowScene?.activationState == .foregroundActive
         guard TutorCanvasShortcutScope.mayHandleKey(activeWindow: active, presentedSurface: presented,
                   recordingSurface: board.voice.settings || board.voice.expanded || !board.voice.error.isEmpty,
-                  competingInput: Self.hasCompetingTutorKeyResponder(in: window, canvas: board.canvas)) else { return .ignored }
+                  competingInput: Self.hasCompetingTutorKeyResponder(in: window, canvas: board.canvas)) else { return }
         board.instrument = tool
-        return .handled
     }
 
     private static func hasCompetingTutorKeyResponder(in view: UIView, canvas: UIView) -> Bool {

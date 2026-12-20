@@ -30,9 +30,9 @@ final class WritingTests: XCTestCase {
         editor.typeText("x")
         XCTAssertTrue(editor.value as? String == "x", "Synthetic text did not reach the active editor.")
         app.typeKey("z", modifierFlags: .command)
-        let privateExact = originalText.map { NSPredicate(format: "value == %@", $0) } ?? NSPredicate(format: "value == nil")
-        // Do not expose the original value in XCTest's rendered predicate.
-        let originalValue = NSPredicate { object, _ in privateExact.evaluate(with: object) }
+        // VoiceOver may expose an empty UITextView as nil or an empty string.
+        XCTAssertTrue(originalText?.isEmpty ?? true)
+        let originalValue = NSPredicate(format: "exists == YES AND (value == nil OR value == %@)", "")
         let removed = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
         XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 4), .completed)
         XCTAssertTrue(editor.isHittable)
@@ -427,8 +427,7 @@ extension WritingTests {
             "actionGroupCell", saveLabels, "com.apple.DocumentManagerUICore.SaveToFiles"
         )).firstMatch
         tap(shareAction)
-        let saveRoot = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
-        let save = saveRoot.buttons["DOCPicker.actionButton"].firstMatch
+        let save = WritingTests.localSaveAction(in: app, exactName: sourceTitle)
         XCTAssertTrue(save.becomesHittable(within: 10))
         XCTAssertTrue(["Save", "存储", "儲存", "保存"].contains(save.label))
         tap(save)
@@ -493,6 +492,45 @@ extension WritingTests {
             XCTAssertTrue(matching.firstMatch.appears(within: 8))
             XCTAssertEqual(matching.count, 1)
         }
+    }
+
+    @MainActor private static func localSaveAction(in app: XCUIApplication, exactName: String) -> XCUIElement {
+        // The native exporting picker omits the provider root identifier used by the importer.
+        // Confirm the selected device volume, its visible location and the exact generated file.
+        let browsers = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "Browse View (Picker)"))
+        let browser = browsers.firstMatch
+        XCTAssertTrue(browser.appears(within: 8))
+        XCTAssertEqual(browsers.count, 1)
+
+        let deviceTitle = "我的iPad"
+        let locations = browser.cells.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "DOC.sidebar.item." + deviceTitle, deviceTitle
+        ))
+        let local = locations.firstMatch
+        XCTAssertTrue(local.appears(within: 8))
+        XCTAssertEqual(locations.count, 1)
+        if !local.isSelected {
+            XCTAssertTrue(local.becomesHittable(within: 8))
+            local.tap()
+        }
+
+        let bars = browser.navigationBars.matching(NSPredicate(format: "identifier == %@", "FullDocumentManagerViewControllerNavigationBar"))
+        let bar = bars.firstMatch
+        XCTAssertTrue(bar.staticTexts[deviceTitle].firstMatch.appears(within: 8))
+        XCTAssertEqual(bars.count, 1)
+        XCTAssertTrue(local.isSelected)
+        XCTAssertEqual(browser.collectionViews.matching(NSPredicate(format: "identifier == %@", "File View")).count, 1)
+
+        let names = browser.textFields.matching(NSPredicate(format: "identifier == %@", "DOCPicker.filenameTextField"))
+        XCTAssertTrue(names.firstMatch.hasValue(exactName, within: 8))
+        XCTAssertEqual(names.count, 1)
+        let actions = bar.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "DOCPicker.actionButton", "保存"
+        ))
+        let save = actions.firstMatch
+        XCTAssertTrue(save.becomesHittable(within: 10))
+        XCTAssertEqual(actions.count, 1)
+        return save
     }
 
     @MainActor private static func localPDFImportRoot(in app: XCUIApplication) -> XCUIElement? {
@@ -583,15 +621,17 @@ extension WritingTests {
             XCTAssertTrue(pdf.label.contains("2 页") && pdf.label.contains("用于交作业或分享"), pdf.label)
             XCTAssertTrue(backup.label.contains("用于恢复，不是 PDF"), backup.label)
         }
-        let saveToFiles = element(["Save to Files", "存储到“文件”", "存储到「文件」", "儲存到「檔案」",
-                                   "com.apple.DocumentManagerUICore.SaveToFiles"])
+        let saveToFiles = app.collectionViews["activityCollectionView"].firstMatch.cells.matching(NSPredicate(
+            format: "(identifier == %@ AND label IN %@) OR identifier == %@", "actionGroupCell",
+            ["保存到“文件”", "存储到“文件”", "Save to Files"], "com.apple.DocumentManagerUICore.SaveToFiles")).firstMatch
         func chooseLocalVolume() {
             XCTAssertTrue(WritingTests.confirmLocalFilesRoot(in: app),
                           "The system picker did not confirm the On My iPad provider root.")
         }
 
         func renameFixture(_ tag: String) throws -> String {
-            tap(button("note-title"))
+            tap(picker)
+            tap(app.buttons.matching(NSPredicate(format: "label == %@", "重命名")).firstMatch)
             let alert = app.alerts["重命名画板"].firstMatch, field = alert.textFields.firstMatch
             tap(field)
             // UIKit may select the prefilled text; read the actual title rather than guessing.
@@ -639,7 +679,8 @@ extension WritingTests {
 
         twoPageActions()
         tap(button("file-export-notebook-pdf"))
-        tap(saveToFiles); chooseLocalVolume()
+        tap(saveToFiles)
+        _ = WritingTests.localSaveAction(in: app, exactName: title)
         // Explicitly cancel the native destination; a presented sheet is not a saved PDF.
         tap(app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch)
         // UIKit can return to the share controller first; close it, never a suggested recipient.
@@ -651,8 +692,8 @@ extension WritingTests {
         // Save a real PDF locally, then ask the app to inspect those actual bytes via Files.
         // The two-page choice comes from PDFKit's parsed document, not the filename or export label.
         twoPageActions()
-        tap(button("file-export-notebook-pdf")); tap(saveToFiles); chooseLocalVolume()
-        let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["存储", "儲存", "保存", "Save"])).firstMatch
+        tap(button("file-export-notebook-pdf")); tap(saveToFiles)
+        let save = WritingTests.localSaveAction(in: app, exactName: title)
         tap(save)
         addTeardownBlock {
             await WritingTests.removeLocalExportFixture(title: title, ext: "pdf", nonce: nonce)
@@ -665,8 +706,8 @@ extension WritingTests {
         // A distinct name avoids ambiguity even when Files hides known extensions.
         let backupName = try renameFixture(backupTag)
         twoPageActions()
-        tap(button("file-export-board")); tap(saveToFiles); chooseLocalVolume()
-        tap(save)
+        tap(button("file-export-board")); tap(saveToFiles)
+        tap(WritingTests.localSaveAction(in: app, exactName: backupName))
         addTeardownBlock {
             await WritingTests.removeLocalExportFixture(title: backupName, ext: "mwpk", nonce: nonce)
         }
