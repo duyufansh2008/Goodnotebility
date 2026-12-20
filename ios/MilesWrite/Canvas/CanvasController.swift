@@ -808,6 +808,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func restore() {
+        // Explicit retry is allowed after a failed read, but only for the current owner.
         guard !ready, !restoring, let owner = openingOwnerGeneration() else { return }
         restoring = true
         var budget = PagedOpening.CompleteReadBudget()

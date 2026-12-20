@@ -1747,6 +1747,108 @@ extension BoardTests {
 
 extension BoardTests {
     @MainActor
+    func testIndexedNotebookWithNoCheckpointStaysUnreadableUntilTheOriginalReturns() throws {
+        let fm = FileManager.default
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let pdfFrame = CGRect(x: 0, y: 0, width: 240, height: 300)
+        let pdf = UIGraphicsPDFRenderer(bounds: pdfFrame).pdfData { $0.beginPage() }
+        let attachment = BoardBlock(kind: .pdf, frame: pdfFrame, data: pdf, pdfSizes: [pdfFrame.size])
+        try library.create(Board(drawing: sample(), blocks: [attachment]), title: "Synthetic lesson")
+        let original = library.current
+        let destination = original.store.url
+        XCTAssertEqual(destination.lastPathComponent, original.id.uuidString + ".mwpk")
+        let originalBytes = try Data(contentsOf: destination)
+        let index = root.appending(path: "Library.json")
+        let indexBytes = try Data(contentsOf: index)
+        let receipt = try original.store.journalFiles()
+        XCTAssertNotNil(receipt.base)
+        XCTAssertNil(receipt.suffix)
+        XCTAssertFalse(original.store.hasPrevious)
+
+        let held = root.appending(path: "HeldCheckpoint")
+        try fm.moveItem(at: destination, to: held)
+        let reopened = Library(root: root)
+        XCTAssertEqual(reopened.current.id, original.id)
+        XCTAssertThrowsError(try reopened.current.store.load()) { error in
+            let code = (error as? CocoaError)?.code
+            XCTAssertTrue(code == .fileReadNoSuchFile || code == .fileNoSuchFile)
+        }
+        let editor = CanvasController(store: reopened.current.store)
+        editor.view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        editor.view.setNeedsLayout()
+        editor.view.layoutIfNeeded()
+        editor.restore()
+        XCTAssertEqual(editor.status, .unreadable)
+        XCTAssertFalse(editor.ready)
+        XCTAssertFalse(editor.canvas.isUserInteractionEnabled)
+
+        let note = BoardBlock(kind: .text, text: "Do not write onto a missing notebook")
+        editor.change(note.id, to: note)
+        editor.saveForInactivity()
+        editor.save()
+        XCTAssertFalse(fm.fileExists(atPath: destination.path))
+        let absent = try reopened.current.store.journalFiles()
+        XCTAssertNil(absent.base)
+        XCTAssertNil(absent.suffix)
+        XCTAssertEqual(try Data(contentsOf: held), originalBytes)
+        XCTAssertEqual(try Data(contentsOf: index), indexBytes)
+        XCTAssertThrowsError(try reopened.snapshotHistory(reason: "manual"))
+        XCTAssertTrue(try reopened.revisions().isEmpty)
+        XCTAssertFalse(fm.fileExists(atPath: root.appending(path: "History").path))
+
+        try fm.moveItem(at: held, to: destination)
+        editor.restore()
+        XCTAssertTrue(editor.ready)
+        XCTAssertEqual(editor.status, .saved)
+        XCTAssertTrue(editor.canvas.isUserInteractionEnabled)
+        XCTAssertEqual(editor.drawing.strokes.first?.path.count, 12)
+        XCTAssertEqual(editor.allBlocks.first(where: { $0.id == attachment.id })?.data, pdf)
+        XCTAssertNil(editor.allBlocks.first(where: { $0.id == note.id }))
+        XCTAssertEqual(reopened.current.id, original.id)
+        XCTAssertEqual(try Data(contentsOf: destination), originalBytes)
+        XCTAssertEqual(try Data(contentsOf: index), indexBytes)
+        try reopened.snapshotHistory(reason: "manual")
+        let history = try XCTUnwrap(reopened.revisions().first)
+        let restored = try reopened.restore(history)
+        XCTAssertNotEqual(restored.id, original.id)
+        let copy = try restored.store.load()
+        XCTAssertEqual(copy.drawing.strokes.count, 1)
+        XCTAssertEqual(copy.blocks.first(where: { $0.id == attachment.id })?.data, pdf)
+        XCTAssertEqual(reopened.current.id, original.id)
+        XCTAssertEqual(try Data(contentsOf: destination), originalBytes)
+    }
+
+    @MainActor
+    func testFreshLegacyDefaultAndARealEmptyCheckpointStillOpen() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let first = library.current
+        XCTAssertEqual(first.filename, "Notebook.mwpk")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.store.url.path))
+        let new = try first.store.load()
+        XCTAssertTrue(new.blocks.isEmpty && new.drawing.strokes.isEmpty)
+        try library.snapshotHistory(reason: "manual")
+        XCTAssertEqual(try library.revisions().count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.store.url.path))
+        try first.store.save(Board(drawing: sample()))
+        XCTAssertEqual(try first.store.load().drawing.strokes.count, 1)
+
+        let detachedID = UUID()
+        let detached = BoardStore(url: root.appending(path: detachedID.uuidString + ".mwpk"), bookID: detachedID)
+        XCTAssertTrue(try detached.load().blocks.isEmpty)
+
+        try library.create(.notebook(), title: "Empty saved notebook")
+        let empty = library.current
+        let reopened = Library(root: root)
+        XCTAssertEqual(reopened.current.id, empty.id)
+        XCTAssertNotNil(try reopened.current.store.journalFiles().base)
+        let loaded = try reopened.current.store.load()
+        XCTAssertTrue(loaded.blocks.isEmpty && loaded.drawing.strokes.isEmpty)
+        XCTAssertNotNil(loaded.pages)
+    }
+
+    @MainActor
     func testMissingPrimaryIsNotAnEmptyNotebookAndRecoveryPreservesPDFAndInk() throws {
         let library = Library(root: store.url.deletingLastPathComponent())
         let book = library.current
