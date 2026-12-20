@@ -2,47 +2,6 @@ import XCTest
 
 final class WritingTests: XCTestCase {
     @MainActor
-    func testNativeCommandUndoAndRedoStayInTheActiveInlineEditor() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
-        app.launch()
-        let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.appears(within: 15))
-        create.tap()
-        // The writing scroll view also includes the gutters. Locate the blank sheet from its title.
-        let title = app.buttons["note-title"].firstMatch
-        XCTAssertTrue(title.becomesHittable(within: 6))
-        let textTool = app.buttons["tool-text"].firstMatch
-        XCTAssertTrue(textTool.becomesHittable(within: 6))
-        XCTAssertTrue(textTool.becomesEnabled(within: 6))
-        textTool.tap()
-        XCTAssertTrue(textTool.wait(for: \.isSelected, toEqual: true, timeout: 6))
-        let paper = app.scrollViews["writing-surface"].firstMatch
-        XCTAssertTrue(paper.becomesHittable(within: 6))
-        let point = CGPoint(x: title.frame.midX, y: title.frame.maxY + title.frame.width * 0.35)
-        XCTAssertTrue(paper.frame.contains(point))
-        let offset = CGVector(dx: point.x - paper.frame.minX, dy: point.y - paper.frame.minY)
-        paper.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
-        let editor = app.textViews["canvas-editor"].firstMatch
-        XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6))
-        let originalText = editor.value as? String
-        editor.typeText("x")
-        XCTAssertTrue(editor.value as? String == "x", "Synthetic text did not reach the active editor.")
-        editor.typeKey("z", modifierFlags: .command)
-        // VoiceOver may expose an empty UITextView as nil or an empty string.
-        XCTAssertTrue(originalText?.isEmpty ?? true)
-        let originalValue = NSPredicate(format: "exists == YES AND (value == nil OR value == %@)", "")
-        let removed = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
-        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 4), .completed)
-        XCTAssertTrue(editor.isHittable)
-        editor.typeKey("z", modifierFlags: [.command, .shift])
-        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "x"), object: editor)
-        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 4), .completed)
-        XCTAssertTrue(editor.isHittable)
-    }
-
-    @MainActor
     func testLeadingControlsStayFixedWhileMovingToolbarAndChangingBrushes() {
         continueAfterFailure = false
         let app = XCUIApplication()

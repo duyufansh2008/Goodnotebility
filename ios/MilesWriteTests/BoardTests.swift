@@ -1023,6 +1023,53 @@ extension BoardTests {
     }
 
     @MainActor
+    func testNativeCommandUndoAndRedoStayInTheActiveInlineEditor() async throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        board.instrument = .text
+        let page = try XCTUnwrap(board.pages).frame(0)
+        board.beginCanvasText(at: CGPoint(x: page.midX, y: page.midY))
+        let input = try canvasEditor(in: board, window: window)
+        let editorHistory = try XCTUnwrap(input.undoManager)
+        let notebook = try XCTUnwrap(board.undoManager)
+        XCTAssertFalse(editorHistory === notebook)
+        XCTAssertTrue(input.isFirstResponder)
+        let original = input.text
+        input.insertText("x")
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        XCTAssertEqual(input.text, "x")
+        XCTAssertTrue(editorHistory.canUndo)
+        func dispatch(_ modifiers: UIKeyModifierFlags) throws {
+            let command = try XCTUnwrap(input.keyCommands?.first {
+                $0.input == "z" && $0.modifierFlags == modifiers && $0.wantsPriorityOverSystemBehavior
+            })
+            // Nil target starts at the current responder, exactly as a keyboard action does.
+            XCTAssertTrue(UIApplication.shared.sendAction(command.action, to: nil, from: command, for: nil))
+            XCTAssertTrue(input.isFirstResponder)
+            XCTAssertFalse(notebook.canUndo || notebook.canRedo)
+        }
+        try dispatch(.command)
+        XCTAssertEqual(input.text, original)
+        XCTAssertTrue(editorHistory.canRedo)
+        try dispatch([.command, .shift])
+        XCTAssertEqual(input.text, "x")
+        board.finishCanvasText()
+        XCTAssertEqual(board.blocks.map(\.text), ["x"])
+        board.undo()
+        XCTAssertTrue(board.blocks.isEmpty)
+    }
+
+    @MainActor
     func testCanvasTypingCheckpointsOneBlockAndOneUndo() throws {
         let board = openBoard()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
