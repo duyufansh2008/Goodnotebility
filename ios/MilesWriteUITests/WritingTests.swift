@@ -40,8 +40,11 @@ final class WritingTests: XCTestCase {
             let afterCommand = commandExists ? editor.value as? String : nil
             let commandHittable = commandExists && editor.isHittable
             let keyboardPresent = app.keyboards.firstMatch.exists
-            let nativeUndo = app.buttons["rich-arrow.uturn.backward"].firstMatch
-            let accessoryHittable = nativeUndo.exists && nativeUndo.isHittable
+            let undoMatches = app.buttons.matching(identifier: "rich-arrow.uturn.backward")
+            let nativeUndo = undoMatches.firstMatch
+            let accessoryUnique = undoMatches.count == 1
+            let accessoryHittable = accessoryUnique && nativeUndo.exists && nativeUndo.isHittable
+            let accessoryEnabled = accessoryHittable && nativeUndo.isEnabled
             func category(_ value: String?) -> String {
                 switch value {
                 case .none: return "absent"
@@ -54,10 +57,10 @@ final class WritingTests: XCTestCase {
                 + "before=\(category(originalText)), after command=\(category(afterCommand)), "
                 + "editor exists=\(commandExists), "
                 + "editor hittable=\(commandHittable), keyboard=\(keyboardPresent), "
-                + "accessory hittable=\(accessoryHittable)"
+                + "accessory unique=\(accessoryUnique), hittable=\(accessoryHittable), enabled=\(accessoryEnabled)"
             print(observation) // Preserve this even if UIKit cannot tap the diagnostic accessory.
             var accessoryObservation = "not exercised"
-            if commandHittable, afterCommand == "x", accessoryHittable {
+            if commandHittable, afterCommand == "x", accessoryEnabled {
                 // Diagnostic only: the existing accessory must not turn a failed key command into a pass.
                 nativeUndo.tap()
                 let accessoryResult = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
