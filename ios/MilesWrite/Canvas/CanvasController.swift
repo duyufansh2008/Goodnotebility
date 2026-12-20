@@ -124,6 +124,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let background = PaperView()
     @Published private(set) var pages: NotePages? {
         didSet {
+            if edgePageSelection != nil {
+                let samePages = oldValue?.sheets.elementsEqual(pages?.sheets ?? [], by: { $0.id == $1.id }) == true
+                if !samePages { edgePageSelection = nil }
+            }
             appliedPageClip = nil
             background.pages = pages
         }
@@ -131,6 +135,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var currentPage = 0
     @Published var showPageTools = false
     private var pageViewport = CGSize.zero
+    // A short page at a scroll end cannot always reach the centre of a tall
+    // split window. Only an explicit navigation keeps that visible selection.
+    private struct EdgePageSelection {
+        let index: Int
+        let id: UUID
+        let reserve: Bool
+        let y: CGFloat
+        let zoom: CGFloat
+        let size: CGSize
+    }
+    private var edgePageSelection: EdgePageSelection?
     // Pure geometry for the currently installed vector masks; no page content or bitmap.
     private struct PageClip: Equatable {
         let rows: ClosedRange<Int>
@@ -810,6 +825,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             let edge = first.isFinite ? min(first, visibleEdge) : visibleEdge
             return edge <= -49_152 ? 49_152 + ceil(-edge / 24) * 24 : 49_152
         }
+        edgePageSelection = nil
         inkOrigin = CGPoint(x: margin(extent.minX, topLeft.x), y: margin(extent.minY, topLeft.y))
         pages = board.pages
         if pages != nil { inkOrigin = .zero }
@@ -2958,7 +2974,18 @@ extension CanvasController {
                                     canvas.contentSize.height - canvas.bounds.height + inset.bottom))
         let requestedOffset = CGPoint(x: x, y: y)
         if canvas.contentOffset != requestedOffset { canvas.contentOffset = requestedOffset }
-        let page = pages.index(visible.midY)
+        var page = pages.index(visible.midY)
+        if let anchor = edgePageSelection {
+            let owner = anchor.reserve ? pages.sheets.last?.id
+                : (pages.sheets.indices.contains(anchor.index) ? pages.sheets[anchor.index].id : nil)
+            let pixel = 1 / max(1, canvas.traitCollection.displayScale)
+            if owner == anchor.id, anchor.index < pages.count,
+               (!anchor.reserve || anchor.index == pages.sheets.count), canvas.bounds.size == anchor.size,
+               canvas.zoomScale == anchor.zoom, abs(canvas.contentOffset.y - anchor.y) <= pixel,
+               visible.intersects(pages.frame(anchor.index)) {
+                page = anchor.index
+            } else { edgePageSelection = nil }
+        }
         if currentPage != page { currentPage = page }
         // UIScrollView may align the requested offset to display pixels. Keep
         // the cache and both masks in the same viewport as the visible paper.
@@ -2985,12 +3012,80 @@ extension CanvasController {
         appliedPageClip = clip
     }
 
-    func showPage(_ index: Int) {
-        guard let pages, index >= 0, index < pages.count, !inkBusy else { return }
-        let z = canvas.zoomScale
-        let top = pages.frame(index).minY * z - (index == 0 ? topSpace : 72)
+    @discardableResult
+    func showPage(_ index: Int, explicit: Bool = false) -> Bool {
+        guard let pages, index >= 0, index < pages.count, !inkBusy else { return false }
+        let z = canvas.zoomScale, page = pages.frame(index), half = canvas.bounds.height / 2
+        var top = page.minY * z - (index == 0 ? topSpace : 72)
+        if explicit, pages.index((top + half) / z) != index {
+            top = page.midY * z - half
+        }
+        edgePageSelection = nil
         canvas.setContentOffset(CGPoint(x: canvas.contentOffset.x, y: top), animated: false)
         positionObjects()
+        if currentPage != index, explicit, !canvas.bounds.isEmpty, visible.intersects(page) {
+            let reserve = index == pages.sheets.count
+            guard let id = reserve ? pages.sheets.last?.id : pages.sheets[index].id else { return false }
+            edgePageSelection = .init(index: index, id: id, reserve: reserve, y: canvas.contentOffset.y,
+                                      zoom: z, size: canvas.bounds.size)
+            currentPage = index
+        }
+        return currentPage == index
+    }
+
+    enum PageListAction {
+        case insertAfter(UUID?) // nil means the current page, including the trailing writing surface
+        case move(UUID, by: Int, across: UUID)
+        case delete(UUID)
+
+        func indices(in sheets: [NotePages.Sheet], current: Int) -> (source: Int, target: Int)? {
+            guard !sheets.isEmpty else { return nil }
+            switch self {
+            case let .insertAfter(id):
+                guard sheets.count < NotePages.limit else { return nil }
+                let source: Int
+                if let id {
+                    guard let i = sheets.firstIndex(where: { $0.id == id }) else { return nil }
+                    source = i
+                } else {
+                    source = min(max(0, current), sheets.count - 1)
+                }
+                return (source, source + 1)
+            case let .move(id, delta, adjacent):
+                guard delta == -1 || delta == 1, let i = sheets.firstIndex(where: { $0.id == id }),
+                      sheets.indices.contains(i + delta), sheets[i + delta].id == adjacent else { return nil }
+                return (i, i + delta)
+            case let .delete(id):
+                guard sheets.count > 1, let i = sheets.firstIndex(where: { $0.id == id }) else { return nil }
+                return (i, min(i, sheets.count - 2))
+            }
+        }
+    }
+
+    /// Resolve a menu action against today's sheets, not the SwiftUI row's old
+    /// index. A refused menu action must not commit a draft or its IME composition.
+    func applyPageListAction(_ action: PageListAction) -> Bool {
+        guard canEditPages, !committingNotebookEdit, let before = pages else { return false }
+        if case .insertAfter = action, before.sheets.count >= NotePages.limit {
+            issue = String(localized: "页数或对象数量超过上限。")
+            return false
+        }
+        if let session = inlineText {
+            guard session.editor.markedTextRange == nil,
+                  action.indices(in: before.sheets, current: currentPage) != nil else { return false }
+            finishCanvasText()
+        }
+        // A completed text edit may have materialized the trailing virtual sheet.
+        guard canEditPages, !committingNotebookEdit, let pages,
+              let (source, target) = action.indices(in: pages.sheets, current: currentPage) else { return false }
+        var sheets = pages.sheets
+        switch action {
+        case .insertAfter: sheets.insert(.init(pattern: sheets[source].pattern), at: target)
+        case .move: sheets.swapAt(source, target)
+        case .delete: sheets.remove(at: source)
+        }
+        // commitPages checks again after native ink capture and creates one undo transaction.
+        return commitPages(sheets, focus: target, additions: [], replacing: pages, explicitFocus: true)
     }
 
     func fitPages() {
@@ -3104,7 +3199,7 @@ extension CanvasController {
     }
 
     private func commitPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock],
-                             replacing pages: NotePages) -> Bool {
+                             replacing pages: NotePages, explicitFocus: Bool = false) -> Bool {
         guard !updated.isEmpty, updated.count <= NotePages.limit, blocks.count + additions.count <= 10_000,
               Set(updated.map(\.id)).count == updated.count else {
             issue = String(localized: "页数或对象数量超过上限。")
@@ -3119,7 +3214,7 @@ extension CanvasController {
         next.blocks.append(contentsOf: additions)
         next.center.y = pages.frame(index).minY + (canvas.bounds.height / 2 - 72) / canvas.zoomScale
         installPages(next, replacing: before)
-        showPage(index)
+        showPage(index, explicit: explicitFocus)
         return true
     }
 
