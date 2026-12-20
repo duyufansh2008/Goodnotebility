@@ -194,6 +194,32 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(finger.becomesHittable(within: 6))
         XCTAssertGreaterThan(finger.frame.midY, app.frame.height * 0.85)
         attachPreview(app, "Question selected")
+        let pen = app.buttons["questions-tool-pencil"].firstMatch
+        let marker = app.buttons["questions-tool-marker"].firstMatch
+        let eraser = app.buttons["questions-tool-eraser"].firstMatch
+        let move = app.buttons["questions-tool-select"].firstMatch
+        let tools = [pen, marker, eraser, move]
+
+        func choose(_ tool: XCUIElement) {
+            XCTAssertTrue(tool.becomesHittable(within: 6))
+            if !tool.isSelected { tool.tap() }
+            XCTAssertTrue(tool.wait(for: \.isSelected, toEqual: true, timeout: 5))
+            XCTAssertTrue(tools.allSatisfy(\.exists))
+            XCTAssertEqual(tools.filter(\.isSelected).map(\.identifier), [tool.identifier])
+        }
+        choose(pen)
+        choose(eraser)
+        choose(move)
+        choose(pen)
+        let fingerBeforePalette = finger.isSelected
+        pen.tap()
+        let paletteFinger = app.switches["finger-input"].firstMatch
+        XCTAssertTrue(paletteFinger.becomesHittable(within: 6), "Tapping the selected pen still opens its native palette.")
+        paletteFinger.tap()
+        XCTAssertTrue(paletteFinger.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(finger.wait(for: \.isSelected, toEqual: !fingerBeforePalette, timeout: 5))
+        XCTAssertEqual(tools.filter(\.isSelected).map(\.identifier), [pen.identifier],
+                       "Finger drawing is a separate option; toggling it does not change the selected tool.")
         if !finger.isSelected { finger.tap() }
         let surface = app.scrollViews["writing-surface"].firstMatch
         XCTAssertTrue(surface.appears(within: 6))
