@@ -908,8 +908,14 @@ struct TutorCardReview: View {
             // Allow already admitted earlier snapshots to finish. Never replace
             // them with unconfirmed input, clear the durable draft, or reuse a stale route.
             await QuestionReviewDraftWrites.wait(for: draftRoute)
-            guard mayUseDraft, draftTicket == ticket else { return }
-            revokeDraft()
+            guard mayUseDraft, draftTicket == ticket, !input.usingInk else { return }
+            if input.canFinishInk {
+                // The final update may have arrived while the earlier write finished.
+                guard prepareInputForCheckpoint(), await settleLatestDraft(ticket) else { return }
+            } else {
+                guard input.canLeaveWithPreviousDraft else { return }
+                revokeDraft()
+            }
             action()
         }
     }
@@ -967,8 +973,9 @@ final class QuestionReviewInput {
     var canCheckpoint: Bool { canFinishInk && textView?.markedTextRange == nil }
 
     func beganInk(strokeCount: Int) {
-        // A late update from one stroke must not make a following stroke look done.
-        expectedStrokeCount = max(strokeCount, canLeaveWithPreviousDraft ? expectedStrokeCount : 0) + 1
+        // Anchor each pen sequence to the drawing that actually exists. A
+        // no-op contact must not consume a phantom stroke on later sequences.
+        expectedStrokeCount = strokeCount + 1
         ink = .usingTool
     }
 
