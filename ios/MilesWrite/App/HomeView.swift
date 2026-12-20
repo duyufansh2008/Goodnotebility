@@ -570,6 +570,42 @@ final class ShelfNavigation {
         let generation: UInt64
     }
 
+    struct RemovalReceipt: Equatable {
+        let operation = UUID()
+        let scope: Scope
+        let directory: URL
+        let notebook: UUID
+        let filename: String
+
+        func archivedItem(in books: [Notebook]) -> Notebook? {
+            books.first { $0.archived && $0.id == notebook && $0.filename == filename && $0.directory == directory }
+        }
+    }
+
+    // One operation in one editor scene. No names, notebook contents or
+    // persistent permission; surviving a canvas recreation is intentional.
+    private(set) var recentRemoval: RemovalReceipt?
+
+    func recordRemoval(_ archived: Notebook, in scope: Scope) {
+        guard owner == scope, archived.archived else { return }
+        recentRemoval = RemovalReceipt(scope: scope, directory: archived.directory,
+                                      notebook: archived.id, filename: archived.filename)
+    }
+
+    func discardRemoval() {
+        if recentRemoval != nil { recentRemoval = nil }
+    }
+
+    func invalidateRemoval(ifMissingFrom books: [Notebook]) {
+        if let recentRemoval, recentRemoval.archivedItem(in: books) == nil { discardRemoval() }
+    }
+
+    func archivedItem(for receipt: RemovalReceipt, in scope: Scope?, directory: URL, books: [Notebook]) -> Notebook? {
+        guard recentRemoval == receipt, owner == scope, scope == receipt.scope,
+              directory == receipt.directory else { return nil }
+        return receipt.archivedItem(in: books)
+    }
+
     private var owner: Scope?
     private var category: String?
     private var notebook: UUID?
@@ -577,6 +613,7 @@ final class ShelfNavigation {
 
     func transition(to scope: Scope?) {
         guard owner != scope else { return }
+        discardRemoval()
         category = nil
         notebook = nil
         epoch &+= 1
@@ -617,9 +654,12 @@ struct ShelfNavigationHost: ViewModifier {
     let workspace: String
     let generation: UInt64
     let locked: Bool
+    let showsShelf: Bool
+    @Environment(\.scenePhase) private var phase
     @State private var navigation = ShelfNavigation()
 
-    init(workspace: String, generation: UInt64, locked: Bool) {
+    init(workspace: String, generation: UInt64, locked: Bool, showsShelf: Bool) {
+        self.showsShelf = showsShelf
         self.workspace = workspace
         self.generation = generation
         self.locked = locked
@@ -628,6 +668,8 @@ struct ShelfNavigationHost: ViewModifier {
     func body(content: Content) -> some View {
         let scope = locked ? nil : ShelfNavigation.Scope(workspace: workspace, generation: generation)
         content.environment(navigation)
+            .onChange(of: showsShelf) { _, shown in if !shown { navigation.discardRemoval() } }
+            .onChange(of: phase) { _, next in if next != .active { navigation.discardRemoval() } }
             .onChange(of: scope, initial: true) { _, next in navigation.transition(to: next) }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                 navigation.transition(to: nil)
@@ -701,7 +743,22 @@ private struct PersonalShelf: View {
         get { navigation.filter(in: navigationScope) }
         nonmutating set { navigation.select(newValue, in: navigationScope) }
     }
-    @State private var removing: Notebook?
+    private struct RemovalContext: Equatable {
+        let scope: ShelfNavigation.Scope
+        let directory: URL
+    }
+    private struct RemovalRequest {
+        let context: RemovalContext
+        let item: Notebook
+    }
+    private struct RemovedShelfRoute: Identifiable {
+        let context: RemovalContext
+        let id = UUID()
+    }
+
+    @State private var removing: RemovalRequest?
+    @State private var removedShelf: RemovedShelfRoute?
+    @State private var restoreFailure: String?
     @State private var renaming: Notebook?
     @State private var proposedName = ""
     @State private var categorizing: Notebook?
@@ -735,14 +792,32 @@ private struct PersonalShelf: View {
 
     private var editableShelf: some View {
         shelfLayout
-            .alert("删除画板？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                   presenting: removing) { item in
-                Button("删除画板", role: .destructive) {
-                    do { try remove(item) } catch { failure = error.localizedDescription }
+            .onChange(of: removalContext) { _, _ in
+                clearRemovalPresentation()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                clearRemovalPresentation()
+            }
+            .sheet(item: $removedShelf, onDismiss: { restoreFailure = nil }) { route in
+                removedNotebooks(route)
+            }
+            .alert("移除", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                   presenting: removing) { request in
+                Button("移除", role: .destructive) {
+                    guard let item = currentRemovalItem(request.item, in: request.context, archived: false) else { return }
+                    do {
+                        try remove(item)
+                        if let archived = currentRemovalItem(item, in: request.context, archived: true) {
+                            navigation.recordRemoval(archived, in: request.context.scope)
+                            if UIAccessibility.isVoiceOverRunning {
+                                UIAccessibility.post(notification: .announcement, argument: undoTitle(for: archived))
+                            }
+                        }
+                    } catch { failure = error.localizedDescription }
                 }
                 Button("取消", role: .cancel) {}
-            } message: { item in
-                Text(verbatim: item.name + "\n" + String(localized: "可在设置的「最近移除」中恢复。不会删除云端副本。"))
+            } message: { request in
+                Text(verbatim: request.item.name + "\n" + settingText("可以在「最近移除」中恢复。"))
             }
             .alert("重命名画板", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
                    presenting: renaming) { item in
@@ -779,6 +854,17 @@ private struct PersonalShelf: View {
                             questionButton
                             if !inventory.categories.isEmpty { filters(inventory) }
                         }
+                        if let context = removalContext,
+                           library.books.contains(where: { $0.archived && $0.directory == context.directory }) {
+                            Button {
+                                removedShelf = RemovedShelfRoute(context: context)
+                            } label: {
+                                Label(settingText("最近移除"), systemImage: "archivebox")
+                                    .frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            .foregroundStyle(accent)
+                            .accessibilityIdentifier("library-recently-removed")
+                        }
                         shelf(visible: inventory.visible, categories: inventory.categories, compact: width <= 570,
                               singleColumn: width < 320 || typeSize.isAccessibilitySize)
                     }
@@ -790,17 +876,127 @@ private struct PersonalShelf: View {
                 .scrollPosition(id: scrollTarget(ids: inventory.visibleIDs, first: inventory.visible.first?.id), anchor: .top)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let receipt = navigation.recentRemoval, let context = removalContext,
+               let archived = navigation.archivedItem(for: receipt, in: context.scope,
+                                                       directory: context.directory, books: library.books) {
+                Button {
+                    undoRemoval(receipt)
+                } label: {
+                    Label {
+                        Text(verbatim: undoTitle(for: archived))
+                            .multilineTextAlignment(.leading)
+                    } icon: { Image(systemName: "arrow.uturn.backward") }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.horizontal).contentShape(Rectangle())
+                }
+                .foregroundStyle(accent)
+                .background(.regularMaterial)
+                .accessibilityIdentifier("library-undo-removal-\(archived.id)")
+            }
+        }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .task(id: library.workspace) {
             localNotesAvailable = account.inAccountWorkspace && (try? library.guestCandidates().isEmpty) == false
         }
+        .onReceive(library.$books) { books in
+            // Observe each publication, not just the final array in a render:
+            // restore followed by a new removal must not revive the old undo.
+            navigation.invalidateRemoval(ifMissingFrom: books)
+        }
         .onChange(of: library.books, initial: true) { _, books in
             if let filter, !ShelfInventory.canSelect(filter, in: books) {
                 self.filter = nil
             }
         }
+    }
+
+    private var removalContext: RemovalContext? {
+        guard shelfPhase == .active, library.workspaceIsReadable,
+              UIApplication.shared.isProtectedDataAvailable, let navigationScope else { return nil }
+        return RemovalContext(scope: navigationScope, directory: library.current.directory)
+    }
+
+    private func clearRemovalPresentation() {
+        removing = nil
+        removedShelf = nil
+        restoreFailure = nil
+    }
+
+    private func currentRemovalItem(_ shown: Notebook, in context: RemovalContext, archived: Bool) -> Notebook? {
+        guard removalContext == context, shown.directory == context.directory else { return nil }
+        return library.books.first {
+            $0.id == shown.id && $0.filename == shown.filename && $0.directory == context.directory && $0.archived == archived
+        }
+    }
+
+    private func undoTitle(for item: Notebook) -> String {
+        String(format: settingText("撤销移除「%@」"), locale: .current,
+               item.name.isEmpty ? settingText("未命名笔记") : item.name)
+    }
+
+    private func undoRemoval(_ receipt: ShelfNavigation.RemovalReceipt) {
+        guard let context = removalContext,
+              let item = navigation.archivedItem(for: receipt, in: context.scope,
+                                                  directory: context.directory, books: library.books) else { return }
+        do {
+            try library.restoreToShelf(item)
+            navigation.discardRemoval()
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement, argument: settingText("已恢复到画板列表"))
+            }
+        } catch { failure = error.localizedDescription }
+    }
+
+    private func removedNotebooks(_ route: RemovedShelfRoute) -> some View {
+        // Never render a replacement workspace into a previously opened sheet.
+        let archived = removalContext == route.context
+            ? library.books.filter { $0.archived && $0.directory == route.context.directory } : []
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return NavigationStack {
+            List(archived) { item in
+                Button {
+                    restoreRemoved(item, in: route)
+                } label: {
+                    layout {
+                        Text(verbatim: item.name).frame(maxWidth: .infinity, alignment: .leading)
+                        Text("恢复").foregroundStyle(accent)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("恢复")
+                .accessibilityValue(Text(verbatim: item.name))
+                .accessibilityIdentifier("library-restore-\(item.id)")
+            }
+            .navigationTitle(settingText("最近移除"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { removedShelf = nil }
+                        .accessibilityIdentifier("library-recovery-close")
+                }
+            }
+            .alert("Goodnotebility", isPresented: Binding(get: { restoreFailure != nil }, set: { if !$0 { restoreFailure = nil } })) {
+                Button("好") { restoreFailure = nil }
+            } message: { Text(restoreFailure ?? "") }
+        }
+    }
+
+    private func restoreRemoved(_ shown: Notebook, in route: RemovedShelfRoute) {
+        guard removedShelf?.id == route.id,
+              let item = currentRemovalItem(shown, in: route.context, archived: true) else { return }
+        do {
+            // Restore the shelf entry in one transaction, without entering the
+            // editor, changing the filter or granting any access.
+            try library.restoreToShelf(item)
+            removedShelf = nil
+            if UIAccessibility.isVoiceOverRunning {
+                UIAccessibility.post(notification: .announcement, argument: settingText("已恢复到画板列表"))
+            }
+        } catch { restoreFailure = error.localizedDescription }
     }
 
     private func shelfHeading(compact: Bool) -> some View {
@@ -963,8 +1159,13 @@ private struct PersonalShelf: View {
                 Button("移出分类", systemImage: "folder.badge.minus") { assign(item, nil) }
             }
             Divider()
-            Button("删除画板", systemImage: "trash", role: .destructive) { removing = item }
-                .accessibilityIdentifier("library-delete-\(item.id)")
+            Button("移除", systemImage: "archivebox", role: .destructive) {
+                guard let context = removalContext,
+                      let active = currentRemovalItem(item, in: context, archived: false) else { return }
+                removing = RemovalRequest(context: context, item: active)
+            }
+            .disabled(removalContext == nil)
+            .accessibilityIdentifier("library-delete-\(item.id)")
         } label: {
             Image(systemName: "ellipsis").font(.headline).foregroundStyle(muted)
                 .frame(width: 44, height: 44).contentShape(Rectangle())
