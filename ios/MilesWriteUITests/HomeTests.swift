@@ -386,3 +386,73 @@ extension HomeTests {
         XCTAssertTrue(open.isEnabled)
     }
 }
+
+extension HomeTests {
+    @MainActor
+    func testUnratedReviewCardRestoresNativeTextAndInkAfterCloseAndColdLaunch() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        let question = "Review \(Int.random(in: 100000...999999)): 7 plus 11"
+        let answer = "7 + 11 = 18"
+        let entry = app.buttons["library-questions"].firstMatch
+        let add = app.buttons["questions-add"].firstMatch
+        let reviewText = app.descendants(matching: .any)["question-review-attempt"].firstMatch
+        let scratch = app.descendants(matching: .any)["question-review-scratch"].firstMatch
+        let reveal = app.buttons["question-reveal"].firstMatch
+
+        func openBoard() {
+            XCTAssertTrue(entry.becomesHittable(within: 12))
+            entry.tap()
+            XCTAssertTrue(add.becomesHittable(within: 10))
+        }
+
+        func openExactCard() {
+            let grid = app.buttons["紧凑网格"].firstMatch
+            if grid.exists && grid.isHittable { grid.tap() }
+            let item = app.buttons[question].firstMatch
+            XCTAssertTrue(item.becomesHittable(within: 8))
+            item.tap()
+            XCTAssertTrue(reviewText.becomesEnabled(within: 8))
+        }
+
+        app.launch()
+        openBoard()
+        add.tap()
+        let prompt = app.descendants(matching: .any)["questions-prompt"].firstMatch
+        XCTAssertTrue(prompt.becomesHittable(within: 8))
+        prompt.tap()
+        prompt.typeText(question)
+        app.buttons["questions-save"].firstMatch.tap()
+        XCTAssertTrue(add.becomesHittable(within: 8))
+        openExactCard()
+
+        reviewText.tap()
+        reviewText.typeText(answer)
+        if app.keyboards.firstMatch.exists { app.swipeUp() }
+        if !scratch.isHittable || scratch.frame.maxY > app.frame.maxY { app.swipeUp() }
+        XCTAssertTrue(scratch.becomesHittable(within: 8))
+        XCTAssertTrue(scratch.hasValue("0", within: 4))
+        scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.40)).press(forDuration: 0.08,
+            thenDragTo: scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.55)))
+        XCTAssertTrue(scratch.hasValue("1", within: 5))
+        XCTAssertTrue(app.staticTexts["question-review-draft-saved"].firstMatch.appears(within: 8))
+        XCTAssertTrue(reveal.exists)
+
+        let close = app.buttons["关闭"].firstMatch
+        XCTAssertTrue(close.becomesHittable(within: 4))
+        close.tap()
+        openExactCard()
+        XCTAssertTrue(reviewText.hasValue(answer, within: 6))
+        XCTAssertTrue(scratch.hasValue("1", within: 6))
+        XCTAssertTrue(reveal.exists)
+
+        app.terminate()
+        app.launch()
+        openBoard()
+        openExactCard()
+        XCTAssertTrue(reviewText.hasValue(answer, within: 6))
+        XCTAssertTrue(scratch.hasValue("1", within: 6))
+        XCTAssertTrue(reveal.exists)
+    }
+}

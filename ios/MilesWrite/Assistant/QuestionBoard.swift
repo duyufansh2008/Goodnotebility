@@ -559,9 +559,10 @@ struct QuestionBoard: View {
                         })
                     case .settings: settings
                     case .review(let card):
-                        TutorCardReview(card: card, workspace: scope, locate: { go(card.origin, returningTo: card.id) }, variation: {
+                        TutorCardReview(card: card, workspace: scope, library: library, account: account,
+                                        locate: { go(card.origin, returningTo: card.id) }, variation: {
                             if close() { compose(card.variant) }
-                        }, save: { revised in save(previous: card, next: revised) },
+                        }, save: { revised, draft in save(previous: card, next: revised, reviewDraft: draft) },
                         remove: { save(previous: card, next: nil) }, sourceAction: { go($0, returningTo: card.id) }, listen: { go(card.origin, returningTo: card.id, listen: true) },
                         sourceTitle: titleForSource)
                     default: EmptyView()
@@ -721,13 +722,14 @@ struct QuestionBoard: View {
     }
 
     private func save(previous: TutorMistake?, next: TutorMistake?, photo: QuestionPicture? = nil,
-                      initiatedIn: QuestionSaveNavigation? = nil) {
+                      initiatedIn: QuestionSaveNavigation? = nil, reviewDraft: QuestionReviewTicket? = nil) {
         guard !saving, let workspace = availableFilterScope else { return }
         let initiated = initiatedIn ?? saveNavigation
+        let generation = account.generation
         saving = true
         Task {
             defer { saving = false }
-            guard workspace == availableFilterScope else { return }
+            guard workspace == availableFilterScope, reviewDraft == nil || account.generation == generation else { return }
             do {
                 var card = next
                 if card != nil { card?.confirmedQuestion = true }
@@ -736,8 +738,9 @@ struct QuestionBoard: View {
                     card?.provider = route.providerID
                 }
                 let list = try await store.change(workspace, previous: previous, new: card,
-                                                   image: initialImage?.jpegData(compressionQuality: 0.72), photo: photo, previews: true)
-                guard workspace == availableFilterScope else { return }
+                                                   image: initialImage?.jpegData(compressionQuality: 0.72), photo: photo, previews: true,
+                                                   reviewDraft: reviewDraft)
+                guard workspace == availableFilterScope, reviewDraft == nil || account.generation == generation else { return }
                 let navigation = initiated.afterSave(current: saveNavigation, adding: previous == nil, keepsCard: card != nil)
                 if navigation.closeSheet { sheet = nil }
                 update(list, filter: navigation.filter, workspace: workspace)

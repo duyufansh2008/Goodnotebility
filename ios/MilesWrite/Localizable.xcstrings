@@ -8709,6 +8709,86 @@
         }
       }
     },
+    "草稿太大，无法保存在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft is too large to save on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿過大，無法儲存在此裝置。"
+          }
+        }
+      }
+    },
+    "题目已更改。请回到题目本重新打开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The question has changed. Reopen it from the question book."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "題目已變更。請回到題目本重新開啟。"
+          }
+        }
+      }
+    },
+    "草稿未能保存在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The draft couldn’t be saved on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿未能儲存在此裝置。"
+          }
+        }
+      }
+    },
+    "草稿已保存在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft saved on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿已儲存在此裝置。"
+          }
+        }
+      }
+    },
+    "清空手写解答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Handwritten Answer"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除手寫解答"
+          }
+        }
+      }
+    },
     "待确认": {
       "extractionState": "manual",
       "localizations": {

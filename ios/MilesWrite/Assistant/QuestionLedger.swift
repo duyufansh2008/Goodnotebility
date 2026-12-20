@@ -54,6 +54,30 @@ extension TutorMistake {
 
 /// The previous Cards.plist and JPEGs stay readable until a single import
 /// transaction commits. Incremental inserts never rewrite the entire collection.
+struct QuestionReviewDraft: Codable, Equatable, Sendable {
+    let answer: String
+    let ink: Data?
+
+    var isEmpty: Bool { answer.isEmpty && ink == nil }
+
+    func validate() throws {
+        guard answer.utf8.count <= 16_384,
+              (ink?.count ?? 0) <= 4 * 1024 * 1024
+        else { throw TutorError(String(localized: "草稿太大，无法保存在本机。")) }
+        if let ink { _ = try PKDrawing(data: ink) }
+    }
+}
+
+struct QuestionReviewTicket: Equatable, Sendable {
+    struct Route: Hashable, Sendable {
+        let workspace: String
+        let card: UUID
+    }
+    let route: Route
+    let revision: String
+    let session: UUID
+}
+
 final class QuestionLedger {
     private let db: OpaquePointer
     private let directory: URL
@@ -77,6 +101,10 @@ final class QuestionLedger {
         db = handle
         sqlite3_busy_timeout(handle, 2500)
         try run("CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload BLOB NOT NULL)")
+        // Review drafts are only read through the matching card session.
+        // Never include them in cards, faces, pictures, events or insights.
+        try run("CREATE TABLE IF NOT EXISTS review_revisions(id TEXT PRIMARY KEY, version TEXT NOT NULL)")
+        try run("CREATE TABLE IF NOT EXISTS review_drafts(id TEXT PRIMARY KEY, revision TEXT NOT NULL, payload BLOB NOT NULL)")
         try run("CREATE INDEX IF NOT EXISTS by_prompt ON cards(fingerprint)")
         try run("CREATE TABLE IF NOT EXISTS faces(id TEXT PRIMARY KEY, payload BLOB NOT NULL)")
         try run("CREATE TABLE IF NOT EXISTS events(key TEXT PRIMARY KEY, card TEXT NOT NULL)")
@@ -181,6 +209,54 @@ final class QuestionLedger {
         }
         return result
     }
+    // Called under the ledger's transaction. Existing cards get a version
+    // only when opened for review; edits never restore a previous version.
+    func reviewRevision(_ id: UUID, matching expected: TutorMistake? = nil) throws -> String? {
+        if let expected, try cards(id: id).first != expected { return nil }
+        var found = false
+        var version: String?
+        try run("SELECT version FROM cards LEFT JOIN review_revisions USING(id) WHERE cards.id=?", [id.uuidString]) { row in
+            found = true
+            if let text = sqlite3_column_text(row, 0) { version = String(cString: text) }
+        }
+        guard found else { return nil }
+        if let version { return version }
+        let new = UUID().uuidString
+        try run("INSERT INTO review_revisions(id,version) VALUES(?,?)", [id.uuidString, new])
+        return new
+    }
+
+    func reviewDraft(_ ticket: QuestionReviewTicket) throws -> QuestionReviewDraft? {
+        var draft: QuestionReviewDraft?
+        try run("SELECT payload FROM review_drafts WHERE id=? AND revision=?",
+                [ticket.route.card.uuidString, ticket.revision]) { row in
+            let count = Int(sqlite3_column_bytes(row, 0))
+            guard (1...5_242_880).contains(count), let bytes = sqlite3_column_blob(row, 0) else { throw failure }
+            let value = try PropertyListDecoder().decode(QuestionReviewDraft.self, from: Data(bytes: bytes, count: count))
+            try value.validate()
+            draft = value
+        }
+        return draft
+    }
+
+    func putReviewDraft(_ draft: QuestionReviewDraft, ticket: QuestionReviewTicket) throws {
+        if draft.isEmpty {
+            try removeReviewDraft(ticket)
+            return
+        }
+        try draft.validate()
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        try run("""
+            INSERT INTO review_drafts(id,revision,payload) VALUES(?,?,?)
+            ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,payload=excluded.payload
+            """, [ticket.route.card.uuidString, ticket.revision], data: try encoder.encode(draft))
+    }
+
+    func removeReviewDraft(_ ticket: QuestionReviewTicket) throws {
+        try run("DELETE FROM review_drafts WHERE id=? AND revision=?", [ticket.route.card.uuidString, ticket.revision])
+    }
+
     func previews() throws -> [TutorMistake] {
         var result = [TutorMistake]()
         let decoder = PropertyListDecoder()
@@ -230,6 +306,7 @@ final class QuestionLedger {
         } else { try run("DELETE FROM insights WHERE id=?", [card.id.uuidString]) }
         try run("INSERT INTO cards(id,fingerprint,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint,payload=excluded.payload",
                 [card.id.uuidString, card.matchKey], data: PropertyListEncoder().encode(card))
+        try run("UPDATE review_revisions SET version=? WHERE id=?", [UUID().uuidString, card.id.uuidString])
     }
     private func hashes(_ id: UUID) throws -> Set<String> {
         var result = Set<String>()
@@ -306,6 +383,8 @@ final class QuestionLedger {
     }
 
     func remove(_ id: UUID) throws {
+        try run("DELETE FROM review_drafts WHERE id=?", [id.uuidString])
+        try run("DELETE FROM review_revisions WHERE id=?", [id.uuidString])
         let removed = try hashes(id)
         try run("DELETE FROM links WHERE card=?", [id.uuidString])
         for hash in removed {

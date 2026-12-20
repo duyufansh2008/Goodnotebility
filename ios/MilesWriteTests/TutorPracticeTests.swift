@@ -1,4 +1,5 @@
 import PencilKit
+import SQLite3
 import UIKit
 import XCTest
 @testable import MilesWrite
@@ -504,5 +505,158 @@ extension TutorPracticeTests {
         XCTAssertFalse(QuestionFilter.all.includes(old, at: .now))
         old.confirmedQuestion = true
         XCTAssertTrue(QuestionFilter.all.includes(old, at: .now))
+    }
+}
+
+extension TutorPracticeTests {
+    @MainActor
+    func testUnratedReviewDraftReopensTypedTextAndInkPrivatelyAndOnlyOnThatCard() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TutorMistakeStore(root: root)
+        let first = TutorMistake(id: UUID(), book: UUID(), bounds: nil, prompt: "3 × 5", reason: "", solution: "15")
+        let second = TutorMistake(id: UUID(), book: first.book, bounds: nil, prompt: "4 × 7", reason: "", solution: "28")
+        for scope in ["student", "another-student", ""] {
+            try await store.change(scope, previous: nil, new: first)
+        }
+        try await store.change("student", previous: nil, new: second)
+        let storedFirst = try await store.detail("student", id: first.id)
+        let original = try XCTUnwrap(storedFirst)
+        let (ticket, blank) = try await store.openReviewDraft("student", card: original)
+        XCTAssertNil(blank)
+        let points = (0..<4).map {
+            PKStrokePoint(location: CGPoint(x: 30 + CGFloat($0) * 9, y: 66), timeOffset: Double($0) / 60,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black),
+                              path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 300)))
+        let ink = PKDrawing(strokes: [stroke]).dataRepresentation()
+        let privateWork = QuestionReviewDraft(answer: "5 + 5 + 5", ink: ink)
+        let oldWork = QuestionReviewDraft(answer: "first incomplete line", ink: nil)
+        try await store.saveReviewDraft(privateWork, ticket: ticket, sequence: 2)
+        try await store.saveReviewDraft(oldWork, ticket: ticket, sequence: 1)
+        await store.closeReviewDraft(ticket)
+
+        let reopened = TutorMistakeStore(root: root)
+        let (resumed, recovered) = try await reopened.openReviewDraft("student", card: original)
+        XCTAssertEqual(recovered, privateWork)
+        XCTAssertEqual(try PKDrawing(data: XCTUnwrap(recovered?.ink)).strokes.count, 1)
+        let otherCard = try await reopened.detail("student", id: second.id)
+        let (_, other) = try await reopened.openReviewDraft("student", card: XCTUnwrap(otherCard))
+        XCTAssertNil(other)
+        for scope in ["another-student", ""] {
+            let copy = try await reopened.detail(scope, id: first.id)
+            let (_, hidden) = try await reopened.openReviewDraft(scope, card: XCTUnwrap(copy))
+            XCTAssertNil(hidden)
+        }
+        let currentRecord = try await reopened.detail("student", id: first.id)
+        XCTAssertEqual(currentRecord, original)
+        let tiles = try await reopened.previews("student")
+        XCTAssertTrue(tiles.allSatisfy { $0.attempt.isEmpty && $0.attempts == nil })
+        XCTAssertFalse(original.variant.contains(privateWork.answer))
+        XCTAssertEqual(original.reviews, 0)
+        XCTAssertNil(original.attempts)
+        let denied = QuestionReviewDraft(answer: "", ink: nil)
+        try await reopened.saveReviewDraft(denied, ticket: resumed, sequence: 2)
+        try await reopened.saveReviewDraft(privateWork, ticket: resumed, sequence: 1)
+        await reopened.closeReviewDraft(resumed)
+        let finalStore = TutorMistakeStore(root: root)
+        let (_, cleared) = try await finalStore.openReviewDraft("student", card: original)
+        XCTAssertNil(cleared, "Clearing and reopening must not revive a prior queued write")
+    }
+
+    @MainActor
+    func testUnratedReviewDraftSurvivesRejectedGradeAndIsConsumedOnceEvenIfCatalogRefreshFails() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TutorMistakeStore(root: root)
+        let item = TutorMistake(id: UUID(), book: UUID(), bounds: nil, prompt: "7 + 4", reason: "", solution: "11")
+        let other = TutorMistake(id: UUID(), book: item.book, bounds: nil, prompt: "Find 3 squared", reason: "", solution: "9")
+        let workspace = "student"
+        try await store.change(workspace, previous: nil, new: item)
+        try await store.change(workspace, previous: nil, new: other)
+        let before = try await store.detail(workspace, id: item.id)
+        let original = try XCTUnwrap(before)
+        let (previousTicket, _) = try await store.openReviewDraft(workspace, card: original)
+        let (ticket, _) = try await store.openReviewDraft(workspace, card: original)
+        let draft = QuestionReviewDraft(answer: "seven plus four makes 11", ink: nil)
+        do {
+            try await store.saveReviewDraft(draft, ticket: previousTicket, sequence: 1)
+            XCTFail("A replaced view's ticket must not write")
+        } catch is TutorError {}
+        try await store.saveReviewDraft(draft, ticket: ticket, sequence: 1)
+
+        var rating = original
+        rating.grade(.correct, attempt: draft.answer)
+        var rejected = rating
+        rejected.reason = String(repeating: "x", count: 801)
+        do {
+            try await store.change(workspace, previous: original, new: rejected, reviewDraft: ticket)
+            XCTFail("A rejected write must not run the grade or consume the draft")
+        } catch is TutorError {}
+        let oldRecord = try await store.detail(workspace, id: original.id)
+        XCTAssertEqual(oldRecord, original)
+        let (retry, stored) = try await store.openReviewDraft(workspace, card: original)
+        XCTAssertEqual(stored, draft)
+
+        // Break an unrelated projection only. The actual card and the protected
+        // draft remain valid, so database commit succeeds before list decoding fails.
+        var handle: OpaquePointer?
+        let database = store.folder(workspace).appending(path: "Questions.sqlite")
+        XCTAssertEqual(sqlite3_open_v2(database.path, &handle, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        let connection = try XCTUnwrap(handle)
+        defer { sqlite3_close(connection) }
+        XCTAssertEqual(sqlite3_exec(connection, "UPDATE faces SET payload=X'00' WHERE id='\(other.id.uuidString)'", nil, nil, nil), SQLITE_OK)
+        do {
+            try await store.change(workspace, previous: original, new: rating, previews: true, reviewDraft: retry)
+            XCTFail("The broken list projection should fail after grade commit")
+        } catch is DecodingError {}
+        let after = try await store.detail(workspace, id: item.id)
+        let scored = try XCTUnwrap(after)
+        XCTAssertEqual(scored.reviews, original.reviews + 1)
+        XCTAssertEqual(scored.attempt, draft.answer)
+        do {
+            try await store.change(workspace, previous: original, new: rating, reviewDraft: retry)
+            XCTFail("A state refresh error must not grade twice")
+        } catch is TutorError {}
+        do {
+            try await store.saveReviewDraft(draft, ticket: retry, sequence: 2)
+            XCTFail("A late write must not resurrect the submitted attempt")
+        } catch is TutorError {}
+        let (_, empty) = try await store.openReviewDraft(workspace, card: scored)
+        XCTAssertNil(empty)
+    }
+
+    func testUnratedReviewDraftCannotReviveAcrossCardEditsOrDeletion() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TutorMistakeStore(root: root)
+        let workspace = "student"
+        let item = TutorMistake(id: UUID(), book: UUID(), bounds: nil, prompt: "x+2=5", reason: "", solution: "3")
+        try await store.change(workspace, previous: nil, new: item)
+        let start = try await store.detail(workspace, id: item.id)
+        let original = try XCTUnwrap(start)
+        let (ticket, _) = try await store.openReviewDraft(workspace, card: original)
+        let old = QuestionReviewDraft(answer: "first pass", ink: nil)
+        try await store.saveReviewDraft(old, ticket: ticket, sequence: 1)
+        var corrected = original
+        corrected.prompt = "x+2=7"
+        try await store.change(workspace, previous: original, new: corrected)
+        let changed = try await store.detail(workspace, id: item.id)
+        try await store.change(workspace, previous: XCTUnwrap(changed), new: original)
+        do {
+            try await store.saveReviewDraft(old, ticket: ticket, sequence: 2)
+            XCTFail("A pending write must not revive when the card text changes back")
+        } catch is TutorError {}
+        let (edited, none) = try await store.openReviewDraft(workspace, card: original)
+        XCTAssertNil(none)
+        try await store.saveReviewDraft(old, ticket: edited, sequence: 1)
+        try await store.change(workspace, previous: original, new: nil)
+        do {
+            try await store.saveReviewDraft(old, ticket: edited, sequence: 2)
+            XCTFail("A deleted card's draft cannot reappear")
+        } catch is TutorError {}
+        let excludedDraft = try await store.detail(workspace, id: item.id)
+        XCTAssertNil(excludedDraft)
     }
 }
