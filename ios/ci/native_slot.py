@@ -16,7 +16,7 @@ import recheck_pair as sensors
 from cached_xcodebuild import report, GIB
 
 ROOT = Path("/Volumes/CI-Storage/Goodnotebility-Simulator-Slots")
-MIN_MEMORY = 2 * GIB
+MIN_MEMORY = GIB
 
 
 def lock_file(root, name):
@@ -71,37 +71,43 @@ def observe(stop):
         stop.wait(19)
 
 
+def enough_memory():
+    try:
+        available, _ = sensors.memory_sample()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"内存采样失败（{type(error).__name__}），稍后重试", flush=True)
+        return False
+    allowed = available >= MIN_MEMORY
+    print(f"估算可用内存 {available // 2**20}/{MIN_MEMORY // 2**20} MiB（实测值/最低值），"
+          f"内存检查{'通过' if allowed else '等待'}", flush=True)
+    return allowed
+
+
 def can_join():
     try:
         idle = sensors.idle_cpu()
-        available, _ = sensors.memory_sample()
         system = shutil.disk_usage(Path.home()).free // GIB
         storage = shutil.disk_usage(ROOT).free // GIB
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"并行资源采样失败（{type(error).__name__}），稍后重试", flush=True)
         return False
-    allowed = system >= 10 and storage >= 30 and idle >= 20 and available >= MIN_MEMORY
-    print(f"第二台 iPad {'放行' if allowed else '等待'}，系统盘 {system}/10 GiB，"
-          f"CI 盘 {storage}/30 GiB，CPU 空闲 {idle}%/20%，"
-          f"估算可用内存 {available // 2**20}/2048 MiB（实测值/最低值）", flush=True)
+    allowed = enough_memory() and system >= 10 and storage >= 30 and idle >= 20
+    print(f"第二份原生任务{'放行' if allowed else '等待'}，系统盘 {system}/10 GiB，"
+          f"CI 盘 {storage}/30 GiB，CPU 空闲 {idle}%/20%（实测值/最低值）", flush=True)
     return allowed
 
 
-def stable(previous, current, pressure):
-    return (pressure == 1 and current is not None and previous is not None
-            and 0 <= current - previous < 256 * 2**20)
-
-
-def admit(start, primary, *, parallel=True):
+def admit(start, primary):
     # The primary owns only primary, even while booting and compiling.
     # The second job holds start until it exits or takes over primary.
     if not take(start):
         print("等待启动锁，已有并行任务或正在检查准入", flush=True)
         return None
     if take(primary):
-        release(start)
-        return "first"
-    if not parallel:
+        if enough_memory():
+            release(start)
+            return "first"
+        release(primary)
         release(start)
         return None
     limit = thermal_limit()
@@ -163,21 +169,10 @@ def main(suite):
     signal.signal(signal.SIGTERM, stop)
     with lock_file(ROOT, "admission") as start, lock_file(ROOT, "primary") as primary:
         began = time.monotonic()
-        previous = None
         while True:
-            try:
-                _, current = sensors.memory_sample()
-                pressure = sensors.pressure_level()
-            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-                pressure, current = None, None
-            parallel = stable(previous, current, pressure)
-            role = admit(start, primary, parallel=parallel)
+            role = admit(start, primary)
             if role:
                 break
-            if not parallel:
-                delta = None if previous is None or current is None else (current - previous) // 2**20
-                print(f"等待主任务结束或内存恢复，压力 {pressure}，本轮换出 {delta} MiB", flush=True)
-            previous = current
             time.sleep(6)
         lane = "未签名设备" if suite == "device" else "单台 iPad"
         report(f"{lane}，主机顺序 {role}，等待 {time.monotonic()-began:.1f} 秒")

@@ -17,6 +17,7 @@ class Pair(unittest.TestCase):
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.thermal = stack.enter_context(patch("native_slot.thermal_limit", return_value=None))
+        self.memory = stack.enter_context(patch("recheck_pair.memory_sample", return_value=(slot.GIB, None)))
         self.locks = [(stack.enter_context(slot.lock_file(self.root, "start")),
                        stack.enter_context(slot.lock_file(self.root, "main"))) for _ in range(3)]
 
@@ -43,18 +44,24 @@ class Pair(unittest.TestCase):
         slot.release(first[1])
         self.assertEqual(slot.admit(*second), "first")
 
-    def test_swap_during_build_or_pressure_serializes_even_if_cpu_is_briefly_idle(self):
-        mib = 2**20
-        self.assertFalse(slot.stable(None, 0, 1))
-        self.assertFalse(slot.stable(0, 0, 2))
-        self.assertFalse(slot.stable(0, 256*mib, 1))
-        self.assertFalse(slot.stable(0, None, 1))
-        self.assertTrue(slot.stable(0, 255*mib, 1))
-        first, second, _ = self.locks
-        self.assertEqual(slot.admit(*first, parallel=False), "first")
-        self.assertIsNone(slot.admit(*second, parallel=False))
-        slot.release(first[1])
-        self.assertEqual(slot.admit(*second, parallel=False), "first")
+    @patch("native_slot.shutil.disk_usage", return_value=Mock(free=32 * slot.GIB))
+    @patch("recheck_pair.idle_cpu", return_value=80)
+    @patch("recheck_pair.pressure_level", return_value=2)
+    def test_available_memory_alone_gates_memory_even_with_swap_or_pressure(self, level, cpu, disk):
+        first, second, third = self.locks
+        self.memory.return_value = (slot.GIB - 1, None)
+        self.assertIsNone(slot.admit(*first))
+        self.memory.return_value = (slot.GIB, None)
+        self.assertEqual(slot.admit(*second), "first")
+        self.memory.return_value = (slot.GIB - 1, 0)
+        self.assertIsNone(slot.admit(*first))
+        self.memory.return_value = (slot.GIB, 874 * 2**20)
+        self.assertEqual(slot.admit(*third), "second")
+        level.assert_not_called()
+        self.assertIsNone(slot.admit(*first))
+        slot.release(third[0])
+        slot.release(second[1])
+        self.assertEqual(slot.admit(*first), "first")
 
     @patch("native_slot.subprocess.Popen")
     def test_device_never_exports_or_starts_an_ipad(self, popen):
@@ -80,7 +87,7 @@ class Pair(unittest.TestCase):
     @patch("recheck_pair.idle_cpu")
     @patch("recheck_pair.memory_sample")
     def test_only_four_live_limits_gate_concurrency(self, memory, cpu, level, disk):
-        limits = [10 * slot.GIB, 30 * slot.GIB, 20, 2 * slot.GIB]
+        limits = [10 * slot.GIB, 30 * slot.GIB, 20, slot.GIB]
         for low in (None, 0, 1, 2, 3):
             with self.subTest(low=low):
                 values = limits.copy()
@@ -104,6 +111,11 @@ class Pair(unittest.TestCase):
             slot.guard(256 * 2**20)
         sample.return_value = (2 * slot.GIB, 256 * 2**20)
         self.assertEqual(slot.guard(0), 256 * 2**20)
+        sample.return_value = (slot.GIB, 256 * 2**20)
+        self.assertEqual(slot.guard(0), 256 * 2**20)
+        sample.return_value = (slot.GIB - 1, 256 * 2**20)
+        with self.assertRaisesRegex(RuntimeError, "内存保护"):
+            slot.guard(0)
 
     @patch("subprocess.check_output")
     def test_vm_stats_and_cpu_use_actual_page_size_and_second_sample(self, probe):

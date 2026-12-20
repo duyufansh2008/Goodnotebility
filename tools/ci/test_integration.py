@@ -132,6 +132,30 @@ class Integration(unittest.TestCase):
             q.snapshot.side_effect = [rows, rows, {328: rows[328], 330: dict(rows[330], headRefOid=AB)}]
             self.assertEqual(ci.refresh_front(BASE, rows, self.prior, record)[1]["reason"], "withdrawn_or_updated")
 
+    @patch("batch_queue.time.sleep")
+    @patch("batch_queue.subprocess.check_output")
+    def test_50648113501_transient_read_retries_stop_before_writes(self, get, sleep):
+        path = "actions/runs/50641476040/artifacts?name=ios-verdict-v1"
+        tls = subprocess.CalledProcessError(1, "gh", stderr=b"net/http: TLS handshake timeout")
+        get.side_effect = [tls, subprocess.TimeoutExpired("gh", 30), b'{"artifacts":[]}']
+        self.assertEqual(ci.read(path), {"artifacts": []})
+        self.assertEqual([c.args for c in sleep.call_args_list], [(1,), (2,)])
+        self.assertEqual(get.call_count, 3)
+        get.reset_mock()
+        get.side_effect = tls
+        with self.assertRaises(subprocess.CalledProcessError):
+            ci.read(path)
+        self.assertEqual(get.call_count, 3)
+        get.reset_mock()
+        get.side_effect = subprocess.CalledProcessError(1, "gh", stderr=b"HTTP 403")
+        with self.assertRaises(subprocess.CalledProcessError):
+            ci.read(path)
+        get.assert_called_once()
+        with patch.object(q.subprocess, "run", side_effect=tls) as post:
+            with self.assertRaises(subprocess.CalledProcessError):
+                q.post(BASE, "pending", "msg", 100)
+            post.assert_called_once()
+
     def test_refresh_success_timeout_conflict_and_retry(self):
         rows, rest = self.stale_front()
         record = ci.evaluate(BASE, rows, self.prior)

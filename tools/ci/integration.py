@@ -22,7 +22,7 @@ OWNER = REPO.split("/")[0]
 
 
 def read(path, *, binary=False):
-    raw = subprocess.check_output(["gh", "api", "repos/" + REPO + "/" + path], timeout=30)
+    raw = queue.read_api(["repos/" + REPO + "/" + path], timeout=30)
     return raw if binary else json.loads(raw)
 
 

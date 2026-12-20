@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 from batch_rules import NOTES, policy, urgent
 from merge_batch import need, oid
@@ -81,13 +82,30 @@ class BaselineChanged(Exception):
     pass
 
 
+def read_api(args, timeout):
+    """Retry transient transport errors on queue reads only. Never replay a status write."""
+    for retry in range(3):
+        try:
+            return subprocess.check_output(["gh", "api", *args], timeout=timeout, stderr=subprocess.PIPE)
+        except subprocess.TimeoutExpired:
+            if retry == 2:
+                raise
+        except subprocess.CalledProcessError as error:
+            if retry == 2 or not re.search(
+                    rb"TLS handshake timeout|i/o timeout|connection reset by peer|HTTP 50[234]\b",
+                    error.stderr or b"", re.I):
+                raise
+        print(f"读取队列时连接中断，准备重试 {retry + 1}/2。", file=sys.stderr)
+        time.sleep(retry + 1)
+
+
 def snapshot(base):
     cursor, rows = None, {}
     while True:
-        args = ["gh", "api", "graphql", "-f", "query=" + QUERY]
+        args = ["graphql", "-f", "query=" + QUERY]
         if cursor:
             args += ["-f", "cursor=" + cursor]
-        data = json.loads(subprocess.check_output(args, timeout=40))
+        data = json.loads(read_api(args, timeout=40))
         need(not data.get("errors"), "incomplete PR snapshot")
         repo = data["data"]["repository"]
         need(repo["isPrivate"], "private repository only")
