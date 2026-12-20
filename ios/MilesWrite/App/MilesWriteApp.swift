@@ -461,6 +461,14 @@ struct WritingDesk: View {
         reading = true
     }
 
+    var notebookPDFExportSurface: NotebookPDFExportSurface {
+        // These inline surfaces can already coexist with the Files menu. Keep
+        // their current state rather than closing them or rejecting that route.
+        .init(tutorVisible: tutorVisible, tutorCollapsed: tutorCollapsed, staged: staged?.id,
+              offeredPDF: importedPDFChoice?.block.id, pendingPDF: pendingPDFPages?.selection.id,
+              inlineSheet: sheetInPlace?.id)
+    }
+
     func ownsNotebookPDFExport(_ ticket: NotebookPDFExportTicket) -> Bool {
         phase == .active && UIApplication.shared.isProtectedDataAvailable &&
             !account.workspaceLocked && library.workspaceIsReadable &&
@@ -469,9 +477,9 @@ struct WritingDesk: View {
             ticket.canvas == library.canvasID && ticket.book == book.id && ticket.directory == book.directory &&
             ticket.book == library.current.id && ticket.directory == library.current.directory &&
             board.ready && !board.typingOnCanvas && !showLibrary && panel == nil && sharing == nil &&
-            !showSettings && !reading && !showQuestions && !tutorVisible && !pickingPhoto &&
-            !rename && !filesOpen && graphLaunch == nil && sheetInPlace == nil &&
-            fileImportSelection == nil && staged == nil && importedPDFChoice == nil && pendingPDFPages == nil
+            !showSettings && !reading && !showQuestions && !pickingPhoto &&
+            !rename && !filesOpen && graphLaunch == nil &&
+            fileImportSelection == nil && ticket.surface == notebookPDFExportSurface
     }
 
     private func ownsReader(_ ticket: ReaderTicket?) -> Bool {
@@ -871,13 +879,13 @@ struct WritingDesk: View {
             }
             .onChange(of: book.name) { _, _ in bindSync() }
             .onChange(of: staged?.id) { _, _ in placementPoint = nil }
-            .onChange(of: panel != nil || showSettings || tutorVisible || showQuestions || showLibrary || filesOpen || reading || graphLaunch != nil || board.palette) { _, covered in
-                if covered {
-                    board.finishCanvasText()
-                    if let export = notebookPDFExport, !ownsNotebookPDFExport(export.ticket) {
-                        cancelNotebookPDFExport()
-                    }
+            .onChange(of: notebookPDFExport.map { ownsNotebookPDFExport($0.ticket) }) { _, owns in
+                if owns == false, let export = notebookPDFExport, !ownsNotebookPDFExport(export.ticket) {
+                    cancelNotebookPDFExport()
                 }
+            }
+            .onChange(of: panel != nil || showSettings || tutorVisible || showQuestions || showLibrary || filesOpen || reading || graphLaunch != nil || board.palette) { _, covered in
+                if covered { board.finishCanvasText() }
             }
             .onChange(of: board.openSelected) { _, open in
                 if open { board.openSelected = false; openBlock() }

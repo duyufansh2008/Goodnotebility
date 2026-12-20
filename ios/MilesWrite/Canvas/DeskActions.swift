@@ -23,6 +23,15 @@ enum ExternalEditableBackupAdmission: Equatable {
     }
 }
 
+struct NotebookPDFExportSurface: Equatable {
+    let tutorVisible: Bool
+    let tutorCollapsed: Bool
+    let staged: String?
+    let offeredPDF: String?
+    let pendingPDF: UUID?
+    let inlineSheet: String?
+}
+
 struct NotebookPDFExportTicket: Equatable {
     let id = UUID()
     let book: UUID
@@ -30,6 +39,7 @@ struct NotebookPDFExportTicket: Equatable {
     let workspace: String
     let generation: UInt64
     let canvas: String
+    let surface: NotebookPDFExportSurface
 }
 
 struct NotebookPDFExportProgress {
@@ -846,14 +856,18 @@ extension WritingDesk {
     func sharePDF() {
         guard board.ready else { return }
         perform {
-            let scope = try NotebookPDFExport.scope(pages: board.pages, selected: board.activeBlock)
-            switch scope {
-            case let .notebook(pages):
+            let requestedNotebook = board.pages != nil
+            if requestedNotebook {
                 guard !busy else { return }
                 board.finishCanvasText()
-                beginNotebookPDFExport(board.scene, pages: pages)
+            }
+            let scope = try NotebookPDFExport.scope(pages: board.pages, selected: board.activeBlock)
+            let scene = board.scene
+            switch scope {
+            case let .notebook(pages):
+                beginNotebookPDFExport(scene, pages: pages)
             case let .attachment(item):
-                let scene = board.scene
+                guard !requestedNotebook else { throw DocumentError.invalid }
                 try shareFile("pdf") { url in
                     let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
                                                          above: Documents.blocksAbove(item.id, in: scene.blocks))
@@ -867,7 +881,7 @@ extension WritingDesk {
         guard !busy, notebookPDFExport == nil else { return }
         let ticket = NotebookPDFExportTicket(book: book.id, directory: book.directory,
                                               workspace: library.workspace, generation: account.generation,
-                                              canvas: library.canvasID)
+                                              canvas: library.canvasID, surface: notebookPDFExportSurface)
         guard ownsNotebookPDFExport(ticket) else { return }
         let title = book.name
         notebookPDFExport = NotebookPDFExportProgress(ticket: ticket, total: pages.sheets.count)
