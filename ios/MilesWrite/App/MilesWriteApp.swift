@@ -281,6 +281,13 @@ struct WritingDesk: View {
     @State var confirmLessonExport = false
     @State var sharing: URL?
     @State var reading = false
+    private struct ReaderTicket: Equatable {
+        let id = UUID()
+        let workspace: String
+        let generation: UInt64
+        let file: URL
+    }
+    @State private var readerTicket: ReaderTicket?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multipleWindows
     @State var pickingPhoto = false
@@ -306,6 +313,28 @@ struct WritingDesk: View {
     private var readerReference: ((BoardBlock) -> Void)? {
         guard multipleWindows, UIDevice.current.userInterfaceIdiom == .pad else { return nil }
         return { item in openReference(item) }
+    }
+
+    func presentReader(_ item: BoardBlock) throws {
+        guard !account.workspaceLocked, library.workspaceIsReadable,
+              library.current.id == book.id, library.current.directory == book.directory
+        else { throw ReaderMarkupCommitError.stale }
+        pending = try board.beginReading(item)
+        readerTicket = ReaderTicket(workspace: library.workspace, generation: account.generation, file: book.store.url)
+        reading = true
+    }
+
+    private func ownsReader(_ ticket: ReaderTicket?) -> Bool {
+        guard let ticket, readerTicket == ticket else { return false }
+        return !account.workspaceLocked && library.workspaceIsReadable &&
+            ticket.generation == account.generation && ticket.workspace == library.workspace &&
+            ticket.file == book.store.url && library.current.id == book.id && library.current.directory == book.directory
+    }
+
+    private func closeUnownedReader() {
+        guard readerTicket != nil, !ownsReader(readerTicket) else { return }
+        readerTicket = nil
+        reading = false
     }
 
     private func openReference(_ item: BoardBlock) {
@@ -442,9 +471,12 @@ struct WritingDesk: View {
                 board.viewIfLoaded?.setNeedsLayout()
                 cancelFileBackup()
                 discardPendingPDFPages()
+                closeUnownedReader()
             }
             .onChange(of: library.canvasID) { _, _ in discardPendingPDFPages() }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
+            .onChange(of: library.workspace) { _, _ in closeUnownedReader() }
+            .onChange(of: library.workspaceIsReadable) { _, _ in closeUnownedReader() }
             .onReceive(library.$current) { current in
                 if current.id != book.id || current.directory != book.directory { cancelDeskFileImport() }
             }
@@ -471,6 +503,7 @@ struct WritingDesk: View {
                     openingFile = nil
                     board.voice.leave()
                     panel = nil
+                    readerTicket = nil
                     reading = false
                     showSettings = false
                     sharing = nil
@@ -493,15 +526,20 @@ struct WritingDesk: View {
             .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
             .fullScreenCover(isPresented: $reading, onDismiss: {
-                if library.current.id == book.id { board.finishReading(pending) }
+                if ownsReader(readerTicket) { board.finishReading(pending) }
+                readerTicket = nil
             }) {
-                DocumentReader(block: $pending, book: book, drawing: PKDrawing(),
-                               reference: readerReference,
-                               commitMarkup: { saved in
-                    guard library.current.id == book.id, !account.workspaceLocked else { return }
-                    board.endReading(saved)
-                    board.save()
-                })
+                let ticket = readerTicket
+                if ownsReader(ticket) {
+                    DocumentReader(block: $pending, book: book, drawing: PKDrawing(),
+                                   reference: readerReference,
+                                   commitMarkup: { page, ink in
+                        guard reading, ownsReader(ticket) else { throw ReaderMarkupCommitError.stale }
+                        try board.commitReaderMarkup(from: page, ink: ink)
+                    })
+                } else {
+                    Color(uiColor: .systemBackground).ignoresSafeArea()
+                }
             }
             .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images, preferredItemEncoding: .current)
             .onChange(of: photo) { _, item in
