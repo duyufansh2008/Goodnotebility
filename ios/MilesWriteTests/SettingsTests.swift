@@ -1100,4 +1100,13 @@ extension SettingsTests {
         XCTAssertEqual(DeskDriveFeedback(conflict: false, paused: true, syncing: true), .paused)
         XCTAssertEqual(DeskDriveFeedback(conflict: true, paused: true, syncing: true), .attention)
     }
+
+    func testInstalledReleaseComparisonRequiresARealReleaseNotMainActivity() {
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.8.6", released: nil), .unknown)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "dev", released: "1.8.6"), .unknown)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.8.6", released: "main"), .unknown)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.8.6", released: "1.8.6"), .current)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.8.9", released: "1.8.10"), .available)
+        XCTAssertEqual(InstalledReleaseComparison.compare(installed: "1.9.0", released: "1.8.99"), .ahead)
+    }
 }

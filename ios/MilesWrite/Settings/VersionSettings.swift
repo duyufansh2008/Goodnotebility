@@ -204,6 +204,22 @@ private final class UpdateNotice: ObservableObject {
     }
 }
 
+/// Compares only a checked formal release with this installation; main-branch
+/// commits and even a verified PR count are not evidence of an installable update.
+enum InstalledReleaseComparison: String {
+    case unknown = "尚未核实"
+    case current = "与上次核实的正式版相同。"
+    case available = "上次核实时有更新的正式版。"
+    case ahead = "当前安装版本高于上次核实的正式版。"
+
+    static func compare(installed: String, released: String?) -> Self {
+        guard let released, let local = ReleaseNoticeFeed.version(installed),
+              let remote = ReleaseNoticeFeed.version(released) else { return .unknown }
+        if local == remote { return .current }
+        return local.lexicographicallyPrecedes(remote) ? .available : .ahead
+    }
+}
+
 @MainActor
 struct VersionSettings: View {
     @ObservedObject private var model = UpdateNotice.shared
@@ -213,6 +229,16 @@ struct VersionSettings: View {
         SettingsCard("版本更新") {
             LabeledContent(settingText("当前版本"),
                            value: "\(model.version) (\(model.build))")
+            LabeledContent(settingText("最新正式版"), value: model.result?.version ?? settingText("尚未核实"))
+            if let saved = model.result {
+                Text(settingText(InstalledReleaseComparison.compare(installed: model.version, released: saved.version).rawValue))
+                    .font(.subheadline)
+                LabeledContent(settingText("版本上次检查")) {
+                    Text(saved.releaseCheckedAt.formatted(date: .abbreviated, time: .shortened))
+                }.font(.footnote).foregroundStyle(.secondary)
+            }
+            if let issue = model.issue { Text(settingText(issue)).font(.footnote).foregroundStyle(.secondary) }
+            Divider()
             Button { showingPRs = true } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
@@ -228,17 +254,11 @@ struct VersionSettings: View {
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityIdentifier("open-main-pr-gap")
-            Divider()
-            LabeledContent(settingText("最新正式版"), value: model.result?.version ?? "—")
-            LabeledContent(settingText("正式版比此安装包多出的 PR"),
-                           value: model.result?.verified?.value.formatted() ?? "—")
-            Text(settingText(model.explanation)).font(.footnote).foregroundStyle(.secondary)
-            if let issue = model.issue { Text(settingText(issue)).font(.footnote).foregroundStyle(.secondary) }
-            if let saved = model.result {
-                LabeledContent(settingText("版本上次检查")) {
-                    Text(saved.releaseCheckedAt.formatted(date: .abbreviated, time: .shortened))
-                }.font(.footnote).foregroundStyle(.secondary)
-                if let count = saved.verified {
+            DisclosureGroup(settingText("正式版比较详情")) {
+                LabeledContent(settingText("正式版比此安装包多出的 PR"),
+                               value: model.result?.verified?.value.formatted() ?? settingText("尚未核实"))
+                Text(settingText(model.explanation)).font(.footnote).foregroundStyle(.secondary)
+                if let count = model.result?.verified {
                     LabeledContent(settingText("正式版 PR 上次核实")) {
                         Text(count.verifiedAt.formatted(date: .abbreviated, time: .shortened))
                     }.font(.footnote).foregroundStyle(.secondary)
