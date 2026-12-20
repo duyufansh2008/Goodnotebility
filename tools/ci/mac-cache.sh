@@ -40,7 +40,13 @@ check_space() {
     exit 1
   fi
 }
-check_space "$HOME" "System volume" 14
+slots=1
+system_min=14
+if [[ "$1" == simulator && ${MILES_SIM_POOL:-} == true ]]; then
+  slots=2
+  system_min=10
+fi
+check_space "$HOME" "System volume" "$system_min"
 check_space "$volume" "CI volume" 20
 case "$1" in
   device|simulator|web)
@@ -61,8 +67,6 @@ echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
 case "$1" in
   simulator|device|inventory|split)
-    slots=1
-    if [[ "$1" == simulator && ${MILES_SIM_POOL:-} == true ]]; then slots=2; fi
     python3 tools/ci/mac_host_preflight.py --work-volume "$root" --host-job-slots "$slots" --simulators-per-runner 1 \
       --xcode-build 27C47 --sdk-version 27.3 --sdk-build 24C60
     xcode="$root/Xcode-27C47"

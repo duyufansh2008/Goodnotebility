@@ -20,24 +20,24 @@ class Pair(unittest.TestCase):
                        stack.enter_context(slot.lock_file(self.root, "main"))) for _ in range(3)]
 
     @patch("native_slot.can_join", return_value=True)
-    def test_wait_during_build_then_admit_exactly_one_sibling(self, can_join):
+    def test_admit_one_sibling_during_build_and_reuse_freed_slot(self, can_join):
         first, second, third = self.locks
         self.assertEqual(slot.admit(*first), "first")
-        self.assertIsNone(slot.admit(*second))
         can_join.assert_not_called()
-        slot.release(first[0])
         self.assertEqual(slot.admit(*second), "second")
         self.assertIsNone(slot.admit(*third))
         slot.release(first[1])
-        self.assertIsNone(slot.admit(*third))
-        slot.release(second[0])
-        self.assertEqual(slot.admit(*third), "first")
+        with patch("native_slot.subprocess.Popen") as popen:
+            child = popen.return_value
+            child.wait.side_effect = [slot.subprocess.TimeoutExpired("test", 5), 0]
+            self.assertEqual(slot.supervise("second", *second, "full"), 0)
+        self.assertEqual(slot.admit(*third), "second")
+        self.assertEqual(can_join.call_count, 2)
 
     @patch("native_slot.can_join", return_value=False)
     def test_waiter_becomes_primary_on_release_even_under_pressure(self, _):
         first, second, _ = self.locks
         self.assertEqual(slot.admit(*first), "first")
-        slot.release(first[0])
         self.assertIsNone(slot.admit(*second))
         slot.release(first[1])
         self.assertEqual(slot.admit(*second), "first")
@@ -48,38 +48,42 @@ class Pair(unittest.TestCase):
             slot.lock_file(self.root, "alias")
 
     @patch("native_slot.shutil.disk_usage")
-    @patch("recheck_pair.pressure_level")
-    @patch("recheck_pair.idle_cpu", return_value=90)
-    @patch("recheck_pair.memory_sample", return_value=(0, 0))
-    def test_pressure_swap_cpu_and_space_all_gate_concurrency(self, memory, cpu, level, disk):
-        disk.return_value.free = 100 * slot.GIB
-        level.return_value = 1
-        self.assertTrue(slot.can_join())
-        level.return_value = 2
-        self.assertFalse(slot.can_join())
-        level.return_value = 1
-        cpu.return_value = 30
-        self.assertFalse(slot.can_join())
-        cpu.return_value = 80
-        memory.side_effect = [(0, 0), (0, 5 * 2**20)]
-        self.assertFalse(slot.can_join())
-        disk.return_value.free = 31 * slot.GIB
+    @patch("recheck_pair.pressure_level", return_value=4)
+    @patch("recheck_pair.idle_cpu")
+    @patch("recheck_pair.memory_sample")
+    def test_only_four_live_limits_gate_concurrency(self, memory, cpu, level, disk):
+        limits = [10 * slot.GIB, 30 * slot.GIB, 20, 2 * slot.GIB]
+        for low in (None, 0, 1, 2, 3):
+            with self.subTest(low=low):
+                values = limits.copy()
+                if low is not None:
+                    values[low] -= 0.01 if low == 2 else 1
+                disk.side_effect = [Mock(free=values[0]), Mock(free=values[1])]
+                cpu.return_value = values[2]
+                memory.return_value = (values[3], 512 * 2**20)
+                self.assertEqual(slot.can_join(), low is None)
+        level.assert_not_called()
+        memory.side_effect = ValueError("missing sample")
         self.assertFalse(slot.can_join())
 
     @patch("recheck_pair.memory_sample", return_value=(0, 256 * 2**20))
     @patch("recheck_pair.pressure_level", return_value=2)
-    def test_swap_burst_stops_secondary(self, level, sample):
+    def test_only_stop_secondary_in_an_emergency_below_memory_floor(self, level, sample):
         with self.assertRaisesRegex(RuntimeError, "内存保护"):
             slot.guard(0)
         level.return_value = 4
         with self.assertRaisesRegex(RuntimeError, "内存保护"):
             slot.guard(256 * 2**20)
+        sample.return_value = (2 * slot.GIB, 256 * 2**20)
+        self.assertEqual(slot.guard(0), 256 * 2**20)
 
     @patch("subprocess.check_output")
     def test_vm_stats_and_cpu_use_actual_page_size_and_second_sample(self, probe):
         probe.return_value = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
                               "Pages free:    1024.\nFile-backed pages:    65536.\nSwapouts:    6.\n")
         self.assertEqual(pair.memory_sample(), ((1024 + 65536) * 16384, 6 * 16384))
+        probe.return_value = probe.return_value.split("Swapouts")[0]
+        self.assertEqual(pair.memory_sample(), ((1024 + 65536) * 16384, None))
         probe.return_value = "CPU usage: 5% user, 5% sys, 90% idle\nCPU usage: 22% user, 16% sys, 62.0% idle\n"
         self.assertEqual(pair.idle_cpu(), 62)
 
