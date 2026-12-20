@@ -730,7 +730,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func restore() {
-        guard !ready, !restoring, status != .unreadable else { return }
+        // Explicit retry can read again; automatic layout restores still stop on an error.
+        guard !ready, !restoring else { return }
         restoring = true
         defer { restoring = false }
         do {
