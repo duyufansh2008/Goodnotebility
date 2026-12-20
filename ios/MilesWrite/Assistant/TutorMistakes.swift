@@ -105,6 +105,7 @@ actor TutorMistakeStore {
     init(root: URL = .applicationSupportDirectory) { self.root = root }
 
     private var database: (String, QuestionLedger)?
+    private var reviewSessions = [QuestionReviewTicket.Route: (ticket: QuestionReviewTicket, lastWrite: UInt64)]()
     func ledger(_ scope: String) throws -> QuestionLedger {
         if let database, database.0 == scope { return database.1 }
         let next = try QuestionLedger(folder: folder(scope))
@@ -135,6 +136,53 @@ actor TutorMistakeStore {
         try ledger(scope).cards().sorted { $0.due < $1.due }
     }
 
+    func openReviewDraft(_ scope: String, card: TutorMistake,
+                         access: QuestionReviewAccess = QuestionReviewAccess()) async throws -> (QuestionReviewTicket, QuestionReviewDraft?) {
+        try Task.checkCancellation()
+        guard await access.admitsCurrentOwner() else { throw CancellationError() }
+        try Task.checkCancellation()
+        let route = QuestionReviewTicket.Route(workspace: scope, card: card.id)
+        let db = try ledger(scope)
+        let result = try db.transaction {
+            guard access.isAllowed else { throw CancellationError() }
+            guard let revision = try db.reviewRevision(card.id, matching: card) else { throw changedReview() }
+            let ticket = QuestionReviewTicket(route: route, revision: revision, session: UUID(), access: access)
+            return (ticket, try db.reviewDraft(ticket))
+        }
+        guard access.isAllowed else { throw CancellationError() }
+        if let previous = reviewSessions[route]?.ticket, previous.access !== access { previous.access.revoke() }
+        reviewSessions[route] = (result.0, 0)
+        return result
+    }
+
+    func saveReviewDraft(_ value: QuestionReviewDraft, ticket: QuestionReviewTicket, sequence: UInt64) async throws {
+        try Task.checkCancellation()
+        guard await ticket.access.admitsCurrentOwner() else { throw changedReview() }
+        try Task.checkCancellation()
+        guard ticket.access.isAllowed, let active = reviewSessions[ticket.route], active.ticket == ticket else { throw changedReview() }
+        guard sequence > active.lastWrite else { return }
+        let db = try ledger(ticket.route.workspace)
+        try db.transaction {
+            guard try db.reviewRevision(ticket.route.card) == ticket.revision, ticket.access.isAllowed
+            else { throw changedReview() }
+            // Once this write starts it can only affect the authorized old
+            // workspace, never whichever account subsequently becomes active.
+            try db.putReviewDraft(value, ticket: ticket)
+        }
+        reviewSessions[ticket.route] = (ticket, sequence)
+    }
+
+    func closeReviewDraft(_ ticket: QuestionReviewTicket) {
+        if reviewSessions[ticket.route]?.ticket == ticket {
+            ticket.access.revoke()
+            reviewSessions[ticket.route] = nil
+        }
+    }
+
+    private func changedReview() -> TutorError {
+        TutorError(String(localized: "题目已更改。请回到题目本重新打开。"))
+    }
+
     // The manual quick-save entry always creates its own card. Undo can only
     // remove that exact unchanged card; it must never remove a deduplicated original.
     func collectSelection(_ card: TutorMistake, scope: String, image: Data) throws -> TutorMistake {
@@ -160,11 +208,19 @@ actor TutorMistakeStore {
 
     @discardableResult
     func change(_ scope: String, previous: TutorMistake?, new: TutorMistake?, image: Data? = nil,
-                photo: QuestionPicture? = nil, previews: Bool = false) throws -> [TutorMistake] {
+                photo: QuestionPicture? = nil, previews: Bool = false,
+                reviewDraft: QuestionReviewTicket? = nil) async throws -> [TutorMistake] {
+        if let reviewDraft, !(await reviewDraft.access.admitsCurrentOwner()) { throw changedReview() }
         let db = try ledger(scope)
         try db.transaction {
             guard let id = previous?.id ?? new?.id, try db.cards(id: id).first == previous, new == nil || new?.id == id
             else { throw TutorError("这道题已保存或已更改，请重新打开错题本。") }
+            if let ticket = reviewDraft {
+                guard let previous, let new, new.reviews == previous.reviews + 1,
+                      ticket.route.workspace == scope, ticket.route.card == id,
+                      reviewSessions[ticket.route]?.ticket == ticket,
+                      try db.reviewRevision(id) == ticket.revision, ticket.access.isAllowed else { throw changedReview() }
+            }
             if let new {
                 guard !new.prompt.tutorTrim.isEmpty,
                       new.prompt.utf16.count <= 1800, new.reason.utf16.count <= 800,
@@ -172,19 +228,37 @@ actor TutorMistakeStore {
                       new.attempt.utf16.count <= 1200 else { throw TutorError("请精简题目或清理旧卡片。") }
                 var pictures = image.map { [QuestionPicture(data: $0, kind: .ink)] } ?? []
                 if let photo { pictures.append(photo) }
+                if let reviewDraft, !reviewDraft.access.isAllowed { throw changedReview() }
                 let saved = try db.saveUnique(new, pictures: pictures, historical: previous != nil)
                 if previous == nil, new.origin.turn == new.id {
                     try db.mark("turn-" + new.id.uuidString, id: saved)
                 }
             } else { try db.remove(id) }
+            if let reviewDraft { try db.removeReviewDraft(reviewDraft) }
         }
-        return try previews ? db.previews() : read(scope)
+        // The score and draft consumption already committed together, even if
+        // refreshing the catalog fails. A later edit cannot revive this attempt.
+        if let reviewDraft { closeReviewDraft(reviewDraft) }
+        do { return try previews ? db.previews() : read(scope) }
+        catch {
+            if reviewDraft != nil { throw QuestionReviewRefreshFailure.ratingRecorded }
+            throw error
+        }
+    }
+}
+
+enum QuestionReviewRefreshFailure: LocalizedError, Equatable {
+    case ratingRecorded
+
+    var errorDescription: String? {
+        String(localized: "评分已保存，但暂时无法刷新列表。请重新打开后查看。")
     }
 }
 
 struct TutorMistakeBook: View {
     let page: TutorPracticeSheet
     @ObservedObject var library: Library
+    @ObservedObject var account: CloudAccount
     let locate: ((SearchHit) -> Void)?
     let compose: (String) -> Void
 
@@ -223,10 +297,13 @@ struct TutorMistakeBook: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                if selection.isEmpty {
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                }
             }
             .navigationBarTitleDisplayMode(.inline)
         }
+        .interactiveDismissDisabled(!selection.isEmpty)
         .disabled(busy || workspace == nil)
         .task {
             let scope = library.workspace
@@ -238,6 +315,8 @@ struct TutorMistakeBook: View {
             } catch { self.error = error.localizedDescription }
         }
         .onChange(of: library.workspace) { _, _ in dismiss() }
+        .onChange(of: account.generation) { _, _ in dismiss() }
+        .onChange(of: account.workspaceLocked) { _, locked in if locked { dismiss() } }
         .alert("错题本", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("完成") { if workspace == nil { dismiss() } }
         } message: { Text(verbatim: error ?? "") }
@@ -303,9 +382,11 @@ struct TutorMistakeBook: View {
         .searchable(text: $query, prompt: "搜索题目、知识点或错因")
         .navigationDestination(for: UUID.self) { id in
             if let card = cards.first(where: { $0.id == id }), let workspace {
-                TutorCardReview(card: card, workspace: workspace, locate: locate == nil ? nil : { open(card) },
+                TutorCardReview(card: card, workspace: workspace, library: library, account: account,
+                                locate: locate == nil ? nil : { open(card) },
                                 variation: { if workspace == library.workspace { dismiss(); compose(card.variant) } },
-                                save: { updated in store(card, updated) }, remove: { store(card, nil) })
+                                save: { updated, draft in store(card, updated, reviewDraft: draft) }, remove: { store(card, nil) },
+                                closeLabel: "返回", close: { if selection.last == card.id { selection.removeLast() } })
                     .id(id)
             }
         }
@@ -323,18 +404,29 @@ struct TutorMistakeBook: View {
         locate?(hit)
     }
 
-    private func store(_ before: TutorMistake?, _ next: TutorMistake?, _ image: Data? = nil) {
-        guard let workspace, workspace == library.workspace, !busy else { return }
+    private func store(_ before: TutorMistake?, _ next: TutorMistake?, _ image: Data? = nil,
+                       reviewDraft: QuestionReviewTicket? = nil) {
+        guard let workspace, workspace == library.workspace, !account.workspaceLocked, !busy else { return }
+        let generation = account.generation
         busy = true
         Task {
             defer { busy = false }
+            guard library.workspace == workspace, account.generation == generation, !account.workspaceLocked else { return }
             do {
-                let list = try await TutorMistakeStore.shared.change(workspace, previous: before, new: next, image: image)
-                guard library.workspace == workspace else { return }
+                let list = try await TutorMistakeStore.shared.change(workspace, previous: before, new: next,
+                                                                   image: image, reviewDraft: reviewDraft)
+                guard library.workspace == workspace, account.generation == generation, !account.workspaceLocked else { return }
                 cards = list
                 selection = []
                 if case .save = page { dismiss() }
-            } catch { self.error = error.localizedDescription }
+            } catch let receipt as QuestionReviewRefreshFailure {
+                guard library.workspace == workspace, account.generation == generation, !account.workspaceLocked else { return }
+                selection = []
+                self.error = receipt.localizedDescription
+            } catch {
+                guard library.workspace == workspace, account.generation == generation, !account.workspaceLocked else { return }
+                self.error = error.localizedDescription
+            }
         }
     }
 }
@@ -420,24 +512,116 @@ private struct TutorMistakeEditor: View {
     }
 }
 
+@MainActor
+private enum QuestionReviewDraftWrites {
+    private struct Pending {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
+
+    private static var pending = [QuestionReviewTicket.Route: Pending]()
+
+    static func wait(for route: QuestionReviewTicket.Route) async {
+        await pending[route]?.task.value
+    }
+
+    static func enqueue(_ route: QuestionReviewTicket.Route, _ write: @escaping @MainActor () async -> Void) {
+        let previous = pending[route]?.task
+        let id = UUID()
+        pending[route] = Pending(id: id, task: Task {
+            await previous?.value
+            await write()
+            if pending[route]?.id == id { pending[route] = nil }
+        })
+    }
+}
+
 struct TutorCardReview: View {
     let card: TutorMistake
     let workspace: String
+    @ObservedObject var library: Library
+    @ObservedObject var account: CloudAccount
     let locate: (() -> Void)?
     let variation: () -> Void
-    let save: (TutorMistake) -> Void
+    let save: (TutorMistake, QuestionReviewTicket) -> Void
     let remove: () -> Void
+    let closeLabel: LocalizedStringKey
+    let close: () -> Void
     var sourceAction: ((QuestionSource) -> Void)?
     var listen: (() -> Void)?
     var sourceTitle: ((QuestionSource) -> String)?
 
     @State private var revealed = false
     @State private var scratch = PKCanvasView()
+    @State private var input = QuestionReviewInput()
     @State private var attempt = ""
+    @State private var inputStillFinishing = false
+    @State private var offerLeavingWithSavedDraft = false
+    @State private var pendingDeparture: (@MainActor () -> Void)?
+    @State private var inkPending = false
+    @State private var keyboardComposing = false
     @State private var photos = [QuestionPicture]()
     @State private var zoomed: QuestionPicture?
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var openedGeneration: UInt64?
+    @State private var revoked = false
+    @State private var draftLoaded = false
+    @State private var draftFailed = false
+    @State private var leavingDraft = false
+    @State private var draftAccess: QuestionReviewAccess?
+    @State private var draftTicket: QuestionReviewTicket?
+    @State private var draftDelay: Task<Void, Never>?
+    @State private var draftSequence: UInt64 = 0
+    @State private var lastEnqueued: QuestionReviewDraft?
+    @State private var confirmedDraft: QuestionReviewDraft?
+    @State private var requestingGrade = false
+
+    private var draftRoute: QuestionReviewTicket.Route { .init(workspace: workspace, card: card.id) }
+    private var mayUseDraft: Bool {
+        guard !revoked, workspace == library.workspace, openedGeneration == account.generation,
+              !account.workspaceLocked, library.workspaceIsReadable, UIApplication.shared.isProtectedDataAvailable else { return false }
+        if workspace.isEmpty { return account.subject.isEmpty || account.visitingGuest }
+        return account.inAccountWorkspace && workspace == Library.key(account.subject)
+    }
 
     var body: some View {
+        reviewContents
+        .task(id: draftRoute) {
+            await loadDraft()
+            if mayUseDraft, let list = try? await TutorMistakeStore.shared.pictures(workspace, id: card.id),
+               mayUseDraft, !Task.isCancelled {
+                photos = list
+            }
+        }
+        .onChange(of: attempt) { _, _ in draftEdited() }
+        .onDisappear { persistDraft(closing: true) }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { persistDraft() } }
+        .onReceive(library.$workspace) { current in if workspace != current { revokeDraft() } }
+        .onChange(of: library.workspaceIsReadable) { _, readable in if !readable { revokeDraft() } }
+        .onChange(of: account.generation) { _, next in if let openedGeneration, next != openedGeneration { revokeDraft() } }
+        .onReceive(account.$workspaceLocked) { locked in if locked { revokeDraft() } }
+        .accessibilityAction(.escape) { requestDeparture(close) }
+        .alert("最新输入还未确认保存", isPresented: $offerLeavingWithSavedDraft) {
+            Button("取消", role: .cancel) { pendingDeparture = nil }
+            Button("保留已保存的草稿并离开") { leaveWithSavedDraft() }
+        } message: {
+            Text("请先完成当前输入，再试一次。")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            revokeDraft()
+        }
+        .sheet(item: $zoomed) { photo in
+            NavigationStack {
+                if let image = UIImage(data: photo.data) {
+                    QuestionZoomImage(image: image).accessibilityLabel(photo.title)
+                    .navigationTitle(photo.title).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("关闭") { zoomed = nil } }
+                }
+            }
+        }
+    }
+
+    private var reviewContents: some View {
         Form {
             Section("题目") {
                 if card.extractedProblem == card.prompt {
@@ -456,24 +640,24 @@ struct TutorCardReview: View {
                 }
                 if let locate {
                     if let sourceTitle {
-                        Button(action: locate) {
+                        Button { requestDeparture(locate) } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Label("回到原题", systemImage: "arrow.up.right.square")
                                 Text(verbatim: sourceTitle(card.origin)).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     } else {
-                        Button("回到原题", systemImage: "arrow.up.right.square", action: locate)
+                        Button("回到原题", systemImage: "arrow.up.right.square") { requestDeparture(locate) }
                     }
                 }
                 if let listen, card.origin.bounds != nil {
-                    Button("回听这道题", systemImage: "waveform", action: listen)
+                    Button("回听这道题", systemImage: "waveform") { requestDeparture(listen) }
                 }
                 if let sourceAction, let links = card.otherSources, !links.isEmpty {
                     Menu("其他来源") {
                         ForEach(links.indices, id: \.self) { index in
                             Button {
-                                sourceAction(links[index])
+                                requestDeparture { sourceAction(links[index]) }
                             } label: {
                                 Text(verbatim: sourceTitle?(links[index]) ?? String(localized: "来源 \(index + 1)"))
                             }
@@ -481,13 +665,7 @@ struct TutorCardReview: View {
                     }
                 }
             }
-            Section {
-                TextField("先写下你的解答", text: $attempt, axis: .vertical).lineLimit(2...8)
-            }
-            Section("手写解答") {
-                QuestionScratch(view: scratch).frame(height: 210)
-                Button("清空草稿") { scratch.drawing = PKDrawing() }
-            }
+            draftEditor
             if revealed {
                 Section("我之前的解答") {
                     ForEach(photos.filter { $0.kind == .capture }) { photo in
@@ -530,54 +708,465 @@ struct TutorCardReview: View {
                     Button("再练一次") { rate(.again) }
                     Button("有点难") { rate(.difficult) }
                     Button("答对了") { rate(.correct) }
-                }
+                }.disabled(draftTicket == nil || !mayUseDraft || requestingGrade || leavingDraft)
                 Section {
-                    Button("准备一道变式题", systemImage: "wand.and.stars", action: variation)
+                    Button("准备一道变式题", systemImage: "wand.and.stars") { requestDeparture(variation) }
                 } footer: { Text("只将题目和知识点填入助教输入框，由你确认发送。") }
             } else {
                 Button("查看我的解答、错因和订正") { revealed = true }
                     .accessibilityIdentifier("question-reveal")
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(LocalizedStringKey(card.isCard ? "复习卡" : card.state.rawValue))
+        .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .destructiveAction) { QuestionDeleteButton(card: card, action: remove) }
-        }
-        .task(id: card.id) {
-            if let list = try? await TutorMistakeStore.shared.pictures(workspace, id: card.id), !Task.isCancelled {
-                photos = list
+            ToolbarItem(placement: .cancellationAction) {
+                Button(closeLabel) { requestDeparture(close) }
+                    .accessibilityIdentifier("question-review-close")
+                    .disabled(leavingDraft || requestingGrade)
             }
-        }
-        .sheet(item: $zoomed) { photo in
-            NavigationStack {
-                if let image = UIImage(data: photo.data) {
-                    QuestionZoomImage(image: image).accessibilityLabel(photo.title)
-                    .navigationTitle(photo.title).navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("关闭") { zoomed = nil } }
-                }
+            ToolbarItem(placement: .destructiveAction) {
+                QuestionDeleteButton(card: card, action: remove)
+                    .disabled(!mayUseDraft || leavingDraft || requestingGrade)
             }
         }
     }
 
-    private func rate(_ rating: TutorMistake.Grade) {
-        var updated = card
-        updated.grade(rating, attempt: attempt)
-        if !scratch.drawing.strokes.isEmpty, let count = updated.attempts?.count, count > 0 {
-            updated.attempts?[count - 1].ink = scratch.drawing.dataRepresentation()
+    @ViewBuilder private var draftEditor: some View {
+        Section {
+            QuestionReviewAnswer(input: input, text: $attempt, composing: $keyboardComposing,
+                                 editable: draftLoaded && mayUseDraft && !requestingGrade && !leavingDraft)
         }
-        save(updated)
+        Section("手写解答") {
+            QuestionScratch(view: scratch, input: input, pending: $inkPending, didFinishEdit: draftEdited).frame(height: 210)
+                .allowsHitTesting(draftLoaded && mayUseDraft && !requestingGrade && !leavingDraft)
+            Button("清空手写解答") {
+                guard !input.usingInk else { inputStillFinishing = true; return }
+                input.clearInk()
+                inkPending = false
+                scratch.drawing = PKDrawing()
+                draftEdited()
+            }.disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft)
+            if inputStillFinishing {
+                Label("请先完成当前输入，再试一次。", systemImage: "pencil.and.outline").font(.footnote)
+            }
+            if draftFailed {
+                Label("暂时无法读取或保存草稿。", systemImage: "exclamationmark.circle").font(.footnote)
+                Button("重试") {
+                    if draftTicket != nil { persistDraft() }
+                    else { Task { await loadDraft() } }
+                }.disabled(!mayUseDraft || requestingGrade || leavingDraft)
+                if draftTicket != nil {
+                    Button("放弃更改", role: .destructive) {
+                        revokeDraft()
+                        close()
+                    }.disabled(requestingGrade || leavingDraft)
+                }
+            } else if !keyboardComposing, !inkPending, confirmedDraft == lastEnqueued,
+                      confirmedDraft?.isEmpty == false, confirmedDraft?.answer == attempt, draftDelay == nil {
+                Text("草稿已保存在本机。").font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("question-review-draft-saved")
+            }
+        }
+    }
+
+    private func snapshotDraft() -> QuestionReviewDraft {
+        .init(answer: attempt, ink: scratch.drawing.strokes.isEmpty ? nil : scratch.drawing.dataRepresentation())
+    }
+
+    private func loadDraft() async {
+        if openedGeneration == nil { openedGeneration = account.generation }
+        guard mayUseDraft, draftTicket == nil, let generation = openedGeneration else { return }
+        await QuestionReviewDraftWrites.wait(for: draftRoute)
+        guard mayUseDraft, !Task.isCancelled else { return }
+        let scope = workspace
+        let currentLibrary = library
+        let currentAccount = account
+        let access = QuestionReviewAccess { [weak currentLibrary, weak currentAccount] in
+            guard let library = currentLibrary, let account = currentAccount,
+                  account.generation == generation, library.workspace == scope,
+                  library.workspaceIsReadable, !account.workspaceLocked, UIApplication.shared.isProtectedDataAvailable else { return false }
+            if scope.isEmpty { return account.subject.isEmpty || account.visitingGuest }
+            return account.inAccountWorkspace && scope == Library.key(account.subject)
+        }
+        draftAccess = access
+        do {
+            let (ticket, stored) = try await TutorMistakeStore.shared.openReviewDraft(workspace, card: card, access: access)
+            guard mayUseDraft, draftAccess === access, !Task.isCancelled else {
+                await TutorMistakeStore.shared.closeReviewDraft(ticket)
+                return
+            }
+            let initial = stored ?? QuestionReviewDraft(answer: "", ink: nil)
+            let drawing = try initial.ink.map { try PKDrawing(data: $0) } ?? PKDrawing()
+            confirmedDraft = initial
+            lastEnqueued = initial
+            attempt = initial.answer
+            scratch.drawing = drawing
+            draftTicket = ticket
+            draftLoaded = true
+            draftFailed = false
+        } catch is CancellationError {} catch {
+            if mayUseDraft { draftFailed = true }
+        }
+    }
+
+    private func draftEdited() {
+        guard draftLoaded, mayUseDraft, draftTicket != nil, !leavingDraft, !requestingGrade else { return }
+        if input.canCheckpoint { inputStillFinishing = false }
+        draftDelay?.cancel()
+        draftDelay = Task {
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            guard !Task.isCancelled else { return }
+            persistDraft()
+        }
+    }
+
+    private func persistDraft(closing: Bool = false) {
+        draftDelay?.cancel()
+        draftDelay = nil
+        guard let ticket = draftTicket else { return }
+        if closing { draftTicket = nil }
+        let snapshot = mayUseDraft && input.canCheckpoint ? snapshotDraft() : nil
+        let changed = snapshot != nil && (snapshot != lastEnqueued || draftFailed)
+        if changed { lastEnqueued = snapshot; draftSequence &+= 1 }
+        let sequence = draftSequence
+        guard changed || closing else { return }
+        QuestionReviewDraftWrites.enqueue(draftRoute) {
+            if changed, let snapshot, mayUseDraft {
+                do {
+                    try await TutorMistakeStore.shared.saveReviewDraft(snapshot, ticket: ticket, sequence: sequence)
+                    if !closing, mayUseDraft, draftTicket == ticket, sequence == draftSequence {
+                        confirmedDraft = snapshot
+                        draftFailed = false
+                    }
+                } catch {
+                    if !closing, mayUseDraft, draftTicket == ticket, sequence == draftSequence { draftFailed = true }
+                }
+            }
+            if closing { await TutorMistakeStore.shared.closeReviewDraft(ticket) }
+        }
+    }
+
+    private func revokeDraft() {
+        draftAccess?.revoke()
+        draftAccess = nil
+        revoked = true
+        draftDelay?.cancel()
+        draftDelay = nil
+        let ticket = draftTicket
+        draftTicket = nil
+        input.redact()
+        offerLeavingWithSavedDraft = false
+        pendingDeparture = nil
+        keyboardComposing = false
+        inkPending = false
+        attempt = ""
+        scratch.drawing = PKDrawing()
+        confirmedDraft = nil
+        lastEnqueued = nil
+        revealed = false
+        if let ticket {
+            QuestionReviewDraftWrites.enqueue(draftRoute) { await TutorMistakeStore.shared.closeReviewDraft(ticket) }
+        }
+    }
+
+    private func requestDeparture(_ action: @escaping @MainActor () -> Void) {
+        guard !leavingDraft, !requestingGrade else { return }
+        // A failed read never enabled editing, so leaving cannot overwrite it.
+        guard let ticket = draftTicket, mayUseDraft else { action(); return }
+        guard prepareInputForCheckpoint() else {
+            // A no-op or interrupted native sequence might not deliver another
+            // drawing update. Offer an explicit safe exit without authorizing a grade.
+            if input.canLeaveWithPreviousDraft {
+                pendingDeparture = action
+                offerLeavingWithSavedDraft = true
+            }
+            return
+        }
+        leavingDraft = true
+        Task {
+            defer { leavingDraft = false }
+            if await settleLatestDraft(ticket) { action() }
+        }
+    }
+
+    private func leaveWithSavedDraft() {
+        guard let action = pendingDeparture else { return }
+        pendingDeparture = nil
+        guard let ticket = draftTicket, mayUseDraft, !requestingGrade, !leavingDraft else { return }
+        if input.canFinishInk {
+            requestDeparture(action)
+            return
+        }
+        guard input.canLeaveWithPreviousDraft else { return }
+        draftDelay?.cancel()
+        draftDelay = nil
+        leavingDraft = true
+        Task {
+            defer { leavingDraft = false }
+            // Allow already admitted earlier snapshots to finish. Never replace
+            // them with unconfirmed input, clear the durable draft, or reuse a stale route.
+            await QuestionReviewDraftWrites.wait(for: draftRoute)
+            guard mayUseDraft, draftTicket == ticket, !input.usingInk else { return }
+            if input.canFinishInk {
+                // The final update may have arrived while the earlier write finished.
+                guard prepareInputForCheckpoint(), await settleLatestDraft(ticket) else { return }
+            } else {
+                guard input.canLeaveWithPreviousDraft else { return }
+                revokeDraft()
+            }
+            action()
+        }
+    }
+
+    private func prepareInputForCheckpoint() -> Bool {
+        guard input.canFinishInk, let committedText = input.finishText(fallback: attempt) else {
+            inputStillFinishing = true
+            return false
+        }
+        attempt = committedText
+        inputStillFinishing = false
+        return true
+    }
+
+    private func settleLatestDraft(_ ticket: QuestionReviewTicket) async -> Bool {
+        guard mayUseDraft, draftTicket == ticket, input.canCheckpoint else { return false }
+        persistDraft()
+        await QuestionReviewDraftWrites.wait(for: draftRoute)
+        guard mayUseDraft, draftTicket == ticket, !draftFailed, input.canCheckpoint else { return false }
+        guard confirmedDraft == snapshotDraft() else {
+            draftFailed = true
+            return false
+        }
+        return true
+    }
+
+    private func rate(_ rating: TutorMistake.Grade) {
+        guard let ticket = draftTicket, mayUseDraft, !requestingGrade, !leavingDraft else { return }
+        guard prepareInputForCheckpoint() else { return }
+        requestingGrade = true
+        Task {
+            defer { requestingGrade = false }
+            guard await settleLatestDraft(ticket) else { return }
+            let snapshot = snapshotDraft()
+            var updated = card
+            updated.grade(rating, attempt: snapshot.answer)
+            if let ink = snapshot.ink, let count = updated.attempts?.count, count > 0 {
+                updated.attempts?[count - 1].ink = ink
+            }
+            save(updated, ticket)
+        }
+    }
+}
+
+@MainActor
+final class QuestionReviewInput {
+    fileprivate weak var textView: UITextView?
+    private enum Ink { case idle, usingTool, waitingForFinalChange }
+    private var ink = Ink.idle
+    private var expectedStrokeCount = 0
+
+    var usingInk: Bool { ink == .usingTool }
+    var canFinishInk: Bool { ink == .idle }
+    var canLeaveWithPreviousDraft: Bool { ink == .waitingForFinalChange }
+    var canCheckpoint: Bool { canFinishInk && textView?.markedTextRange == nil }
+
+    func beganInk(strokeCount: Int) {
+        // Anchor each pen sequence to the drawing that actually exists. A
+        // no-op contact must not consume a phantom stroke on later sequences.
+        expectedStrokeCount = strokeCount + 1
+        ink = .usingTool
+    }
+
+    func endedInk() { if ink == .usingTool { ink = .waitingForFinalChange } }
+    func cancelledInk() { ink = .idle }
+    func inkChanged(strokeCount: Int) {
+        if ink == .waitingForFinalChange && strokeCount >= expectedStrokeCount { ink = .idle }
+    }
+    func clearInk() { if !usingInk { ink = .idle } }
+
+    fileprivate func finishText(fallback: String) -> String? {
+        guard let textView else { return fallback }
+        if textView.isFirstResponder && !textView.resignFirstResponder() { return nil }
+        // UITextView closes pending native edits before reporting did-end.
+        guard !textView.isFirstResponder, textView.markedTextRange == nil else { return nil }
+        return textView.text ?? ""
+    }
+
+    fileprivate func redact() {
+        cancelledInk()
+        textView?.resignFirstResponder()
+        textView?.text = ""
+    }
+}
+
+private struct QuestionReviewAnswer: UIViewRepresentable {
+    let input: QuestionReviewInput
+    @Binding var text: String
+    @Binding var composing: Bool
+    let editable: Bool
+
+    final class Entry: UITextView {
+        private let placeholder = UILabel()
+
+        func prepare() {
+            backgroundColor = .clear
+            textContainerInset = .zero
+            textContainer.lineFragmentPadding = 0
+            font = .preferredFont(forTextStyle: .body)
+            adjustsFontForContentSizeCategory = true
+            accessibilityLabel = String(localized: "先写下你的解答")
+            accessibilityIdentifier = "question-review-attempt"
+            placeholder.text = accessibilityLabel
+            placeholder.textColor = .placeholderText
+            placeholder.font = font
+            placeholder.adjustsFontForContentSizeCategory = true
+            placeholder.numberOfLines = 2
+            placeholder.isAccessibilityElement = false
+            placeholder.isUserInteractionEnabled = false
+            placeholder.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(placeholder)
+            NSLayoutConstraint.activate([
+                placeholder.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor),
+                placeholder.topAnchor.constraint(equalTo: frameLayoutGuide.topAnchor),
+                placeholder.trailingAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.trailingAnchor)
+            ])
+        }
+
+        func updatePlaceholder() { placeholder.isHidden = !((text ?? "").isEmpty) }
+
+        func permitEditing(_ enabled: Bool) {
+            if isEditable != enabled { isEditable = enabled }
+            if isSelectable != enabled { isSelectable = enabled }
+            if enabled { accessibilityTraits.remove(.notEnabled) }
+            else { accessibilityTraits.insert(.notEnabled) }
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        let input: QuestionReviewInput
+        var text: Binding<String>
+        var composing: Binding<Bool>
+
+        init(_ input: QuestionReviewInput, text: Binding<String>, composing: Binding<Bool>) {
+            self.input = input
+            self.text = text
+            self.composing = composing
+        }
+
+        func textViewDidChange(_ textView: UITextView) { readCommittedText(textView) }
+        func textViewDidEndEditing(_ textView: UITextView) { readCommittedText(textView) }
+
+        private func readCommittedText(_ view: UITextView) {
+            guard input.textView === view else { return }
+            (view as? Entry)?.updatePlaceholder()
+            let marked = view.markedTextRange != nil
+            if composing.wrappedValue != marked { composing.wrappedValue = marked }
+            guard !marked else { return }
+            let value = view.text ?? ""
+            if value != text.wrappedValue { text.wrappedValue = value }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(input, text: $text, composing: $composing) }
+
+    func makeUIView(context: Context) -> Entry {
+        let view = Entry()
+        view.prepare()
+        view.text = text
+        view.permitEditing(editable)
+        view.updatePlaceholder()
+        view.delegate = context.coordinator
+        input.textView = view
+        return view
+    }
+
+    func updateUIView(_ view: Entry, context: Context) {
+        context.coordinator.text = $text
+        context.coordinator.composing = $composing
+        view.permitEditing(editable)
+        if !view.isFirstResponder, view.markedTextRange == nil, view.text != text { view.text = text }
+        view.updatePlaceholder()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Entry, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0, width.isFinite else { return nil }
+        let line = uiView.font?.lineHeight ?? UIFont.preferredFont(forTextStyle: .body).lineHeight
+        let height = uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: ceil(min(max(height, 2 * line), 8 * line)))
     }
 }
 
 private struct QuestionScratch: UIViewRepresentable {
     let view: PKCanvasView
+    let input: QuestionReviewInput
+    @Binding var pending: Bool
+    let didFinishEdit: @MainActor () -> Void
+
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        let input: QuestionReviewInput
+        var pending: Binding<Bool>
+        var didFinishEdit: @MainActor () -> Void
+
+        init(_ input: QuestionReviewInput, pending: Binding<Bool>, edit: @escaping @MainActor () -> Void) {
+            self.input = input
+            self.pending = pending
+            didFinishEdit = edit
+        }
+
+        func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+            input.beganInk(strokeCount: canvasView.drawing.strokes.count)
+            pending.wrappedValue = true
+        }
+        func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) { input.endedInk() }
+
+        @objc func drawingGestureChanged(_ gesture: UIGestureRecognizer) {
+            if gesture.state == .cancelled || gesture.state == .failed {
+                input.cancelledInk()
+                pending.wrappedValue = false
+                didFinishEdit()
+            }
+        }
+
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            let count = canvasView.drawing.strokes.count
+            canvasView.accessibilityValue = String(count)
+            // Touch-up is not the final PencilKit drawing update.
+            input.inkChanged(strokeCount: count)
+            if input.canFinishInk {
+                pending.wrappedValue = false
+                didFinishEdit()
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(input, pending: $pending, edit: didFinishEdit) }
+
     func makeUIView(context: Context) -> PKCanvasView {
         view.drawingPolicy = .anyInput
         view.tool = PKInkingTool(.pen, color: .black, width: 3)
         view.isScrollEnabled = false
+        view.delegate = context.coordinator
+        view.drawingGestureRecognizer.addTarget(context.coordinator, action: #selector(Coordinator.drawingGestureChanged(_:)))
+        view.isAccessibilityElement = true
+        view.accessibilityLabel = String(localized: "手写解答")
+        view.accessibilityIdentifier = "question-review-scratch"
+        view.accessibilityValue = String(view.drawing.strokes.count)
         return view
     }
-    func updateUIView(_ view: PKCanvasView, context: Context) {}
+
+    func updateUIView(_ view: PKCanvasView, context: Context) {
+        context.coordinator.didFinishEdit = didFinishEdit
+        context.coordinator.pending = $pending
+        view.accessibilityValue = String(view.drawing.strokes.count)
+    }
+
+    static func dismantleUIView(_ view: PKCanvasView, coordinator: Coordinator) {
+        view.drawingGestureRecognizer.removeTarget(coordinator, action: #selector(Coordinator.drawingGestureChanged(_:)))
+        if view.delegate === coordinator { view.delegate = nil }
+        coordinator.input.cancelledInk()
+    }
 }
 
 struct QuestionDeleteButton: View {
