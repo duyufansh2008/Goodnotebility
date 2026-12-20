@@ -54,7 +54,7 @@ jobs:
         run: |
           python3 -B ios/ci/check-test-plans.py
           ios/ci/test.sh full
-          ios/ci/package.sh verify
+          python3 -B tools/ci/auto_batch.py reviewed-device
       - name: 重新核对批次，拒绝过期结果
         env:
           GH_TOKEN: ${{ github.token }}
