@@ -236,7 +236,7 @@ extension WritingDesk {
         pending = item
         if item.kind == .sheet { sheetInPlace = item }
         else if item.kind == .text { board.beginCanvasText(item, existing: true) }
-        else { perform { pending = try board.beginReading(item); reading = true } }
+        else { perform { try presentReader(item) } }
     }
 
     func selection(_ item: BoardBlock) -> some View {

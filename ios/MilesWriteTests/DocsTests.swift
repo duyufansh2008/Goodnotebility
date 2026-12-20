@@ -1791,3 +1791,128 @@ extension DocsTests {
         }
     }
 }
+
+#if DEBUG
+extension DocsTests {
+    /// A one-time rejection for this test notebook only; production is never
+    /// given a fault toggle, and the owner's notes are not used.
+    private final class ReaderCheckpointRejection: @unchecked Sendable {
+        private let lock = NSLock()
+        private var reject = false
+
+        func arm() { lock.withLock { reject = true } }
+
+        func check(_ point: BoardStore.WritePoint) throws {
+            guard case .checkpoint = point else { return }
+            let first = lock.withLock {
+                let first = reject
+                reject = false
+                return first
+            }
+            if first { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+    }
+
+    @MainActor
+    func testReaderMarkupKeepsDraftUntilExactNotebookCheckpointAndExportsThatPage() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "Reader.mwpk")
+        var store = BoardStore(url: url, bookID: UUID())
+        let rect = CGRect(x: 0, y: 0, width: 260, height: 330)
+        let original = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
+            for title in ["PAGE ONE", "PAGE TWO"] {
+                context.beginPage()
+                (title as NSString).draw(at: CGPoint(x: 15, y: 30), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+            }
+        }
+        let file = BoardBlock(kind: .pdf, title: "Handout.pdf", frame: rect.offsetBy(dx: 3900, dy: 3900),
+                              data: original, pdfSizes: [rect.size, rect.size])
+        var initial = Board()
+        initial.blocks = [file]
+        try store.save(initial, sharePDF: false)
+        let before = try store.journalFiles()
+        let stop = ReaderCheckpointRejection()
+        store.beforeWrite = { point in try stop.check(point) }
+        let canvas = CanvasController(store: store)
+        canvas.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        canvas.view.layoutIfNeeded()
+        if !canvas.ready { canvas.restore() }
+        let live = try XCTUnwrap(canvas.blocks.first)
+        let originalUndo = canvas.canUndo
+        let revision = canvas.savedContentRevision
+        var displayed = try canvas.beginReading(live)
+        displayed.page = 1
+        let target = displayed
+
+        let points = (0..<4).map {
+            PKStrokePoint(location: CGPoint(x: 48 + CGFloat($0) * 9, y: 100), timeOffset: Double($0) / 60,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .red),
+                              path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 500)))
+        let ink = PKDrawing(strokes: [stroke]).dataRepresentation()
+        let draftFolder = folder.appending(path: "Drafts", directoryHint: .isDirectory)
+        let drafts = DocumentMarkupDrafts(directory: draftFolder)
+        let base = DocumentMarkupDrafts.digest(nil)
+        let key = DocumentMarkupDrafts.key(scope: "synthetic-notebook", document: file.id, page: 1, source: original)
+
+        do {
+            try await ReaderMarkupSave.perform(ink, key: key, base: base, drafts: drafts) {
+                stop.arm()
+                displayed = try ReaderMarkupSave.confirm(ink, target: target, displayed: displayed, commit: canvas.commitReaderMarkup)
+            }
+            XCTFail("A rejected notebook checkpoint must not confirm the reader's new version")
+        } catch ReaderMarkupSave.Failure.notebook(let error) {
+            guard case .some(.write(.space)) = error as? ReaderMarkupCommitError else { throw error }
+            // The draft must already be durable when this exact checkpoint fails.
+        } catch { throw error }
+
+        let recovered = try await DocumentMarkupDrafts(directory: draftFolder).read(key, base: base)
+        XCTAssertEqual(recovered?.ink, ink)
+        XCTAssertEqual(try store.journalFiles(), before)
+        XCTAssertEqual(canvas.savedContentRevision, revision)
+        XCTAssertEqual(canvas.blocks, [live])
+        XCTAssertEqual(canvas.canUndo, originalUndo)
+        XCTAssertNil(displayed.markupInk?[1])
+        XCTAssertEqual(try Documents.annotatedPDF(displayed, drawing: PKDrawing()), original)
+
+        var otherPage = displayed
+        otherPage.page = 0
+        XCTAssertThrowsError(try ReaderMarkupSave.confirm(ink, target: target, displayed: otherPage,
+                                                          commit: canvas.commitReaderMarkup))
+        XCTAssertEqual(try store.journalFiles(), before)
+
+        try await ReaderMarkupSave.perform(ink, key: key, base: base, drafts: drafts) {
+            displayed = try ReaderMarkupSave.confirm(ink, target: target, displayed: displayed, commit: canvas.commitReaderMarkup)
+        }
+        let after = try store.journalFiles()
+        XCTAssertNotEqual(after, before)
+        XCTAssertEqual(canvas.durableChanges.last?.commit.after, after)
+        XCTAssertEqual(canvas.savedContentRevision, revision + 1)
+        XCTAssertEqual(displayed.markupInk?[1], ink)
+        XCTAssertTrue(canvas.canUndo)
+
+        let reopened = try BoardStore(url: url, bookID: store.bookID).load()
+        let reloaded = try XCTUnwrap(reopened.blocks.first)
+        XCTAssertEqual(reloaded.id, file.id)
+        XCTAssertEqual(reloaded.data, original)
+        XCTAssertNil(reloaded.markupInk?[0])
+        XCTAssertEqual(reloaded.markupInk?[1], ink)
+        let readerOutput = try Documents.document(Documents.annotatedPDF(displayed, drawing: PKDrawing()))
+        let reopenedOutput = try Documents.document(Documents.annotatedPDF(reloaded, drawing: reopened.drawing))
+        for output in [readerOutput, reopenedOutput] {
+            XCTAssertEqual(output.pageCount, 2)
+            let first = try XCTUnwrap(output.page(at: 0))
+            let second = try XCTUnwrap(output.page(at: 1))
+            XCTAssertTrue(first.string?.contains("PAGE ONE") == true)
+            XCTAssertTrue(second.string?.contains("PAGE TWO") == true)
+            XCTAssertTrue(first.annotations.isEmpty)
+            XCTAssertFalse(second.annotations.isEmpty)
+        }
+        canvas.undo()
+        XCTAssertNil(canvas.blocks.first?.markupInk?[1])
+    }
+}
+#endif

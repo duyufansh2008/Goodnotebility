@@ -12,7 +12,7 @@ struct DocumentReader: View {
     var initialSeconds: Double? = nil
     var drawing = PKDrawing()
     var reference: ((BoardBlock) -> Void)?
-    var commitMarkup: ((BoardBlock) -> Void)?
+    var commitMarkup: ((BoardBlock, Data?) throws -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var source: URL?
     @State private var annotated: URL?
@@ -171,10 +171,8 @@ struct DocumentReader: View {
             }
             .fullScreenCover(item: $markupPage) { target in
                 PageMarkup(block: target, pdf: pdf, book: book) { bytes in
-                    var map = block.markupInk ?? [:]
-                    map[target.page] = bytes
-                    block.markupInk = map.isEmpty ? nil : map
-                    commitMarkup?(block)
+                    guard book == nil || commitMarkup != nil else { throw ReaderMarkupCommitError.stale }
+                    block = try ReaderMarkupSave.confirm(bytes, target: target, displayed: block, commit: commitMarkup)
                     revision = UUID()
                 }
             }
@@ -695,11 +693,66 @@ actor DocumentMarkupDrafts {
     }
 }
 
+extension BoardBlock {
+    mutating func setReaderMarkup(_ ink: Data?, at page: Int) {
+        var map = markupInk ?? [:]
+        map[page] = ink
+        markupInk = map.isEmpty ? nil : map
+    }
+}
+
+enum ReaderMarkupCommitError: LocalizedError {
+    case stale
+    case write(CanvasController.SaveFailure)
+
+    var errorDescription: String? {
+        switch self {
+        case .stale, .write(.conflict):
+            String(localized: "笔记或讲义已经变化。批注未写入原件。")
+        case .write(.other):
+            String(localized: "批注还没保存。请点保存重试。")
+        case let .write(failure):
+            failure.guidance
+        }
+    }
+}
+
+@MainActor
+enum ReaderMarkupSave {
+    enum Failure: Error {
+        case draft(any Error)
+        case notebook(any Error)
+    }
+
+    static func perform(_ ink: Data?, key: String?, base: Data, drafts: DocumentMarkupDrafts = .shared,
+                        commit: () throws -> Void) async throws {
+        if let key {
+            do { try await drafts.write(.init(base: base, ink: ink), key: key) }
+            catch { throw Failure.draft(error) }
+        }
+        try Task.checkCancellation()
+        do { try commit() }
+        catch { throw Failure.notebook(error) }
+    }
+
+    static func confirm(_ ink: Data?, target: BoardBlock, displayed: BoardBlock,
+                        commit: ((BoardBlock, Data?) throws -> Void)?) throws -> BoardBlock {
+        guard displayed.id == target.id, displayed.page == target.page, displayed.kind == target.kind,
+              displayed.data == target.data, displayed.text == target.text,
+              displayed.markupInk?[target.page] == target.markupInk?[target.page]
+        else { throw ReaderMarkupCommitError.stale }
+        try commit?(target, ink)
+        var updated = displayed
+        updated.setReaderMarkup(ink, at: target.page)
+        return updated
+    }
+}
+
 private struct PageMarkup: View {
     let block: BoardBlock
     let pdf: PDFDocument?
     let book: Notebook?
-    let finish: (Data?) -> Void
+    let finish: (Data?) throws -> Void
     @State private var canvas = PKCanvasView()
     @State private var tool = 0
     @State private var color: Color = .red
@@ -714,6 +767,7 @@ private struct PageMarkup: View {
     @State private var saving = false
     @State private var confirmDiscard = false
     @State private var draftError: String?
+    @State private var commitError: String?
     @AppStorage("fingerDrawing") private var fingerDrawing = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -756,8 +810,20 @@ private struct PageMarkup: View {
             }
         }
         .interactiveDismissDisabled()
+        .safeAreaInset(edge: .bottom) {
+            if let commitError {
+                Label(commitError, systemImage: "exclamationmark.circle")
+                    .font(.footnote).padding(10)
+                    .frame(maxWidth: .infinity)
+                    .background(.regularMaterial)
+                    .accessibilityIdentifier("reader-markup-save-error")
+            }
+        }
         .confirmationDialog("丢弃未保存的批注？", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("丢弃批注", role: .destructive) { discardMarkup() }
+            if commitError != nil && draftKey != nil {
+                Button("保留草稿并返回") { saveMarkup(onlyDraft: true) }
+            }
             Button("继续编辑", role: .cancel) {}
         }
         .alert("无法处理批注草稿", isPresented: Binding(get: { draftError != nil }, set: { if !$0 { draftError = nil } })) {
@@ -820,8 +886,8 @@ private struct PageMarkup: View {
         }
     }
 
-    private func saveMarkup() {
-        guard canvas.tag > 0, canvas.bounds.width > 0, !saving else { return }
+    private func saveMarkup(onlyDraft: Bool = false) {
+        guard canvas.tag > 0, canvas.bounds.width > 0, !saving, !onlyDraft || draftKey != nil else { return }
         guard dirty else { dismiss(); return }
         saving = true
         draftTask?.cancel()
@@ -829,14 +895,17 @@ private struct PageMarkup: View {
         Task {
             defer { saving = false }
             do {
-                if let key = draftKey {
-                    // Retain the recovery copy until the notebook revision is visible;
-                    // leaving this view does not prove the parent write succeeded.
-                    try await DocumentMarkupDrafts.shared.write(.init(base: base, ink: ink), key: key)
+                try await ReaderMarkupSave.perform(ink, key: draftKey, base: base) {
+                    if !onlyDraft { try finish(ink) }
                 }
-                finish(ink)
                 dismiss()
-            } catch { draftError = error.localizedDescription }
+            } catch ReaderMarkupSave.Failure.draft(let error) {
+                draftError = error.localizedDescription
+            } catch ReaderMarkupSave.Failure.notebook(let error) {
+                commitError = error.localizedDescription
+            } catch is CancellationError {} catch {
+                draftError = error.localizedDescription
+            }
         }
     }
 

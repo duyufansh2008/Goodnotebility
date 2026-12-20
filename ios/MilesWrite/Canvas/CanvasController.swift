@@ -100,6 +100,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     // board edit invalidates it before a native full-drawing undo can run.
     private var parkedHistory: (document: String, page: Int, manager: UndoManager)?
     private var readerSnapshot: BoardBlock?
+    private var readerLiveSource: BoardBlock?
+    private var readerContentRevision: Int?
     private var snapshotInFlight: Int?
     private var needsSnapshot = false
     private var backgroundSave = UIBackgroundTaskIdentifier.invalid
@@ -2179,7 +2181,51 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let above = Documents.blocksAbove(current.id, in: blocks)
         try Documents.collectPageInk(&current, drawing: &drawing, above: above)
         readerSnapshot = current
+        readerLiveSource = blocks.first { $0.id == input.id }
+        readerContentRevision = contentRevision
         return current
+    }
+
+    /// Prepare just this page's annotations without publishing an undoable edit.
+    /// The board's existing navigation/mode changes still happen on reader exit.
+    func commitReaderMarkup(from page: BoardBlock, ink: Data?) throws {
+        guard ready, !committingNotebookEdit, !typingOnCanvas, !inkBusy, !hasUnreportedInk,
+              readerContentRevision == contentRevision, let source = readerLiveSource,
+              source.id == page.id, source.kind == page.kind, source.supportsMarkup,
+              source.data == page.data, source.text == page.text,
+              (0..<Documents.pageCount(source)).contains(page.page),
+              let readerSnapshot, readerSnapshot.id == page.id,
+              readerSnapshot.markupInk?[page.page] == page.markupInk?[page.page],
+              let current = blocks.first(where: { $0.id == source.id }), current == source
+        else { throw ReaderMarkupCommitError.stale }
+
+        var replacement = current
+        var nextDrawing = drawing
+        let above = Documents.blocksAbove(current.id, in: blocks)
+        try Documents.collectPageInk(&replacement, drawing: &nextDrawing, above: above)
+        replacement.setReaderMarkup(ink, at: page.page)
+        try Documents.restorePageInk(&replacement, drawing: &nextDrawing)
+        // The replaced object retains its canvas layout and ID.
+        guard replacement.valid, (pages?.fitted(replacement) ?? replacement) == replacement
+        else { throw DocumentError.invalid }
+
+        var snapshot = scene
+        guard let slot = snapshot.blocks.firstIndex(where: { $0.id == source.id }),
+              snapshot.blocks[slot] == source else { throw ReaderMarkupCommitError.stale }
+        snapshot.blocks[slot] = replacement
+        snapshot.drawing = focus?.merging(nextDrawing) ?? nextDrawing
+
+        // The synchronous checkpoint shares the serial writer and journal CAS
+        // with ordinary Save. No canvas or reader edit can escape a rejected write.
+        let checkpoint: NotebookChangeSet.Commit
+        do { checkpoint = try writeCheckpoint(snapshot, scope: .all) }
+        catch { throw ReaderMarkupCommitError.write(SaveFailure(error)) }
+        change(source.id, to: replacement, drawing: nextDrawing)
+        prepareSynchronousCheckpoint()
+        acceptSynchronousCheckpoint(checkpoint)
+        self.readerSnapshot?.setReaderMarkup(ink, at: page.page)
+        readerLiveSource = replacement
+        readerContentRevision = contentRevision
     }
 
     func endReading(_ input: BoardBlock) {
@@ -2219,7 +2265,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func finishReading(_ input: BoardBlock) {
-        defer { readerSnapshot = nil }
+        defer {
+            readerSnapshot = nil
+            readerLiveSource = nil
+            readerContentRevision = nil
+        }
         endReading(input)
     }
 
@@ -2600,6 +2650,15 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         captureNativeChanges()
         guard status != .saved else { return }
         defer { endBackgroundSave() }
+        prepareSynchronousCheckpoint()
+        // Switch/lock remains a synchronous full checkpoint. It supersedes
+        // any queued completion without allowing that completion to restore
+        // its older ticket after this serial write.
+        do { acceptSynchronousCheckpoint(try writeCheckpoint(scene, scope: pendingScope)) }
+        catch { retry(error) }
+    }
+
+    private func prepareSynchronousCheckpoint() {
         pendingSave?.cancel()
         pendingSave = nil
         firstDirty = nil
@@ -2608,27 +2667,26 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         revision &+= 1
         journalGeneration &+= 1
         baseline = nil
-        let snapshot = scene
-        // Switch/lock remains a synchronous full checkpoint. It supersedes
-        // any queued completion without allowing that completion to restore
-        // its older ticket after this serial write.
-        do {
-            let scope = pendingScope
-            let sequence = saveSequence, destination = store
-            let (id, change) = try sequence.writer.sync {
-                let expected = try sequence.expected()
-                let (id, after) = try destination.saveRevision(snapshot, expected: expected)
-                sequence.bind(after)
-                let change = NotebookChangeSet.Commit(before: expected, after: after, checkpoint: id, scope: scope, center: snapshot.center)
-                return (id, change)
-            }
-            if !isFocused {
-                baseline = JournalBase(id: id, native: canvas.drawing, suffix: .init([]), contentRevision: contentRevision)
-            }
-            lastCheckpoint = .now
-            saved(change)
-            if let after = change.after { sequence.writer.async { try? destination.archiveAutosave(expected: after) } }
-        } catch { retry(error) }
+    }
+
+    private func writeCheckpoint(_ snapshot: Board, scope: NotebookChangeSet.Scope) throws -> NotebookChangeSet.Commit {
+        let sequence = saveSequence, destination = store
+        return try sequence.writer.sync {
+            let expected = try sequence.expected()
+            let (id, after) = try destination.saveRevision(snapshot, expected: expected)
+            sequence.bind(after)
+            return NotebookChangeSet.Commit(before: expected, after: after, checkpoint: id, scope: scope, center: snapshot.center)
+        }
+    }
+
+    private func acceptSynchronousCheckpoint(_ commit: NotebookChangeSet.Commit) {
+        if !isFocused {
+            baseline = JournalBase(id: commit.checkpoint, native: canvas.drawing, suffix: .init([]), contentRevision: contentRevision)
+        }
+        lastCheckpoint = .now
+        saved(commit)
+        let sequence = saveSequence, destination = store
+        if let after = commit.after { sequence.writer.async { try? destination.archiveAutosave(expected: after) } }
     }
 }
 
