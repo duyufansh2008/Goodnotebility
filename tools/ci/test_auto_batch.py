@@ -20,19 +20,40 @@ def item(n, path=None):
 
 
 class AutomaticTests(unittest.TestCase):
-    def test_deadlines_and_conflicts(self):
-        group = [item(n) for n in range(1, 5)]
-        for size, wait in [(1, 600), (2, 300), (3, 300), (4, 0)]:
-            self.assertEqual(batch_queue.choose(group[:size], 1000 + wait), group[:size])
-            if wait:
-                self.assertEqual(batch_queue.choose(group[:size], 999 + wait), [])
-        group[1]["paths"] = group[0]["paths"]
-        self.assertEqual(batch_queue.choose(group, 1000), [])
-        self.assertEqual(batch_queue.choose(group, 1300), [group[0], *group[2:]])
-        group[3]["solo"] = True
-        self.assertEqual(batch_queue.choose(group, 1300), group[3:])
+    def test_dispatch_ready_queue_without_waiting_for_more_tickets(self):
+        # Even tickets ahead of the runner clock must be eligible immediately.
+        group = [dict(item(n), time=4102444800) for n in range(1, 7)]
+        for size in range(len(group) + 1):
+            with self.subTest(size=size):
+                self.assertEqual(batch_queue.choose(reversed(group[:size])), group[:min(size, 4)])
 
-    def test_only_ordinary_prs_are_deferred(self):
+    def test_oldest_first_skip_overlaps_and_duplicate_heads(self):
+        oldest = dict(item(6), time=900)
+        conflict = item(1, "6.swift")
+        duplicate = dict(item(2), head=oldest["head"])
+        self.assertEqual(batch_queue.choose([conflict, oldest]), [oldest])
+        queue = [conflict, duplicate, item(3), item(4, "3.swift"), item(5), oldest]
+        self.assertEqual(batch_queue.choose(queue), [oldest, item(3), item(5)])
+        solo = dict(item(7), solo=True, time=1100)
+        self.assertEqual(batch_queue.choose(queue + [solo]), [solo])
+
+    def test_select_outputs_immediate_batch_then_rechecks_remaining_tickets(self):
+        queue = {n: item(n) for n in range(1, 7)}
+        with tempfile.TemporaryDirectory() as directory, patch.object(batch_queue, "summary"), \
+                patch.object(batch_queue, "pending", return_value=queue):
+            for expected in ([1, 2, 3, 4], [5, 6], []):
+                output = Path(directory) / f"output-{len(expected)}"
+                output.touch()
+                with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
+                    batch_queue.select("f"*40)
+                if not expected:
+                    self.assertEqual(output.read_text(), "")
+                    continue
+                name, payload = output.read_text().split("=", 1)
+                self.assertEqual(name, "batch")
+                self.assertEqual(json.loads(payload), [queue.pop(n) for n in expected])
+
+    def test_only_ordinary_prs_enter_automatic_queue(self):
         pr = dict(draft=False, title="改进画布", base={"ref": "main"}, head={"ref": "feature/ink"}, labels=[])
         changes = [("M", "ios/MilesWrite/Canvas/DeskControls.swift"), ("M", "ios/CHANGELOG.md"),
                    ("M", "ios/MilesWrite/Localizable.xcstrings")]
