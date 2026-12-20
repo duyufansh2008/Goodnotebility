@@ -2083,7 +2083,7 @@ extension BoardTests {
             XCTAssertEqual(ShelfInventory(reopened.books, selected: example.customName).visibleIDs, [categorized.id])
 
             let locale = Locale(identifier: example.locale)
-            let labels = ShelfCategoryLabels(all, uncategorized: example.systemName, copy: example.copy, locale: locale)
+            let labels = ShelfCategoryLabels(all, copy: example.copy, locale: locale)
             let system = labels.caption(for: "", defaultName: "")
             let custom = labels.caption(for: example.customName, defaultName: "")
             XCTAssertEqual(system.name, example.systemName)
@@ -2102,7 +2102,7 @@ extension BoardTests {
             XCTAssertEqual(try Data(contentsOf: original.store.url), looseBytes)
             XCTAssertEqual(try Data(contentsOf: grouped.store.url), groupedBytes)
             let onlyCustom = ShelfCategoryLabels(ShelfInventory([grouped], selected: example.customName),
-                                               uncategorized: example.systemName, copy: example.copy, locale: locale)
+                                               copy: example.copy, locale: locale)
             XCTAssertNil(onlyCustom.caption(for: example.customName, defaultName: "").source)
         }
     }

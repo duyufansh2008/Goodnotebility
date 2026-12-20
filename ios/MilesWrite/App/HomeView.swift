@@ -735,12 +735,12 @@ struct ShelfCategoryLabels {
     private let locale: Locale
     private let hasCollision: Bool
 
-    init(_ inventory: ShelfInventory, uncategorized: String, copy: HomeCopy, locale: Locale) {
-        self.uncategorized = uncategorized
+    init(_ inventory: ShelfInventory, copy: HomeCopy, locale: Locale) {
+        uncategorized = copy.shelfUncategorized
         self.copy = copy
         self.locale = locale
         hasCollision = inventory.counts[""] != nil
-            && inventory.categories.contains { Self.matches($0, uncategorized, locale: locale) }
+            && inventory.categories.contains { Self.matches($0, copy.shelfUncategorized, locale: locale) }
     }
 
     func caption(for filter: String?, defaultName: String) -> Caption {
@@ -872,8 +872,7 @@ private struct PersonalShelf: View {
         GeometryReader { frame in
             let width = frame.size.width
             let inventory = ShelfInventory(library.books, selected: filter)
-            let categoryLabels = ShelfCategoryLabels(inventory, uncategorized: String(localized: "未分类", locale: shelfLocale),
-                                                    copy: copy, locale: shelfLocale)
+            let categoryLabels = ShelfCategoryLabels(inventory, copy: copy, locale: shelfLocale)
             // Long labels and narrow iPad windows use the same single-pane
             // navigation as iPhone. Selection is shared across both layouts.
             let showsSidebar = width >= 800 && !typeSize.isAccessibilitySize
