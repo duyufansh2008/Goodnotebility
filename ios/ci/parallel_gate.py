@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from offline_gate import LIVE, inventory, promotion, require, sample, validate
+from offline_gate import CASE, LIVE, inventory, promotion, require, sample, validate
 
 GIB = 1024**3
 UI = "MilesWriteUITests/"
@@ -60,7 +60,44 @@ def device_env():
     return env
 
 
-def execute(commands, derived, free, report):
+class TestProgress:
+    """Display observed XCTest results only. The original log and xcresult remain authoritative."""
+    def __init__(self, cases, start):
+        self.cases = cases
+        self.ui = {case for case in cases if case.startswith(UI)}
+        self.results = {}
+        self.partial = b""
+        self.start = self.last_print = start
+        self.last_output = None
+
+    def update(self, data, now):
+        if data:
+            self.last_output = now
+            *lines, tail = (self.partial + data).split(b"\n")
+            self.partial = tail[:1024]
+            for raw in lines:
+                if not raw.startswith(b"Test Case "):
+                    continue
+                match = CASE.fullmatch(raw.rstrip(b"\r").decode(errors="replace"))
+                if match:
+                    case = "/".join(match.group(1, 2, 3))
+                    if case in self.cases:
+                        self.results[case] = match.group(4)
+        if now - self.last_print < 20:
+            return
+        self.last_print = now
+        minutes, seconds = divmod(int(now - self.start), 60)
+        passed = {case for case, state in self.results.items() if state == "passed"}
+        skipped = len(self.results) - len(passed)
+        activity = ("尚未收到测试输出" if self.last_output is None else
+                    f"距上次测试输出 {int(now - self.last_output)} 秒")
+        print(f"iPad 测试已运行 {minutes} 分 {seconds:02d} 秒 · "
+              f"单元通过 {len(passed - self.ui)}/{len(self.cases) - len(self.ui)} · "
+              f"界面通过 {len(passed & self.ui)}/{len(self.ui)} · 跳过 {skipped} 项 · {activity}",
+              flush=True)
+
+
+def execute(commands, derived, free, report, *, cases):
     children = []
     start = time.monotonic()
     try:
@@ -70,15 +107,23 @@ def execute(commands, derived, free, report):
                                          env=env, start_new_session=True)
             children.append((label, child, log))
         pending = {p.pid for _, p, _ in children}
+        # The first command runs XCTest. A concurrent device build has its own log.
+        test_pid = children[0][1].pid
+        progress = TestProgress(cases, start)
         offsets, alerted = {}, set()
         while pending:
             for label, child, log in children:
-                if child.pid in pending and child.pid not in alerted:
+                if child.pid in pending and (child.pid == test_pid or child.pid not in alerted):
+                    offset = offsets.get(child.pid, 0)
+                    # Retain the error detector's overlap, feed only new bytes to progress.
+                    resume = max(0, offset - 256)
                     with log.open("rb") as messages:
-                        messages.seek(offsets.get(child.pid, 0))
+                        messages.seek(resume)
                         data = messages.read()
-                        offsets[child.pid] = max(0, messages.tell() - 256)
-                    if b": error:" in data or b"** TEST FAILED **" in data:
+                        offsets[child.pid] = messages.tell()
+                    if child.pid == test_pid:
+                        progress.update(data[offset - resume:], time.monotonic())
+                    if child.pid not in alerted and (b": error:" in data or b"** TEST FAILED **" in data):
                         alerted.add(child.pid)
                         print(f"::error::{label} 报错，其他测试继续收集证据", flush=True)
                 if child.pid in pending and child.poll() is not None:
@@ -133,7 +178,7 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
         commands.append(("设备编译", ["/usr/bin/nice", "-n", "8", "bash", "ci/package.sh", "verify"],
                          out / "device.log", device_env()))
     report(f"本次作业使用一台 iPad，设备编译{'并行' if overlap else '独立调度'}")
-    status = execute(commands, derived, free, report)
+    status = execute(commands, derived, free, report, cases=cases)
     if status:
         return status
     summary = json.loads(subprocess.check_output(
