@@ -14,6 +14,7 @@ final class WritingTests: XCTestCase {
         let title = app.buttons["note-title"].firstMatch
         XCTAssertTrue(title.becomesHittable(within: 6))
         let textTool = app.buttons["tool-text"].firstMatch
+        XCTAssertTrue(textTool.becomesHittable(within: 6))
         XCTAssertTrue(textTool.becomesEnabled(within: 6))
         textTool.tap()
         XCTAssertTrue(textTool.wait(for: \.isSelected, toEqual: true, timeout: 6))
@@ -27,9 +28,11 @@ final class WritingTests: XCTestCase {
         XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6))
         let originalText = editor.value as? String
         editor.typeText("x")
-        XCTAssertEqual(editor.value as? String, "x")
+        XCTAssertTrue(editor.value as? String == "x", "Synthetic text did not reach the active editor.")
         app.typeKey("z", modifierFlags: .command)
-        let originalValue = originalText.map { NSPredicate(format: "value == %@", $0) } ?? NSPredicate(format: "value == nil")
+        let privateExact = originalText.map { NSPredicate(format: "value == %@", $0) } ?? NSPredicate(format: "value == nil")
+        // Do not expose the original value in XCTest's rendered predicate.
+        let originalValue = NSPredicate { object, _ in privateExact.evaluate(with: object) }
         let removed = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
         let commandResult = XCTWaiter.wait(for: [removed], timeout: 4)
         guard commandResult == .completed else {
@@ -39,8 +42,17 @@ final class WritingTests: XCTestCase {
             let keyboardPresent = app.keyboards.firstMatch.exists
             let nativeUndo = app.buttons["rich-arrow.uturn.backward"].firstMatch
             let accessoryHittable = nativeUndo.exists && nativeUndo.isHittable
-            let observation = "Command-Z did not restore \(String(describing: originalText)); "
-                + "after command=\(String(describing: afterCommand)), editor exists=\(commandExists), "
+            func category(_ value: String?) -> String {
+                switch value {
+                case .none: return "absent"
+                case .some(""): return "empty"
+                case .some("x"): return "synthetic-x"
+                default: return "other"
+                }
+            }
+            let observation = "Command-Z did not restore the exact prior value; "
+                + "before=\(category(originalText)), after command=\(category(afterCommand)), "
+                + "editor exists=\(commandExists), "
                 + "editor hittable=\(commandHittable), keyboard=\(keyboardPresent), "
                 + "accessory hittable=\(accessoryHittable)"
             print(observation) // Preserve this even if UIKit cannot tap the diagnostic accessory.
@@ -51,7 +63,7 @@ final class WritingTests: XCTestCase {
                 let accessoryResult = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
                 let result = XCTWaiter.wait(for: [accessoryResult], timeout: 2)
                 let afterAccessory = editor.exists ? editor.value as? String : nil
-                accessoryObservation = "value=\(String(describing: afterAccessory)), restored prior value=\(result == .completed)"
+                accessoryObservation = "value=\(category(afterAccessory)), restored prior value=\(result == .completed)"
             }
             XCTFail(observation + "; after accessory: " + accessoryObservation)
             return
