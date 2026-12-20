@@ -1,4 +1,8 @@
 """Only synthetic PRs. Do not dispatch real builds for queue fixtures."""
+from contextlib import chdir, redirect_stdout
+import io
+import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -87,6 +91,147 @@ class AutomaticTests(unittest.TestCase):
             self.assertFalse(backlog.matches("f"*40, {1: changed}, [record]))
         commit["status"]["auto"] = dict(state="PENDING")
         self.assertFalse(backlog.matches("f"*40, {1: pr}, [record]))
+
+    def test_device_attestation_observes_state_without_logging_paths_or_environment(self):
+        sha, tree = "a"*40, "b"*40
+        tool_cache = "/private/test-fixture/tool"
+        device_cache = tool_cache + "/Goodnotebility/v1/review/Xcode-27C47/device"
+        invalid_cache = tool_cache + "/another-root/Xcode-27C47/device"
+        secret_path = b"synthetic-private-name"
+        for cache, tool, files, expected_cache, tracked, untracked in [
+            (device_cache, tool_cache, b"", "matches", 0, 0),
+            (device_cache, tool_cache, (b" M " + secret_path + b"\n")*105, "matches", 100, 0),
+            (invalid_cache, tool_cache, b"?? " + secret_path + b"\n", "outside_scope", 0, 1),
+            (device_cache, None, b"?? dir/\n M " + secret_path + b"\n", "tool_cache_missing", 1, 1),
+            (None, tool_cache, subprocess.CalledProcessError(128, ["git"]), "disabled", None, None),
+        ]:
+            with self.subTest(cache_scope=expected_cache, tracked=tracked, untracked=untracked):
+                env = {key: value for key, value in {"RUNNER_TOOL_CACHE": tool,
+                       "MILES_DEVICE_CACHE": cache, "FIXTURE_PRIVATE": "arbitrary-value"}.items() if value}
+                output = io.StringIO()
+                with patch.dict(os.environ, env, clear=True), redirect_stdout(output), \
+                        patch.object(subprocess, "check_output", side_effect=[
+                            sha.encode() + b"\n", b"c"*40 + b"\n", files]) as read:
+                    auto_batch.device_attestation_observation("pre_device", sha, tree)
+                line = output.getvalue()
+                self.assertTrue(line.startswith("Batch device attestation: "))
+                self.assertEqual(json.loads(line.split(": ", 1)[1]), {
+                    "phase": "pre_device", "head_matches": True, "tree_matches": False,
+                    "git_status_readable": files is not None and isinstance(files, bytes),
+                    "cache_scope": expected_cache, "tracked_entries_capped_at_100": tracked,
+                    "untracked_entries_capped_at_100": untracked,
+                })
+                for undisclosed in (tool_cache, secret_path.decode(), "arbitrary-value", sha):
+                    self.assertNotIn(undisclosed, line)
+                for call in read.call_args_list:
+                    self.assertEqual(call.kwargs["env"]["GIT_OPTIONAL_LOCKS"], "0")
+                    self.assertEqual(call.kwargs["timeout"], 3)
+                    self.assertEqual(call.kwargs["stderr"], subprocess.DEVNULL)
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(subprocess, "check_output", side_effect=[
+                subprocess.TimeoutExpired(["git"], 3), b"malformed", b""]) as read:
+            auto_batch.device_attestation_observation("device_failed", sha, tree)
+        data = json.loads(output.getvalue().split(": ", 1)[1])
+        self.assertIsNone(data["head_matches"])
+        self.assertIsNone(data["tree_matches"])
+        self.assertTrue(data["git_status_readable"])
+        self.assertEqual(read.call_count, 3)
+        with patch("builtins.print", side_effect=OSError("diagnostic output unavailable")), \
+                patch.object(subprocess, "check_output", side_effect=OSError("Git unavailable")):
+            self.assertIsNone(auto_batch.device_attestation_observation("device_failed", sha, tree))
+
+    def test_device_attestation_is_diagnostic_and_cannot_publish_failed_device(self):
+        revision = (Path(__file__).resolve().parents[2] / "ios/ci/source-revision.sh").read_bytes()
+        fixture_dir = Path("ios/build/Tests.fixture")
+        lock = Path("ios/MilesWrite.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
+        metadata = Path("ios/NoteOCR/.swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata")
+        real_run = subprocess.run
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], text=True).strip()
+
+        def source_revision():
+            return subprocess.check_output(["bash", "ci/source-revision.sh"], cwd="ios", text=True)
+
+        for success in (False, True):
+            with self.subTest(device_passed=success), tempfile.TemporaryDirectory() as directory, \
+                    tempfile.TemporaryDirectory() as repo, chdir(repo):
+                root = Path(directory)
+                job_output = root / "job-output"
+                stages = []
+                git("init", "-q", "-b", "main")
+                Path("ios/ci").mkdir(parents=True)
+                Path("ios/ci/source-revision.sh").write_bytes(revision)
+                Path("ios/.gitignore").write_text("build/\n")
+                git("add", ".")
+                git("-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "base")
+                sha, tree = git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")
+                plan = {"combined_commit": sha, "combined_tree": tree}
+                fixture_dir.mkdir(parents=True)
+                (fixture_dir / "full-test-evidence.json").write_text(json.dumps({
+                    "commit": sha, "xcresult": {"result": "Passed", "failedTests": 0},
+                }))
+
+                def run(args, **kwargs):
+                    if args[0] == "git" or args[:2] == ["bash", "ci/source-revision.sh"]:
+                        return real_run(args, **kwargs)
+                    if args[0] == "ios/ci/test.sh":
+                        stages.append("xctest")
+                        self.assertEqual(source_revision(), sha)
+                        for path in (lock, metadata):
+                            path.parent.mkdir(parents=True)
+                            path.write_text("fixture")
+                        self.assertEqual(source_revision(), "")
+                        Path(kwargs["env"]["GITHUB_OUTPUT"]).write_text(f"dir={fixture_dir}\n")
+                    if args[0] == "ios/ci/package.sh":
+                        stages.append("verify")
+                        self.assertEqual(args, ["ios/ci/package.sh", "verify"])
+                        self.assertTrue(kwargs["check"])
+                        self.assertNotEqual(Path.cwd(), Path(repo).resolve())
+                        self.assertEqual(source_revision(), sha)
+                        self.assertFalse(lock.exists() or metadata.exists())
+                        if not success:
+                            raise subprocess.CalledProcessError(1, args)
+                    return subprocess.CompletedProcess(args, 0)
+
+                def observe(phase, actual_sha, actual_tree):
+                    self.assertEqual((actual_sha, actual_tree), (sha, tree))
+                    stages.append(phase)
+
+                with patch.dict(os.environ, RUNNER_TEMP=directory, GITHUB_OUTPUT=str(job_output)), \
+                        patch.object(auto_batch, "candidate", return_value=plan), \
+                        patch.object(auto_batch, "summary"), \
+                        patch.object(auto_batch, "device_attestation_observation", side_effect=observe), \
+                        patch.object(subprocess, "run", side_effect=run):
+                    if success:
+                        auto_batch.run("c"*40, [item(1), item(2)])
+                    else:
+                        with self.assertRaises(subprocess.CalledProcessError) as error:
+                            auto_batch.run("c"*40, [item(1), item(2)])
+                        self.assertEqual(error.exception.returncode, 1)
+                self.assertEqual(stages, ["pre_xctest", "xctest", "post_xctest", "pre_device", "verify"]
+                                 + ([] if success else ["device_failed"]))
+                self.assertEqual(lock.read_text(), "fixture")
+                self.assertEqual(metadata.read_text(), "fixture")
+                self.assertEqual(len(git("worktree", "list").splitlines()), 1)
+                self.assertFalse(list(root.glob("batch-device-*")))
+                receipt = root / "batch-evidence" / (sha + ".json")
+                self.assertEqual(receipt.exists(), success)
+                self.assertEqual(job_output.exists(), success)
+                if success:
+                    self.assertTrue(json.loads(receipt.read_text())["device_verified"])
+                with self.assertRaisesRegex(ValueError, "commit or tree"):
+                    auto_batch.check_candidate(sha, "0"*40, simulator=True)
+                with self.assertRaisesRegex(ValueError, "checkout changes"):
+                    auto_batch.check_candidate(sha, tree)
+                source = Path("ios/Unexpected.swift")
+                source.touch()
+                with self.assertRaisesRegex(ValueError, "checkout changes"):
+                    auto_batch.check_candidate(sha, tree, simulator=True)
+                source.unlink()
+                git("add", str(lock))
+                with self.assertRaisesRegex(ValueError, "checkout changes"):
+                    auto_batch.check_candidate(sha, tree, simulator=True)
 
     def test_four_features_share_one_detached_tree_with_additive_notes(self):
         with tempfile.TemporaryDirectory() as directory:

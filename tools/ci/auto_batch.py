@@ -1,10 +1,12 @@
 """Build detached, read-only test candidates. Never push a ref or merge a PR."""
+from contextlib import chdir
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 from batch_queue import REPO, pending, summary
 from merge_batch import compose, hydrate_batch_blobs, need, oid
@@ -70,6 +72,94 @@ def checkout(sha):
     subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], check=True)
 
 
+def device_attestation_observation(phase, sha, tree):
+    """Read only the evidence that explains the device verifier's early guard."""
+    def git(*args):
+        try:
+            return subprocess.check_output(
+                ["git", *args], env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"),
+                stderr=subprocess.DEVNULL, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def match(expected, actual):
+        if actual is None or not re.fullmatch(rb"[a-f0-9]{40}", actual.strip()):
+            return None
+        return actual.strip() == expected.encode("ascii")
+
+    head = git("rev-parse", "--verify", "HEAD")
+    snapshot = git("rev-parse", "--verify", "HEAD^{tree}")
+    status = git("status", "--porcelain", "--untracked-files=normal")
+    tracked = untracked = None
+    if status is not None:
+        # Porcelain quotes embedded newlines. Count records, not file names;
+        # an untracked directory may be summarized as one record.
+        tracked = untracked = 0
+        for line in status.split(b"\n"):
+            if line.startswith(b"?? "):
+                untracked = min(untracked + 1, 100)
+            elif line:
+                tracked = min(tracked + 1, 100)
+    cache = os.environ.get("MILES_DEVICE_CACHE")
+    tool_cache = os.environ.get("RUNNER_TOOL_CACHE")
+    cache_scope = "disabled"
+    if cache and not tool_cache:
+        cache_scope = "tool_cache_missing"
+    elif cache:
+        # Mirror package.sh's lexical check, not a filesystem realpath check.
+        prefix = f"{tool_cache}/Goodnotebility/v1/"
+        suffix = "/Xcode-27C47/device"
+        cache_scope = ("matches" if len(cache) >= len(prefix) + len(suffix)
+                       and cache.startswith(prefix) and cache.endswith(suffix) else "outside_scope")
+    report = {
+        "phase": phase, "head_matches": match(sha, head), "tree_matches": match(tree, snapshot),
+        "git_status_readable": status is not None, "tracked_entries_capped_at_100": tracked,
+        "untracked_entries_capped_at_100": untracked, "cache_scope": cache_scope,
+    }
+    # Unlike the authoritative package.sh/source-revision.sh guard, this is
+    # observation only. A diagnostic output failure must not replace its result.
+    try:
+        print("Batch device attestation: " + json.dumps(report, sort_keys=True), flush=True)
+    except OSError:
+        pass
+
+
+def check_candidate(sha, tree, *, simulator=False):
+    identity = subprocess.check_output(["git", "rev-parse", "HEAD", "HEAD^{tree}"], text=True).splitlines()
+    need(identity == [oid(sha), oid(tree)], "batch commit or tree changed")
+    status = subprocess.check_output(["git", "status", "--porcelain", "-z", "--untracked-files=all"])
+    # These Xcode outputs stay in the simulator checkout for offline_gate.py.
+    # Never exempt tracked changes or copy these directories to the device build.
+    generated = (b"?? ios/MilesWrite.xcodeproj/project.xcworkspace/",
+                 b"?? ios/NoteOCR/.swiftpm/xcode/")
+    for entry in status.split(b"\0"):
+        if entry:
+            need(simulator and entry.startswith(generated), "unexpected batch checkout changes")
+
+
+def verify_device(sha, tree):
+    """Build the tested candidate from Git, without simulator-generated inputs."""
+    device_attestation_observation("post_xctest", sha, tree)
+    check_candidate(sha, tree, simulator=True)
+    with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"], prefix="batch-device-") as temp:
+        target = Path(temp) / "source"
+        git = ["git", "-c", "core.hooksPath=/dev/null", "worktree"]
+        subprocess.run([*git, "add", "--quiet", "--detach", str(target), sha], check=True)
+        try:
+            with chdir(target):
+                device_attestation_observation("pre_device", sha, tree)
+                try:
+                    check_candidate(sha, tree)
+                    subprocess.run(["ios/ci/package.sh", "verify"], check=True)
+                    check_candidate(sha, tree)
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    device_attestation_observation("device_failed", sha, tree)
+                    raise
+        finally:
+            subprocess.run([*git, "remove", "--force", str(target)], check=True)
+    check_candidate(sha, tree, simulator=True)
+
+
 def run(base, selected, *, backlog=None):
     evidence = Path(os.environ["RUNNER_TEMP"]) / "batch-evidence"
     evidence.mkdir()
@@ -90,6 +180,8 @@ def run(base, selected, *, backlog=None):
             subprocess.run(["xcrun", "swiftc", "-frontend", "-parse", *sources], timeout=120, check=True)
         outputs = evidence.parent / "batch-step-output"
         outputs.write_text("")
+        device_attestation_observation("pre_xctest", sha, tree)
+        check_candidate(sha, tree, simulator=True)
         test = subprocess.run(["ios/ci/test.sh", "full"], env=dict(os.environ, GITHUB_OUTPUT=str(outputs)))
         directories = re.findall(r"^dir=(ios/build/Tests\.[a-zA-Z0-9]+)$", outputs.read_text(), re.M)
         need(len(directories) == 1, "missing test output")
@@ -106,9 +198,7 @@ def run(base, selected, *, backlog=None):
         need(result["commit"] == sha and result["xcresult"]["result"] == "Passed"
              and result["xcresult"]["failedTests"] == 0, "wrong XCTest evidence")
         subprocess.run(["bash", "tools/ci/device-checks.sh"], check=True)
-        subprocess.run(["ios/ci/package.sh", "verify"], check=True)
-        need(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == sha, "moved checkout")
-        subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], check=True)
+        verify_device(sha, tree)
         record = {"plan": plan, "tests": result, "device_verified": True}
         (evidence / (sha + ".json")).write_text(json.dumps(record, indent=2))
         summary(f"{group} 完整离线用例和未签名设备验证通过。")
@@ -130,4 +220,10 @@ if __name__ == "__main__":
     env = os.environ
     need(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REF"] == "refs/heads/main"
          and env["MILES_BATCH"] == "true", "main batch only")
-    {"prepare": prepare, "run": run}[sys.argv[1]](oid(env["GITHUB_SHA"]), json.loads(env["BATCH"]))
+    if sys.argv[1:] == ["reviewed-device"]:
+        need(env["GITHUB_EVENT_NAME"] == "workflow_dispatch", "manual batch only")
+        plan = json.loads((Path(env["RUNNER_TEMP"]) / "reviewed-batch.json").read_text())
+        need(plan["base"] == env["GITHUB_SHA"], "reviewed batch base changed")
+        verify_device(plan["combined_commit"], plan["combined_tree"])
+    else:
+        {"prepare": prepare, "run": run}[sys.argv[1]](oid(env["GITHUB_SHA"]), json.loads(env["BATCH"]))
