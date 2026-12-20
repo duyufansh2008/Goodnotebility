@@ -326,3 +326,90 @@ extension HomeTests {
         XCTAssertTrue(app.buttons[prefix + a].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
     }
 }
+
+extension HomeTests {
+    @MainActor
+    func testReadOnlyReferenceWindowShowsOnlyTheSavedGuestNotebookWhenReadingIsRequested() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        func shelfIDs() -> Set<String> {
+            Set(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+                .allElementsBoundByIndex.map(\.identifier))
+        }
+        let originalIDs = shelfIDs()
+        create.tap()
+        let token = String(UUID().uuidString.prefix(8))
+        let first = "F09-A-" + token, second = "F09-B-" + token
+        func typeInPage(_ page: Int, _ word: String) {
+            let location = app.buttons["note-page-count"].firstMatch
+            let atPage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", "第 \(page) 页"), object: location)
+            XCTAssertEqual(XCTWaiter.wait(for: [atPage], timeout: 8), .completed)
+            let tool = app.buttons["tool-text"].firstMatch
+            XCTAssertTrue(tool.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            tool.tap()
+            let canvas = app.descendants(matching: .any)["writing-surface"].firstMatch
+            XCTAssertTrue(canvas.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+            let editor = app.textViews["canvas-editor"].firstMatch
+            XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            editor.typeText(word)
+            XCTAssertEqual(editor.value as? String, word)
+            app.buttons["tool-pencil"].firstMatch.tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        }
+        typeInPage(1, first)
+        app.buttons["tool-file"].firstMatch.tap()
+        app.buttons["页面操作"].firstMatch.tap()
+        let addPage = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "note-add-following-page", "在下方插入空白页")).firstMatch
+        XCTAssertTrue(addPage.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        addPage.tap()
+        typeInPage(2, second)
+        app.buttons["go-home"].firstMatch.tap()
+        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let added = shelfIDs().subtracting(originalIDs)
+        XCTAssertEqual(added.count, 1)
+        let card = try XCTUnwrap(added.first)
+        let menu = app.buttons["library-category-" + card.dropFirst("library-board-".count)].firstMatch
+
+        func verifyReference() {
+            let windows = app.windows.containing(.button, identifier: "reference-page-reading-mode")
+            XCTAssertEqual(windows.count, 0, "Do not attach the assertion to a pre-existing reference scene.")
+            XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            menu.tap()
+            let open = app.buttons["在新窗口只读对照"].firstMatch
+            // A host incapable of native multiwindow is not positive evidence.
+            XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            open.tap()
+            let window = windows.firstMatch
+            XCTAssertTrue(window.waitForExistence(timeout: 10))
+            XCTAssertEqual(windows.count, 1)
+            let mode = window.buttons["reference-page-reading-mode"].firstMatch
+            let firstPage = window.staticTexts[first].firstMatch
+            let secondPage = window.staticTexts[second].firstMatch
+            XCTAssertFalse(firstPage.exists); XCTAssertFalse(secondPage.exists)
+            mode.tap()
+            XCTAssertTrue(firstPage.waitForExistence(timeout: 10))
+            XCTAssertFalse(secondPage.exists)
+            window.buttons["下一页"].firstMatch.tap()
+            XCTAssertTrue(secondPage.waitForExistence(timeout: 10))
+            XCTAssertTrue(firstPage.waitForNonExistence(timeout: 4))
+            XCTAssertFalse(window.textViews["canvas-editor"].exists)
+            mode.tap()
+            XCTAssertTrue(secondPage.waitForNonExistence(timeout: 5))
+            window.buttons["关闭"].firstMatch.tap()
+            XCTAssertTrue(window.waitForNonExistence(timeout: 8), "The actual reference scene must close.")
+            XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        }
+        verifyReference()
+        app.terminate()
+        app.launch()
+        // The same saved source (not a newly created book) can be read again.
+        XCTAssertTrue(app.buttons[card].firstMatch.waitForExistence(timeout: 10))
+        verifyReference()
+    }
+}

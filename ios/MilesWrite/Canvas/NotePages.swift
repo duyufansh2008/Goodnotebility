@@ -263,6 +263,10 @@ struct NoteRenderer {
         objects = Dictionary(grouping: scene.blocks) { pages.index($0.frame.midY) }
     }
 
+    /// Read-only reference excerpts share the renderer’s existing per-sheet bucket.
+    /// A detached reader must not retain unrelated attachments or rescan the book.
+    func referenceBlocks(on page: Int) -> [BoardBlock] { objects[page] ?? [] }
+
     private static let pdfBounds = CGRect(x: 0, y: 0, width: 595.28, height: 841.89)
 
     func pdf() -> Data {
