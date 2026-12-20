@@ -3,6 +3,13 @@ import PDFKit
 import PencilKit
 import SwiftUI
 
+// Only the isolated Debug simulator fixture can suspend the progress callback.
+#if DEBUG && targetEnvironment(simulator)
+typealias NotebookPDFPageCompletion = @MainActor (Int) async throws -> Void
+#else
+typealias NotebookPDFPageCompletion = (Int) -> Void
+#endif
+
 extension Board {
     static func notebook() -> Board {
         Board(center: .zero, paper: .plain, pages: NotePages())
@@ -285,6 +292,55 @@ struct NoteRenderer {
         try Task.checkCancellation()
         // The share caller owns a protected staging file and discards it on error.
         if invalidInk { throw DocumentError.invalid }
+    }
+
+    static func yieldPDFEventTurn() async {
+        await withCheckedContinuation { (turn: CheckedContinuation<Void, Never>) in
+            RunLoop.main.perform(inModes: [.common]) { turn.resume() }
+        }
+    }
+
+    /// The share job owns the protected output URL until the entire document
+    /// is finalized. Never await a drawing closure or keep UIKit's context
+    /// stack pushed between pages.
+    func writePDFPages(to url: URL, check: () throws -> Void, completed: NotebookPDFPageCompletion) async throws {
+        try Task.checkCancellation()
+        try check()
+        var mediaBox = Self.pdfBounds
+        guard let output = CGContext(url as CFURL, mediaBox: &mediaBox, nil) else {
+            throw DocumentError.invalid
+        }
+        defer { output.closePDF() }
+        for index in pages.sheets.indices {
+            // Return to the UI event loop, not a timer and not a detached renderer.
+            await Self.yieldPDFEventTurn()
+            try Task.checkCancellation()
+            try check()
+            var invalidInk = false
+            autoreleasepool {
+                output.beginPDFPage(nil)
+                output.saveGState()
+                defer {
+                    output.restoreGState()
+                    output.endPDFPage()
+                }
+                // Match UIGraphicsPDFRenderer's top-left page coordinates.
+                output.translateBy(x: 0, y: Self.pdfBounds.height)
+                output.scaleBy(x: 1, y: -1)
+                UIGraphicsPushContext(output)
+                defer { UIGraphicsPopContext() }
+                draw(index, in: output, width: Self.pdfBounds.width, raster: 2,
+                     onInvalidInk: { invalidInk = true })
+            }
+            if invalidInk { throw DocumentError.invalid }
+            #if DEBUG && targetEnvironment(simulator)
+            try await completed(index + 1)
+            #else
+            completed(index + 1)
+            #endif
+        }
+        try Task.checkCancellation()
+        try check()
     }
 
     private func drawPDF(_ output: UIGraphicsPDFRendererContext, cancellable: Bool = false, onInvalidInk: () -> Void = {}) {

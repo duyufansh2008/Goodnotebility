@@ -2218,3 +2218,110 @@ extension DocsTests {
         XCTAssertEqual(ExternalEditableBackupAdmission.appendingNotice(notice, to: notice), notice)
     }
 }
+
+extension DocsTests {
+    @MainActor
+    func testWholeNotebookPDFPreparationCanCancelAndRetryWithoutChangingTheSource() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let manager = FileManager.default
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: root) }
+        let pages = NotePages(sheets: [.init(), .init(), .init()])
+        let natural = CGRect(x: 0, y: 0, width: 200, height: 280)
+
+        func attachment(_ label: String, on index: Int) -> BoardBlock {
+            let bytes = UIGraphicsPDFRenderer(bounds: natural).pdfData { output in
+                output.beginPage()
+                (label as NSString).draw(at: CGPoint(x: 10, y: 15), withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+            }
+            return BoardBlock(kind: .pdf, frame: natural.offsetBy(dx: 120, dy: pages.frame(index).minY + 100),
+                              data: bytes, pdfSizes: [natural.size])
+        }
+
+        func redStroke(y: CGFloat) -> PKStroke {
+            let points = (0..<7).map { (i: Int) in
+                PKStrokePoint(location: CGPoint(x: CGFloat(38 + 12 * i), y: y), timeOffset: Double(i) / 60,
+                              size: CGSize(width: 12, height: 12), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: PKInk(.pen, color: .red), path: PKStrokePath(controlPoints: points, creationDate: Date()))
+        }
+
+        let first = attachment("FIRST HANDOUT", on: 0)
+        var last = attachment("LAST HANDOUT", on: 2)
+        last.pageInk = [0: PKDrawing(strokes: [redStroke(y: 135)]).dataRepresentation()]
+        var scene = Board(blocks: [first, last], paper: .plain, pages: pages)
+        let original = BoardStore(url: root.appending(path: "original.mwpk"))
+        _ = try original.save(scene)
+        let before = try Data(contentsOf: original.url)
+        let cancelled = UUID()
+        var cancelCounts = [Int]()
+        do {
+            _ = try await NotebookPDFExport.prepareNotebook(scene, pages: pages, job: cancelled, title: "Synthetic notes",
+                                                            parent: root, check: {
+                if cancelCounts.last == 1 { throw CancellationError() }
+            }, completed: { cancelCounts.append($0) })
+            XCTFail("A cancelled preparation must not return a PDF.")
+        } catch is CancellationError {
+            XCTAssertEqual(cancelCounts, [1])
+        }
+        XCTAssertFalse(manager.fileExists(atPath: root.appending(path: cancelled.uuidString).path))
+        XCTAssertEqual(try Data(contentsOf: original.url), before)
+
+        // Retry after a genuine drawing change, using a different job and the
+        // existing PDF backend as the geometry/text/ink reference.
+        scene.drawing = PKDrawing(strokes: [redStroke(y: 580)])
+        var counts = [Int]()
+        let output = try await NotebookPDFExport.prepareNotebook(scene, pages: pages, job: UUID(), title: "Synthetic notes",
+                                                                  parent: root, check: {}, completed: { counts.append($0) })
+        XCTAssertEqual(counts, [1, 2, 3])
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: output.directory.path), [output.url.lastPathComponent])
+        let actual = try XCTUnwrap(PDFDocument(url: output.url))
+        let previous = try XCTUnwrap(PDFDocument(data: NoteRenderer(scene, pages: pages).pdf()))
+        XCTAssertEqual(actual.pageCount, 3)
+        XCTAssertEqual(previous.pageCount, 3)
+
+        func redPixels(_ page: PDFPage) throws -> (count: Int, center: CGPoint) {
+            let width = 192, height = 272
+            let image = try XCTUnwrap(page.thumbnail(of: CGSize(width: width, height: height), for: .mediaBox).cgImage)
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            try bytes.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: width, height: height,
+                                                       bitsPerComponent: 8, bytesPerRow: width * 4,
+                                                       space: CGColorSpaceCreateDeviceRGB(),
+                                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                                                   CGBitmapInfo.byteOrder32Big.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            let offsets = stride(from: 0, to: bytes.count, by: 4).filter {
+                bytes[$0] > 180 && bytes[$0 + 1] < 75 && bytes[$0 + 2] < 75
+            }.map { $0 / 4 }
+            guard !offsets.isEmpty else { return (0, .zero) }
+            let columns = offsets.reduce(0) { $0 + $1 % width }
+            let rows = offsets.reduce(0) { $0 + $1 / width }
+            return (offsets.count, CGPoint(x: CGFloat(columns) / CGFloat(offsets.count),
+                                           y: CGFloat(rows) / CGFloat(offsets.count)))
+        }
+
+        for index in 0..<3 {
+            let current = try XCTUnwrap(actual.page(at: index))
+            let baseline = try XCTUnwrap(previous.page(at: index))
+            let box = current.bounds(for: .mediaBox), oldBox = baseline.bounds(for: .mediaBox)
+            XCTAssertEqual(box.origin, oldBox.origin)
+            XCTAssertEqual(box.width, oldBox.width, accuracy: 0.01)
+            XCTAssertEqual(box.height, oldBox.height, accuracy: 0.01)
+            XCTAssertEqual(current.string, baseline.string)
+            let ink = try redPixels(current), referenceInk = try redPixels(baseline)
+            if index == 1 { XCTAssertEqual(ink.count, 0) }
+            else {
+                XCTAssertGreaterThan(ink.count, 5)
+                XCTAssertEqual(ink.center.x, referenceInk.center.x, accuracy: 2)
+                XCTAssertEqual(ink.center.y, referenceInk.center.y, accuracy: 2)
+            }
+            XCTAssertEqual(Double(ink.count), Double(referenceInk.count),
+                           accuracy: max(3, Double(referenceInk.count) * 0.12))
+        }
+        XCTAssertTrue(actual.page(at: 0)?.string?.contains("FIRST HANDOUT") == true)
+        XCTAssertTrue(actual.page(at: 2)?.string?.contains("LAST HANDOUT") == true)
+        XCTAssertEqual(try Data(contentsOf: original.url), before)
+    }
+}
