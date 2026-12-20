@@ -46,7 +46,7 @@ class Pair(unittest.TestCase):
         self.assertEqual(slot.admit(*second), "first")
 
     @patch("native_slot.shutil.disk_usage", return_value=Mock(free=32 * slot.GIB))
-    @patch("recheck_pair.idle_cpu", return_value=80)
+    @patch("recheck_pair.idle_cpu", return_value=0)
     @patch("recheck_pair.pressure_level", return_value=2)
     @patch("recheck_pair.memory_sample")
     def test_available_memory_alone_gates_memory_even_with_swap_or_pressure(self, memory, level, cpu, disk):
@@ -60,6 +60,7 @@ class Pair(unittest.TestCase):
         memory.return_value = (slot.GIB, 874 * 2**20)
         self.assertEqual(slot.admit(*third), "second")
         level.assert_not_called()
+        cpu.assert_not_called()
         self.assertIsNone(slot.admit(*first))
         slot.release(third[0])
         slot.release(second[1])
@@ -87,23 +88,25 @@ class Pair(unittest.TestCase):
 
     @patch("native_slot.shutil.disk_usage")
     @patch("recheck_pair.pressure_level", return_value=4)
-    @patch("recheck_pair.idle_cpu")
+    @patch("recheck_pair.idle_cpu", side_effect=ValueError("CPU sample unavailable"))
     @patch("recheck_pair.memory_sample")
-    def test_only_four_live_limits_gate_concurrency(self, memory, cpu, level, disk):
-        limits = [10 * slot.GIB, 30 * slot.GIB, 20, slot.GIB]
-        for low in (None, 0, 1, 2, 3):
+    def test_secondary_requires_both_disks_and_memory_without_cpu_sample(self, memory, cpu, level, disk):
+        limits = [10 * slot.GIB, 30 * slot.GIB, slot.GIB]
+        for low in (None, 0, 1, 2):
             with self.subTest(low=low):
                 values = limits.copy()
                 if low is not None:
-                    values[low] -= 0.01 if low == 2 else 1
+                    values[low] -= 1
                 disk.side_effect = [Mock(free=values[0]), Mock(free=values[1])]
-                cpu.return_value = values[2]
-                memory.return_value = (values[3], 512 * 2**20)
+                memory.return_value = (values[2], 512 * 2**20)
                 self.assertEqual(slot.can_join(), low is None)
         level.assert_not_called()
         disk.side_effect = [Mock(free=limits[0]), Mock(free=limits[1])]
         memory.side_effect = ValueError("missing sample")
         self.assertFalse(slot.can_join())
+        disk.side_effect = OSError("volume unavailable")
+        self.assertFalse(slot.can_join())
+        cpu.assert_not_called()
 
     @patch("recheck_pair.memory_sample", return_value=(0, 256 * 2**20))
     @patch("recheck_pair.pressure_level", return_value=2)
