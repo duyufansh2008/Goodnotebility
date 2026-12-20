@@ -17,12 +17,12 @@ class Pair(unittest.TestCase):
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.thermal = stack.enter_context(patch("native_slot.thermal_limit", return_value=None))
-        self.memory = stack.enter_context(patch("recheck_pair.memory_sample", return_value=(slot.GIB, None)))
         self.locks = [(stack.enter_context(slot.lock_file(self.root, "start")),
                        stack.enter_context(slot.lock_file(self.root, "main"))) for _ in range(3)]
 
+    @patch("native_slot.enough_memory", return_value=True)
     @patch("native_slot.can_join", return_value=True)
-    def test_admit_one_sibling_during_build_and_reuse_freed_slot(self, can_join):
+    def test_admit_one_sibling_during_build_and_reuse_freed_slot(self, can_join, _memory):
         first, second, third = self.locks
         self.assertEqual(slot.admit(*first), "first")
         can_join.assert_not_called()
@@ -36,8 +36,9 @@ class Pair(unittest.TestCase):
         self.assertEqual(slot.admit(*third), "second")
         self.assertEqual(can_join.call_count, 2)
 
+    @patch("native_slot.enough_memory", return_value=True)
     @patch("native_slot.can_join", return_value=False)
-    def test_waiter_becomes_primary_on_release_even_under_pressure(self, _):
+    def test_waiter_becomes_primary_on_release_even_under_pressure(self, _join, _memory):
         first, second, _ = self.locks
         self.assertEqual(slot.admit(*first), "first")
         self.assertIsNone(slot.admit(*second))
@@ -47,15 +48,16 @@ class Pair(unittest.TestCase):
     @patch("native_slot.shutil.disk_usage", return_value=Mock(free=32 * slot.GIB))
     @patch("recheck_pair.idle_cpu", return_value=80)
     @patch("recheck_pair.pressure_level", return_value=2)
-    def test_available_memory_alone_gates_memory_even_with_swap_or_pressure(self, level, cpu, disk):
+    @patch("recheck_pair.memory_sample")
+    def test_available_memory_alone_gates_memory_even_with_swap_or_pressure(self, memory, level, cpu, disk):
         first, second, third = self.locks
-        self.memory.return_value = (slot.GIB - 1, None)
+        memory.return_value = (slot.GIB - 1, None)
         self.assertIsNone(slot.admit(*first))
-        self.memory.return_value = (slot.GIB, None)
+        memory.return_value = (slot.GIB, None)
         self.assertEqual(slot.admit(*second), "first")
-        self.memory.return_value = (slot.GIB - 1, 0)
+        memory.return_value = (slot.GIB - 1, 0)
         self.assertIsNone(slot.admit(*first))
-        self.memory.return_value = (slot.GIB, 874 * 2**20)
+        memory.return_value = (slot.GIB, 874 * 2**20)
         self.assertEqual(slot.admit(*third), "second")
         level.assert_not_called()
         self.assertIsNone(slot.admit(*first))
@@ -69,7 +71,8 @@ class Pair(unittest.TestCase):
         self.assertEqual(slot.supervise("first", *self.locks[0], "device"), 0)
         self.assertEqual(popen.call_args.args[0], ["/bin/bash", "ci/package.sh", "verify"])
 
-    def test_thermal_wait_does_not_hold_launch_lock_or_stop_first(self):
+    @patch("native_slot.enough_memory", return_value=True)
+    def test_thermal_wait_does_not_hold_launch_lock_or_stop_first(self, _memory):
         self.thermal.return_value = 65
         first, second, third = self.locks
         self.assertEqual(slot.admit(*first), "first")
@@ -98,6 +101,7 @@ class Pair(unittest.TestCase):
                 memory.return_value = (values[3], 512 * 2**20)
                 self.assertEqual(slot.can_join(), low is None)
         level.assert_not_called()
+        disk.side_effect = [Mock(free=limits[0]), Mock(free=limits[1])]
         memory.side_effect = ValueError("missing sample")
         self.assertFalse(slot.can_join())
 
