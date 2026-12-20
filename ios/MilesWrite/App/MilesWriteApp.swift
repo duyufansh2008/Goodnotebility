@@ -8,6 +8,53 @@ import PhotosUI
 import UniformTypeIdentifiers
 import VisionKit
 
+#if DEBUG && targetEnvironment(simulator)
+private extension OpeningUITestFixture {
+    @MainActor func library() throws -> Library {
+        let fm = FileManager.default
+        if holdA {
+            // UUID-pair directory must not exist; never rewrite an older fixture.
+            try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        } else {
+            let rootInfo = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard rootInfo.isDirectory == true, rootInfo.isSymbolicLink != true else {
+                throw CocoaError(.fileReadNoPermission)
+            }
+            for member in [url(a), url(b), root.appending(path: "Library.json")] {
+                let info = try member.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard info.isRegularFile == true, info.isSymbolicLink != true else {
+                    throw CocoaError(.fileReadNoPermission)
+                }
+            }
+        }
+        let library = Library(root: root)
+        guard library.workspace.isEmpty, library.workspaceIsReadable else { throw CocoaError(.fileReadNoPermission) }
+        if holdA {
+            let points = [CGPoint(x: 95, y: 142), CGPoint(x: 120, y: 166)].enumerated().map { index, location in
+                PKStrokePoint(location: location, timeOffset: Double(index) / 120, size: CGSize(width: 3, height: 3),
+                              opacity: 1, force: 0.6, azimuth: 1, altitude: .pi / 2)
+            }
+            let ink = PKStroke(ink: PKInk(.pen, color: .black),
+                               path: PKStrokePath(controlPoints: points, creationDate: Date()))
+            try library.create(Board(drawing: PKDrawing(strokes: [ink])), title: "Opening fixture A", id: a)
+            // Same opaque padding as the large-open component fixture. No app format
+            // flags or timing changes; this legitimately reaches the real async reader.
+            let archive = try PropertyListSerialization.propertyList(from: Data(contentsOf: url(a)),
+                                                                       options: [], format: nil)
+            guard var fields = archive as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
+            fields["opaque"] = Data(repeating: 0xAD, count: 8 * 1024 * 1024)
+            let bytes = try PropertyListSerialization.data(fromPropertyList: fields, format: .binary, options: 0)
+            try bytes.write(to: url(a), options: .atomic)
+            try library.create(Board(), title: "Opening fixture B", id: b)
+        }
+        guard [a, b].allSatisfy({ id in
+            library.books.contains(where: { $0.id == id && !$0.archived && matches($0.store, book: id) })
+        }) else { throw CocoaError(.fileReadCorruptFile) }
+        return library
+    }
+}
+#endif
+
 /// The shelf can discard a pending open without invalidating an editor that admitted writes.
 struct NotebookOpeningSession {
     private(set) var id = UUID()
@@ -50,7 +97,12 @@ struct MilesWriteApp: App {
         let offer = TutorialLaunch.prepare(defaults: defaults, root: support)
         TutorialLaunch.configureInitialInput(offer: offer, isPhone: UIDevice.current.userInterfaceIdiom == .phone,
                                              defaults: defaults, root: support, domain: Bundle.main.bundleIdentifier)
+        #if DEBUG && targetEnvironment(simulator)
+        let seeded = OpeningUITestFixture.active.flatMap { try? $0.library() }
+        _library = StateObject(wrappedValue: seeded ?? Library())
+        #else
         _library = StateObject(wrappedValue: Library())
+        #endif
         DeviceEvents.record(.launch)
         _ = PerformanceArchive.previous
         CrashSummaries.shared.start()
@@ -296,6 +348,10 @@ struct WritingDesk: View {
     @Binding private var openingSession: NotebookOpeningSession
     private let openingToken: UUID
     private let openingOwner: @MainActor () -> UInt64?
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var openingFixtureHeld = false
+    @State private var openingFixtureReturned = false
+    #endif
     @State private var openingFile: URL?
     @StateObject var board: CanvasController
     @State var backupTicket: NotebookBackupTicket?
@@ -500,6 +556,24 @@ struct WritingDesk: View {
                 }
             }
             .overlay { if showLibrary { webHome } }
+            #if DEBUG && targetEnvironment(simulator)
+            .task(id: board.openingReadOnly) {
+                if board.openingReadOnly, let fixture = OpeningUITestFixture.active, fixture.holdA,
+                   fixture.matches(book.store, book: fixture.a) {
+                    openingFixtureHeld = await PagedOpening.Loader.shared.testFixtureHasHeldResult(book.store)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !showLibrary && (openingFixtureReturned || (board.openingReadOnly && openingFixtureHeld)) {
+                    let phase = openingFixtureReturned ? "returned" : "held"
+                    Text(verbatim: phase)
+                        .font(.system(size: 1))
+                        .foregroundStyle(.clear)
+                        .accessibilityIdentifier("opening-fixture-" + phase)
+                        .allowsHitTesting(false)
+                }
+            }
+            #endif
             #if DEBUG
             .background {
                 if NotebookChunkLab.shadowEnabled {
@@ -688,6 +762,17 @@ struct WritingDesk: View {
                 board.meter.setActive(visible)
             }
             .onChange(of: board.savedContentRevision) { _, _ in
+                #if DEBUG && targetEnvironment(simulator)
+                if let fixture = OpeningUITestFixture.active, fixture.holdA,
+                   fixture.matches(book.store, book: fixture.b), board.status == .saved,
+                   openingOwner() != nil, !showLibrary {
+                    Task {
+                        if await PagedOpening.Loader.shared.releaseFixtureAfterSaving(book.store) {
+                            openingFixtureReturned = true
+                        }
+                    }
+                }
+                #endif
                 if book.id == library.current.id {
                     if autoName && !showLibrary { perform { try library.nameIfNeeded(board.allBlocks, id: book.id) } }
                     account.didSave()

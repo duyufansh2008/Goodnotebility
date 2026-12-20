@@ -529,3 +529,84 @@ extension HomeTests {
         showUnrevealedAnswer()
     }
 }
+
+extension HomeTests {
+    @MainActor
+    func testCancellingARealPendingNotebookReturnsToShelfAndKeepsTheNextNotebook() {
+        continueAfterFailure = false
+        let a = UUID().uuidString, b = UUID().uuidString
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = a
+        app.launchEnvironment["MW_UI_OPENING_B"] = b
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launch()
+
+        let shelf = app.buttons["library-create"].firstMatch
+        let cardA = app.buttons["library-board-" + a].firstMatch
+        let cardB = app.buttons["library-board-" + b].firstMatch
+        let cancel = app.buttons["cancel-opening-return-to-shelf"].firstMatch
+        let home = app.buttons["go-home"].firstMatch
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        let progress = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "正在读取当前画面")).firstMatch
+        let held = app.staticTexts["opening-fixture-held"].firstMatch
+        let late = app.staticTexts["opening-fixture-returned"].firstMatch
+
+        func checkNotebook(_ id: String, strokes: Int) {
+            XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertEqual(home.value as? String, id)
+            XCTAssertTrue(paper.hasValue(String(strokes), within: 8))
+        }
+
+        func draw(_ y: CGFloat) {
+            let from = paper.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: y))
+            let to = paper.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: y + 0.04))
+            from.press(forDuration: 0.08, thenDragTo: to)
+        }
+
+        XCTAssertTrue(shelf.wait(for: \.isHittable, toEqual: true, timeout: 12))
+        XCTAssertTrue(cardA.isHittable)
+        XCTAssertTrue(cardB.isHittable)
+        cardA.tap()
+        XCTAssertTrue(held.waitForExistence(timeout: 10), "Wait for the real A decode, not merely its progress UI.")
+        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(progress.exists, "The live progress surface must remain accessible.")
+        let returnActions = app.buttons.matching(NSPredicate(format: "label == %@", "返回书架"))
+            .allElementsBoundByIndex.filter { $0.isEnabled && $0.isHittable }
+        XCTAssertEqual(returnActions.map(\.identifier), ["cancel-opening-return-to-shelf"])
+        XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(cancel.frame), "The return target must be fully on screen.")
+        XCTAssertFalse(late.exists)
+        cancel.tap()
+
+        XCTAssertTrue(shelf.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(cardB.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        cardB.tap()
+        checkNotebook(b, strokes: 0)
+        let pen = app.buttons["tool-pencil"].firstMatch
+        XCTAssertTrue(pen.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        pen.tap()
+        draw(0.42)
+        XCTAssertTrue(paper.hasValue("1", within: 6))
+        XCTAssertTrue(late.waitForExistence(timeout: 10), "A's real result must return after B saves its first stroke.")
+        checkNotebook(b, strokes: 1)
+        draw(0.56)
+        XCTAssertTrue(paper.hasValue("2", within: 6))
+        home.tap()
+        XCTAssertTrue(shelf.wait(for: \.isHittable, toEqual: true, timeout: 8))
+
+        app.terminate()
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
+        app.launch()
+        XCTAssertTrue(shelf.wait(for: \.isHittable, toEqual: true, timeout: 12))
+        XCTAssertTrue(cardB.isSelected, "The cold bookshelf should still select B before any new tap.")
+        cardB.tap()
+        checkNotebook(b, strokes: 2)
+        home.tap()
+        XCTAssertTrue(cardA.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        cardA.tap()
+        checkNotebook(a, strokes: 1)
+        XCTAssertFalse(late.exists, "Explicitly reopening A does not rearm the temporary fixture.")
+    }
+}
