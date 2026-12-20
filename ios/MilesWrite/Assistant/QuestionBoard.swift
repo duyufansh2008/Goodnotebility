@@ -20,8 +20,16 @@ enum QuestionFilter: String, CaseIterable {
     case all = "全部", wrong = "错题", check = "待确认", unanswered = "待作答", learning = "学习中"
     case corrected = "已订正", correct = "已答对", mastered = "已掌握", starred = "收藏", due = "待复习", past = "曾错过"
     case screened = "待筛选"
+
+    static let taskFilters: [Self] = [.unanswered, .due, .screened]
+    static let primaryFilters: [Self] = [.all] + taskFilters
+    static let otherFilters: [Self] = allCases.filter { !primaryFilters.contains($0) }
+
     func includes(_ card: TutorMistake, at now: Date) -> Bool {
-        let uncertain = QuestionIntake.needsScreening(card)
+        includes(card, at: now, screening: QuestionIntake.needsScreening(card))
+    }
+
+    private func includes(_ card: TutorMistake, at now: Date, screening uncertain: Bool) -> Bool {
         if self == .screened { return uncertain }
         guard !uncertain else { return false }
         return switch self {
@@ -32,6 +40,27 @@ enum QuestionFilter: String, CaseIterable {
         case .due: card.due <= now && card.state != .check
         default: card.state.rawValue == rawValue
         }
+    }
+
+    static func canKeepScreenedQuestion(_ preview: TutorMistake, current: TutorMistake) -> Bool {
+        current.id == preview.id && current.prompt == preview.prompt && current.origin == preview.origin &&
+        QuestionIntake.needsScreening(current)
+    }
+
+    static func snapshot(_ cards: [TutorMistake], selected: Self, at now: Date)
+        -> (matches: [TutorMistake], taskCounts: [Self: Int]) {
+        var matches = [TutorMistake]()
+        var counts = Dictionary(uniqueKeysWithValues: taskFilters.map { ($0, 0) })
+        for card in cards {
+            // Screening can examine the original text. Share one decision and
+            // time across the list and its badges, rather than work in the view.
+            let uncertain = QuestionIntake.needsScreening(card)
+            if selected.includes(card, at: now, screening: uncertain) { matches.append(card) }
+            for task in taskFilters where task.includes(card, at: now, screening: uncertain) {
+                counts[task, default: 0] += 1
+            }
+        }
+        return (matches, counts)
     }
 }
 
@@ -92,16 +121,35 @@ private enum QuestionSheet: Identifiable {
     }
 }
 
+struct QuestionSaveNavigation: Equatable {
+    let revision: UInt64
+    let sheetID: String?
+    let selectedID: String?
+    let filter: QuestionFilter
+    let compactGrid: Bool
+
+    func afterSave(current: Self, adding: Bool, keepsCard: Bool)
+        -> (closeSheet: Bool, filter: QuestionFilter, canFocus: Bool) {
+        let stillOwnsNavigation = self == current
+        let showAll = stillOwnsNavigation && (adding || (current.filter == .screened && keepsCard))
+        return (stillOwnsNavigation && sheetID != nil, showAll ? .all : current.filter, stillOwnsNavigation && keepsCard)
+    }
+}
+
 @MainActor
 struct QuestionBoard: View {
+    @Environment(\.dynamicTypeSize) private var filterTextSize
+    @Environment(\.horizontalSizeClass) private var filterWidth
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
-    let scope: String
     let seed: TutorFocus?
     let resume: UUID?
     let locate: (Notebook, Destination, UUID) -> Void
     let compose: (String) -> Void
     @StateObject private var board: CanvasController
+    // Keep the mounted editor and its data attached to the same workspace,
+    // even if SwiftUI recreates this view value before dismissal.
+    @State private var scope: String
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -115,8 +163,11 @@ struct QuestionBoard: View {
     @State private var cards = [TutorMistake]()
     @State private var lookup = [String: TutorMistake]()
     @State private var matches = [TutorMistake]()
+    @State private var taskCounts: [QuestionFilter: Int] = [:]
+    @State private var loadedFilterScope: String?
     @State private var filter = QuestionFilter.all
-    @State private var sheet: QuestionSheet?
+    @State private var presentedSheet: QuestionSheet?
+    @State private var navigationRevision: UInt64 = 0
     @State private var query = ""
     @State private var error: String?
     @State private var loaded = false
@@ -135,7 +186,7 @@ struct QuestionBoard: View {
          compose: @escaping (String) -> Void) {
         self.library = library
         self.account = account
-        self.scope = library.workspace
+        _scope = State(initialValue: library.workspace)
         self.seed = seed
         self.resume = resume
         self.locate = locate
@@ -143,6 +194,20 @@ struct QuestionBoard: View {
         _automatic = State(initialValue: QuestionIntake.enabled(library.workspace))
         let url = TutorMistakeStore.shared.folder(library.workspace).appending(path: "Whiteboard.mwpk")
         _board = StateObject(wrappedValue: CanvasController(store: BoardStore(url: url, practiceLayout: true)))
+    }
+
+    private var sheet: QuestionSheet? {
+        get { presentedSheet }
+        nonmutating set {
+            if presentedSheet == nil && newValue == nil { return }
+            navigationRevision &+= 1
+            presentedSheet = newValue
+        }
+    }
+
+    private var saveNavigation: QuestionSaveNavigation {
+        QuestionSaveNavigation(revision: navigationRevision, sheetID: sheet?.id, selectedID: board.selected,
+                               filter: filter, compactGrid: compactGrid)
     }
 
     var body: some View {
@@ -176,7 +241,7 @@ struct QuestionBoard: View {
         }
         .onChange(of: library.workspace) { _, _ in dismiss() }
         .onChange(of: account.workspaceLocked) { _, locked in if locked { dismiss() } }
-        .sheet(item: $sheet, onDismiss: { initialImage = nil }) { page in
+        .sheet(item: Binding(get: { sheet }, set: { sheet = $0 }), onDismiss: { initialImage = nil }) { page in
             sheetContent(page).tint(QuestionText.accent).disabled(saving).interactiveDismissDisabled(saving)
                 .alert("题目本", isPresented: hasError) { Button("好") {} } message: { Text(verbatim: error ?? "") }
         }
@@ -201,6 +266,11 @@ struct QuestionBoard: View {
                 if compactGrid && loaded { questionGrid }
                 if board.status == .unreadable {
                     ContentUnavailableView("无法读取画板，原文件已保留", systemImage: "exclamationmark.triangle")
+                } else if board.status == .openingChanged {
+                    VStack(spacing: 8) {
+                        Text(LocalizedStringKey(board.status.rawValue))
+                        Button("重新读取") { board.restore() }.buttonStyle(.borderedProminent)
+                    }.padding()
                 } else if !loaded {
                     if error == nil { ProgressView() }
                 } else if cards.isEmpty && board.blocks.isEmpty && board.drawing.strokes.isEmpty {
@@ -217,7 +287,7 @@ struct QuestionBoard: View {
                 } else if matches.isEmpty && filter != .all {
                     VStack(spacing: 4) {
                         Text("暂无符合条件的题目")
-                        Button("清除筛选") { filter = .all; update(cards, filter: .all, jump: true) }
+                        Button("清除筛选") { selectFilter(.all) }
                             .frame(minHeight: 44)
                     }.padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
@@ -332,31 +402,74 @@ struct QuestionBoard: View {
         }
     }
 
+    private var availableFilterScope: String? {
+        guard leased, scope == library.workspace, !account.workspaceLocked else { return nil }
+        return scope
+    }
+
+    private var canSelectFilter: Bool {
+        loaded && loadedFilterScope != nil && loadedFilterScope == availableFilterScope
+    }
+
     private var filters: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 16) {
-                ForEach(QuestionFilter.allCases, id: \.self) { value in
-                    Button {
-                        filter = value
-                        update(cards, filter: value, jump: true)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(LocalizedStringKey(value.rawValue))
-                            if filter == value { Text(verbatim: String(matches.count)).monospacedDigit() }
+        let available = canSelectFilter
+        let advanced = QuestionFilter.otherFilters.contains(filter)
+        let layout = filterTextSize.isAccessibilitySize || filterWidth == .compact
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            ScrollView(.horizontal) {
+                HStack(spacing: 16) {
+                    ForEach(QuestionFilter.primaryFilters, id: \.self) { value in
+                        Button { selectFilter(value) } label: {
+                            HStack(spacing: 5) {
+                                Text(LocalizedStringKey(value.rawValue))
+                                if available, let count = (filter == value ? matches.count : taskCounts[value]) {
+                                    Text(count, format: .number).monospacedDigit()
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .font(.subheadline.weight(filter == value ? .semibold : .regular))
+                            .foregroundStyle(filter == value ? QuestionText.accent : QuestionText.secondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                if filter == value { Rectangle().fill(Color.accentColor).frame(height: 2) }
+                            }
                         }
-                        .font(.subheadline.weight(filter == value ? .semibold : .regular))
-                        .foregroundStyle(filter == value ? QuestionText.accent : QuestionText.secondary)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .overlay(alignment: .bottom) {
-                            if filter == value { Rectangle().fill(Color.accentColor).frame(height: 2) }
-                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(value == filter ? .isSelected : [])
+                        .accessibilityIdentifier("questions-" + value.rawValue)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(value == filter ? .isSelected : [])
-                    .accessibilityIdentifier("questions-" + value.rawValue)
                 }
-            }.padding(.horizontal, 18)
-        }.disabled(!loaded)
+            }
+            HStack(spacing: 4) {
+                Menu {
+                    ForEach(QuestionFilter.otherFilters, id: \.self) { value in
+                        Button { selectFilter(value) } label: {
+                            if filter == value {
+                                Label(LocalizedStringKey(value.rawValue), systemImage: "checkmark")
+                            } else { Text(LocalizedStringKey(value.rawValue)) }
+                        }
+                        .accessibilityIdentifier("questions-" + value.rawValue)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                        Text(advanced ? LocalizedStringKey(filter.rawValue) : LocalizedStringKey("更多筛选"))
+                        if advanced && available { Text(matches.count, format: .number).monospacedDigit() }
+                    }
+                    .font(.subheadline.weight(advanced ? .semibold : .regular))
+                    .frame(minWidth: 44, minHeight: 44)
+                }.accessibilityIdentifier("questions-other-filters")
+                if advanced {
+                    Button { selectFilter(.all) } label: {
+                        Image(systemName: "xmark.circle").frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("清除筛选").accessibilityIdentifier("questions-clear-filter")
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .disabled(!available)
     }
 
     private var selected: TutorMistake? {
@@ -555,6 +668,7 @@ struct QuestionBoard: View {
     }
 
     private func presentCard(_ item: TutorMistake, edit: Bool = false) {
+        navigationRevision &+= 1
         Task {
             do {
                 guard let full = try await store.detail(scope, id: item.id) else { await reload(); return }
@@ -564,33 +678,56 @@ struct QuestionBoard: View {
         }
     }
 
+    private func selectFilter(_ value: QuestionFilter) {
+        guard canSelectFilter, let loadedFilterScope else { return }
+        navigationRevision &+= 1
+        update(cards, filter: value, workspace: loadedFilterScope, jump: true)
+    }
+
     private func confirm(_ item: TutorMistake) {
+        guard let workspace = availableFilterScope else { return }
+        let initiated = saveNavigation
         Task {
-            guard let full = try? await store.detail(scope, id: item.id), leased, library.workspace == scope else { return }
-            var kept = full
-            kept.confirmedQuestion = true
-            filter = .all
-            save(previous: full, next: kept)
+            do {
+                let current = try await store.detail(workspace, id: item.id)
+                guard workspace == availableFilterScope else { return }
+                guard let full = current, QuestionFilter.canKeepScreenedQuestion(item, current: full) else {
+                    if initiated == saveNavigation, error == nil {
+                        error = String(localized: "这道题已经更改，请在题目本中处理。")
+                    }
+                    await reload(reportingErrorsIn: initiated)
+                    return
+                }
+                var kept = full
+                kept.confirmedQuestion = true
+                save(previous: full, next: kept, initiatedIn: initiated)
+            } catch {
+                if workspace == availableFilterScope, initiated == saveNavigation { self.error = error.localizedDescription }
+            }
         }
     }
 
     private func delete(_ preview: TutorMistake) {
         guard !saving, leased, library.workspace == scope, !account.workspaceLocked else { return }
+        let initiated = saveNavigation
         Task {
             do {
                 // The tile is only a projection. Use the full record for the revision check.
                 guard let full = try await store.detail(scope, id: preview.id) else { await reload(); return }
                 guard leased, full.prompt == preview.prompt else { await reload(); return }
-                save(previous: full, next: nil)
+                save(previous: full, next: nil, initiatedIn: initiated)
             } catch { self.error = error.localizedDescription }
         }
     }
 
-    private func save(previous: TutorMistake?, next: TutorMistake?, photo: QuestionPicture? = nil) {
-        guard !saving, scope == library.workspace, !account.workspaceLocked else { return }
+    private func save(previous: TutorMistake?, next: TutorMistake?, photo: QuestionPicture? = nil,
+                      initiatedIn: QuestionSaveNavigation? = nil) {
+        guard !saving, let workspace = availableFilterScope else { return }
+        let initiated = initiatedIn ?? saveNavigation
         saving = true
         Task {
             defer { saving = false }
+            guard workspace == availableFilterScope else { return }
             do {
                 var card = next
                 if card != nil { card?.confirmedQuestion = true }
@@ -598,42 +735,55 @@ struct QuestionBoard: View {
                    let memory = try? TutorMemory.load(route.memoryKey), memory.enabled, memory.automatic != false {
                     card?.provider = route.providerID
                 }
-                let list = try await store.change(scope, previous: previous, new: card,
+                let list = try await store.change(workspace, previous: previous, new: card,
                                                    image: initialImage?.jpegData(compressionQuality: 0.72), photo: photo, previews: true)
-                guard leased, scope == library.workspace else { return }
-                sheet = nil
-                let nextFilter: QuestionFilter = previous == nil || (filter == .screened && card != nil) ? .all : filter
-                filter = nextFilter
-                update(list, filter: nextFilter)
-                if let card {
-                    let id = try await store.canonicalID(scope, id: card.id)
-                    if leased, scope == library.workspace, let saved = list.first(where: { $0.id == id }) { focus(saved) }
+                guard workspace == availableFilterScope else { return }
+                let navigation = initiated.afterSave(current: saveNavigation, adding: previous == nil, keepsCard: card != nil)
+                if navigation.closeSheet { sheet = nil }
+                update(list, filter: navigation.filter, workspace: workspace)
+                if navigation.canFocus, let card {
+                    let receipt = saveNavigation
+                    // Resolving a merged card is optional navigation, not a second save.
+                    if let id = try? await store.canonicalID(workspace, id: card.id),
+                       workspace == availableFilterScope, receipt == saveNavigation,
+                       let saved = matches.first(where: { $0.id == id }) { focus(saved) }
                 }
-            } catch { self.error = error.localizedDescription }
+            } catch {
+                if workspace == availableFilterScope, initiated == saveNavigation { self.error = error.localizedDescription }
+            }
         }
     }
 
-    private func reload() async {
+    private func reload(reportingErrorsIn initiated: QuestionSaveNavigation? = nil) async {
+        guard let workspace = availableFilterScope else { return }
         do {
-            let list = try await store.previews(scope)
-            guard leased && library.workspace == scope else { return }
-            update(list, filter: filter)
+            let list = try await store.previews(workspace)
+            guard workspace == availableFilterScope else { return }
+            update(list, filter: filter, workspace: workspace)
             let visible = Set(matches.map(\.faceID))
             if !loaded, let first = matches.first, !board.blocks.contains(where: {
                 visible.contains($0.id) && $0.frame.intersects(board.visible)
             }) { focus(first) }
             loaded = true
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            if workspace == availableFilterScope, initiated == nil || initiated == saveNavigation {
+                self.error = error.localizedDescription
+            }
+        }
     }
 
-    private func update(_ list: [TutorMistake], filter: QuestionFilter, jump: Bool = false) {
-        let now = Date()
-        if !jump || filter == .all {
+    private func update(_ list: [TutorMistake], filter nextFilter: QuestionFilter, workspace: String, jump: Bool = false) {
+        guard workspace == availableFilterScope else { return }
+        let snapshot = QuestionFilter.snapshot(list, selected: nextFilter, at: Date())
+        if !jump || nextFilter == .all {
             cards = list
             lookup = Dictionary(uniqueKeysWithValues: list.map { ($0.faceID, $0) })
         }
-        let filtered = list.filter { filter.includes($0, at: now) }
+        let filtered = snapshot.matches
+        filter = nextFilter
         matches = filtered
+        taskCounts = snapshot.taskCounts
+        loadedFilterScope = workspace
         let ids = Set(filtered.map(\.faceID))
         if let selected = board.selected, !ids.contains(selected) { board.selected = nil }
         if jump { board.filterQuestions(ids) }

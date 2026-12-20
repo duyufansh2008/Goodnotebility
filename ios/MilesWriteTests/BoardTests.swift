@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import CryptoKit
 import Observation
 import os
 import XCTest
@@ -10,6 +11,262 @@ import SQLite3
 
 final class BoardTests: XCTestCase {
     private var store: BoardStore!
+
+    @MainActor
+    func testOpeningWindowIsBoundedAndCannotReplaceTheCompleteNotebook() throws {
+        var target = try XCTUnwrap(store)
+        target.bookID = UUID()
+        var pages = NotePages()
+        pages.sheets = (0..<30).map { _ in NotePages.Sheet() }
+        let objects = pages.sheets.indices.map { i in
+            BoardBlock(kind: .text, frame: CGRect(x: 20, y: pages.frame(i).minY + 60, width: 180, height: 50),
+                       text: "sheet-\(i)")
+        }
+        let book = Board(center: CGPoint(x: 384, y: pages.frame(12).midY), blocks: objects, pages: pages)
+        let defaults = UserDefaults.standard, old = defaults.object(forKey: PagedOpening.flag)
+        defer { if let old { defaults.set(old, forKey: PagedOpening.flag) }
+                else { defaults.removeObject(forKey: PagedOpening.flag) } }
+        defaults.set(true, forKey: PagedOpening.flag)
+        let id = try target.save(book, sharePDF: false)
+        let files = try target.journalFiles()
+        let ticket = try XCTUnwrap(PagedOpening.ticket(store: target, files: files))
+        let window = try PagedOpening.read(store: target, ticket: ticket, files: files)
+        XCTAssertEqual(window.range, 11...13)
+        let renderer = try XCTUnwrap(window.renderer())
+        XCTAssertEqual(renderer.scene.blocks.map(\.id), [objects[11], objects[12], objects[13]].map(\.id))
+        XCTAssertEqual(try target.load().blocks, objects)
+        let portable = try BoardStore.encode(target.load())
+        let dictionary = try XCTUnwrap(PropertyListSerialization.propertyList(from: portable, options: [], format: nil) as? [String: Any])
+        XCTAssertNil(dictionary["openingPageWindow"])
+        XCTAssertEqual(try BoardStore.readBackup(portable).blocks.map(\.id), objects.map(\.id))
+        // A matching base plus a NEW viewport/ink suffix is a different revision.
+        try target.saveSuffix([], zoom: 1, center: pages.frame(24).origin, base: id)
+        XCTAssertNil(PagedOpening.ticket(store: target, files: try target.journalFiles()))
+        XCTAssertThrowsError(try PagedOpening.read(store: target, ticket: ticket, files: files))
+        XCTAssertEqual(try target.load().center, pages.frame(24).origin)
+        XCTAssertNil(try PagedOpening.capture(Board()))
+    }
+
+
+    // A valid file receipt alone does not authorize a different owner, nor
+    // can a partial/opening read be allowed to re-encode unrecognized fields.
+    @MainActor
+    func testOpeningReadPreservesOpaqueNonresidentDataAndRejectsOtherOwners() throws {
+        var target = try XCTUnwrap(store)
+        target.bookID = UUID()
+        var pages = NotePages()
+        pages.sheets = (0..<30).map { _ in .init() }
+        let items = pages.sheets.indices.map { i in
+            BoardBlock(kind: .text, frame: CGRect(x: 10, y: pages.frame(i).minY + 10, width: 100, height: 40),
+                       text: String(i))
+        }
+        let defaults = UserDefaults.standard, old = defaults.object(forKey: PagedOpening.flag)
+        defer {
+            if let old { defaults.set(old, forKey: PagedOpening.flag) }
+            else { defaults.removeObject(forKey: PagedOpening.flag) }
+        }
+        defaults.set(true, forKey: PagedOpening.flag)
+        let id = try target.save(Board(center: CGPoint(x: 384, y: pages.frame(8).midY),
+                                       blocks: items, pages: pages), sharePDF: false)
+        let original = try Data(contentsOf: target.url)
+        var root = try XCTUnwrap(PropertyListSerialization.propertyList(from: original, options: [], format: nil)
+            as? [String: Any])
+        var payloads = try XCTUnwrap(root["blocks"] as? [[String: Any]])
+        let opaque = Data([0x69, 0xff, 0, 0x52])
+        payloads[29]["futureBlockMetadata"] = opaque
+        root["blocks"] = payloads
+        root["futureNotebookMetadata"] = opaque
+        let bytes = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        try bytes.write(to: target.url, options: .atomic)
+        PagedOpening.remember(store: target, checkpoint: id, files: try target.journalFiles())
+        let files = try target.journalFiles()
+        let ticket = try XCTUnwrap(PagedOpening.ticket(store: target, files: files))
+        let selected = try PagedOpening.read(store: target, ticket: ticket, files: files)
+        XCTAssertEqual(selected.range, 7...9)
+        XCTAssertEqual(try Data(contentsOf: target.url), bytes)
+
+        // Simulate two logical owners referencing the same inode. The read
+        // entry point must reject a replayed ticket, not just the hint lookup.
+        var other = target
+        other.bookID = UUID()
+        XCTAssertEqual(try other.journalFiles(), files)
+        XCTAssertThrowsError(try PagedOpening.read(store: other, ticket: ticket, files: files))
+        XCTAssertEqual(try Data(contentsOf: target.url), bytes)
+
+        let corruptProjection = Data([0x44, 0x45, 0x41, 0x44])
+        root["openingPageWindow"] = corruptProjection
+        let damaged = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        try damaged.write(to: target.url, options: .atomic)
+        XCTAssertThrowsError(try PagedOpening.read(store: target, ticket: ticket, files: files))
+        PagedOpening.remember(store: target, checkpoint: id, files: try target.journalFiles())
+        let changed = try target.journalFiles()
+        let current = try XCTUnwrap(PagedOpening.ticket(store: target, files: changed))
+        XCTAssertThrowsError(try PagedOpening.read(store: target, ticket: current, files: changed))
+        XCTAssertEqual(try target.load().blocks, items)  // canonical data remains readable
+        XCTAssertEqual(try Data(contentsOf: target.url), damaged)
+    }
+
+    @MainActor
+    func testLargeOpeningWaitsForWholeRevisionAndDiscardsCancelledOrLockedReads() async throws {
+        var target = try XCTUnwrap(store)
+        target.bookID = UUID()
+        var pages = NotePages()
+        pages.sheets = (0..<30).map { _ in .init() }
+        let last = BoardBlock(kind: .text, frame: pages.frame(29).insetBy(dx: 100, dy: 400), text: "last")
+        let base = try target.save(Board(center: pages.frame(0).origin, blocks: [last], pages: pages))
+        var root = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: Data(contentsOf: target.url), options: [], format: nil) as? [String: Any])
+        XCTAssertNil(root["openingPageWindow"])
+        // Unknown archival content keeps this over budget without requiring a
+        // huge native drawing or a media fixture. Opening must not rewrite it.
+        root["opaque"] = Data(repeating: 0xad, count: 8 * 1024 * 1024)
+        let original = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+        try original.write(to: target.url, options: .atomic)
+        let files = try target.saveSuffix(sample().strokes, zoom: 1, center: CGPoint(x: 384, y: 4100), base: base)
+        XCTAssertFalse(files.fitsInlineBudget)
+        XCTAssertNil(PagedOpening.ticket(store: target, files: files))
+
+        @MainActor final class Session { var generation: UInt64? = 1 }
+        let session = Session()
+        var offers = 0
+        let editor = CanvasController(store: target, offerSavedWindow: { board, seen in
+            XCTAssertEqual(seen, files)
+            XCTAssertEqual(board.blocks.map(\.id), [last.id])
+            XCTAssertEqual(board.drawing.strokes.count, 1)
+            offers += 1
+        }, openingOwnerGeneration: { session.generation })
+        editor.view.frame = CGRect(x: 0, y: 0, width: 768, height: 1024)
+        editor.restore()
+        XCTAssertTrue(editor.openingReadOnly)
+        XCTAssertFalse(editor.canvas.isUserInteractionEnabled)
+        XCTAssertFalse(editor.ready)
+        XCTAssertFalse(editor.canHandleQueuedOpen)
+        editor.save()
+        editor.cancelOpeningWindow()
+        XCTAssertFalse(editor.openingReadOnly)
+        editor.restore()
+        session.generation = nil
+        for _ in 0..<200 where editor.openingReadOnly { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(editor.openingReadOnly)
+        XCTAssertFalse(editor.ready)
+        XCTAssertEqual(offers, 0)
+
+        session.generation = 2
+        editor.restore()
+        for _ in 0..<500 where editor.openingReadOnly { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(editor.ready)
+        XCTAssertTrue(editor.canvas.isUserInteractionEnabled)
+        XCTAssertTrue(editor.canHandleQueuedOpen)
+        XCTAssertEqual(offers, 1)
+        XCTAssertEqual(editor.blocks.map(\.id), [last.id])
+        XCTAssertEqual(editor.drawing.strokes.count, 1)
+        XCTAssertEqual(try target.journalFiles(), files)
+        XCTAssertEqual(try Data(contentsOf: target.url), original)
+    }
+
+    func testNewRevisionBetweenOpeningDecisionAndDecodeRejectsStaleReceipt() throws {
+        try store.save(Board())
+        let first = try store.journalFiles()
+        XCTAssertTrue(first.fitsInlineBudget)
+        let replacement = try store.save(Board(zoom: 2))
+        XCTAssertThrowsError(try PagedOpening.complete(store, initial: first)) {
+            XCTAssertTrue($0 is BoardStore.SaveConflict)
+        }
+        let (loaded, files) = try PagedOpening.complete(store)
+        XCTAssertEqual(loaded.baseline, replacement)
+        XCTAssertEqual(loaded.zoom, 2)
+        XCTAssertEqual(files, try store.journalFiles())
+    }
+
+    func testOpeningSnapshotSeparatesRevisionChangeFromStableCorruptOrMissingData() throws {
+        var revision = 1
+        let snapshot = try PagedOpening.stableSnapshot(observe: { revision }, read: { "whole snapshot" })
+        XCTAssertEqual(snapshot.0, "whole snapshot")
+        XCTAssertEqual(snapshot.1, 1)
+
+        XCTAssertThrowsError(try PagedOpening.stableSnapshot(observe: { revision }, read: {
+            revision += 1
+            return "too old to install"
+        })) { XCTAssertTrue($0 is BoardStore.SaveConflict) }
+
+        let corrupt = CocoaError(.fileReadCorruptFile), missing = CocoaError(.fileReadNoSuchFile)
+        for error in [corrupt, missing] {
+            XCTAssertThrowsError(try PagedOpening.stableSnapshot(observe: { revision }, read: { () throws -> String in
+                throw error
+            })) { XCTAssertEqual(($0 as? CocoaError)?.code, error.code) }
+        }
+        // If both happen, check the NEW snapshot, never the superseded one.
+        // A real corruption error on the replacement will still be reported.
+        XCTAssertThrowsError(try PagedOpening.stableSnapshot(observe: { revision }, read: { () throws -> String in
+            revision += 1
+            throw corrupt
+        })) { XCTAssertTrue($0 is BoardStore.SaveConflict) }
+
+        var budget = PagedOpening.CompleteReadBudget()
+        XCTAssertFalse(budget.retry(after: corrupt))
+        XCTAssertFalse(budget.retry(after: missing))
+        XCTAssertFalse(budget.retry(after: CancellationError()))
+        XCTAssertTrue(budget.retry(after: BoardStore.SaveConflict()))
+        XCTAssertTrue(budget.retry(after: BoardStore.SaveConflict()))
+        XCTAssertFalse(budget.retry(after: BoardStore.SaveConflict()))
+    }
+
+    func testOpeningWindowDoesNotPaintPartialViewportOrTreatReservedSheetAsWritable() {
+        var pages = NotePages()
+        pages.sheets = (0..<6).map { _ in .init() }
+        let y = pages.frame(2).minY
+        let inside = CGRect(x: 10, y: y + 30, width: 400, height: 500)
+        XCTAssertEqual(pages.ownedSheetIndex(for: inside), 2)
+        XCTAssertEqual(pages.coveredOpeningSheets(in: inside, resident: 1...3), [2])
+        let wide = pages.frame(1).union(pages.frame(4))
+        XCTAssertNil(pages.coveredOpeningSheets(in: wide, resident: 1...3))
+        XCTAssertNil(pages.coveredOpeningSheets(in: wide, resident: 3...5))
+        XCTAssertEqual(pages.coveredOpeningSheets(in: wide, resident: 1...4), [1, 2, 3, 4])
+        let gutter = CGRect(x: 20, y: pages.frame(2).maxY + 2, width: 20, height: 4)
+        XCTAssertNil(pages.ownedSheetIndex(for: gutter))
+        XCTAssertNil(pages.coveredOpeningSheets(in: gutter, resident: 1...3))
+        XCTAssertNil(pages.ownedSheetIndex(for: pages.frame(6).insetBy(dx: 40, dy: 40)))
+        XCTAssertNil(pages.ownedSheetIndex(for: inside.offsetBy(dx: -11, dy: 0)))
+    }
+
+    @MainActor
+    func testSharedV5AndColdPDFContinueThroughUntouchedCompleteEditorPath() throws {
+        var target = try XCTUnwrap(store)
+        target.bookID = UUID()
+        let fm = FileManager.default
+        try fm.createDirectory(at: target.assetFolder, withIntermediateDirectories: true)
+        var pages = NotePages()
+        pages.sheets = (0..<30).map { _ in .init() }
+        let paper = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let data = UIGraphicsPDFRenderer(bounds: paper).pdfData { context in
+            context.beginPage()
+            ("cold PDF" as NSString).draw(at: CGPoint(x: 20, y: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+        }
+        let id = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let asset = target.assetFolder.appendingPathComponent(id)
+        try data.write(to: asset, options: .atomic)
+        let rect = paper.offsetBy(dx: 20, dy: pages.frame(29).minY + 40)
+        let pdf = BoardBlock(kind: .pdf, frame: rect, data: data)
+        let v4 = try BoardStore.encode(Board(center: CGPoint(x: 384, y: 500), blocks: [pdf], pages: pages))
+        var v5 = try XCTUnwrap(PropertyListSerialization.propertyList(from: v4, options: [], format: nil)
+            as? [String: Any])
+        var blocks = try XCTUnwrap(v5["blocks"] as? [[String: Any]])
+        blocks[0].removeValue(forKey: "data")
+        v5["blocks"] = blocks
+        v5["version"] = 5
+        v5["assets"] = [pdf.id: id]
+        let root = try PropertyListSerialization.data(fromPropertyList: v5, format: .binary, options: 0)
+        try root.write(to: target.url, options: .atomic)
+
+        let loaded = try target.load()
+        XCTAssertTrue(loaded.hasSharedAssets)
+        XCTAssertEqual(loaded.pages, pages)
+        XCTAssertEqual(loaded.blocks.first?.id, pdf.id)
+        XCTAssertEqual(loaded.blocks.first?.data, data)
+        XCTAssertEqual(try BoardStore.readBackup(BoardStore.encode(loaded)).blocks.first?.data, data)
+        XCTAssertEqual(try Data(contentsOf: target.url), root)
+        XCTAssertEqual(try Data(contentsOf: asset), data)
+    }
 
     func testInstalledSpeechPackChecksAllBytesAndRechecksTheNamedFile() throws {
         let fm = FileManager.default, root = fm.temporaryDirectory.appending(path: UUID().uuidString)
@@ -753,6 +1010,67 @@ extension BoardTests {
     }
 
     @MainActor
+    private func canvasEditor(in board: CanvasController, window: UIWindow) throws -> UITextView {
+        // The real UIKit editor is the child of the board's per-session undo host.
+        // Do not search other windows, fall back to a different text input, or accept duplicates.
+        let matches = board.view.subviews.flatMap(\.subviews).compactMap { $0 as? UITextView }
+            .filter { $0.accessibilityIdentifier == "canvas-editor" }
+        let input = try XCTUnwrap(matches.count == 1 ? matches.first : nil, "Expected one inline canvas editor.")
+        let host = try XCTUnwrap(input.superview)
+        XCTAssertTrue(host.superview === board.view)
+        XCTAssertTrue(board.view.window === window && input.window === window)
+        return input
+    }
+
+    @MainActor
+    func testNativeCommandUndoAndRedoStayInTheActiveInlineEditor() async throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        board.instrument = .text
+        let page = try XCTUnwrap(board.pages).frame(0)
+        board.beginCanvasText(at: CGPoint(x: page.midX, y: page.midY))
+        let input = try canvasEditor(in: board, window: window)
+        let editorHistory = try XCTUnwrap(input.undoManager)
+        let notebook = try XCTUnwrap(board.undoManager)
+        XCTAssertFalse(editorHistory === notebook)
+        XCTAssertTrue(input.isFirstResponder)
+        let original = input.text
+        input.insertText("x")
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        XCTAssertEqual(input.text, "x")
+        XCTAssertTrue(editorHistory.canUndo)
+        func dispatch(_ modifiers: UIKeyModifierFlags) throws {
+            let command = try XCTUnwrap(input.keyCommands?.first {
+                $0.input == "z" && $0.modifierFlags == modifiers && $0.wantsPriorityOverSystemBehavior
+            })
+            // Nil target starts at the current responder, exactly as a keyboard action does.
+            let action = try XCTUnwrap(command.action)
+            XCTAssertTrue(UIApplication.shared.sendAction(action, to: nil, from: command, for: nil))
+            XCTAssertTrue(input.isFirstResponder)
+            XCTAssertFalse(notebook.canUndo || notebook.canRedo)
+        }
+        try dispatch(.command)
+        XCTAssertEqual(input.text, original)
+        XCTAssertTrue(editorHistory.canRedo)
+        try dispatch([.command, .shift])
+        XCTAssertEqual(input.text, "x")
+        board.finishCanvasText()
+        XCTAssertEqual(board.blocks.map(\.text), ["x"])
+        board.undo()
+        XCTAssertTrue(board.blocks.isEmpty)
+    }
+
+    @MainActor
     func testCanvasTypingCheckpointsOneBlockAndOneUndo() throws {
         let board = openBoard()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -763,9 +1081,15 @@ extension BoardTests {
         defer { window.isHidden = true; prior?.makeKey() }
         window.layoutIfNeeded()
         let p = board.boardCenter
+        let notebookUndo = try XCTUnwrap(board.undoManager)
+        let windowUndo = try XCTUnwrap(window.undoManager)
         board.instrument = .text
         func editor() throws -> UITextView {
-            try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let input = try canvasEditor(in: board, window: window)
+            let editingUndo = try XCTUnwrap(input.undoManager)
+            XCTAssertFalse(editingUndo === notebookUndo)
+            XCTAssertFalse(editingUndo === windowUndo)
+            return input
         }
         func type(_ text: String, into input: UITextView) {
             input.text = text
@@ -777,11 +1101,16 @@ extension BoardTests {
         board.beginCanvasText(at: p)
         let input = try editor()
         XCTAssertTrue(input.isFirstResponder)
+        XCTAssertFalse(board.canvas.canBecomeFirstResponder)
+        board.viewDidAppear(false)
+        XCTAssertTrue(input.isFirstResponder)
+        let firstEditingUndo = try XCTUnwrap(input.undoManager)
         type("第一行", into: input)
         board.save() // a synchronous navigation/save checkpoint need not dismiss the keyboard
         let first = try XCTUnwrap(store.load().blocks.first)
         XCTAssertEqual(first.text, "第一行")
         type("第一行\nsecond", into: input)
+        XCTAssertFalse(notebookUndo.canUndo, "Editing and checkpointing must not add a notebook undo before committing.")
         board.instrument = .pen
         board.save()
         let saved = try XCTUnwrap(store.load().blocks.first)
@@ -793,7 +1122,11 @@ extension BoardTests {
         board.redo()
         XCTAssertEqual(board.blocks.first, saved)
         board.beginCanvasText(saved, existing: true)
-        type("temporary", into: try editor())
+        let reopened = try editor()
+        XCTAssertTrue(reopened.isFirstResponder)
+        XCTAssertFalse(try XCTUnwrap(reopened.undoManager) === firstEditingUndo)
+        XCTAssertTrue(board.undoManager === notebookUndo)
+        type("temporary", into: reopened)
         board.save()
         board.finishCanvasText(cancel: true)
         board.save()
@@ -873,7 +1206,7 @@ extension BoardTests {
         let page = try XCTUnwrap(board.pages).frame(0)
         let point = CGPoint(x: page.midX, y: page.midY)
         func editor() throws -> UITextView {
-            try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            try canvasEditor(in: board, window: window)
         }
         func afterViewUpdate() async {
             await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
@@ -953,7 +1286,7 @@ extension BoardTests {
 
         func beginWithoutSoftwareKeyboard() throws -> (UITextView, UIButton) {
             board.beginCanvasText(at: CGPoint(x: page.midX, y: page.midY), afterViewUpdate: true)
-            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let input = try canvasEditor(in: board, window: window)
             let accessory = try XCTUnwrap(input.inputAccessoryView)
             let button = try XCTUnwrap(accessory.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
                 .first { $0.accessibilityIdentifier == "rich-keyboard.chevron.compact.down" })
@@ -981,7 +1314,7 @@ extension BoardTests {
         let (interrupted, _) = try beginWithoutSoftwareKeyboard()
         await nextViewUpdate()
         XCTAssertTrue(interrupted.isFirstResponder)
-        XCTAssertTrue(board.canvas.becomeFirstResponder())
+        XCTAssertFalse(board.canvas.becomeFirstResponder())
         await nextViewUpdate()
         XCTAssertTrue(interrupted.isFirstResponder)
         board.finishCanvasText()
@@ -1024,7 +1357,7 @@ extension BoardTests {
         defer { window.isHidden = true; prior?.makeKey() }
         window.layoutIfNeeded()
         board.beginCanvasText(block, existing: true)
-        let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+        let input = try canvasEditor(in: board, window: window)
         XCTAssertEqual(input.text, raw)
         XCTAssertTrue(input.isEditable)
         XCTAssertTrue(input.isFirstResponder)
@@ -1077,7 +1410,7 @@ extension BoardTests {
         func edit(_ value: String) throws {
             let block = try XCTUnwrap(board.blocks.first)
             board.beginCanvasText(block, existing: true)
-            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let input = try canvasEditor(in: board, window: window)
             input.text = value
             input.delegate?.textViewDidChange?(input)
         }
@@ -1109,7 +1442,7 @@ extension BoardTests {
         board.instrument = .text
         func typeAndCheckpoint() throws {
             board.beginCanvasText(at: p)
-            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let input = try canvasEditor(in: board, window: window)
             input.text = "临时文字"
             input.delegate?.textViewDidChange?(input)
             board.save()
@@ -2572,5 +2905,38 @@ extension BoardTests {
         XCTAssertFalse(RecordingSession.accepts(.pause, for: one, active: one, paused: true))
         XCTAssertTrue(RecordingSession.accepts(.resume, for: one, active: one, paused: true))
         XCTAssertFalse(RecordingSession.accepts(.resume, for: one, active: one, paused: false))
+    }
+}
+
+extension BoardTests {
+    func testRecordingSearchPeekOnlyLocatesExistingVisibleSourceInCurrentBook() {
+        let box = CGRect(x: 1, y: 4, width: 40, height: 20)
+        let item = BoardBlock(kind: .text, frame: box, text: "Sample")
+        let plain = Destination(point: .zero, block: item.id, page: nil, bounds: box)
+        XCTAssertEqual(LiveRecordingSearchRoute.resolve(plain, block: item, focused: false),
+                       .point(CGPoint(x: box.midX, y: box.midY), box))
+        XCTAssertEqual(LiveRecordingSearchRoute.resolve(plain, block: nil, focused: false), .missing)
+        XCTAssertEqual(LiveRecordingSearchRoute.resolve(plain, block: item, focused: true), .needsFullNavigation)
+        let playback = Destination(point: .zero, block: item.id, page: nil, reviewInk: true)
+        XCTAssertEqual(LiveRecordingSearchRoute.resolve(playback, block: item, focused: false), .needsFullNavigation)
+        let page = Destination(point: .zero, block: item.id, page: 1)
+        XCTAssertEqual(LiveRecordingSearchRoute.resolve(page, block: item, focused: false), .needsFullNavigation)
+        XCTAssertFalse(LiveRecordingSearchRoute.targetStillExists(plain, block: nil))
+        XCTAssertFalse(LiveRecordingSearchRoute.targetStillExists(page, block: item))
+        let missingAudio = Destination(point: .zero, block: item.id, page: nil,
+                                      recording: RecordingLocation(time: 12, summary: false))
+        XCTAssertFalse(LiveRecordingSearchRoute.targetStillExists(missingAudio, block: item))
+        XCTAssertTrue(LiveRecordingSearchRoute.targetStillExists(plain, block: item))
+    }
+
+    func testEndingRecordingForNavigationNeverAppliesAnOldTakeOrAccountDecision() {
+        let book = UUID(), source = NotebookBackupTicket(book: book, workspace: "example", generation: 5)
+        let request = LiveRecordingNavigation(source: source, take: "one", open: {})
+        XCTAssertTrue(request.matches(book: book, workspace: "example", generation: 5, take: "one"))
+        XCTAssertFalse(request.matches(book: book, workspace: "example", generation: 5, take: "two"))
+        XCTAssertFalse(request.matches(book: book, workspace: "example", generation: 6, take: "one"))
+        XCTAssertFalse(request.matches(book: UUID(), workspace: "example", generation: 5, take: "one"))
+        XCTAssertFalse(request.matches(book: book, workspace: "other", generation: 5, take: "one"))
+        XCTAssertFalse(request.matches(book: book, workspace: "example", generation: 5, take: nil))
     }
 }

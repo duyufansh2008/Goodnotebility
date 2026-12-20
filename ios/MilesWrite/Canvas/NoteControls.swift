@@ -12,7 +12,7 @@ extension WritingDesk {
                 rename = true
             }
             VStack(spacing: 0) {
-                Button { board.showPage(board.currentPage - 1) } label: {
+                Button { board.showPage(board.currentPage - 1, explicit: true) } label: {
                     Image(systemName: "chevron.up").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(board.currentPage == 0).accessibilityLabel("上一页")
                 Button { panel = .pages } label: {
@@ -24,7 +24,7 @@ extension WritingDesk {
                 }.accessibilityLabel("页面缩略图")
                     .accessibilityValue(Text("第 \(board.currentPage + 1) 页，共 \(pages.count) 页"))
                     .accessibilityIdentifier("note-page-count")
-                Button { board.showPage(board.currentPage + 1) } label: {
+                Button { board.showPage(board.currentPage + 1, explicit: true) } label: {
                     Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(board.currentPage + 1 >= pages.count).accessibilityLabel("下一页")
             }
@@ -46,13 +46,11 @@ extension WritingDesk {
 
     private var pageTools: some View {
         HStack(spacing: 3) {
-            pageAction("在下方插入空白页", "plus") {
-                guard let pages = board.pages else { return }
-                var sheets = pages.sheets
-                let index = min(board.currentPage + 1, sheets.count)
-                sheets.insert(NotePages.Sheet(), at: index)
-                board.editPages(sheets, focus: index)
-            }
+            pageAction("加一页同样的纸", "plus") {
+                if !board.applyPageListAction(.insertAfter(nil)), board.issue == nil {
+                    board.issue = String(localized: "页面操作未完成，请确认当前页后重试。")
+                }
+            }.accessibilityIdentifier("note-add-following-page")
             Divider().frame(height: 20)
             pageAction("导入", "square.and.arrow.down", action: beginDeskFileImport)
                 .disabled(busy)
@@ -133,6 +131,7 @@ struct NotePageList: View {
     @AccessibilityFocusState(for: .voiceOver) private var focusedPage: Destination?
     @State private var initialFocus: Destination?
     @State private var positioned = false
+    @State private var actionRefused = false
     @State private var deleting: UUID?
     @State private var renderer: NoteRenderer?
 
@@ -146,8 +145,12 @@ struct NotePageList: View {
                         }
                         if pages.count > pages.sheets.count {
                             Button("前往末尾空白页", systemImage: "doc") {
-                                board.showPage(pages.sheets.count)
-                                dismiss()
+                                guard let live = board.pages, live.count > live.sheets.count,
+                                      live.sheets.last?.id == pages.sheets.last?.id else {
+                                    complete(false)
+                                    return
+                                }
+                                complete(board.showPage(live.sheets.count, explicit: true))
                             }
                             .accessibilityAddTraits(board.currentPage == pages.sheets.count ? .isSelected : [])
                             .accessibilityFocused($focusedPage, equals: .reserve)
@@ -172,12 +175,20 @@ struct NotePageList: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                if actionRefused {
+                    Text("页面操作未完成，请确认当前页后重试。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding()
+                        .background(.regularMaterial)
+                }
+            }
             .navigationTitle("页面").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("插入空白页", systemImage: "plus") {
-                        if let pages = board.pages { insert(min(board.currentPage + 1, pages.sheets.count), in: pages) }
+                    Button("加一页同样的纸", systemImage: "plus") {
+                        complete(board.applyPageListAction(.insertAfter(nil)))
                     }
                 }
             }
@@ -185,12 +196,7 @@ struct NotePageList: View {
             .confirmationDialog("删除此页及页内内容？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible, presenting: deleting) { id in
                 Button("删除此页", role: .destructive) {
-                    guard let pages = board.pages, pages.sheets.count > 1,
-                          let i = pages.sheets.firstIndex(where: { $0.id == id }) else { return }
-                    var updated = pages.sheets
-                    updated.remove(at: i)
-                    board.editPages(updated, focus: min(i, updated.count - 1))
-                    dismiss()
+                    complete(board.applyPageListAction(.delete(id)))
                 }
             }
         }
@@ -203,8 +209,8 @@ struct NotePageList: View {
             : AnyLayout(HStackLayout(spacing: 16))
         return HStack(spacing: 16) {
             Button {
-                board.showPage(index)
-                dismiss()
+                let live = board.pages?.sheets.firstIndex { $0.id == sheet.id }
+                complete(live.map { board.showPage($0, explicit: true) } ?? false)
             } label: {
                 layout {
                     PagePreview(index: index, renderer: renderer)
@@ -226,12 +232,16 @@ struct NotePageList: View {
             .accessibilityFocused($focusedPage, equals: .sheet(sheet.id))
             .task(id: initialFocus) { takeInitialFocus(.sheet(sheet.id)) }
             Menu {
-                Button("在下方插页", systemImage: "plus") { insert(index + 1, in: pages) }
+                Button("加一页同样的纸", systemImage: "plus") { complete(board.applyPageListAction(.insertAfter(sheet.id))) }
                 if index > 0 {
-                    Button("上移", systemImage: "arrow.up") { move(index, to: index - 1, in: pages) }
+                    Button("上移", systemImage: "arrow.up") {
+                        complete(board.applyPageListAction(.move(sheet.id, by: -1, across: pages.sheets[index - 1].id)))
+                    }
                 }
                 if index + 1 < pages.sheets.count {
-                    Button("下移", systemImage: "arrow.down") { move(index, to: index + 1, in: pages) }
+                    Button("下移", systemImage: "arrow.down") {
+                        complete(board.applyPageListAction(.move(sheet.id, by: 1, across: pages.sheets[index + 1].id)))
+                    }
                 }
                 if pages.sheets.count > 1 {
                     Button("删除此页", systemImage: "trash", role: .destructive) { deleting = sheet.id }
@@ -251,16 +261,15 @@ struct NotePageList: View {
         if voiceOver { focusedPage = destination }
     }
 
-    private func move(_ from: Int, to: Int, in pages: NotePages) {
-        var updated = pages.sheets
-        updated.swapAt(from, to)
-        board.editPages(updated, focus: to)
-        dismiss()
-    }
-    private func insert(_ index: Int, in pages: NotePages) {
-        var updated = pages.sheets
-        updated.insert(.init(pattern: pages.pattern(max(0, index - 1))), at: index)
-        board.editPages(updated, focus: index)
+    private func complete(_ accepted: Bool) {
+        guard accepted else {
+            actionRefused = true
+            if voiceOver {
+                UIAccessibility.post(notification: .announcement,
+                                     argument: String(localized: "页面操作未完成，请确认当前页后重试。"))
+            }
+            return
+        }
         dismiss()
     }
 }
