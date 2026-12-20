@@ -63,6 +63,13 @@ echo "fixture 0 0 $((n * 1024 * 1024))"''',
         self.assertIsNotNone(self.prepare("simulator", SYS_GIB="13", RECOVERED_GIB="14"))
         self.assertTrue((self.root / "waited").exists())
 
+    def test_only_simulator_pool_can_start_at_ten_gib(self):
+        env = dict(SYS_GIB="10", CI_GIB="30", MILES_SIM_POOL="true")
+        self.assertIsNotNone(self.prepare("simulator", **env))
+        self.assertIsNone(self.prepare("device", **env))
+        self.assertIsNone(self.prepare("simulator", **{**env, "SYS_GIB": "9"}))
+        self.assertIsNone(self.prepare("simulator", **{**env, "MILES_SIM_POOL": "false"}))
+
     def test_cleanup_is_scoped_to_new_physical_output_directories(self):
         prior = self.volume / "dist"
         prior.mkdir()
