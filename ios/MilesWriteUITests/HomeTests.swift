@@ -401,6 +401,8 @@ extension HomeTests {
         let reviewText = app.textViews["question-review-attempt"].firstMatch
         let scratch = app.descendants(matching: .any)["question-review-scratch"].firstMatch
         let reveal = app.buttons["question-reveal"].firstMatch
+        let reviewForm = app.collectionViews.firstMatch
+        let reviewHeader = app.navigationBars["待作答"].firstMatch
 
         func openBoard() {
             XCTAssertTrue(entry.becomesHittable(within: 12))
@@ -415,6 +417,36 @@ extension HomeTests {
             XCTAssertTrue(item.becomesHittable(within: 8))
             item.tap()
             XCTAssertTrue(reviewText.becomesEnabled(within: 8))
+            XCTAssertEqual(app.collectionViews.count, 1)
+            XCTAssertTrue(reviewForm.textViews["question-review-attempt"].exists)
+        }
+
+        func isVisibleInReview(_ element: XCUIElement, interactive: Bool = true) -> Bool {
+            guard element.exists, !interactive || element.isHittable else { return false }
+            let frame = element.frame
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            return reviewForm.frame.contains(center) && center.y >= reviewHeader.frame.maxY
+        }
+
+        func scrollReview(towardBottom: Bool) {
+            XCTAssertTrue(reviewForm.exists)
+            XCTAssertTrue(reviewHeader.exists)
+            let gutter: CGFloat = 0.026
+            if scratch.exists {
+                let frame = reviewForm.frame
+                XCTAssertLessThan(frame.minX + frame.width * gutter, scratch.frame.minX,
+                                  "Scroll beside PencilKit; touching its canvas would add ink")
+            }
+            let upper = reviewForm.coordinate(withNormalizedOffset: CGVector(dx: gutter, dy: 0.23))
+            let lower = reviewForm.coordinate(withNormalizedOffset: CGVector(dx: gutter, dy: 0.79))
+            if towardBottom { lower.press(forDuration: 0.05, thenDragTo: upper) }
+            else { upper.press(forDuration: 0.05, thenDragTo: lower) }
+        }
+
+        func showUnrevealedAnswer() {
+            if !isVisibleInReview(reveal) { scrollReview(towardBottom: true) }
+            XCTAssertTrue(reveal.becomesHittable(within: 6))
+            XCTAssertTrue(isVisibleInReview(reveal), "The reveal button belongs to this visible review form")
         }
 
         // Use the real software keyboard. The simulator exposes this UIKit
@@ -463,14 +495,18 @@ extension HomeTests {
         scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.40)).press(forDuration: 0.08,
             thenDragTo: scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.70, dy: 0.55)))
         XCTAssertTrue(scratch.hasValue("1", within: 5))
-        XCTAssertTrue(app.staticTexts["question-review-draft-saved"].firstMatch.appears(within: 8))
-        XCTAssertTrue(reveal.exists)
+        showUnrevealedAnswer()
+        let saved = app.staticTexts["question-review-draft-saved"].firstMatch
+        XCTAssertTrue(saved.appears(within: 8))
+        XCTAssertTrue(isVisibleInReview(saved, interactive: false), "The saved receipt must be present in the visible form")
 
         let close = app.buttons["question-review-close"].firstMatch
         // Make an unsynced final change, then close via the regular button.
         // Do not wait for the autosave indicator or seed storage.
-        if !reviewText.isHittable { app.swipeDown() }
+        if !isVisibleInReview(reviewText) { scrollReview(towardBottom: false) }
         XCTAssertTrue(reviewText.becomesHittable(within: 6))
+        XCTAssertTrue(isVisibleInReview(reviewText))
+        XCTAssertTrue(scratch.hasValue("1", within: 5), "The form scroll must not add another stroke")
         reviewText.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.30)).tap()
         enterReviewDigit("8", expecting: finalAnswer)
         hideReviewKeyboard()
@@ -482,7 +518,7 @@ extension HomeTests {
         openExactCard()
         XCTAssertTrue(reviewText.hasValue(finalAnswer, within: 6))
         XCTAssertTrue(scratch.hasValue("2", within: 6))
-        XCTAssertTrue(reveal.exists)
+        showUnrevealedAnswer()
 
         app.terminate()
         app.launch()
@@ -490,6 +526,6 @@ extension HomeTests {
         openExactCard()
         XCTAssertTrue(reviewText.hasValue(finalAnswer, within: 6))
         XCTAssertTrue(scratch.hasValue("2", within: 6))
-        XCTAssertTrue(reveal.exists)
+        showUnrevealedAnswer()
     }
 }
