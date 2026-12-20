@@ -292,6 +292,43 @@ extension SettingsNavigationTests {
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(button("tool-pencil").isHittable)
     }
+    @MainActor
+    func testCollapsedTutorYieldsLocalInstrumentKeyOnlyWhenConversationIsIdle() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        func button(_ id: String) -> XCUIElement {
+            let element = app.buttons[id].firstMatch
+            XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            return element
+        }
+        button("library-create").tap()
+        let select = button("tool-select"), pencil = button("tool-pencil")
+        select.tap()
+        XCTAssertTrue(select.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        button("tool-search").tap()
+        let collapse = button("chat-minimize")
+        collapse.tap()
+        XCTAssertTrue(collapse.waitForNonExistence(timeout: 6))
+        app.typeKey("p", modifierFlags: [])
+        XCTAssertTrue(pencil.wait(for: \.isSelected, toEqual: true, timeout: 5),
+                      "An idle collapsed Tutor must leave the physical-tool shortcut available on this canvas.")
+        button("tool-search").tap()
+        let input = app.descendants(matching: .any)["chat-input"].firstMatch
+        XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        input.tap()
+        input.typeText("unsent fixture")
+        button("chat-minimize").tap()
+        XCTAssertTrue(collapse.waitForNonExistence(timeout: 6))
+        app.typeKey("v", modifierFlags: [])
+        XCTAssertTrue(pencil.isSelected)
+        button("tool-search").tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 6))
+        XCTAssertEqual(input.value as? String, "unsent fixture")
+        button("chat-close").tap()
+    }
+
 }
 
 extension SettingsNavigationTests {

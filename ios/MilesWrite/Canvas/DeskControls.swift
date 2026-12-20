@@ -353,13 +353,17 @@ extension WritingDesk {
     }
 
     private func collapseTutor() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
+        // Removing the Tutor's own input relinquishes its responder. Never broadcast a
+        // resignation to the key window: another canvas or scene may own its keyboard.
+        tutorCollapsedAt = tutorCanvasScope
         tutorCollapsed = true
     }
 
     func showTutor(auto: Bool, focus: TutorFocus? = nil) {
         if !tutorVisible || focus != nil { tutorFocus = focus }
-        if board.instrument == .lasso { board.instrument = .pen }
+        if focus != nil && board.instrument == .lasso { board.instrument = .pen }
+        tutorCollapsedAt = nil
+        tutorIdleAt = nil
         tutorAuto = auto
         board.summonCenter = nil
         tutorCollapsed = false
@@ -409,7 +413,8 @@ extension WritingDesk {
                                   graphLaunch = launch
                               }, controller: board, collapse: { collapseTutor() },
                               expand: layout.work.width >= 720 ? { tutorWide.toggle() } : nil,
-                              expanded: tutorWide, minimized:tutorCollapsed)
+                              expanded: tutorWide, minimized:tutorCollapsed,
+                              reportIdle: { scope in tutorIdleAt = scope })
         }.id(account.subject)
     }
 
@@ -884,6 +889,29 @@ extension WritingDesk {
             BlockLayer(item: item, selected: true)
                 .scaleEffect(zoom).opacity(0.68).position(center).allowsHitTesting(false)
         }.clipped().frame(width: size.width, height: size.height)
+    }
+
+    func handleCollapsedTutorKey(_ press: KeyPress) -> KeyPress.Result {
+        guard press.modifiers.isEmpty, permitsCollapsedTutorToolKeys,
+              let tool = Instrument.allCases.first(where: { key($0) == press.key }),
+              let window = board.viewIfLoaded?.window, board.canvas.window === window else { return .ignored }
+        // Check only the window physically hosting this canvas. Never query UIApplication,
+        // activate a scene, or ask a responder to surrender/become first responder.
+        let presented = window.rootViewController?.presentedViewController != nil || board.presentedViewController != nil
+        let active = window.isKeyWindow && !window.isHidden && window.windowScene?.activationState == .foregroundActive
+        guard TutorCanvasShortcutScope.mayHandleKey(activeWindow: active, presentedSurface: presented,
+                  recordingSurface: board.voice.settings || board.voice.expanded || !board.voice.error.isEmpty,
+                  competingInput: Self.hasCompetingTutorKeyResponder(in: window, canvas: board.canvas)) else { return .ignored }
+        board.instrument = tool
+        return .handled
+    }
+
+    private static func hasCompetingTutorKeyResponder(in view: UIView, canvas: UIView) -> Bool {
+        if view.isFirstResponder {
+            if view is any UIKeyInput || view is any UITextInput { return true }
+            return view !== canvas && view !== canvas.window && !view.isDescendant(of: canvas)
+        }
+        return view.subviews.contains { hasCompetingTutorKeyResponder(in: $0, canvas: canvas) }
     }
 
     var deskShortcuts: some View {
