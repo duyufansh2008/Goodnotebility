@@ -273,7 +273,8 @@ class AutomaticTests(unittest.TestCase):
             git("config", "user.email", "fixture@invalid")
             notes = root / "ios/CHANGELOG.md"
             notes.parent.mkdir()
-            notes.write_text("## Updates\n")
+            sections = [f"## Section {n}\n" for n in range(1, 6)]
+            notes.write_text("".join(sections))
             git("add", ".")
             git("commit", "-qm", "base")
             base = git("rev-parse", "HEAD")
@@ -283,7 +284,8 @@ class AutomaticTests(unittest.TestCase):
                 src = root / f"ios/MilesWrite/App/Feature{n}.swift"
                 src.parent.mkdir(parents=True, exist_ok=True)
                 src.write_text(f"struct Feature{n} {{}}\n")
-                notes.write_text(f"## Updates\n- {n}\n")
+                notes.write_text("".join(line + (f"- {n}\n" if i == n else "")
+                                         for i, line in enumerate(sections, 1)))
                 git("add", ".")
                 git("commit", "-qm", f"feature{n}")
                 selected.append(dict(pr=n, head=git("rev-parse", "HEAD"), tree=git("rev-parse", "HEAD^{tree}"),
@@ -295,11 +297,23 @@ class AutomaticTests(unittest.TestCase):
                 self.assertEqual(len(result["prefix_trees"]), len(group))
                 self.assertEqual(result, auto_batch.candidate(base, selected, group, directory, materialize=False))
                 contents = git("show", result["combined_commit"] + ":ios/CHANGELOG.md")
-                self.assertEqual(set(contents.splitlines()[1:]), {f"- {n}" for n in group})
+                self.assertEqual(set(contents.splitlines()), {s.strip() for s in sections} | {f"- {n}" for n in group})
                 self.assertFalse(result["merge_authorized"])
                 self.assertEqual(git("rev-parse", "HEAD"), base)
 
-            notes.write_text("## Updates\n- main\n")
+            # #328 and #330 both appended under the same bullet. The legacy
+            # union would test a tree that cannot be squashed in this order.
+            for m in selected:
+                git("switch", "-qc", f"collision{m['pr']}", m["head"])
+                notes.write_text("".join(sections) + f"- {m['pr']}\n")
+                git("commit", "-qam", "same insertion point")
+                m.update(head=git("rev-parse", "HEAD"), tree=git("rev-parse", "HEAD^{tree}"))
+                git("switch", "-q", "main")
+            for materialize in [True, False]:
+                with self.assertRaisesRegex(auto_batch.MergeConflict, "#2: changelog_conflict"):
+                    auto_batch.candidate(base, selected, [1, 2, 3, 4], directory, materialize=materialize)
+                self.assertEqual(git("rev-parse", "HEAD"), base)
+            notes.write_text("".join(sections) + "- main\n")
             git("commit", "-qam", "advance main")
             newer = git("rev-parse", "HEAD")
             members = [dict(pr=m["pr"], head=m["head"], solo=False,
@@ -308,7 +322,8 @@ class AutomaticTests(unittest.TestCase):
             actual = backlog.build(newer, members, materialize=True, checkout=directory)
             self.assertEqual(preview, actual)
             contents = git("show", actual["combined_commit"] + ":ios/CHANGELOG.md")
-            self.assertEqual(set(contents.splitlines()[1:]), {"- main", "- 1", "- 2", "- 3", "- 4"})
+            self.assertEqual(set(contents.splitlines()), {s.strip() for s in sections} |
+                             {"- main", "- 1", "- 2", "- 3", "- 4"})
             self.assertEqual(git("rev-parse", "HEAD"), newer)
             source = root / "ios/MilesWrite/App/Feature1.swift"
             source.parent.mkdir(parents=True, exist_ok=True)

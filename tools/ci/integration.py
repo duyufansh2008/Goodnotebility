@@ -13,7 +13,7 @@ import auto_batch
 import batch_queue as queue
 from batch_rules import NOTES, policy, urgent
 from batch_queue import REPO, RUNS, BaselineChanged, summary
-from merge_batch import need, oid
+from merge_batch import MergeConflict, hydrate_batch_blobs, need, oid
 
 PLAN = "ios-order-v1"
 RESULT = "ios-verdict-v1"
@@ -111,7 +111,10 @@ def previous(parent=None):
             return order, None, "invalidated"
         need(job["run_id"] == rid and job.get("run_attempt", order["attempt"]) == order["attempt"]
              and job["head_sha"] == order["base"], "native identity changed")
-        artifact, = read(f"actions/runs/{rid}/artifacts?name={RESULT}")["artifacts"]
+        artifacts = read(f"actions/runs/{rid}/artifacts?name={RESULT}")["artifacts"]
+        if len(artifacts) != 1 or artifacts[0]["expired"]:
+            return order, None, "invalidated"
+        artifact, = artifacts
         verdict = load_artifact(artifact, RESULT)
         if order.get("parent") and "Upload exact full auto-batch receipt" not in passed:
             return order, None, "invalidated"
@@ -170,6 +173,8 @@ def evaluate(base, rows, prior, get=read):
                   members=order["members"], trees=trees, result=verdict, order=[m["pr"] for m in members])
     if order.get("parent"):
         record["parent"] = order["parent"]
+    if order.get("deferred"):
+        record["deferred"] = order["deferred"]
     if not members or state in ("invalidated", "failed"):
         return dict(record, reason="no_verified_group")
     count = landed(base, order["base"], members, trees, get)
@@ -188,10 +193,6 @@ def evaluate(base, rows, prior, get=read):
         if not done and status.get("id") != member["ticket"]:
             return dict(record, state="invalidated", reason="ticket_replaced")
         published &= done
-        if row["baseRefOid"] != base and done:
-            return dict(record, state="waiting", reason="preview_pending")
-        if row["mergeable"] == "UNKNOWN" or not row["potentialMergeCommit"] and row["mergeable"] != "CONFLICTING":
-            return dict(record, state="waiting", reason="preview_pending")
         item = queue.entry(row, base, published=RUNS + str(order["run"]), rebuild=True)
         if (not item or item["solo"] != member["solo"] or item["paths"] != member["paths"]
                 or (not count and item["tree"] is not None and item["tree"] != member["tree"])):
@@ -201,9 +202,81 @@ def evaluate(base, rows, prior, get=read):
     if preview["tree"] is not None and preview["tree"] != trees[count]:
         return dict(record, state="invalidated", reason="unexpected_prefix_tree")
     if state == "verified" and published:
-        record.update(state="integrating" if count else "awaiting_merge", next_pr=following,
-                      expected_tree=trees[count])
+        if preview["tree"] is None:
+            return dict(record, state="waiting", integrated=count, reason="preview_pending")
+        return resolved(record, count, following, trees[count], "github", preview["merge"])
     return dict(record, integrated=count)
+
+
+def request_preview(number):
+    # GET only. Updating a business branch to trigger a preview changes the proof.
+    return json.loads(subprocess.check_output(
+        ["gh", "api", "-H", "Cache-Control: no-cache", f"repos/{REPO}/pulls/{number}"], timeout=8))
+
+
+def refresh_front(base, rows, prior, record):
+    """Only the next prefix is comparable with today's main. Never expose a stale merge ID."""
+    if record.get("reason") != "preview_pending":
+        return rows, record
+    count = record["integrated"]
+    n = record["order"][count]
+    head = rows[n]["headRefOid"]
+    expected = record["trees"][count]
+    for delay in (0, 2):
+        try:
+            if delay:
+                time.sleep(delay)
+            pr = request_preview(n)
+            rows = queue.snapshot(base)
+            record = evaluate(base, rows, prior)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if record.get("reason") != "preview_pending":
+            return rows, record
+        if (pr["number"] != n or pr["state"] != "open" or pr["draft"] or pr["head"]["sha"] != head
+                or pr["base"]["ref"] != "main" or any(pr[k]["repo"]["full_name"] != REPO for k in ("base", "head"))):
+            return rows, dict(record, reason="preview_identity_changed")
+        if pr["mergeable"] is False:
+            return rows, dict(record, reason="preview_conflict")
+        if pr["mergeable"] is not True or rows[n]["mergeable"] != "MERGEABLE":
+            continue
+        if pr["base"]["sha"] == base and pr.get("merge_commit_sha"):
+            sha = oid(pr["merge_commit_sha"])
+            commit = read("git/commits/" + sha)
+            if commit["sha"] == sha and [p["sha"] for p in commit["parents"]] == [base, head]:
+                if commit["tree"]["sha"] != expected:
+                    return rows, dict(record, state="invalidated", reason="unexpected_prefix_tree")
+                return rows, resolved(record, count, n, expected, "github_rest", sha)
+        if not delay:
+            continue
+        # Reconstruct this exact step in the isolated bare repository, without
+        # a checkout, a PR workflow, or the legacy additive notes driver.
+        member = dict(pr=n, head=head, tree=expected, merge=None)
+        try:
+            auto_batch.fetch_members([member])
+            hydrate_batch_blobs(REPO, base, [head], ".")
+            plan = auto_batch.candidate(base, [member], [n], materialize=False)
+            need(plan["prefix_trees"] == [expected], "wrong reconstructed prefix")
+        except MergeConflict as error:
+            return rows, dict(record, state="invalidated", reason=error.reason)
+        except ValueError:
+            return rows, dict(record, state="invalidated", reason="prefix_not_verified")
+        except (OSError, subprocess.SubprocessError):
+            break
+        rows = queue.snapshot(base)
+        record = evaluate(base, rows, prior)
+        if record.get("reason") != "preview_pending":
+            return rows, record
+        if rows[n]["mergeable"] == "MERGEABLE":
+            return rows, resolved(record, count, n, expected, "pinned_merge_tree", None)
+    return rows, dict(record, reason="preview_timeout")
+
+
+def resolved(record, count, n, tree, source, preview):
+    result = dict(record, integrated=count, state="integrating" if count else "awaiting_merge",
+                  next_pr=n, expected_tree=tree, preview_source=source, preview=preview)
+    result.pop("reason", None)
+    return result
 
 
 def publish(base, rows, order, verdict):
@@ -264,7 +337,7 @@ def next_step(record, rows):
         return None
     row = rows[n]
     return dict(pr=n, head=row["headRefOid"], tree=record["expected_tree"],
-                preview=row["potentialMergeCommit"]["oid"], review=row["reviewDecision"],
+                preview=record["preview"], preview_source=record["preview_source"], review=row["reviewDecision"],
                 action="review" if row["mergeStateStatus"] != "CLEAN" or row["reviewDecision"] not in (
                     "APPROVED", None) else "confirm_authorization")
 
@@ -357,6 +430,7 @@ def select(base, inspect=False):
             record.pop("next_pr", None)
         elif record.get("integrated", 0) < len(parent["order"]):
             front = evaluate(base, rows, predecessor)
+            rows, front = refresh_front(base, rows, predecessor, front)
             if front["state"] in ("integrating", "awaiting_merge", "waiting"):
                 front["prediction"] = dict(id=order["id"], order=order["order"], state=phase)
                 report(base, rows, front, queue.choose(queue.ready(base, rows).values()))
@@ -381,8 +455,10 @@ def select(base, inspect=False):
                     record = dict(record, state="invalidated", reason="prediction_tree_changed")
             else:
                 record = dict(record, state="invalidated", reason="suffix_changed")
+    rows, record = refresh_front(base, rows, prior, record)
     if not inspect:
-        protected = set(record.get("order", [])) if record["state"] != "invalidated" else set()
+        # The explicit invalidation loop owns these tickets in plan order.
+        protected = {m["pr"] for m in record.get("members", [])}
         if legacy(base, rows, protected):
             rows = queue.snapshot(base)
     if not inspect and prior:
@@ -400,11 +476,13 @@ def select(base, inspect=False):
             if publish(base, rows, order, verdict):
                 rows = queue.snapshot(base)
                 record = evaluate(base, rows, prior)
+                rows, record = refresh_front(base, rows, prior, record)
                 summary("核对已有原生结果，已回写的状态不重复发送。")
     selected = queue.choose(queue.ready(base, rows).values())
     prediction = extend(record, selected, rows, base) if not inspect else []
     if inspect or (not prediction and record["state"] in (
-            "testing", "selected", "verified", "integrating", "awaiting_merge")) or record.get("reason") == "preview_pending":
+            "testing", "selected", "verified", "integrating", "awaiting_merge")) or (
+            record["state"] == "waiting" and record.get("id")):
         report(base, rows, record, selected)
         return
     # A bounded handoff lets the coordinator land CI updates between batches.
@@ -428,9 +506,24 @@ def select(base, inspect=False):
     if not selected:
         report(base, rows, record)
         return
-    auto_batch.prepare(base, selected, parent)
-    numbers = [m["pr"] for m in selected]
-    plan = auto_batch.candidate(base, selected, numbers, materialize=False)
+    deferred = []
+    while selected:
+        try:
+            auto_batch.prepare(base, selected, parent)
+            numbers = [m["pr"] for m in selected]
+            plan = auto_batch.candidate(base, selected, numbers, materialize=False)
+            break
+        except MergeConflict as error:
+            # Never remove a proven predecessor from a speculative combination.
+            deferred.append(dict(pr=error.pr, reason=error.reason))
+            summary(f"#{error.pr} 不能按顺序合入（{error.reason}），保留登记票，不启动该组合的原生测试。")
+            selected = [m for m in selected if m["pr"] != error.pr]
+            if parent and (error.pr in parent["order"] or len(selected) <= len(parent["order"])):
+                report(base, rows, dict(record, deferred=deferred))
+                return
+    else:
+        report(base, rows, dict(state="waiting", reason="merge_conflict", deferred=deferred))
+        return
     rid, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
     order = dict(schema=1, run=rid, attempt=attempt, base=base, members=selected, order=numbers,
                  trees=plan["prefix_trees"], digest=plan["plan_sha256"],
@@ -438,14 +531,43 @@ def select(base, inspect=False):
     if parent:
         need(order["trees"][:len(parent["order"])] == record["trees"], "prediction changed the prefix")
         order["parent"] = parent
+    if deferred:
+        order["deferred"] = deferred
     save(PLAN + ".json", order)
     output("batch", selected)
     output("plan", order)
     report(base, rows, dict(order, state="selected"), selected)
 
 
+def replay():
+    """Read-only rehearsal. Nothing from a branch may enter the queue or prove a merge."""
+    base = oid(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip())
+    rows, prior = queue.snapshot(base), previous()
+    record = evaluate(base, rows, prior)
+    rows, record = refresh_front(base, rows, prior, record)
+    summary(f"只读预演，主线 {base}，状态 {record['state']}，原因 {record.get('reason', '—')}，"
+            f"队首 {record.get('next_pr', '—')}，来源 {record.get('preview_source', '—')}，"
+            f"预期树 {record.get('expected_tree', '—')}。不提供合并凭据。")
+    if record["state"] != "awaiting_merge":
+        return
+    members, expected = group(*prior[:2])
+    auto_batch.fetch_members(members)
+    hydrate_batch_blobs(REPO, base, [m["head"] for m in members], ".")
+    try:
+        plan = auto_batch.candidate(base, members, record["order"], materialize=False)
+        need(plan["prefix_trees"] == expected, "different prefix trees")
+        summary(f"运行 {record['run']} 的逐步合并树一致。")
+    except MergeConflict as error:
+        summary(f"运行 {record['run']} 的计划无法按序合入，#{error.pr} 发生 {error.reason}。需重新规划。")
+
+
 def main():
     env = os.environ
+    if sys.argv[1:] == ["replay"]:
+        need(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+             and env["GITHUB_REF"].startswith("refs/heads/ci/"), "CI replay only")
+        replay()
+        return
     need(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REF"] == "refs/heads/main", "main only")
     base = oid(env["GITHUB_SHA"])
     try:

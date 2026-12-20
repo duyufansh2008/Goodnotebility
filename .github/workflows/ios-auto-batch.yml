@@ -15,7 +15,7 @@ on:
 # Only one pending wake-up is useful. Every owner re-reads the live tickets.
 # A read-only inspection must never replace the next real wake-up.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect && 'ios-queue-inspect' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && format('ignored-{0}', github.run_id)) || 'ios-automatic-batch' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect && format('ios-queue-inspect-{0}', github.ref) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && format('ignored-{0}', github.run_id)) || 'ios-automatic-batch' }}
   cancel-in-progress: false
 
 permissions:
@@ -193,6 +193,7 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
       statuses: write
@@ -202,6 +203,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - name: 仅向仍匹配的提交回写批次结果
         env:
           GH_TOKEN: ${{ github.token }}
@@ -209,3 +211,50 @@ jobs:
           RESULT: ${{ needs.native.outputs.result }}
           JOB: ${{ needs.native.result }}
         run: python3 -B tools/ci/integration.py publish
+      - name: 回写后重新核对队首
+        id: front
+        if: needs.native.result == 'success' && needs.native.outputs.result != ''
+        env: *auth
+        run: INSPECT=true python3 -B tools/ci/integration.py select
+      - name: 保存回写后的队列快照
+        if: steps.front.outputs.snapshot == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ios-queue-after-v1
+          path: ${{ runner.temp }}/queue.json
+          if-no-files-found: error
+          retention-days: 7
+
+  replay:
+    # Exercise changes to the coordinator on the real queue before merging CI.
+    # No statuses, queue artifacts, native jobs or writes from a branch.
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.inspect && startsWith(github.ref, 'refs/heads/ci/') &&
+      github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 7
+    permissions:
+      actions: read
+      contents: read
+      statuses: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: *auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: coordinator
+          sparse-checkout: tools/ci
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: *auth
+        with:
+          ref: main
+          persist-credentials: false
+          path: baseline
+          fetch-depth: 0
+      - name: 只读复核已验证组合的队首与逐步合并
+        env: *auth
+        working-directory: baseline
+        run: python3 -B ../coordinator/tools/ci/integration.py replay

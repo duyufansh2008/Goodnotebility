@@ -17,7 +17,7 @@ def jobs(name):
 
 class LightRouting(unittest.TestCase):
     def test_routes_are_bounded(self):
-        for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish"},
+        for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish", "replay"},
                                 "ios-backlog": {"plan", "publish"}, "ios-recheck": {"plan", "overlap"},
                                 "ios-batch": set(), "ios-main-simulator": set(), "ios-merge-preview": set(),
                                 "ios-split-pilot": {"authorize", "plan", "static", "verdict"},
@@ -29,6 +29,10 @@ class LightRouting(unittest.TestCase):
                 self.assertIn("[self-hosted, macOS, ARM64,", label)
                 if name in light:
                     self.assertIn("vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web'", label)
+                    if name == "replay":
+                        self.assertNotIn(": write", job)
+                        self.assertNotIn("upload-artifact", job)
+                        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.inspect", job)
                     for heavy in ["mac-cache.sh web", "ios/ci/test.sh full", "bun run", "playwright install"]:
                         self.assertNotIn(heavy, job)
                 elif workflow == "ios-recheck" and name == "dependencies":
@@ -40,6 +44,9 @@ class LightRouting(unittest.TestCase):
                                   "ios-merge-preview", "ios-main-simulator"} and name in {
                                       "simulator", "native", "batch", "verify"}:
                     self.assertIn("vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci'", label)
+                    self.assertIn("vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2'", label)
+                    if workflow == "ios-recheck":
+                        self.assertIn("inputs.suite == 'pair' && format('miles-sim-{0}', matrix.part) ||", label)
                     self.assertIn("MILES_SIM_POOL:", job)
                     self.assertNotIn("secrets.", job)
                 else:
