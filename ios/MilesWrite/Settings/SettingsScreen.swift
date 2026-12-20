@@ -323,6 +323,7 @@ private struct NativeSettings: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .scrollIndicators(.hidden)
+        .accessibilityIdentifier("settings-content-" + section.symbol)
         .id(section)
     }
 
@@ -488,6 +489,7 @@ private struct NativeSettings: View {
                                 Text(item.name).lineLimit(2)
                                 Spacer()
                                 action("恢复") { restoreRemoved(item) }
+                                    .accessibilityIdentifier("settings-restore-\(item.id)")
                             }
                         } else {
                             VStack(alignment: .leading, spacing: 4) {
@@ -516,7 +518,7 @@ private struct NativeSettings: View {
     private func restoreRemoved(_ item: Notebook) {
         attempt {
             guard item.archived, !account.workspaceLocked, library.workspaceIsReadable else { throw CloudFailure.identity }
-            try library.archive(item)
+            try library.restoreToShelf(item)
             restored = RestoreReceipt(bookID: item.id, workspace: library.workspace, generation: account.generation)
             if voiceOver {
                 UIAccessibility.post(notification: .announcement, argument: settingText("已恢复到画板列表"))
@@ -550,6 +552,7 @@ private struct NativeSettings: View {
                 Spacer()
                 Button(settingText("移除"), role: .destructive) { removing = item }
                     .frame(minWidth: 44, minHeight: 44).accessibilityValue(Text(item.name))
+                    .accessibilityIdentifier("settings-remove-\(item.id)")
             }
         }
     }
