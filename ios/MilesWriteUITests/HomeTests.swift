@@ -209,6 +209,7 @@ final class HomeTests: XCTestCase {
         }
         choose(pen)
         choose(eraser)
+        choose(marker)
         choose(move)
         choose(pen)
         let fingerBeforePalette = finger.isSelected
