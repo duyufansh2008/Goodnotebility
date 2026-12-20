@@ -586,7 +586,17 @@ extension HomeTests {
         checkNotebook(b, strokes: 0)
         let pen = app.buttons["tool-pencil"].firstMatch
         XCTAssertTrue(pen.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        if !pen.isSelected { pen.tap() }
+        XCTAssertTrue(pen.isSelected)
         pen.tap()
+        let finger = app.switches["finger-input"].firstMatch
+        XCTAssertTrue(finger.waitForExistence(timeout: 6))
+        if finger.value as? String == "1" { pen.tap() }
+        else {
+            XCTAssertEqual(finger.value as? String, "0")
+            finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
         draw(0.42)
         XCTAssertTrue(paper.hasValue("1", within: 6))
         XCTAssertTrue(late.waitForExistence(timeout: 10), "A's real result must return after B saves its first stroke.")
