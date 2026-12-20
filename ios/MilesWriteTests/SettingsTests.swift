@@ -6,7 +6,7 @@ final class SettingsTests: XCTestCase {
     @MainActor
     func testExplicitWebRejectionReplacesLastSuccessWithoutGrantingPermissionOrErasingChatSettings() async throws {
         typealias Evidence = TutorModelSettings.WebEvidence
-        let profile = try TutorProfile(endpoint: "https://setup.invalid/v1", key: "synthetic-search-key",
+        let profile = try TutorProfile(endpoint: "https://setup.example.com/v1", key: "synthetic-search-key",
                                        assistant: "test-tutor", naming: "test-tutor")
         // Round-trip through the actual vault representation, but never touch a real keychain or origin.
         var stored = Data()

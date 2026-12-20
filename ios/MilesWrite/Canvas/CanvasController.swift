@@ -3326,7 +3326,20 @@ extension CanvasController {
 @MainActor private final class CanvasTypingView: UITextView {
     var escape: (() -> Void)?
     override var keyCommands: [UIKeyCommand]? {
-        (super.keyCommands ?? []) + [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelTyping))]
+        let undo = UIKeyCommand(input: "z", modifierFlags: .command, action: #selector(undoTyping))
+        let redo = UIKeyCommand(input: "z", modifierFlags: [.command, .shift], action: #selector(redoTyping))
+        undo.wantsPriorityOverSystemBehavior = true
+        redo.wantsPriorityOverSystemBehavior = true
+        let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelTyping))
+        return [undo, redo, escape] + (super.keyCommands ?? [])
+    }
+    @objc private func undoTyping() {
+        guard isFirstResponder, markedTextRange == nil, let manager = undoManager, manager.canUndo else { return }
+        manager.undo()
+    }
+    @objc private func redoTyping() {
+        guard isFirstResponder, markedTextRange == nil, let manager = undoManager, manager.canRedo else { return }
+        manager.redo()
     }
     @objc private func cancelTyping() {
         guard markedTextRange == nil else { return }

@@ -1540,20 +1540,24 @@ extension PencilTests {
         window.layoutIfNeeded()
         c.instrument = .text
         c.beginCanvasText(at: CGPoint(x: pages.frame(0).midX, y: pages.frame(0).midY))
-        let input = try XCTUnwrap(c.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+        let input = try XCTUnwrap(c.view.subviews.flatMap(\.subviews).first {
+            $0.accessibilityIdentifier == "canvas-editor"
+        } as? UITextView)
+        let host = try XCTUnwrap(input.superview)
+        XCTAssertTrue(host.superview === c.view)
         XCTAssertTrue(input.isFirstResponder)
         c.undoManager?.removeAllActions()
         // No composition yet: an invalid ID or last-page deletion must not remove the empty field.
         XCTAssertFalse(c.applyPageListAction(.insertAfter(UUID())))
         XCTAssertFalse(c.applyPageListAction(.delete(pages.sheets[0].id)))
-        XCTAssertTrue(input.superview === c.view)
+        XCTAssertTrue(input.superview === host && host.superview === c.view)
         XCTAssertTrue(input.isFirstResponder)
         // A legitimate row target is not permission to end active keyboard composition.
         input.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0))
         XCTAssertNotNil(input.markedTextRange)
         XCTAssertFalse(c.applyPageListAction(.insertAfter(pages.sheets[0].id)))
         XCTAssertNotNil(input.markedTextRange)
-        XCTAssertTrue(input.superview === c.view)
+        XCTAssertTrue(input.superview === host && host.superview === c.view)
         XCTAssertTrue(input.isFirstResponder)
         XCTAssertTrue(c.typingOnCanvas)
         XCTAssertEqual(c.pages, pages)

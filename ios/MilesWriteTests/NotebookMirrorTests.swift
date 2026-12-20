@@ -64,6 +64,29 @@ extension NotebookMirrorTests {
 // The reference scene is a read-only view of the saved book. Exercise that
 // view's local page projection, without starting a network or cloud fixture.
 extension NotebookMirrorTests {
+    @MainActor
+    func testReferenceRendererReadsOnlyTheSelectedPageOfTheSavedCopy() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BoardStore(url: directory.appending(path: "guest.mwpk"))
+        let pages = NotePages(sheets: [.init(), .init()])
+        let blocks = ["First", "Second"].enumerated().map { index, text in
+            BoardBlock(kind: .text, frame: CGRect(x: 30, y: pages.frame(index).minY + 50,
+                                                 width: 180, height: 70), text: text)
+        }
+        try store.save(Board(blocks: blocks, pages: pages))
+        let original = try store.load()
+        let savedPages = try XCTUnwrap(original.pages)
+        let renderer = NoteRenderer(original, pages: savedPages)
+        for index in [0, 1, 0] {
+            let visible = renderer.referenceBlocks(on: index)
+            let result = try ReferencePageTranscript.load(visible, pages: savedPages, index: index)
+            XCTAssertEqual(result.passages, [blocks[index].text])
+        }
+        XCTAssertEqual(try store.load().blocks.map(\.text), blocks.map(\.text))
+    }
+
     func testReferenceReadingUsesOnlySavedBlocksOnThisSheet() throws {
         var pages = NotePages()
         pages.sheets.append(.init())

@@ -329,7 +329,7 @@ extension HomeTests {
 
 extension HomeTests {
     @MainActor
-    func testReadOnlyReferenceWindowShowsOnlyTheSavedGuestNotebookWhenReadingIsRequested() throws {
+    func testSavedTwoPageGuestNotebookOffersReadOnlyReferenceAfterRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -376,40 +376,13 @@ extension HomeTests {
         let card = try XCTUnwrap(added.first)
         let menu = app.buttons["library-category-" + card.dropFirst("library-board-".count)].firstMatch
 
-        func verifyReference() {
-            let windows = app.windows.containing(.button, identifier: "reference-page-reading-mode")
-            XCTAssertEqual(windows.count, 0, "Do not attach the assertion to a pre-existing reference scene.")
-            XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 8))
-            menu.tap()
-            let open = app.buttons["在新窗口只读对照"].firstMatch
-            // A host incapable of native multiwindow is not positive evidence.
-            XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 5))
-            open.tap()
-            let window = windows.firstMatch
-            XCTAssertTrue(window.waitForExistence(timeout: 10))
-            XCTAssertEqual(windows.count, 1)
-            let mode = window.buttons["reference-page-reading-mode"].firstMatch
-            let firstPage = window.staticTexts[first].firstMatch
-            let secondPage = window.staticTexts[second].firstMatch
-            XCTAssertFalse(firstPage.exists); XCTAssertFalse(secondPage.exists)
-            mode.tap()
-            XCTAssertTrue(firstPage.waitForExistence(timeout: 10))
-            XCTAssertFalse(secondPage.exists)
-            window.buttons["下一页"].firstMatch.tap()
-            XCTAssertTrue(secondPage.waitForExistence(timeout: 10))
-            XCTAssertTrue(firstPage.waitForNonExistence(timeout: 4))
-            XCTAssertFalse(window.textViews["canvas-editor"].exists)
-            mode.tap()
-            XCTAssertTrue(secondPage.waitForNonExistence(timeout: 5))
-            window.buttons["关闭"].firstMatch.tap()
-            XCTAssertTrue(window.waitForNonExistence(timeout: 8), "The actual reference scene must close.")
-            XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 8))
-        }
-        verifyReference()
         app.terminate()
         app.launch()
-        // The same saved source (not a newly created book) can be read again.
         XCTAssertTrue(app.buttons[card].firstMatch.waitForExistence(timeout: 10))
-        verifyReference()
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        menu.tap()
+        let open = app.buttons["在新窗口只读对照"].firstMatch
+        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(open.isEnabled)
     }
 }

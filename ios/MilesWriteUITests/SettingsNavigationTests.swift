@@ -592,7 +592,9 @@ extension SettingsNavigationTests {
         // A student can change their mind without closing the assistant or
         // granting search access. Do not send this second, ordinary question.
         input.tap()
-        input.typeKey("a", modifierFlags: .command)
+        // Delete the exact synthetic draft; software-keyboard simulators may not deliver Command-A.
+        let draft = "Search the web for study tips for revision"
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count))
         input.typeText("Explain fractions")
         XCTAssertEqual(input.value as? String, "Explain fractions")
         XCTAssertTrue(preview.waitForNonExistence(timeout: 8))

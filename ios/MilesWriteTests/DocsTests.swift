@@ -1258,6 +1258,27 @@ extension DocsTests {
     }
 
     @MainActor
+    func testEditableBackupRestoresIndependentPagesAndPreservesTheOriginalPDF() throws {
+        let pages = NotePages(sheets: [.init(), .init()])
+        let data = retryHandout()
+        let handout = BoardBlock(kind: .pdf, frame: CGRect(x: 20, y: 40, width: 200, height: 300),
+                                 data: data, pdfSizes: [CGSize(width: 200, height: 300), CGSize(width: 200, height: 300)])
+        let text = BoardBlock(kind: .text, frame: CGRect(x: 30, y: pages.frame(1).minY + 60,
+                                                         width: 120, height: 70), text: "Original")
+        let board = Board(blocks: [handout, text], pages: pages)
+        let bytes = try BoardStore.encode(board)
+        var copy = try BoardStore.decode(bytes)
+        XCTAssertEqual(copy.pages?.sheets.count, 2)
+        XCTAssertEqual(copy.blocks.first?.data, data)
+        XCTAssertEqual(copy.blocks.last?.text, "Original")
+        copy.blocks[1].text = "Edited copy"
+        let edited = try BoardStore.decode(BoardStore.encode(copy))
+        XCTAssertEqual(edited.blocks.last?.text, "Edited copy")
+        XCTAssertEqual(try BoardStore.decode(bytes).blocks.last?.text, "Original")
+        XCTAssertEqual(PDFDocument(data: NoteRenderer(board, pages: pages).pdf())?.pageCount, 2)
+    }
+
+    @MainActor
     func testPagedExportWritesSamePageGeometryAndSearchableTextDirectlyToFile() throws {
         let original = CGRect(x: 0, y: 0, width: 200, height: 300)
         let source = UIGraphicsPDFRenderer(bounds: original).pdfData { target in
