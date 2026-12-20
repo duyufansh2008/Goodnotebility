@@ -8,6 +8,29 @@ import PhotosUI
 import UniformTypeIdentifiers
 import VisionKit
 
+/// The shelf can discard a pending open without invalidating an editor that admitted writes.
+struct NotebookOpeningSession {
+    private(set) var id = UUID()
+
+    func owns(_ expected: UUID) -> Bool { id == expected }
+
+    func canRetire(_ expected: UUID, openingReadOnly: Bool, ready: Bool, permitted: Bool) -> Bool {
+        owns(expected) && openingReadOnly && !ready && permitted
+    }
+
+    mutating func retire(_ expected: UUID, openingReadOnly: Bool, ready: Bool, permitted: Bool) -> Bool {
+        guard canRetire(expected, openingReadOnly: openingReadOnly, ready: ready, permitted: permitted)
+        else { return false }
+        id = UUID()
+        return true
+    }
+}
+
+private struct NotebookDeskIdentity: Hashable {
+    let canvas: String
+    let opening: UUID
+}
+
 @main
 struct MilesWriteApp: App {
     @StateObject private var library: Library
@@ -16,6 +39,7 @@ struct MilesWriteApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var target: NotebookDestination?
     @State private var showLibrary = true
+    @State private var deskOpening = NotebookOpeningSession()
 
     @State private var studyReturn: StudyReturn?
 
@@ -51,8 +75,8 @@ struct MilesWriteApp: App {
 
     private var mainDesk: some View {
         WritingDesk(library: library, account: account, book: library.current, destination: $target,
-                    showLibrary: $showLibrary, studyReturn: $studyReturn)
-            .id(library.canvasID)
+                    showLibrary: $showLibrary, studyReturn: $studyReturn, openingSession: $deskOpening)
+            .id(NotebookDeskIdentity(canvas: library.canvasID, opening: deskOpening.id))
             .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
                 Task { await account.validateAppleCredential() }
             }
@@ -269,6 +293,9 @@ struct WritingDesk: View {
     let book: Notebook
     @Binding var destination: NotebookDestination?
     @State private var mountedDesk = false
+    @Binding private var openingSession: NotebookOpeningSession
+    private let openingToken: UUID
+    private let openingOwner: @MainActor () -> UInt64?
     @State private var openingFile: URL?
     @StateObject var board: CanvasController
     @State var backupTicket: NotebookBackupTicket?
@@ -346,23 +373,28 @@ struct WritingDesk: View {
     let accent = Color(red: 0.12, green: 0.32, blue: 0.79)
 
     init(library: Library, account: CloudAccount, book: Notebook, destination: Binding<NotebookDestination?>, showLibrary: Binding<Bool>,
-         studyReturn: Binding<StudyReturn?>) {
+         studyReturn: Binding<StudyReturn?>, openingSession: Binding<NotebookOpeningSession>) {
         self.library = library
         self.account = account
         self.book = book
         self._destination = destination
         self._showLibrary = showLibrary
         self._studyReturn = studyReturn
-        let identity = library.canvasID, workspace = library.workspace
+        self._openingSession = openingSession
+        let identity = library.canvasID, workspace = library.workspace, token = openingSession.wrappedValue.id
+        self.openingToken = token
+        let owner: @MainActor () -> UInt64? = { [weak library, weak account] in
+            guard openingSession.wrappedValue.owns(token),
+                  let library, let account, !account.workspaceLocked, library.workspaceIsReadable,
+                  library.workspace == workspace, library.canvasID == identity,
+                  library.current.id == book.id, library.current.directory == book.directory else { return nil }
+            return account.generation
+        }
+        self.openingOwner = owner
         _board = StateObject(wrappedValue: CanvasController(
             store: book.store,
             offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account),
-            openingOwnerGeneration: { [weak library, weak account] in
-                guard let library, let account, !account.workspaceLocked, library.workspaceIsReadable,
-                      library.workspace == workspace, library.canvasID == identity,
-                      library.current.id == book.id, library.current.directory == book.directory else { return nil }
-                return account.generation
-            }))
+            openingOwnerGeneration: owner))
     }
 
     var acceptsPDFPageInsertion: Bool {
@@ -401,6 +433,26 @@ struct WritingDesk: View {
     private var wantsDesk: Bool { !account.workspaceLocked && (!showLibrary || showSettings) }
     var canLeaveDesk: Bool { board.canLeaveWithoutLoading || board.canLeaveAfterLoad }
 
+    private var permitsPendingShelfReturn: Bool {
+        phase == .active && UIApplication.shared.isProtectedDataAvailable && openingOwner() != nil && !showLibrary &&
+            panel == nil && !reading && !showSettings && !showQuestions && !tutorVisible &&
+            !pickingPhoto && !rename && !busy && !filesOpen && sharing == nil && graphLaunch == nil && sheetInPlace == nil &&
+            fileImportSelection == nil && fileImportJob == nil && !importPickerDismissing &&
+            staged == nil && importedPDFChoice == nil && pendingPDFPages == nil && backupTicket == nil && backupJob == nil &&
+            destination == nil && access.request == nil && !board.committingNotebookEdit &&
+            !board.inkBusy && !board.typingOnCanvas && !board.voice.locked && !board.voice.capturing
+    }
+
+    private func returnFromPendingOpen() {
+        // First remove the old editor's authority. Even if UIKit lays it out
+        // before SwiftUI replaces it, neither a retry nor a late read can win.
+        guard openingSession.retire(openingToken, openingReadOnly: board.openingReadOnly,
+                                    ready: board.ready, permitted: permitsPendingShelfReturn)
+        else { return }
+        board.cancelOpeningWindow()
+        showLibrary = true
+    }
+
     @ViewBuilder private var mountedContent: some View {
         if mountedDesk || wantsDesk { desk.disabled(board.openingReadOnly) }
         else { Color.clear.ignoresSafeArea().statusBarHidden(true) }
@@ -416,6 +468,19 @@ struct WritingDesk: View {
             }
             .accessibilityHidden(showLibrary || account.workspaceLocked)
             .allowsHitTesting(!showLibrary)
+            .overlay(alignment: .topLeading) {
+                if openingSession.canRetire(openingToken, openingReadOnly: board.openingReadOnly,
+                                            ready: board.ready, permitted: permitsPendingShelfReturn) {
+                    Button(action: returnFromPendingOpen) {
+                        Label("返回书架", systemImage: "chevron.left")
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("cancel-opening-return-to-shelf")
+                    .padding(.leading, 16)
+                    .padding(.top, 8)
+                }
+            }
             .overlay(alignment: .bottomLeading) {
                 if let origin = searchOrigin, !editorBusy, !showLibrary {
                     HStack {
