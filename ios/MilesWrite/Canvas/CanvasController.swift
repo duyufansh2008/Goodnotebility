@@ -59,6 +59,38 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         case saved = "已保存到本机", pending = "待保存", failed = "保存失败，点按重试"
         case unreadable = "无法读取画板，原文件已保留"
     }
+    enum SaveFailure: Equatable {
+        case space, access, conflict, other
+        init(_ error: Error) {
+            if error is BoardStore.SaveConflict { self = .conflict; return }
+            var value = error as NSError
+            for _ in 0..<4 {
+                if value.domain == NSCocoaErrorDomain {
+                    switch CocoaError.Code(rawValue: value.code) {
+                    case .fileWriteOutOfSpace: self = .space; return
+                    case .fileWriteNoPermission, .fileWriteVolumeReadOnly: self = .access; return
+                    default: break
+                    }
+                } else if value.domain == NSPOSIXErrorDomain {
+                    if value.code == Int(ENOSPC) { self = .space; return }
+                    if [Int(EACCES), Int(EPERM), Int(EROFS)].contains(value.code) { self = .access; return }
+                }
+                guard let next = value.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+                value = next
+            }
+            self = .other
+        }
+        var guidance: String {
+            switch self {
+            case .space: return String(localized: "本机空间不足。请保留当前笔记，腾出空间后重试。")
+            case .access: return String(localized: "目前无法写入这个位置。请保留当前笔记，恢复写入权限后重试。")
+            case .conflict: return String(localized: "原件已更改，未覆盖原件。请把当前修改另存为副本。")
+            case .other: return String(localized: "修改还没有保存。请不要退出应用，可以重试或另存副本。")
+            }
+        }
+    }
+    private(set) var saveFailure = SaveFailure.other
+
     private static func makeHistory() -> UndoManager {
         let manager = UndoManager()
         manager.levelsOfUndo = 100
@@ -2377,10 +2409,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func retry(_ error: Error) {
         DeviceEvents.record(.saveFailed)
+        saveFailure = SaveFailure(error)
         status = .failed
-        guard !(error is BoardStore.SaveConflict), retryAttempt < 4,
-              (error as? CocoaError)?.code != .fileWriteOutOfSpace,
-              (error as? CocoaError)?.code != .fileWriteNoPermission else { return }
+        // A known conflict, read-only destination or full disk requires a
+        // user action. Retry transient/unclassified failures as before.
+        guard saveFailure == .other, retryAttempt < 4 else { return }
         let delay = 1 << retryAttempt
         retryAttempt += 1
         pendingSave = Task { [weak self] in
@@ -2547,6 +2580,18 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let token = backgroundSave
         backgroundSave = .invalid
         UIApplication.shared.endBackgroundTask(token)
+    }
+
+    /// A copy gets its own notebook, never a write against the stale source
+    /// receipt. Do not snapshot transient interactions or an unfinished take.
+    func recoveryScene(for source: Notebook) throws -> Board {
+        guard source.store.url == store.url, ready, status == .failed,
+              !committingNotebookEdit, !typingOnCanvas, inlineText == nil, !voice.locked, !inkBusy,
+              !hasUnreportedInk, !canvas.isDragging, !canvas.isDecelerating, !canvas.isTracking,
+              !zoomingBoard, !canvas.isZooming, canvas.drawingGestureRecognizer.state == .possible,
+              moving == nil, transformSource == nil, !isFocused else { throw CocoaError(.userCancelled) }
+        // No editor commit, writer, receipt, or undo entry is produced here.
+        return scene
     }
 
     func save() {

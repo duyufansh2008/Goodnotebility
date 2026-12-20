@@ -77,6 +77,96 @@ final class HomeTests: XCTestCase {
     }
 
     @MainActor
+    func testShelfRestoresTheSameNotebookFromRecentlyRemovedAfterRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        let prefix = "library-board-"
+        let boards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+
+        func createNotebook() throws -> String {
+            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 12))
+            let existing = boards.allElementsBoundByIndex.map(\.identifier)
+            create.tap()
+            let home = app.buttons["go-home"].firstMatch
+            XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            home.tap()
+            let newIdentifier = NSPredicate(format: "NOT (identifier IN %@)", argumentArray: [existing as NSArray])
+            let created = boards.matching(newIdentifier).firstMatch
+            XCTAssertTrue(created.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            let id = String(created.identifier.dropFirst(prefix.count))
+            _ = try XCTUnwrap(UUID(uuidString: id))
+            return id
+        }
+
+        func requestRemoval(_ id: String) {
+            let more = app.buttons["library-category-\(id)"].firstMatch
+            XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            more.tap()
+            let remove = app.buttons["library-delete-\(id)"].firstMatch
+            XCTAssertTrue(remove.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            remove.tap()
+        }
+
+        func confirmRemoval(_ id: String) {
+            let confirm = app.alerts.buttons["移除"].firstMatch
+            XCTAssertTrue(confirm.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            confirm.tap()
+            XCTAssertTrue(app.buttons[prefix + id].firstMatch.waitForNonExistence(timeout: 8))
+        }
+
+        let id: String
+        let newerID: String
+        do { id = try createNotebook(); newerID = try createNotebook() }
+        catch { XCTFail("Expected two synthetic notebooks with independent identities: \(error)"); return }
+        XCTAssertNotEqual(id, newerID)
+        let original = app.buttons[prefix + id].firstMatch
+
+        requestRemoval(id)
+        let cancel = app.alerts.buttons["取消"].firstMatch
+        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        requestRemoval(id)
+        confirmRemoval(id)
+        requestRemoval(newerID)
+        confirmRemoval(newerID)
+
+        app.terminate()
+        app.launch()
+        let removed = app.buttons["library-recently-removed"].firstMatch
+        XCTAssertTrue(removed.wait(for: \.isHittable, toEqual: true, timeout: 12))
+        XCTAssertFalse(original.exists)
+        removed.tap()
+        let restore = app.buttons["library-restore-\(id)"].firstMatch
+        let restoreNewer = app.buttons["library-restore-\(newerID)"].firstMatch
+        XCTAssertTrue(restore.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        let dismiss = app.buttons["library-recovery-close"].firstMatch
+        XCTAssertTrue(dismiss.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        dismiss.tap()
+        XCTAssertTrue(removed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(original.exists)
+        removed.tap()
+
+        // The last removed notebook is a different identity. Restoring this
+        // row must not pick that newer notebook as an implicit default.
+        XCTAssertTrue(restoreNewer.waitForExistence(timeout: 5))
+        XCTAssertTrue(restore.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        restore.tap()
+        XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(create.isHittable, "Restoring does not enter the notebook.")
+        XCTAssertFalse(app.buttons[prefix + newerID].firstMatch.exists)
+
+        // Leave both synthetic fixtures reactivated for other shelf tests.
+        removed.tap()
+        XCTAssertTrue(restoreNewer.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        restoreNewer.tap()
+        XCTAssertTrue(app.buttons[prefix + newerID].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+    }
+
+    @MainActor
     func testQuestionBoardEntryAndPersistence() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -179,6 +269,61 @@ extension XCUIElement {
     @MainActor
     func becomesEnabled(within timeout: TimeInterval) -> Bool {
         (exists && isEnabled) || wait(for: \.isEnabled, toEqual: true, timeout: timeout)
+    }
+}
+
+extension HomeTests {
+    @MainActor
+    func testShelfCanUndoOnlyTheLatestRemovalInOneTapWithoutEnteringEditor() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        let prefix = "library-board-"
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+        func makeNotebook() throws -> String {
+            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 12))
+            let old = cards.allElementsBoundByIndex.map(\.identifier)
+            create.tap()
+            let home = app.buttons["go-home"].firstMatch
+            XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            home.tap()
+            let fresh = cards.matching(NSPredicate(format: "NOT (identifier IN %@)", argumentArray: [old as NSArray])).firstMatch
+            XCTAssertTrue(fresh.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            let id = String(fresh.identifier.dropFirst(prefix.count))
+            _ = try XCTUnwrap(UUID(uuidString: id))
+            return id
+        }
+        func remove(_ id: String) {
+            let more = app.buttons["library-category-\(id)"].firstMatch
+            XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 8)); more.tap()
+            let remove = app.buttons["library-delete-\(id)"].firstMatch
+            XCTAssertTrue(remove.wait(for: \.isHittable, toEqual: true, timeout: 5)); remove.tap()
+            let confirm = app.alerts.buttons["移除"].firstMatch
+            XCTAssertTrue(confirm.wait(for: \.isHittable, toEqual: true, timeout: 5)); confirm.tap()
+            XCTAssertTrue(app.buttons[prefix + id].firstMatch.waitForNonExistence(timeout: 8))
+        }
+        let a = try makeNotebook(), b = try makeNotebook()
+        XCTAssertNotEqual(a, b)
+        remove(a)
+        let undoA = app.buttons["library-undo-removal-\(a)"].firstMatch
+        XCTAssertTrue(undoA.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        remove(b) // B is current. Replacing the canvas must not lose the shelf action.
+        let undoB = app.buttons["library-undo-removal-\(b)"].firstMatch
+        XCTAssertTrue(undoB.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertFalse(undoA.exists)
+        undoB.tap()
+        XCTAssertTrue(app.buttons[prefix + b].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertFalse(app.buttons[prefix + a].firstMatch.exists)
+        XCTAssertFalse(undoB.exists)
+        XCTAssertTrue(create.isHittable, "Undo restores to the shelf, not into the editor.")
+        // Persistent recovery remains available for A; restore only our fixture.
+        let recent = app.buttons["library-recently-removed"].firstMatch
+        XCTAssertTrue(recent.wait(for: \.isHittable, toEqual: true, timeout: 8)); recent.tap()
+        let restore = app.buttons["library-restore-\(a)"].firstMatch
+        XCTAssertTrue(restore.wait(for: \.isHittable, toEqual: true, timeout: 8)); restore.tap()
+        XCTAssertTrue(app.buttons[prefix + a].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
     }
 }
 
