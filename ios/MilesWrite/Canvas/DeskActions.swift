@@ -23,9 +23,74 @@ enum ExternalEditableBackupAdmission: Equatable {
     }
 }
 
+struct NotebookPDFExportSurface: Equatable {
+    let tutorVisible: Bool
+    let tutorCollapsed: Bool
+    let staged: String?
+    let offeredPDF: String?
+    let pendingPDF: UUID?
+    let inlineSheet: String?
+}
+
+struct NotebookPDFExportTicket: Equatable {
+    let id = UUID()
+    let book: UUID
+    let directory: URL
+    let workspace: String
+    let generation: UInt64
+    let canvas: String
+    let surface: NotebookPDFExportSurface
+}
+
+struct NotebookPDFExportProgress {
+    let ticket: NotebookPDFExportTicket
+    let total: Int
+    var completed = 0
+}
+
 enum NotebookPDFExport {
     case notebook(NotePages)
     case attachment(BoardBlock)
+
+    struct Prepared {
+        let directory: URL
+        let url: URL
+    }
+
+    @MainActor
+    static func prepareNotebook(_ scene: Board, pages: NotePages, job: UUID, title: String,
+                                parent: URL = FileManager.default.temporaryDirectory,
+                                check: () throws -> Void, completed: NotebookPDFPageCompletion) async throws -> Prepared {
+        // Show progress and accept cancellation before grouping the snapshot.
+        await NoteRenderer.yieldPDFEventTurn()
+        try Task.checkCancellation()
+        try check()
+        let manager = FileManager.default
+        let directory = parent.appending(path: job.uuidString, directoryHint: .isDirectory)
+        // No other share uses this job directory before it has a final PDF.
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false,
+                                    attributes: [.protectionKey: FileProtectionType.completeUnlessOpen,
+                                                 .posixPermissions: 0o700])
+        var keep = false
+        defer { if !keep { try? manager.removeItem(at: directory) } }
+        let draft = directory.appending(path: UUID().uuidString + ".pdf")
+        try Data().write(to: draft, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+        let renderer = NoteRenderer(scene, pages: pages)
+        try await renderer.writePDFPages(to: draft, check: check, completed: completed)
+        try Task.checkCancellation()
+        try check()
+        guard CGPDFDocument(draft as CFURL)?.numberOfPages == pages.sheets.count else {
+            throw DocumentError.invalid
+        }
+        try manager.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: draft.path)
+        let name = title.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
+        let url = directory.appending(path: String(name.prefix(50)) + ".pdf")
+        try manager.moveItem(at: draft, to: url)
+        try Task.checkCancellation()
+        try check()
+        keep = true
+        return Prepared(directory: directory, url: url)
+    }
 
     private struct ScopeMissing: LocalizedError {
         var errorDescription: String? {
@@ -41,6 +106,54 @@ enum NotebookPDFExport {
         throw ScopeMissing()
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// One first-page gate, only for the UUID bound to a newly seeded UI-test library.
+@MainActor
+enum NotebookPDFExportUITestGate {
+    private static let key = "MW_UI_PDF_EXPORT_B"
+    private static var firstTicket: UUID?
+
+    static var isRequested: Bool { ProcessInfo.processInfo.environment[key] != nil }
+
+    static func matches(_ fixture: OpeningUITestFixture) -> Bool {
+        fixture.holdA && ProcessInfo.processInfo.environment[key] == fixture.b.uuidString
+    }
+
+    static func claim(_ ticket: UUID, book: Notebook, workspace: String) throws -> Bool {
+        guard isRequested else { return false }
+        guard let fixture = OpeningUITestFixture.active, matches(fixture), workspace.isEmpty,
+              book.id == fixture.b, fixture.matches(book.store, book: fixture.b) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        guard firstTicket == nil else { return false }
+        firstTicket = ticket
+        return true
+    }
+
+    private struct Deadline: LocalizedError {
+        nonisolated var errorDescription: String? { "PDF UI fixture timed out before cancellation." }
+    }
+
+    static func waitForCancel(_ ticket: UUID) async throws {
+        guard firstTicket == ticket else { throw CocoaError(.fileReadNoPermission) }
+        let (event, signal) = AsyncThrowingStream<Void, Error>.makeStream()
+        let expired = Deadline()
+        let watchdog = Timer(timeInterval: 20, repeats: false) { _ in
+            signal.finish(throwing: expired)
+        }
+        RunLoop.main.add(watchdog, forMode: .common)
+        defer {
+            watchdog.invalidate()
+            signal.finish()
+        }
+        // No success on elapsed time. The waiting iterator exits on Cancel,
+        // or throws its bounded failure and leaves through normal cleanup.
+        for try await _ in event {}
+        try Task.checkCancellation()
+    }
+}
+#endif
 
 private struct BackupSelectionError: LocalizedError {
     var errorDescription: String? {
@@ -791,22 +904,18 @@ extension WritingDesk {
     func sharePDF() {
         guard board.ready else { return }
         perform {
+            let requestedNotebook = board.pages != nil
+            if requestedNotebook {
+                guard !busy else { return }
+                board.finishCanvasText()
+            }
             let scope = try NotebookPDFExport.scope(pages: board.pages, selected: board.activeBlock)
             let scene = board.scene
             switch scope {
             case let .notebook(pages):
-                try shareFile("pdf") { url in
-                    let manager = FileManager.default
-                    let draft = url.deletingLastPathComponent().appending(path: UUID().uuidString + ".pdf")
-                    defer { try? manager.removeItem(at: draft) }
-                    // Render to a protected draft; do not present partial bytes
-                    // on interruption or use an unprotected intermediate file.
-                    try Data().write(to: draft, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
-                    try NoteRenderer(scene, pages: pages).writePDF(to: draft)
-                    try manager.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: draft.path)
-                    try manager.moveItem(at: draft, to: url)
-                }
+                beginNotebookPDFExport(scene, pages: pages)
             case let .attachment(item):
+                guard !requestedNotebook else { throw DocumentError.invalid }
                 try shareFile("pdf") { url in
                     let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
                                                          above: Documents.blocksAbove(item.id, in: scene.blocks))
@@ -814,6 +923,78 @@ extension WritingDesk {
                 }
             }
         }
+    }
+
+    private func beginNotebookPDFExport(_ scene: Board, pages: NotePages) {
+        guard !busy, notebookPDFExport == nil else { return }
+        let ticket = NotebookPDFExportTicket(book: book.id, directory: book.directory,
+                                              workspace: library.workspace, generation: account.generation,
+                                              canvas: library.canvasID, surface: notebookPDFExportSurface)
+        guard ownsNotebookPDFExport(ticket) else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        let holdFirstPage: Bool
+        do {
+            holdFirstPage = try NotebookPDFExportUITestGate.claim(ticket.id, book: book, workspace: library.workspace)
+        } catch {
+            board.issue = "PDF UI fixture is not authorized for this notebook."
+            return
+        }
+        #endif
+        let title = book.name
+        notebookPDFExport = NotebookPDFExportProgress(ticket: ticket, total: pages.sheets.count)
+        busy = true
+        notebookPDFExportTask = Task { @MainActor in
+            var unpublished: NotebookPDFExport.Prepared?
+            defer {
+                if let unpublished { try? FileManager.default.removeItem(at: unpublished.directory) }
+                finishNotebookPDFExport(ticket)
+            }
+            func check() throws {
+                try Task.checkCancellation()
+                guard notebookPDFExport?.ticket == ticket, ownsNotebookPDFExport(ticket) else {
+                    throw CancellationError()
+                }
+            }
+            do {
+                let prepared = try await NotebookPDFExport.prepareNotebook(scene, pages: pages, job: ticket.id,
+                                                                          title: title, check: check) { count in
+                    guard notebookPDFExport?.ticket == ticket else { return }
+                    notebookPDFExport?.completed = count
+                    #if DEBUG && targetEnvironment(simulator)
+                    if holdFirstPage && count == 1 { try await NotebookPDFExportUITestGate.waitForCancel(ticket.id) }
+                    #endif
+                }
+                unpublished = prepared
+                try check()
+                // Adopt only this completed job into the existing share sheet
+                // and its cleanup. No progress view has a partial URL to share.
+                finishNotebookPDFExport(ticket)
+                sharingFolder = prepared.directory.lastPathComponent
+                sharing = prepared.url
+                panel = .share
+                unpublished = nil
+            } catch is CancellationError {
+                // The job-specific staging directory is cleaned at the owner.
+            } catch {
+                if notebookPDFExport?.ticket == ticket, ownsNotebookPDFExport(ticket) {
+                    board.issue = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func finishNotebookPDFExport(_ ticket: NotebookPDFExportTicket) {
+        guard notebookPDFExport?.ticket == ticket else { return }
+        notebookPDFExport = nil
+        notebookPDFExportTask = nil
+        busy = false
+    }
+
+    func cancelNotebookPDFExport() {
+        guard let ticket = notebookPDFExport?.ticket else { return }
+        let task = notebookPDFExportTask
+        finishNotebookPDFExport(ticket)
+        task?.cancel()
     }
 
     func share(_ ext: String, _ create: () throws -> Data) {
