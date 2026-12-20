@@ -2571,7 +2571,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func change(_ id: String, to incoming: BoardBlock?, drawing: PKDrawing?, navigation: Bool,
-                        inlineCheckpoint: Bool, fitOnPage: Bool) {
+                        inlineCheckpoint: Bool, fitOnPage: Bool, restoringRemovedIndex: Int? = nil) {
         if !inlineCheckpoint, inlineText?.seed.id == id {
             let previouslyVisible = blocks.first { $0.id == id }
             finishCanvasText()
@@ -2580,14 +2580,19 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if incoming != nil && previouslyVisible != blocks.first(where: { $0.id == id }) { return }
         }
         guard ready else { return }
+        let oldIndex = blocks.firstIndex { $0.id == id }
+        // The inverse of Remove brings back the already placed object, not a
+        // new import. Keep its frame even when page fitting would move it.
+        let restoreIndex = !isFocused && history.isUndoing && oldIndex == nil && incoming?.id == id
+            ? restoringRemovedIndex : nil
         var block = incoming
-        if fitOnPage, let pages, let value = block { block = pages.fitted(value) }
+        if restoreIndex == nil, fitOnPage, let pages, let value = block { block = pages.fitted(value) }
         if history.isUndoing || history.isRedoing, let visible = blocks.first(where: { $0.id == id }),
            visible.continuousPDF, visible.mode == incoming?.mode, visible.data == incoming?.data {
             block?.page = visible.page
         }
         if let block, !block.valid { issue = "无法保存超出限制的对象"; return }
-        let old = blocks.first { $0.id == id }
+        let old = oldIndex.map { blocks[$0] }
         guard old != block || drawing != nil else { return }
         if onSavedBlocks != nil {
             if let block, QuestionIntake.changed(from: old, to: block) { editedBlocks.insert(id) }
@@ -2614,12 +2619,22 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
                 history = Self.makeHistory()
             }
         } else if !inlineCheckpoint {
-            history.registerUndo(withTarget: self) { target in target.change(id, to: old, drawing: before) }
+            // An ordinary Remove (or its redo) captures its current slot. Undo
+            // of a new insertion is still the existing remove/append pair.
+            let removedIndex = block == nil && drawing == nil && !isFocused && !navigation && !history.isUndoing
+                ? oldIndex : nil
+            history.registerUndo(withTarget: self) { target in
+                target.change(id, to: old, drawing: before, navigation: false, inlineCheckpoint: false,
+                              fitOnPage: true, restoringRemovedIndex: removedIndex)
+            }
         }
         if let i = blocks.firstIndex(where: { $0.id == id }) {
             if let block { blocks[i] = block }
             else { blocks.remove(at: i); unload(id); selected = nil }
-        } else if let block { blocks.append(block) }
+        } else if let block {
+            if let restoreIndex { blocks.insert(block, at: min(restoreIndex, blocks.count)) }
+            else { blocks.append(block) }
+        }
         if block == nil && focus?.id == id { exitFocus() }
         if let pages, let block {
             if pages.index(block.frame.midY) == pages.sheets.count { promoteReserve() }
