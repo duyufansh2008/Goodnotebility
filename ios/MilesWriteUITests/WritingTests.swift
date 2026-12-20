@@ -394,6 +394,9 @@ extension WritingTests {
             tap(button("ui-test-files-fixture-export"))
             try saveToLocalFiles(title: sourceTitle, fixtureID: bootstrapID)
             tap(button("ui-test-files-fixture-continue"))
+            // Certify the exact created file in standalone Files before starting the editor journey.
+            // Do not background the app between writing ink and the real import selections.
+            try WritingTests.verifyIndependentFixtureIsOnMyIPad(named: sourceTitle, thenReturnTo: app)
         } else {
             tap(button("library-create"))
             sourceTitle = try name(sourceTag)
@@ -424,8 +427,15 @@ extension WritingTests {
         let split = button("把 2 页插入笔记")
         func openSyntheticPDF() throws {
             tap(button("tool-file")); tap(button("file-import"))
-            let root = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
-            let rows = WritingTests.localPDFImportRows(in: root, title: sourceTitle)
+            let root: XCUIElement
+            let rows: XCUIElementQuery
+            if bootstrapID != nil {
+                root = try WritingTests.independentFixtureImportRoot(in: app)
+                rows = WritingTests.exactIndependentFixtureRows(in: root, named: sourceTitle)
+            } else {
+                root = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
+                rows = WritingTests.localPDFImportRows(in: root, title: sourceTitle)
+            }
             XCTAssertTrue(rows.firstMatch.becomesHittable(within: 12))
             XCTAssertEqual(rows.count, 1, "Only the UUID-named PDF created by this test may be selected.")
             tap(rows.firstMatch)
@@ -531,6 +541,63 @@ extension WritingTests {
         XCTAssertTrue(save.becomesHittable(within: 10))
         XCTAssertEqual(actions.count, 1)
         return save
+    }
+
+    @MainActor private static func verifyIndependentFixtureIsOnMyIPad(
+        named exactName: String, thenReturnTo app: XCUIApplication
+    ) throws {
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        files.activate()
+        defer { app.activate() }
+        // Require the established native LocalStorage provider identifier in the Files app.
+        let root = try XCTUnwrap(localPDFImportRoot(in: files), "The independent PDF must be proven in local Files.")
+        let rows = exactIndependentFixtureRows(in: root, named: exactName)
+        XCTAssertTrue(rows.firstMatch.becomesHittable(within: 8))
+        XCTAssertEqual(rows.count, 1)
+    }
+
+    @MainActor private static func exactIndependentFixtureRows(in root: XCUIElement, named exactName: String) -> XCUIElementQuery {
+        let rowIdentity = exactName + ", pdf"
+        return root.collectionViews["File View"].cells.matching(NSPredicate(
+            format: "identifier == %@ AND (label == %@ OR label BEGINSWITH %@)",
+            rowIdentity, rowIdentity, rowIdentity + ","
+        ))
+    }
+
+    @MainActor private static func independentFixtureImportRoot(in app: XCUIApplication) throws -> XCUIElement {
+        let browsers = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "Browse View (Picker)"))
+        let browser = browsers.firstMatch
+        XCTAssertTrue(browser.appears(within: 8))
+        XCTAssertEqual(browsers.count, 1)
+
+        let deviceTitle = "我的iPad"
+        let locations = browser.cells.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "DOC.sidebar.item." + deviceTitle, deviceTitle
+        ))
+        let local = locations.firstMatch
+        XCTAssertTrue(local.appears(within: 8))
+        XCTAssertEqual(locations.count, 1)
+        if !local.isSelected {
+            XCTAssertTrue(local.becomesHittable(within: 8))
+            local.tap()
+        }
+
+        // The origin was observed to remain Recents even after the native device item is
+        // selected. This is not permission to browse Recents or any non-local provider.
+        let observedOrigins = [
+            "DOC.browsingRoot Source: com.apple.FileProvider.LocalStorage, Title: " + deviceTitle,
+            "DOC.browsingRoot Source: com.apple.DocumentManager.RecentDocuments, Title: 最近项目"
+        ]
+        let roots = browser.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", observedOrigins))
+        let root = roots.firstMatch
+        let bars = root.navigationBars.matching(NSPredicate(format: "identifier == %@", "FullDocumentManagerViewControllerNavigationBar"))
+        let bar = bars.firstMatch
+        XCTAssertTrue(bar.staticTexts[deviceTitle].firstMatch.appears(within: 8))
+        XCTAssertEqual(roots.count, 1)
+        XCTAssertEqual(bars.count, 1)
+        XCTAssertTrue(local.isSelected)
+        XCTAssertEqual(root.collectionViews.matching(NSPredicate(format: "identifier == %@", "File View")).count, 1)
+        return root
     }
 
     @MainActor private static func localPDFImportRoot(in app: XCUIApplication) -> XCUIElement? {
