@@ -12,11 +12,10 @@ on:
         type: boolean
         default: true
 
-# Keep wakeups for the next batches when more than four tickets arrive.
-# Each run re-reads pending tickets after the previous run publishes.
+# Only one pending wake-up is useful. Every owner re-reads the live tickets.
+# A read-only inspection must never replace the next real wake-up.
 concurrency:
-  group: ios-automatic-batch
-  queue: max
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect && 'ios-queue-inspect' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && format('ignored-{0}', github.run_id)) || 'ios-automatic-batch' }}
   cancel-in-progress: false
 
 permissions:
@@ -39,12 +38,19 @@ jobs:
       (vars.MILES_AUTO_BATCH == 'true' || (github.event_name == 'workflow_dispatch' && inputs.inspect)) &&
       (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      ((github.event.workflow_run.name == 'Goodnotebility iOS' && github.event.workflow_run.event == 'pull_request') ||
+      ((github.event.workflow_run.name == 'Goodnotebility iOS' && (github.event.workflow_run.event == 'pull_request' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))) ||
       (github.event.workflow_run.name == '核对合并请求说明' &&
       (github.event.workflow_run.event == 'pull_request_target' || github.event.workflow_run.event == 'workflow_dispatch')))))
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
-    timeout-minutes: 5
+    timeout-minutes: 7
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: write
     outputs:
+      plan: ${{ steps.queue.outputs.plan }}
       batch: ${{ steps.queue.outputs.batch }}
     steps:
       - name: 自动唤醒时先查待处理状态，空队列不下载仓库
@@ -58,13 +64,19 @@ jobs:
           pending=$(gh api graphql --paginate -f query='
             query($endCursor:String) {
               repository(owner:"duyufansh2008", name:"Goodnotebility") {
+                ref(qualifiedName:"refs/heads/main"){target{oid}}
                 pullRequests(first:100, after:$endCursor, states:OPEN, baseRefName:"main") {
                   pageInfo {hasNextPage endCursor}
                   nodes {commits(last:1){nodes{commit{status{context(name:"iOS 批量回归"){state}}}}}}
                 }
               }
-            }' --jq '.data.repository.pullRequests.nodes[].commits.nodes[].commit.status.context.state | select(. == "PENDING")')
-          if [[ -z "$pending" ]]; then echo 'empty=true' >> "$GITHUB_OUTPUT"; fi
+            }' --jq '.data.repository | .ref.target.oid, (.pullRequests.nodes[].commits.nodes[].commit.status.context.state | select(. == "PENDING" or . == "SUCCESS"))')
+          if [[ "${pending%%$'\n'*}" != "$GITHUB_SHA" ]]; then
+            echo "调度基线变化（baseline_changed），由新主线重新规划。" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo 'empty=true' >> "$GITHUB_OUTPUT"
+          elif ! grep -Eq '^(PENDING|SUCCESS)$' <<< "$pending"; then
+            echo 'empty=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         if: steps.probe.outputs.empty != 'true'
         env: &auth
@@ -74,19 +86,46 @@ jobs:
           GIT_CONFIG_KEY_1: credential.https://github.com.helper
           GIT_CONFIG_VALUE_1: '!gh auth git-credential'
           GH_TOKEN: ${{ github.token }}
-        with: &main
+        with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - id: queue
         if: steps.probe.outputs.empty != 'true'
         env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B tools/ci/batch_queue.py select
+          INSPECT: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect }}
+          HOLD_UNTIL: ${{ vars.MILES_BATCH_HOLD_UNTIL }}
+          BATCH_WINDOW: ${{ vars.MILES_BATCH_WINDOW }}
+        run: python3 -B tools/ci/integration.py select
+      - name: 固定批次及逐步合入树
+        if: steps.queue.outputs.batch != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ios-order-v1
+          path: ${{ runner.temp }}/ios-order-v1.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: 保存队列快照
+        if: steps.queue.outputs.snapshot == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ios-queue-v1
+          path: ${{ runner.temp }}/queue.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   native:
     needs: select
     if: needs.select.outputs.batch != '' && vars.MILES_AUTO_BATCH == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.inspect)
-    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 100
     outputs:
       result: ${{ steps.tests.outputs.result }}
@@ -96,6 +135,7 @@ jobs:
       MILES_BATCH: 'true'
       MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
       BATCH: ${{ needs.select.outputs.batch }}
+      ORDER: ${{ needs.select.outputs.plan }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         env: *auth
@@ -104,17 +144,29 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: 重新确认本批提交并仅获取对应的 PR 引用
+        id: prepare
         env: *auth
         run: python3 -B tools/ci/auto_batch.py prepare
       - run: bash tools/ci/mac-cache.sh simulator
+        if: steps.prepare.outputs.current == 'true'
         env:
           MILES_OVERLAP: 'true'
       - name: 验证临时组合，按需定位失败
         id: tests
+        if: steps.prepare.outputs.current == 'true'
         env:
           MILES_ADAPTIVE: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') }}
           MILES_CAS: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && vars.MILES_DISABLE_CAS != 'true' }}
         run: python3 -B tools/ci/auto_batch.py run
+      - name: 保存调度结果
+        if: steps.tests.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ios-verdict-v1
+          path: ${{ runner.temp }}/ios-verdict-v1.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - name: 保留实际测试组合与回归计数
         if: always() && steps.tests.outcome != 'skipped'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -146,11 +198,13 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         env: *auth
-        with: *main
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - name: 仅向仍匹配的提交回写批次结果
         env:
           GH_TOKEN: ${{ github.token }}
-          BATCH: ${{ needs.select.outputs.batch }}
+          ORDER: ${{ needs.select.outputs.plan }}
           RESULT: ${{ needs.native.outputs.result }}
           JOB: ${{ needs.native.result }}
-        run: python3 -B tools/ci/batch_queue.py publish
+        run: python3 -B tools/ci/integration.py publish
