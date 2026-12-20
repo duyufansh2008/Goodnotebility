@@ -128,8 +128,6 @@ def simulator(device, derived_path, result, *selectors, focused=False):
         return status
     # The normal gate always uses this job's build. Diagnostics still require
     # a fresh device, test invocation and result bundle even on a cache hit.
-    if os.environ.get("MILES_TEST_READY"):
-        Path(os.environ["MILES_TEST_READY"]).touch(exist_ok=False)
     paired = focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings"}
     if paired or (not focused and os.environ.get("MILES_ADAPTIVE") == "true"):
         import signal
