@@ -31,6 +31,11 @@ class LightRouting(unittest.TestCase):
                     self.assertIn("vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web'", label)
                     for heavy in ["mac-cache.sh web", "ios/ci/test.sh full", "bun run", "playwright install"]:
                         self.assertNotIn(heavy, job)
+                elif workflow == "ios-recheck" and name == "dependencies":
+                    self.assertIn("miles-sim-{0}", label)
+                    self.assertIn("miles-ci", label)
+                    self.assertNotIn("secrets.", job)
+                    self.assertNotIn("ios/ci/test.sh", job)
                 elif workflow in {"ios", "ios-backlog", "ios-batch", "ios-auto-batch", "ios-recheck",
                                   "ios-merge-preview", "ios-main-simulator"} and name in {
                                       "simulator", "native", "batch", "verify"}:

@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 只运行所选分组，不作为完整回归证明
+        description: dependencies 只准备依赖，其他选项执行专项测试
         type: choice
         required: true
-        options: [smoke, editor, home, settings, writing, ink, assistant, sync, documents, pair]
+        options: [smoke, editor, home, settings, writing, ink, assistant, sync, documents, pair, dependencies, dependencies-1, dependencies-2]
         default: smoke
 
 permissions:
@@ -23,7 +23,7 @@ env:
 
 jobs:
   plan:
-    if: github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
+    if: startsWith(inputs.suite, 'dependencies') == false && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 5
     outputs:
@@ -115,3 +115,49 @@ jobs:
           if seconds <= 0:
               raise SystemExit("两项测试均通过，本次未观测到同时运行。")
           PY
+
+  dependencies:
+    if: >-
+      (inputs.suite == 'dependencies' || inputs.suite == 'dependencies-1' ||
+      (inputs.suite == 'dependencies-2' && vars.MILES_SIM_POOL == 'true')) &&
+      github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
+    runs-on: [self-hosted, macOS, ARM64, "${{ matrix.part == 0 && 'miles-ci' || format('miles-sim-{0}', matrix.part) }}"]
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(vars.MILES_SIM_POOL != 'true' && '[0]' || inputs.suite == 'dependencies-1' && '[1]' || inputs.suite == 'dependencies-2' && '[2]' || '[1,2]') }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - name: 仅为本任务检查 Mac 已启用的本机 HTTPS 代理
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          settings=$(/usr/sbin/scutil --proxy)
+          enabled=$(awk '$1 == "HTTPSEnable" {print $3}' <<< "$settings")
+          host=$(awk '$1 == "HTTPSProxy" {print $3}' <<< "$settings")
+          port=$(awk '$1 == "HTTPSPort" {print $3}' <<< "$settings")
+          if [[ "$enabled" == 1 && ( "$host" == 127.0.0.1 || "$host" == localhost ) &&
+                "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]]; then
+            proxy="http://127.0.0.1:$port"
+            if /usr/bin/curl -qfsSI --proxy "$proxy" --noproxy '' --connect-timeout 5 --max-time 10 https://github.com/ >/dev/null; then
+              printf 'https_proxy=%s\nHTTPS_PROXY=%s\n' "$proxy" "$proxy" >> "$GITHUB_ENV"
+              echo '本次检出和依赖下载使用已启用的本机代理，保留 HTTPS 证书验证。'
+            fi
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: *checkout-auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 核对工具链、磁盘余量和本运行器的缓存目录
+        run: bash tools/ci/mac-cache.sh device
+      - name: 只准备 SwiftPM 和 CocoaPods 依赖
+        working-directory: ios
+        run: python3 -B ci/warm_dependencies.py
+      - name: 回收本次任务的临时输出
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup

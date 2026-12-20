@@ -8,14 +8,21 @@ final class WritingTests: XCTestCase {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
+        // The writing scroll view also includes the gutters. Locate the blank sheet from its title.
+        let title = app.buttons["note-title"].firstMatch
+        XCTAssertTrue(title.becomesHittable(within: 6))
         let textTool = app.buttons["tool-text"].firstMatch
-        XCTAssertTrue(textTool.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(textTool.becomesEnabled(within: 6))
         textTool.tap()
-        let paper = app.descendants(matching: .any)["writing-surface"].firstMatch
-        XCTAssertTrue(paper.wait(for: \.isHittable, toEqual: true, timeout: 6))
-        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+        XCTAssertTrue(textTool.wait(for: \.isSelected, toEqual: true, timeout: 6))
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        XCTAssertTrue(paper.becomesHittable(within: 6))
+        let point = CGPoint(x: title.frame.midX, y: title.frame.maxY + title.frame.width * 0.35)
+        XCTAssertTrue(paper.frame.contains(point))
+        let offset = CGVector(dx: point.x - paper.frame.minX, dy: point.y - paper.frame.minY)
+        paper.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
         let editor = app.textViews["canvas-editor"].firstMatch
         XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6))
         let originalText = editor.value as? String
@@ -24,7 +31,31 @@ final class WritingTests: XCTestCase {
         app.typeKey("z", modifierFlags: .command)
         let originalValue = originalText.map { NSPredicate(format: "value == %@", $0) } ?? NSPredicate(format: "value == nil")
         let removed = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
-        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 4), .completed)
+        let commandResult = XCTWaiter.wait(for: [removed], timeout: 4)
+        guard commandResult == .completed else {
+            let commandExists = editor.exists
+            let afterCommand = commandExists ? editor.value as? String : nil
+            let commandHittable = commandExists && editor.isHittable
+            let keyboardPresent = app.keyboards.firstMatch.exists
+            let nativeUndo = app.buttons["rich-arrow.uturn.backward"].firstMatch
+            let accessoryHittable = nativeUndo.exists && nativeUndo.isHittable
+            let observation = "Command-Z did not restore \(String(describing: originalText)); "
+                + "after command=\(String(describing: afterCommand)), editor exists=\(commandExists), "
+                + "editor hittable=\(commandHittable), keyboard=\(keyboardPresent), "
+                + "accessory hittable=\(accessoryHittable)"
+            print(observation) // Preserve this even if UIKit cannot tap the diagnostic accessory.
+            var accessoryObservation = "not exercised"
+            if commandHittable, afterCommand == "x", accessoryHittable {
+                // Diagnostic only: the existing accessory must not turn a failed key command into a pass.
+                nativeUndo.tap()
+                let accessoryResult = XCTNSPredicateExpectation(predicate: originalValue, object: editor)
+                let result = XCTWaiter.wait(for: [accessoryResult], timeout: 2)
+                let afterAccessory = editor.exists ? editor.value as? String : nil
+                accessoryObservation = "value=\(String(describing: afterAccessory)), restored prior value=\(result == .completed)"
+            }
+            XCTFail(observation + "; after accessory: " + accessoryObservation)
+            return
+        }
         XCTAssertTrue(editor.isHittable)
         app.typeKey("z", modifierFlags: [.command, .shift])
         let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "x"), object: editor)

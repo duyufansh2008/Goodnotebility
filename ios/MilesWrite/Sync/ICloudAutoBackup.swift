@@ -242,15 +242,44 @@ final class ICloudAutoBackup: ObservableObject {
 
     /// Compare only local file metadata with the persisted, scoped CloudKit receipt.
     /// A workspace-wide success date (or an empty upload queue) is not proof for a book.
-    func localReceipt(for book: Notebook) -> LocalReceipt {
+    private struct ReceiptScope: Equatable {
+        let owner: ICloudBackupOwner
+        let workspace: String
+        let identity: UUID
+        let revision: UUID
+    }
+
+    private func receiptScope(for book: Notebook) -> ReceiptScope? {
         guard enabled, let context, current == context, let owner, accountFailure == nil,
               preferences.consent(context.scope) == owner.fingerprint,
               let library, library.workspaceIsReadable, library.current == book,
-              !book.archived, library.books.contains(book),
-              let stamp = try? ICloudBackupSnapshot.stamp(book) else { return .unavailable }
-        guard let receipt = preferences.receipt(owner, scope: context.scope, book: book.id),
+              !book.archived, library.books.contains(book) else { return nil }
+        return .init(owner: owner, workspace: context.scope, identity: identityVersion, revision: revision)
+    }
+
+    private func matchReceipt(_ stamp: ICloudBackupSnapshot.Stamp, for book: Notebook, scope: ReceiptScope) -> LocalReceipt {
+        guard let receipt = preferences.receipt(scope.owner, scope: scope.workspace, book: book.id),
               receipt.stamp == stamp else { return .unconfirmed }
         return .confirmed(receipt.date)
+    }
+
+    func localReceipt(for book: Notebook) -> LocalReceipt {
+        guard let scope = receiptScope(for: book),
+              let stamp = try? ICloudBackupSnapshot.stamp(book) else { return .unavailable }
+        return matchReceipt(stamp, for: book, scope: scope)
+    }
+
+    /// A visible, durably saved editor may check the two file metadata stamps.
+    /// No file contents, network request, timer, new subscription or upload.
+    func editorReceipt(for book: Notebook, read: @MainActor (Notebook) async throws -> ICloudBackupSnapshot.Stamp? = { book in
+        try await NotebookBackup.background {
+            try Task.checkCancellation()
+            return try ICloudBackupSnapshot.stamp(book)
+        }
+    }) async -> LocalReceipt {
+        guard !Task.isCancelled, let scope = receiptScope(for: book),
+              let stamp = try? await read(book), !Task.isCancelled, scope == receiptScope(for: book) else { return .unavailable }
+        return matchReceipt(stamp, for: book, scope: scope)
     }
 
     func retry() {

@@ -115,6 +115,78 @@ struct BoardStore {
     }
 
     private var audioFolder: URL { url.appendingPathExtension("audio") }
+    /// Publish already-encoded recovery files without overwriting any name. A
+    /// staging hard link stays alive until the shelf index has actually committed;
+    /// it proves which exact files can be removed on an ordinary failure.
+    func publishFreshRecovery<T>(from staged: BoardStore, clipDigests: Set<String>,
+                                 commitIndex: () throws -> T) throws -> T {
+        guard let bookID, staged.bookID == bookID, staged.url != url,
+              url.lastPathComponent == bookID.uuidString + ".mwpk",
+              staged.url.lastPathComponent == url.lastPathComponent, !clipDigests.isEmpty,
+              clipDigests.allSatisfy({ $0.utf8.count == 64 && $0.allSatisfy({ $0.isASCII && $0.isHexDigit }) }) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        let parent = Darwin.open(url.deletingLastPathComponent().path, flags)
+        guard parent >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { _ = Darwin.close(parent) }
+        let folder = audioFolder.lastPathComponent
+        // Pin the empty directory while it is still inside private staging.
+        // An open/stat failure cannot strand even an empty folder in the library.
+        let claim = staged.url.deletingLastPathComponent().appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: claim, withIntermediateDirectories: false, attributes: [
+            .posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUnlessOpen
+        ])
+        let audio = Darwin.open(claim.path, flags)
+        guard audio >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { _ = Darwin.close(audio) }
+        var claimed = stat()
+        guard Darwin.fstat(audio, &claimed) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        // POSIX rename would replace an existing empty directory. Refuse every
+        // existing name (including symlinks), or fail without publishing it.
+        guard Darwin.renameatx_np(AT_FDCWD, claim.path, parent, folder, UInt32(RENAME_EXCL)) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        func ownsFolder() -> Bool {
+            var current = stat()
+            return Darwin.fstatat(parent, folder, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+                current.st_mode & S_IFMT == S_IFDIR && current.st_dev == claimed.st_dev && current.st_ino == claimed.st_ino
+        }
+        var linked: [(source: URL, directory: Int32, name: String)] = []
+        func install(_ source: URL, at directory: Int32, name: String) throws {
+            var file = stat()
+            guard Darwin.lstat(source.path, &file) == 0, file.st_mode & S_IFMT == S_IFREG else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            guard Darwin.linkat(AT_FDCWD, source.path, directory, name, 0) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            linked.append((source, directory, name))
+        }
+        do {
+            for digest in clipDigests {
+                let name = digest + ".m4a"
+                try install(staged.audioFolder.appending(path: name), at: audio, name: name)
+            }
+            try install(staged.url, at: parent, name: url.lastPathComponent)
+            guard ownsFolder() else { throw CocoaError(.fileWriteNoPermission) }
+            return try commitIndex()
+        } catch {
+            for item in linked.reversed() {
+                var ours = stat(), current = stat()
+                if Darwin.lstat(item.source.path, &ours) == 0,
+                   Darwin.fstatat(item.directory, item.name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                   current.st_mode & S_IFMT == S_IFREG, ours.st_dev == current.st_dev, ours.st_ino == current.st_ino {
+                    _ = Darwin.unlinkat(item.directory, item.name, 0)
+                }
+            }
+            // Never recursively delete app data. Unknown items or a replaced
+            // folder remain untouched; the original error is always preserved.
+            if ownsFolder() { _ = Darwin.unlinkat(parent, folder, AT_REMOVEDIR) }
+            throw error
+        }
+    }
+
     var previousURL: URL { url.appendingPathExtension("previous") }
 
     // The pre-transaction .previous/.previous.ink pair remains readable. New backups
@@ -547,13 +619,20 @@ struct BoardStore {
 
     func saveRevision(_ board: Board, sharePDF: Bool = UserDefaults.standard.bool(forKey: "shareLocalPDF"),
                       expected: JournalFiles? = nil) throws -> (checkpoint: UUID, files: JournalFiles) {
+        try writeRevision(board, sharePDF: sharePDF, expected: expected, sharedRoot: assetFolder)
+    }
+
+    /// Recovery can build a complete checkpoint in system-owned staging while
+    /// retaining exactly the same workspace-scoped shared-PDF semantics.
+    fileprivate func writeRevision(_ board: Board, sharePDF: Bool, expected: JournalFiles?,
+                                   sharedRoot: URL) throws -> (checkpoint: UUID, files: JournalFiles) {
         guard Board.magnification.contains(board.zoom), abs(board.center.x) < 1e8,
               abs(board.center.y) < 1e8, board.blocks.count <= blockLimit, board.blocks.allSatisfy(\.valid),
               board.tools.valid else { throw CocoaError(.fileWriteUnknown) }
         try requireJournalFiles(expected)
         let base = UUID()
         let data = try Self.encode(board, audioFolder: audioFolder, baseline: base,
-                                   shared: sharePDF && bookID != nil && !practiceLayout ? assetFolder : nil)
+                                   shared: sharePDF && bookID != nil && !practiceLayout ? sharedRoot : nil)
         #if DEBUG
         try beforeWrite?(.checkpoint)
         #endif
@@ -852,17 +931,43 @@ final class Library: ObservableObject {
         try JSONEncoder().encode(next).write(to: index, options: [.atomic, .completeFileProtectionUnlessOpen])
     }
 
-    private func persist(_ next: [Notebook]) throws {
+    private func persist(_ next: [Notebook], preservingCurrent: Bool = false) throws {
         guard !locked, let active = next.first(where: { !$0.archived }),
-              next.allSatisfy({ $0.directory == directory }) else { throw CocoaError(.fileWriteUnknown) }
+              next.allSatisfy({ $0.directory == directory }),
+              !preservingCurrent || active == current else { throw CocoaError(.fileWriteUnknown) }
         try Self.write(next, to: directory)
         books = next
-        current = active
+        if !preservingCurrent { current = active }
     }
 
     @discardableResult
     func appendRemote(_ board: Board, title: String, id: UUID = UUID()) throws -> Notebook {
         try add(board, title: title, activate: false, id: id)
+    }
+
+    /// Explicitly opens the new notebook only after its file and the atomic
+    /// library index are written; the old writer/receipt is never adopted.
+    func openRecoveryCopy(_ board: Board, of source: Notebook, workspace expected: String) throws -> Notebook {
+        guard workspaceIsReadable, workspace == expected, current.id == source.id,
+              current.directory == source.directory, current.filename == source.filename,
+              !current.archived else { throw CocoaError(.fileWriteNoPermission) }
+        let suffix = String(localized: "恢复副本")
+        let title = String(current.name.prefix(max(0, 96 - suffix.count))) + " · " + suffix
+        let digests = Set(board.blocks.compactMap(\.recording).flatMap { $0.clips.map(\.digest) })
+        guard !digests.isEmpty else { return try add(board, title: title, activate: true) }
+        let id = UUID(), name = id.uuidString + ".mwpk"
+        let copy = Notebook(id: id, name: title, filename: name, directory: directory)
+        let fm = FileManager.default
+        let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                 appropriateFor: directory, create: true)
+        defer { try? fm.removeItem(at: staging) } // only our system-created transaction directory
+        let staged = BoardStore(url: staging.appending(path: name), bookID: id)
+        _ = try staged.writeRevision(board, sharePDF: UserDefaults.standard.bool(forKey: "shareLocalPDF"),
+                                     expected: nil, sharedRoot: copy.store.assetFolder)
+        return try copy.store.publishFreshRecovery(from: staged, clipDigests: digests) {
+            try persist([copy] + books)
+            return copy
+        }
     }
 
     func create(_ board: Board, title: String, id: UUID = UUID()) throws {
@@ -1054,6 +1159,26 @@ final class Library: ObservableObject {
         if let i = next.firstIndex(where: { $0.id == item.id }) { next[i].archived.toggle() }
         try persist(next)
         if !item.archived { NotebookShortcutAccess.shared.retire(item.id, workspace: workspace) }
+    }
+
+    /// Restoring to the shelf is not opening the notebook. The persisted first
+    /// active item also selects the editor on the next cold launch.
+    func restoreToShelf(_ item: Notebook) throws {
+        guard !locked, item.archived, item.directory == directory,
+              let index = books.firstIndex(of: item),
+              let activeIndex = books.firstIndex(where: { !$0.archived }),
+              books[activeIndex] == current else { throw CocoaError(.fileReadNoPermission) }
+        var next = books
+        var restored = next[index]
+        restored.archived = false
+        if index < activeIndex {
+            next.remove(at: index)
+            // Removing an earlier entry moved current one slot up.
+            next.insert(restored, at: activeIndex)
+        } else {
+            next[index] = restored
+        }
+        try persist(next, preservingCurrent: true)
     }
 
     var categories: [String] {

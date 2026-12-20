@@ -897,3 +897,62 @@ extension SettingsTests {
         XCTAssertEqual(reloads, 8)
     }
 }
+
+extension SettingsTests {
+    @MainActor
+    func testRemovalUndoBelongsToOneSceneWorkspaceAndExactRemoval() throws {
+        let scene = ShelfNavigation(), secondWindow = ShelfNavigation()
+        let a = ShelfNavigation.Scope(workspace: "fixture", generation: 1)
+        let b = ShelfNavigation.Scope(workspace: "fixture", generation: 2)
+        let dir = URL(fileURLWithPath: "/synthetic-notebook-shelf")
+        let old = Notebook(id: UUID(), name: "A", filename: "a.mwpk", archived: true, directory: dir)
+        let newer = Notebook(id: UUID(), name: "B", filename: "b.mwpk", archived: true, directory: dir)
+        let shelf = [old, newer]
+        scene.transition(to: a); secondWindow.transition(to: a)
+        scene.recordRemoval(old, in: a)
+        let stale = try XCTUnwrap(scene.recentRemoval)
+        scene.recordRemoval(newer, in: a)
+        let current = try XCTUnwrap(scene.recentRemoval)
+        XCTAssertNil(scene.archivedItem(for: stale, in: a, directory: dir, books: shelf))
+        XCTAssertNil(secondWindow.archivedItem(for: current, in: a, directory: dir, books: shelf))
+        XCTAssertNil(scene.archivedItem(for: current, in: b, directory: dir, books: shelf))
+        XCTAssertNil(scene.archivedItem(for: current, in: a, directory: dir.appendingPathComponent("Other"), books: shelf))
+        XCTAssertEqual(scene.archivedItem(for: current, in: a, directory: dir, books: shelf)?.id, newer.id)
+        var unarchived = newer
+        unarchived.archived = false
+        scene.invalidateRemoval(ifMissingFrom: [old, unarchived])
+        scene.invalidateRemoval(ifMissingFrom: shelf)
+        XCTAssertNil(scene.archivedItem(for: current, in: a, directory: dir, books: shelf))
+        scene.recordRemoval(old, in: a)
+        let beforeLock = try XCTUnwrap(scene.recentRemoval)
+        scene.transition(to: nil); scene.transition(to: a)
+        XCTAssertNil(scene.archivedItem(for: beforeLock, in: a, directory: dir, books: shelf))
+    }
+}
+
+extension SettingsTests {
+    @MainActor
+    func testANewDurableEditionNeverShowsAPreviousEditionsLateConfirmation() {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let book = Library(root: root).current, generation = UUID(), cloudRevision = UUID()
+        let owner = ICloudBackupOwner(id: "fixture")
+        // The canvas has published B; SwiftUI has not yet delivered the backup manager's
+        // onChange notification, so scope/owner/cloudRevision are deliberately identical.
+        let a = DeskReceiptTicket(book: book, savedEdition: 10, identity: generation, owner: owner,
+                                  revision: cloudRevision, working: false)
+        let b = DeskReceiptTicket(book: book, savedEdition: 11, identity: generation, owner: owner,
+                                  revision: cloudRevision, working: false)
+        let late: (DeskReceiptTicket, ICloudAutoBackup.LocalReceipt) = (a, .confirmed(.distantPast))
+        XCTAssertEqual(a.receipt(from: late), .confirmed(.distantPast))
+        XCTAssertEqual(b.receipt(from: late), .unavailable)
+        XCTAssertEqual(b.receipt(from: (b, .unconfirmed)), .unconfirmed)
+    }
+
+    func testDriveEditorActivityNeverTreatsAnEnabledOrIdleQueueAsCurrentVersionConfirmation() {
+        XCTAssertEqual(DeskDriveFeedback(conflict: false, paused: false, syncing: false), .enabled)
+        XCTAssertEqual(DeskDriveFeedback(conflict: false, paused: false, syncing: true), .syncing)
+        XCTAssertEqual(DeskDriveFeedback(conflict: false, paused: true, syncing: true), .paused)
+        XCTAssertEqual(DeskDriveFeedback(conflict: true, paused: true, syncing: true), .attention)
+    }
+}
