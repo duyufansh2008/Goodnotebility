@@ -2192,3 +2192,29 @@ extension DocsTests {
     }
 }
 #endif
+
+extension DocsTests {
+    func testBusyExternalEditableBackupFeedbackRequiresACurrentLocalBackup() throws {
+        let backup = URL(fileURLWithPath: "/synthetic/lesson.MWPK")
+        let otherFile = URL(fileURLWithPath: "/synthetic/lesson.pdf")
+        let remote = try XCTUnwrap(URL(string: "https://files.example.invalid/lesson.mwpk"))
+        XCTAssertEqual(ExternalEditableBackupAdmission.evaluate(backup, ownsDestination: true, busy: true), .notifyBusy)
+        XCTAssertEqual(ExternalEditableBackupAdmission.evaluate(backup, ownsDestination: false, busy: true), .ignore)
+        XCTAssertEqual(ExternalEditableBackupAdmission.evaluate(backup, ownsDestination: false, busy: false), .ignore)
+        XCTAssertEqual(ExternalEditableBackupAdmission.evaluate(remote, ownsDestination: true, busy: true), .ignore)
+        XCTAssertEqual(ExternalEditableBackupAdmission.evaluate(otherFile, ownsDestination: true, busy: true), .ignore)
+        // Only a subsequent external selection after the task ends is admitted.
+        XCTAssertEqual(ExternalEditableBackupAdmission.evaluate(backup, ownsDestination: true, busy: false), .accept)
+        XCTAssertEqual(ExternalEditableBackupAdmission.evaluate(otherFile, ownsDestination: true, busy: false), .accept)
+    }
+
+    func testBusyExternalBackupNoticePreservesAPriorSaveErrorWithoutRepeatingIt() {
+        let firstError = "synthetic pending save error"
+        let notice = "synthetic busy backup notice"
+        XCTAssertEqual(ExternalEditableBackupAdmission.appendingNotice(notice, to: nil), notice)
+        let combined = ExternalEditableBackupAdmission.appendingNotice(notice, to: firstError)
+        XCTAssertEqual(combined, firstError + "\n\n" + notice)
+        XCTAssertEqual(ExternalEditableBackupAdmission.appendingNotice(notice, to: combined), combined)
+        XCTAssertEqual(ExternalEditableBackupAdmission.appendingNotice(notice, to: notice), notice)
+    }
+}

@@ -72,7 +72,7 @@ jobs:
       max-parallel: 2
       matrix:
         batch: ${{ fromJSON(needs.plan.outputs.groups) }}
-    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 60
     env:
       MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}

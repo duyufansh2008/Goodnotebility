@@ -11,7 +11,18 @@ struct ReleaseNoticeFeed: Sendable {
     private let ledger = Ledger()
     init(get: @escaping Fetch) { self.get = get }
     static let json = "application/vnd.github+json"
-    enum Failure: Error { case incomplete, notFound, untrustedInstallation, rateLimited(Date) }
+
+    /// Access is a property of the distribution channel, not of its installed SHA
+    /// or a version previously cached on the device. The current repository is private.
+    enum Channel: Equatable, Sendable {
+        case unavailable, publicReleases, publicRepository
+
+        static let installed: Self = .unavailable
+        var canCheckReleases: Bool { self != .unavailable }
+        var canReadRepository: Bool { self == .publicRepository }
+    }
+
+    enum Failure: Error { case incomplete, notFound, unauthorized, untrustedInstallation, rateLimited(Date) }
     struct Provenance: Codable, Equatable {
         let releaseID: Int, revision: String, packageDigest: String
         var isValid: Bool { releaseID > 0 && ReleaseNoticeFeed.isSHA(revision) && ReleaseNoticeFeed.isPackageDigest(packageDigest) }
@@ -367,6 +378,7 @@ extension ReleaseNoticeFeed {
                 throw Failure.rateLimited(retry)
             }
             if http.statusCode == 404 { throw Failure.notFound }
+            if http.statusCode == 401 || http.statusCode == 403 { throw Failure.unauthorized }
             guard http.statusCode == 200, http.expectedContentLength <= Int64(allowance) else { throw Failure.incomplete }
             var data = Data()
             for try await byte in bytes {

@@ -6,6 +6,23 @@ import UniformTypeIdentifiers
 import PDFKit
 import VisionKit
 
+/// The external system-URL entry point does not borrow the in-app picker's retry.
+enum ExternalEditableBackupAdmission: Equatable {
+    case ignore, accept, notifyBusy
+
+    static func evaluate(_ url: URL, ownsDestination: Bool, busy: Bool) -> Self {
+        guard ownsDestination, url.isFileURL else { return .ignore }
+        guard busy else { return .accept }
+        return url.pathExtension.lowercased() == "mwpk" ? .notifyBusy : .ignore
+    }
+
+    static func appendingNotice(_ notice: String, to prior: String?) -> String {
+        guard let prior, !prior.isEmpty else { return notice }
+        let suffix = "\n\n" + notice
+        return prior == notice || prior.hasSuffix(suffix) ? prior : prior + suffix
+    }
+}
+
 enum NotebookPDFExport {
     case notebook(NotePages)
     case attachment(BoardBlock)
@@ -664,7 +681,7 @@ extension WritingDesk {
             showFileImportRetry()
             return
         }
-        load(url, importedCopy: true, picker: selection)
+        loadAcceptedFile(url, importedCopy: true, picker: selection)
     }
 
     private func isCurrentImportDestination(_ picker: DeskFileImportSelection) -> Bool {
@@ -695,8 +712,25 @@ extension WritingDesk {
         try? FileManager.default.removeItem(at: url)
     }
 
-    func load(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false,
-              picker: DeskFileImportSelection? = nil) {
+    // Called only by the system file-URL delivery path. A rejected URL is never
+    // retained here, read, or granted a security scope for a later retry.
+    func load(_ externalURL: URL) {
+        let ownsDestination = !account.workspaceLocked && library.workspaceIsReadable &&
+            library.workspace == account.intendedWorkspaceKey &&
+            library.current.id == book.id && library.current.directory == book.directory
+        switch ExternalEditableBackupAdmission.evaluate(externalURL, ownsDestination: ownsDestination, busy: busy) {
+        case .ignore:
+            return
+        case .notifyBusy:
+            let notice = String(localized: "这次没有打开备份。请等当前操作结束，再从「文件」重试。")
+            board.issue = ExternalEditableBackupAdmission.appendingNotice(notice, to: board.issue)
+        case .accept:
+            loadAcceptedFile(externalURL)
+        }
+    }
+
+    private func loadAcceptedFile(_ url: URL, importedCopy: Bool = false, legacyBackupOnly: Bool = false,
+                                  picker: DeskFileImportSelection? = nil) {
         guard url.isFileURL, !busy, !account.workspaceLocked, library.current.id == book.id else { return }
         discardPendingPDFPages()
         busy = true
@@ -822,7 +856,7 @@ extension WritingDesk {
         guard let expected = finishBackupPicker(pickerID), let url, expected == backupContext,
               book.id == expected.book, !busy, board.ready, !board.inkBusy, !board.voice.locked,
               !account.workspaceLocked else { return }
-        load(url, importedCopy: true, legacyBackupOnly: true)
+        loadAcceptedFile(url, importedCopy: true, legacyBackupOnly: true)
     }
 
     func completeFileBackup(_ url: URL?, restore: Bool, pickerID: UUID?) {

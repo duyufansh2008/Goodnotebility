@@ -26,7 +26,7 @@ jobs:
     concurrency:
       group: ios-combined-${{ github.event_name == 'push' && 'personal-main' || github.sha }}
       queue: max
-    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 60
     env:
       MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}

@@ -65,6 +65,7 @@ if __name__ == "__main__":
         if sys.argv[1] == "pair":
             from recheck_pair import interval
             start, end = interval(Path(sys.argv[2]) / "lane-0.log")
+            print(f"native-xctest {start.isoformat()} {end.isoformat()} seconds={(end-start).total_seconds():.3f}")
             label = {"1": "first", "2": "second"}[part]
             with open(os.environ["GITHUB_OUTPUT"], "a") as out:
                 print(f"{label}={start.isoformat()},{end.isoformat()}", file=out)
