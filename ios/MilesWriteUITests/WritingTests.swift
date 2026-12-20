@@ -371,12 +371,17 @@ extension WritingTests {
 
         let nonce = String((bootstrapID ?? UUID()).uuidString.prefix(12)), sourceTag = "F02S-" + nonce
         let sourceTitle: String
-        func saveToLocalFiles(title: String, acceptsCopyAction: Bool) throws {
-            let saveRoot = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
-            let save = saveRoot.buttons["DOCPicker.actionButton"].firstMatch
-            XCTAssertTrue(save.becomesHittable(within: 10))
-            let labels = ["Save", "存储", "儲存", "保存"] + (acceptsCopyAction ? ["Copy", "复制", "複製", "拷贝", "拷貝"] : [])
-            XCTAssertTrue(labels.contains(save.label))
+        func saveToLocalFiles(title: String, fixtureID: UUID? = nil) throws {
+            let save: XCUIElement
+            if let fixtureID {
+                XCTAssertEqual(title, "F02S-" + String(fixtureID.uuidString.prefix(12)))
+                save = try WritingTests.independentFixtureSaveAction(in: app, exactName: title)
+            } else {
+                let saveRoot = try XCTUnwrap(WritingTests.localPDFImportRoot(in: app))
+                save = saveRoot.buttons["DOCPicker.actionButton"].firstMatch
+                XCTAssertTrue(save.becomesHittable(within: 10))
+                XCTAssertTrue(["Save", "存储", "儲存", "保存"].contains(save.label))
+            }
             tap(save)
             XCTAssertTrue(save.waitForNonExistence(timeout: 12))
             addTeardownBlock {
@@ -384,10 +389,10 @@ extension WritingTests {
             }
         }
 
-        if bootstrapID != nil {
+        if let bootstrapID {
             sourceTitle = sourceTag
             tap(button("ui-test-files-fixture-export"))
-            try saveToLocalFiles(title: sourceTitle, acceptsCopyAction: true)
+            try saveToLocalFiles(title: sourceTitle, fixtureID: bootstrapID)
             tap(button("ui-test-files-fixture-continue"))
         } else {
             tap(button("library-create"))
@@ -405,7 +410,7 @@ extension WritingTests {
                 "actionGroupCell", saveLabels, "com.apple.DocumentManagerUICore.SaveToFiles"
             )).firstMatch
             tap(shareAction)
-            try saveToLocalFiles(title: sourceTitle, acceptsCopyAction: false)
+            try saveToLocalFiles(title: sourceTitle)
             if shareAction.isHittable { tap(button("关闭")) }
             tap(button("go-home"))
         }
@@ -487,6 +492,45 @@ extension WritingTests {
             XCTAssertTrue(matching.firstMatch.appears(within: 8))
             XCTAssertEqual(matching.count, 1)
         }
+    }
+
+    @MainActor private static func independentFixtureSaveAction(in app: XCUIApplication, exactName: String) throws -> XCUIElement {
+        // The native exporting picker omits the provider root identifier used by the importer.
+        // Confirm the selected device volume, its visible location and the exact generated file.
+        let browsers = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "Browse View (Picker)"))
+        let browser = browsers.firstMatch
+        XCTAssertTrue(browser.appears(within: 8))
+        XCTAssertEqual(browsers.count, 1)
+
+        let deviceTitle = "我的iPad"
+        let locations = browser.cells.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "DOC.sidebar.item." + deviceTitle, deviceTitle
+        ))
+        let local = locations.firstMatch
+        XCTAssertTrue(local.appears(within: 8))
+        XCTAssertEqual(locations.count, 1)
+        if !local.isSelected {
+            XCTAssertTrue(local.becomesHittable(within: 8))
+            local.tap()
+        }
+
+        let bars = browser.navigationBars.matching(NSPredicate(format: "identifier == %@", "FullDocumentManagerViewControllerNavigationBar"))
+        let bar = bars.firstMatch
+        XCTAssertTrue(bar.staticTexts[deviceTitle].firstMatch.appears(within: 8))
+        XCTAssertEqual(bars.count, 1)
+        XCTAssertTrue(local.isSelected)
+        XCTAssertEqual(browser.collectionViews.matching(NSPredicate(format: "identifier == %@", "File View")).count, 1)
+
+        let names = browser.textFields.matching(NSPredicate(format: "identifier == %@", "DOCPicker.filenameTextField"))
+        XCTAssertTrue(names.firstMatch.hasValue(exactName, within: 8))
+        XCTAssertEqual(names.count, 1)
+        let actions = bar.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "DOCPicker.actionButton", "保存"
+        ))
+        let save = actions.firstMatch
+        XCTAssertTrue(save.becomesHittable(within: 10))
+        XCTAssertEqual(actions.count, 1)
+        return save
     }
 
     @MainActor private static func localPDFImportRoot(in app: XCUIApplication) -> XCUIElement? {
