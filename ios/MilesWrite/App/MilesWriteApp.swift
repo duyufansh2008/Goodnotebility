@@ -10,10 +10,11 @@ import VisionKit
 
 #if DEBUG && targetEnvironment(simulator)
 private extension OpeningUITestFixture {
-    @MainActor func library() throws -> Library {
+    @MainActor func library(pagedExport: Bool) throws -> Library {
         let fm = FileManager.default
         if holdA {
             // UUID-pair directory must not exist; never rewrite an older fixture.
+            if pagedExport, fm.fileExists(atPath: root.path) { throw CocoaError(.fileWriteFileExists) }
             try fm.createDirectory(at: root, withIntermediateDirectories: false)
         } else {
             let rootInfo = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -45,7 +46,7 @@ private extension OpeningUITestFixture {
             fields["opaque"] = Data(repeating: 0xAD, count: 8 * 1024 * 1024)
             let bytes = try PropertyListSerialization.data(fromPropertyList: fields, format: .binary, options: 0)
             try bytes.write(to: url(a), options: .atomic)
-            try library.create(Board(), title: "Opening fixture B", id: b)
+            try library.create(pagedExport ? Board.notebook() : Board(), title: "Opening fixture B", id: b)
         }
         guard [a, b].allSatisfy({ id in
             library.books.contains(where: { $0.id == id && !$0.archived && matches($0.store, book: id) })
@@ -92,8 +93,11 @@ struct MilesWriteApp: App {
 
     init() {
         #if DEBUG && targetEnvironment(simulator)
-        if OpeningUITestFixture.isRequested {
-            guard let fixture = OpeningUITestFixture.active, let seeded = try? fixture.library() else {
+        let pdfExportUI = NotebookPDFExportUITestGate.isRequested
+        if OpeningUITestFixture.isRequested || pdfExportUI {
+            guard let fixture = OpeningUITestFixture.active,
+                  !pdfExportUI || NotebookPDFExportUITestGate.matches(fixture),
+                  let seeded = try? fixture.library(pagedExport: pdfExportUI) else {
                 fatalError("Cannot prepare the isolated opening UI test fixture.")
             }
             _library = StateObject(wrappedValue: seeded)

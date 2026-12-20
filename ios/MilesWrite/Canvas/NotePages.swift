@@ -3,6 +3,13 @@ import PDFKit
 import PencilKit
 import SwiftUI
 
+// Only the isolated Debug simulator fixture can suspend the progress callback.
+#if DEBUG && targetEnvironment(simulator)
+typealias NotebookPDFPageCompletion = @MainActor (Int) async throws -> Void
+#else
+typealias NotebookPDFPageCompletion = (Int) -> Void
+#endif
+
 extension Board {
     static func notebook() -> Board {
         Board(center: .zero, paper: .plain, pages: NotePages())
@@ -296,7 +303,7 @@ struct NoteRenderer {
     /// The share job owns the protected output URL until the entire document
     /// is finalized. Never await a drawing closure or keep UIKit's context
     /// stack pushed between pages.
-    func writePDFPages(to url: URL, check: () throws -> Void, completed: (Int) -> Void) async throws {
+    func writePDFPages(to url: URL, check: () throws -> Void, completed: NotebookPDFPageCompletion) async throws {
         try Task.checkCancellation()
         try check()
         var mediaBox = Self.pdfBounds
@@ -326,7 +333,11 @@ struct NoteRenderer {
                      onInvalidInk: { invalidInk = true })
             }
             if invalidInk { throw DocumentError.invalid }
+            #if DEBUG && targetEnvironment(simulator)
+            try await completed(index + 1)
+            #else
             completed(index + 1)
+            #endif
         }
         try Task.checkCancellation()
         try check()

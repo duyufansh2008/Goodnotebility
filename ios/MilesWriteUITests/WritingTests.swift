@@ -328,3 +328,129 @@ extension WritingTests {
         XCTAssertTrue(app.buttons["file-import"].firstMatch.exists)
     }
 }
+
+#if targetEnvironment(simulator)
+extension WritingTests {
+    @MainActor
+    func testWholeNotebookPDFProgressCancelsAndRetriesFromTheSameEditor() {
+        continueAfterFailure = false
+        let a = UUID().uuidString, b = UUID().uuidString
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = a
+        app.launchEnvironment["MW_UI_OPENING_B"] = b
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launchEnvironment["MW_UI_PDF_EXPORT_B"] = b
+        app.launch()
+
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        let home = app.buttons["go-home"].firstMatch
+        let page = app.buttons["note-page-count"].firstMatch
+        let pen = app.buttons["tool-pencil"].firstMatch
+        let tutor = app.buttons["tool-search"].firstMatch
+        let otherTool = app.buttons["graph-tool"].firstMatch
+        let progress = app.descendants(matching: .any).matching(identifier: "notebook-pdf-preparing")
+        let cancels = app.buttons.matching(identifier: "notebook-pdf-cancel")
+        let shares = app.descendants(matching: .any).matching(identifier: "activityCollectionView")
+
+        func tap(_ button: XCUIElement) {
+            XCTAssertTrue(button.becomesHittable(within: 10))
+            button.tap()
+        }
+        func checkEditor(_ strokes: Int, pageLabel: String) {
+            XCTAssertTrue(home.becomesHittable(within: 8))
+            XCTAssertEqual(home.value as? String, b)
+            XCTAssertTrue(page.hasValue(pageLabel, within: 8))
+            XCTAssertTrue(paper.hasValue(String(strokes), within: 8))
+        }
+        func draw(_ y: CGFloat) {
+            let start = paper.coordinate(withNormalizedOffset: .init(dx: 0.38, dy: y))
+            let end = paper.coordinate(withNormalizedOffset: .init(dx: 0.60, dy: y + 0.04))
+            start.press(forDuration: 0.08, thenDragTo: end)
+        }
+        func exportFromFiles() {
+            XCTAssertFalse(shares.firstMatch.exists)
+            tap(app.buttons["tool-file"].firstMatch)
+            let export = app.buttons["file-export-notebook-pdf"].firstMatch
+            XCTAssertTrue(export.becomesHittable(within: 8))
+            XCTAssertTrue(export.label.contains("2 页"))
+            export.tap()
+        }
+
+        tap(app.buttons["library-board-" + b].firstMatch)
+        checkEditor(0, pageLabel: "第 1 页，共 2 页")
+        if !pen.isSelected { tap(pen) }
+        XCTAssertTrue(pen.isSelected)
+        tap(pen)
+        let finger = app.switches["finger-input"].firstMatch
+        XCTAssertTrue(finger.appears(within: 6))
+        if finger.value as? String == "1" { tap(pen) }
+        else {
+            XCTAssertEqual(finger.value as? String, "0")
+            finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
+        draw(0.42)
+        checkEditor(1, pageLabel: "第 1 页，共 2 页")
+        tap(app.buttons["tool-file"].firstMatch)
+        tap(app.buttons["页面操作"].firstMatch)
+        tap(app.buttons["加一页同样的纸"].firstMatch)
+        checkEditor(1, pageLabel: "第 2 页，共 3 页")
+        draw(0.42)
+        checkEditor(2, pageLabel: "第 2 页，共 3 页")
+
+        tap(tutor)
+        XCTAssertTrue(tutor.isSelected)
+        tap(tutor)
+        XCTAssertFalse(tutor.isSelected)
+        exportFromFiles()
+        let cancel = cancels.firstMatch
+        XCTAssertTrue(progress.firstMatch.hasValue("50%", within: 8),
+                      "A real two-page export must show one completed page before Cancel.")
+        XCTAssertEqual(progress.count, 1)
+        XCTAssertTrue(cancel.becomesHittable(within: 6))
+        XCTAssertEqual(cancels.count, 1)
+        XCTAssertTrue(cancel.isEnabled)
+        XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(cancel.frame))
+        XCTAssertFalse(otherTool.isHittable)
+        XCTAssertFalse(shares.firstMatch.exists)
+        cancel.tap()
+        XCTAssertTrue(progress.firstMatch.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
+        checkEditor(2, pageLabel: "第 2 页，共 3 页")
+        XCTAssertTrue(pen.isSelected)
+        XCTAssertFalse(tutor.isSelected)
+        XCTAssertFalse(shares.firstMatch.exists)
+
+        draw(0.56)
+        checkEditor(3, pageLabel: "第 2 页，共 3 页")
+        exportFromFiles()
+        let share = shares.firstMatch
+        XCTAssertTrue(share.appears(within: 10), "The ordinary retry must reach the system activity sheet.")
+        XCTAssertEqual(shares.count, 1)
+        XCTAssertTrue(progress.firstMatch.waitForNonExistence(timeout: 5))
+        let hosts = app.descendants(matching: .any).matching(identifier: "ShareSheet.RemoteContainerView")
+        let host = hosts.firstMatch
+        XCTAssertTrue(host.appears(within: 6))
+        XCTAssertEqual(hosts.count, 1)
+        XCTAssertTrue(host.frame.intersects(share.frame))
+        // Use the activity's own Close when present; otherwise dismiss the
+        // identified iPad sheet from its upper edge, above its action list.
+        let close = host.buttons.matching(NSPredicate(format: "label == %@", "关闭"))
+            .allElementsBoundByIndex.filter { $0.isEnabled && $0.isHittable }
+        XCTAssertLessThanOrEqual(close.count, 1)
+        if let control = close.first { control.tap() }
+        else {
+            XCTAssertGreaterThan(host.frame.height, 140)
+            let top = host.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.015))
+            let bottom = host.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.86))
+            top.press(forDuration: 0.08, thenDragTo: bottom)
+        }
+        XCTAssertTrue(share.waitForNonExistence(timeout: 8))
+        checkEditor(3, pageLabel: "第 2 页，共 3 页")
+        XCTAssertFalse(tutor.isSelected)
+        XCTAssertFalse(shares.firstMatch.exists)
+    }
+}
+#endif

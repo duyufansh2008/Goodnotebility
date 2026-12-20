@@ -60,7 +60,7 @@ enum NotebookPDFExport {
     @MainActor
     static func prepareNotebook(_ scene: Board, pages: NotePages, job: UUID, title: String,
                                 parent: URL = FileManager.default.temporaryDirectory,
-                                check: () throws -> Void, completed: (Int) -> Void) async throws -> Prepared {
+                                check: () throws -> Void, completed: NotebookPDFPageCompletion) async throws -> Prepared {
         // Show progress and accept cancellation before grouping the snapshot.
         await NoteRenderer.yieldPDFEventTurn()
         try Task.checkCancellation()
@@ -106,6 +106,54 @@ enum NotebookPDFExport {
         throw ScopeMissing()
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+/// One first-page gate, only for the UUID bound to a newly seeded UI-test library.
+@MainActor
+enum NotebookPDFExportUITestGate {
+    private static let key = "MW_UI_PDF_EXPORT_B"
+    private static var firstTicket: UUID?
+
+    static var isRequested: Bool { ProcessInfo.processInfo.environment[key] != nil }
+
+    static func matches(_ fixture: OpeningUITestFixture) -> Bool {
+        fixture.holdA && ProcessInfo.processInfo.environment[key] == fixture.b.uuidString
+    }
+
+    static func claim(_ ticket: UUID, book: Notebook, workspace: String) throws -> Bool {
+        guard isRequested else { return false }
+        guard let fixture = OpeningUITestFixture.active, matches(fixture), workspace.isEmpty,
+              book.id == fixture.b, fixture.matches(book.store, book: fixture.b) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        guard firstTicket == nil else { return false }
+        firstTicket = ticket
+        return true
+    }
+
+    private struct Deadline: LocalizedError {
+        nonisolated var errorDescription: String? { "PDF UI fixture timed out before cancellation." }
+    }
+
+    static func waitForCancel(_ ticket: UUID) async throws {
+        guard firstTicket == ticket else { throw CocoaError(.fileReadNoPermission) }
+        let (event, signal) = AsyncThrowingStream<Void, Error>.makeStream()
+        let expired = Deadline()
+        let watchdog = Timer(timeInterval: 20, repeats: false) { _ in
+            signal.finish(throwing: expired)
+        }
+        RunLoop.main.add(watchdog, forMode: .common)
+        defer {
+            watchdog.invalidate()
+            signal.finish()
+        }
+        // No success on elapsed time. The waiting iterator exits on Cancel,
+        // or throws its bounded failure and leaves through normal cleanup.
+        for try await _ in event {}
+        try Task.checkCancellation()
+    }
+}
+#endif
 
 private struct BackupSelectionError: LocalizedError {
     var errorDescription: String? {
@@ -883,6 +931,15 @@ extension WritingDesk {
                                               workspace: library.workspace, generation: account.generation,
                                               canvas: library.canvasID, surface: notebookPDFExportSurface)
         guard ownsNotebookPDFExport(ticket) else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        let holdFirstPage: Bool
+        do {
+            holdFirstPage = try NotebookPDFExportUITestGate.claim(ticket.id, book: book, workspace: library.workspace)
+        } catch {
+            board.issue = "PDF UI fixture is not authorized for this notebook."
+            return
+        }
+        #endif
         let title = book.name
         notebookPDFExport = NotebookPDFExportProgress(ticket: ticket, total: pages.sheets.count)
         busy = true
@@ -903,6 +960,9 @@ extension WritingDesk {
                                                                           title: title, check: check) { count in
                     guard notebookPDFExport?.ticket == ticket else { return }
                     notebookPDFExport?.completed = count
+                    #if DEBUG && targetEnvironment(simulator)
+                    if holdFirstPage && count == 1 { try await NotebookPDFExportUITestGate.waitForCancel(ticket.id) }
+                    #endif
                 }
                 unpublished = prepared
                 try check()
