@@ -843,7 +843,7 @@ extension PencilTests {
     }
 
     @MainActor
-    func testBoardPinchSavesRealClampingLateOffsetsAndAViewportSavedBeforeLift() throws {
+    func testBoardPinchSavesRealClampingLateOffsetsAndAViewportSavedBeforeLift() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let path = root.appending(path: "moving-pinch.mwpk")
@@ -924,6 +924,32 @@ extension PencilTests {
         XCTAssertEqual(c.canvas.zoomScale, earlyZoom)
         c.save()
         XCTAssertEqual(try store.journalFiles(), beforeLift)
+
+        // A clean notebook must also preserve a true move when the scene
+        // goes inactive before UIKit's recognizer reaches its terminal phase.
+        gesture.phase = .began
+        c.magnify(gesture)
+        gesture.phase = .changed
+        gesture.scale = 0.75
+        c.magnify(gesture)
+        let inactiveCenter = c.boardCenter, inactiveZoom = c.canvas.zoomScale
+        XCTAssertNotEqual(inactiveZoom, earlyZoom)
+        XCTAssertEqual(c.status, .saved, "Only the real inactivity entry may checkpoint this active move")
+        c.saveForInactivity()
+        let start = ContinuousClock.now
+        while c.status == .pending && start.duration(to: .now) < .seconds(8) {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertEqual(c.status, .saved)
+        XCTAssertEqual(try store.load().center, inactiveCenter)
+        XCTAssertEqual(try store.load().zoom, inactiveZoom)
+        let beforeInactiveLift = try store.journalFiles()
+        gesture.phase = .ended
+        c.magnify(gesture)
+        XCTAssertEqual(c.boardCenter, inactiveCenter)
+        XCTAssertEqual(c.canvas.zoomScale, inactiveZoom)
+        c.save()
+        XCTAssertEqual(try store.journalFiles(), beforeInactiveLift)
     }
 
     @MainActor
