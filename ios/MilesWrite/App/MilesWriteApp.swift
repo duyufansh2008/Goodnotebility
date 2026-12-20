@@ -116,6 +116,7 @@ struct MilesWriteApp: App {
 @MainActor
 final class EditorOwnership: ObservableObject {
     static let shared = EditorOwnership()
+    @Published private var availabilityRevision = false
     private weak var owner: EditorClaim?
     private var refreshScheduled = false
 
@@ -134,7 +135,7 @@ final class EditorOwnership: ObservableObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.refreshScheduled = false
-            self.objectWillChange.send()
+            self.availabilityRevision.toggle()
         }
     }
 }

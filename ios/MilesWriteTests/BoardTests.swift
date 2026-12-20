@@ -2974,18 +2974,30 @@ extension BoardTests {
     @MainActor
     func testOrdinaryWindowPublishesRealVacancyWithoutAcquiringForTheWaitingWindow() async {
         let ownership = EditorOwnership()
-        var primary: EditorClaim? = EditorClaim(ownership: ownership)
-        XCTAssertTrue(primary?.owns == true)
-        let second = EditorClaim(ownership: ownership)
+        let acquisition = XCTestExpectation(description: "initial writer was reported occupied")
         let vacancy = XCTestExpectation(description: "availability changed when the writer was released")
+        var releasing = false
         let subscription = ownership.objectWillChange.sink {
-            if !ownership.occupied { vacancy.fulfill() }
+            if releasing {
+                if !ownership.occupied { vacancy.fulfill() }
+            } else if ownership.occupied {
+                acquisition.fulfill()
+            }
         }
         defer { subscription.cancel() }
 
+        var primary: EditorClaim? = EditorClaim(ownership: ownership)
+        XCTAssertTrue(primary?.owns == true)
+        let second = EditorClaim(ownership: ownership)
+        let acquired = await XCTWaiter.fulfillment(of: [acquisition], timeout: 2)
+        XCTAssertEqual(acquired, .completed)
+        XCTAssertTrue(primary?.owns == true)
+        XCTAssertTrue(ownership.occupied)
+        // Drain the acquisition publication before testing the separate deinit event.
+        releasing = true
         primary = nil
-        let result = await XCTWaiter.fulfillment(of: [vacancy], timeout: 2)
-        XCTAssertEqual(result, .completed)
+        let released = await XCTWaiter.fulfillment(of: [vacancy], timeout: 2)
+        XCTAssertEqual(released, .completed)
         XCTAssertFalse(second.owns)
         XCTAssertTrue(second.acquire())
     }
