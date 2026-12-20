@@ -2,11 +2,9 @@
 import datetime as dt
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
-import time
 
 from batch_rules import NOTES, policy, urgent
 from merge_batch import need, oid
@@ -89,23 +87,21 @@ def pending(base):
         cursor = page["pageInfo"]["endCursor"]
 
 
-def choose(items, now):
+def choose(items):
+    """Dispatch the oldest ready ticket and fill spare slots from this snapshot."""
     ordered = sorted(items, key=lambda m: (not m["solo"], m["time"], m["pr"]))
-    for i, first in enumerate(ordered):
-        group = [first]
-        if first["solo"]:
-            return group
-        used = set(first["paths"])
-        for other in ordered[i+1:]:
-            if not used.intersection(other["paths"]) and other["head"] not in {m["head"] for m in group}:
-                group.append(other)
-                used.update(other["paths"])
-                if len(group) == 4:
-                    break
-        age = now - first["time"]
-        if len(group) == 4 or (len(group) >= 2 and age >= 300) or age >= 600:
-            return group
-    return []
+    if not ordered or ordered[0]["solo"]:
+        return ordered[:1]
+    group, used, heads = [], set(), set()
+    for item in ordered:
+        if item["head"] in heads or not used.isdisjoint(item["paths"]):
+            continue
+        group.append(item)
+        used.update(item["paths"])
+        heads.add(item["head"])
+        if len(group) == 4:
+            break
+    return group
 
 
 def summary(line):
@@ -116,9 +112,10 @@ def summary(line):
 
 def select(base):
     queue = pending(base)
-    selected = choose(queue.values(), time.time())
-    summary(f"主线 {base}，可排队 {sorted(queue)}，本批 {[m['pr'] for m in selected]}。"
-            "仅登记过当前提交的 PR 参与。无到期批次时不分配 Xcode。")
+    selected = choose(queue.values())
+    members = [m["pr"] for m in selected]
+    remaining = sorted(set(queue) - set(members))
+    summary(f"主线 {base}，已就绪 {sorted(queue)}，本批 {members}，留待下批 {remaining}。")
     if selected:
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print("batch=" + json.dumps(selected, separators=(",", ":")), file=out)

@@ -28,6 +28,59 @@ def summary(count, skipped=0):
 
 
 class Gates(unittest.TestCase):
+    def test_progress_reports_observed_results_and_silence_without_replaying_test_lines(self):
+        progress = parallel.TestProgress({UNIT, UI, gate.WIDGET}, 10)
+        with patch("builtins.print") as output:
+            progress.update(b"", 29)
+            output.assert_not_called()
+            progress.update(b"", 30)
+            self.assertIn("尚未收到测试输出", output.call_args.args[0])
+            partial = line(UI).encode()
+            lines = [line(UNIT), line(UNIT), line(gate.WIDGET, "skipped"),
+                     line("MilesWriteTests/OtherTests/testUnselected"), "private fixture"]
+            progress.update(("\r\n".join(lines) + "\r\n").encode() + partial[:19], 47)
+            progress.update(b"", 50)
+            message = output.call_args.args[0]
+            self.assertIn("单元通过 1/2 · 界面通过 0/1 · 跳过 1 项", message)
+            self.assertIn("距上次测试输出 3 秒", message)
+            progress.update(partial[19:] + b"\n", 51)
+            progress.update(b"", 70)
+            self.assertEqual(output.call_count, 3)
+            message = output.call_args.args[0]
+            self.assertIn("1 分 00 秒", message)
+            self.assertIn("界面通过 1/1", message)
+            self.assertIn("距上次测试输出 19 秒", message)
+            for call in output.call_args_list:
+                self.assertTrue(call.kwargs["flush"])
+                self.assertNotIn("private fixture", call.args[0])
+                self.assertNotIn("Test Case", call.args[0])
+
+    def test_progress_does_not_hide_split_errors_or_change_the_exit_code(self):
+        with tempfile.TemporaryDirectory() as directory, patch("subprocess.Popen") as spawn, \
+                patch.object(parallel, "time") as clock, patch("builtins.print") as output:
+            log = Path(directory) / "lane-0.log"
+            child = spawn.return_value
+            child.pid, child.returncode = 123, 65
+            child.poll.side_effect = [None, None, None, 65, 65]
+            chunks = iter([b"fixture: err", b"or: failed\n", b""])
+
+            def append(_):
+                clock.monotonic.return_value += 20
+                with log.open("ab") as stream:
+                    stream.write(next(chunks))
+
+            clock.monotonic.return_value = 0
+            clock.sleep.side_effect = append
+            status = parallel.execute([("iPad", ["fixture"], log, None)], directory,
+                                      lambda _: (30, 100), lambda _: None, cases={UNIT})
+            self.assertEqual(status, 65)
+            messages = [call.args[0] for call in output.call_args_list]
+            self.assertEqual(sum("报错" in m for m in messages), 1)
+            updates = [m for m in messages if "iPad 测试已运行" in m]
+            self.assertEqual(len(updates), 3)
+            self.assertIn("距上次测试输出 20 秒", updates[-1])
+            self.assertEqual(log.read_bytes(), b"fixture: error: failed\n")
+
     def test_one_device_runs_the_exact_selection(self):
         cases = gate.inventory()
         self.assertTrue(gate.sample() <= cases)
