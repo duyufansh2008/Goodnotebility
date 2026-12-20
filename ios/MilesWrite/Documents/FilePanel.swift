@@ -100,10 +100,12 @@ extension WritingDesk {
                     board.selected = nil
                     board.inkSelection = nil
                 }
-                fileAction(String(localized: "分享整本 PDF · \(pages.sheets.count) 页"), "doc.richtext") {
+                fileAction(String(localized: "分享整本 PDF · \(pages.sheets.count) 页"), "doc.richtext",
+                           purpose: "用于交作业或分享") {
                     filesOpen = false
                     sharePDF()
                 }
+                .accessibilityIdentifier("file-export-notebook-pdf")
             }
             let generation = account.generation
             fileAction("导入文件（可拖入 PDF 或图片）", "square.and.arrow.up", action: beginDeskFileImport)
@@ -124,7 +126,7 @@ extension WritingDesk {
             .accessibilityIdentifier("photo-import")
             fileAction("题目本", "book.pages") {
                 filesOpen = false
-                if saveCurrent() { showQuestions = true }
+                openFullQuestions { showQuestions = true }
             }
             .accessibilityIdentifier("file-questions")
 
@@ -192,7 +194,7 @@ extension WritingDesk {
                 .buttonStyle(.plain).disabled(busy || board.voice.capturing)
                 .accessibilityIdentifier("export-offline-lesson")
             }
-            fileAction("保存可编辑备份", "externaldrive") {
+            fileAction("保存可编辑备份", "externaldrive", purpose: "用于恢复，不是 PDF") {
                 filesOpen = false
                 share("mwpk") { try BoardStore.encode(board.scene) }
             }
@@ -287,13 +289,23 @@ extension WritingDesk {
         }
     }
 
-    private func fileLabelRow(_ title: String, _ icon: String) -> some View {
+    private func fileLabelRow(_ title: String, _ icon: String, purpose: String? = nil) -> some View {
         HStack(spacing: 10) {
             if icon == "square.and.arrow.up" { DeskIcon("upload", size: 16) }
             else if icon == "square.and.arrow.down" { DeskIcon("download", size: 16) }
             else { Image(systemName: icon).font(.system(size: 16)).frame(width: 16) }
-            Text(title).lineLimit(deskTypeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
+            let label = Text(title).lineLimit(deskTypeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
+            if let purpose {
+                VStack(alignment: .leading, spacing: 2) {
+                    label
+                    Text(verbatim: purpose).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                label
+            }
             Spacer(minLength: 0)
         }
         .frame(minHeight: 44)
@@ -302,10 +314,13 @@ extension WritingDesk {
         .contentShape(Rectangle())
     }
 
-    private func fileAction(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { fileLabelRow(fileLabel(title), icon) }
-            .buttonStyle(FileRowStyle())
-            .disabled(busy)
+    private func fileAction(_ title: String, _ icon: String, purpose: String? = nil,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            fileLabelRow(fileLabel(title), icon, purpose: purpose.map(fileLabel))
+        }
+        .buttonStyle(FileRowStyle())
+        .disabled(busy)
     }
 
     // Route layout changes through the document owner to preserve ink and one-step undo.

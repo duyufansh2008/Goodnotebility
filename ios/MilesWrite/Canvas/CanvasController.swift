@@ -32,8 +32,35 @@ final class CanvasInkControlState {
     private(set) var offersShape = false
     private(set) var busy = false
     private(set) var recordingLocked = false
-    private(set) var canUndo = false
-    private(set) var canRedo = false
+    private var hasUndo = false
+    private var hasRedo = false
+    private var layoutBarrier: HistoryBarrier?
+
+    enum HistoryBarrier: Equatable {
+        case ink, recording, zoom, object, transaction
+        static func current(ink: Bool, recording: Bool, layout: Self?) -> Self? {
+            if ink { return .ink }
+            if recording { return .recording }
+            return layout
+        }
+        var hint: String {
+            switch self {
+            case .ink: return String(localized: "等这一笔完成后再试。")
+            case .recording: return String(localized: "当前音频操作结束后再试。")
+            case .zoom, .object: return String(localized: "等当前手势完成后再试。")
+            case .transaction: return String(localized: "等当前笔记操作完成后再试。")
+            }
+        }
+    }
+    var historyBarrier: HistoryBarrier? {
+        HistoryBarrier.current(ink: busy, recording: recordingLocked, layout: layoutBarrier)
+    }
+    var canUndo: Bool { hasUndo && historyBarrier == nil }
+    var canRedo: Bool { hasRedo && historyBarrier == nil }
+
+    func updateLayoutBarrier(_ next: HistoryBarrier?) {
+        if layoutBarrier != next { layoutBarrier = next }
+    }
 
     func updateShape(_ visible: Bool) {
         if offersShape != visible { offersShape = visible }
@@ -48,8 +75,17 @@ final class CanvasInkControlState {
     }
 
     func updateHistory(undo: Bool, redo: Bool) {
-        if canUndo != undo { canUndo = undo }
-        if canRedo != redo { canRedo = redo }
+        if hasUndo != undo { hasUndo = undo }
+        if hasRedo != redo { hasRedo = redo }
+    }
+}
+
+// PencilKit can request first responder after a tap has already installed
+// its sibling text editor. Give the current editor exclusive keyboard focus.
+@MainActor private final class DeskInkCanvas: PKCanvasView {
+    weak var textEditor: UITextView?
+    override var canBecomeFirstResponder: Bool {
+        textEditor == nil && super.canBecomeFirstResponder
     }
 }
 
@@ -57,6 +93,7 @@ final class CanvasInkControlState {
 final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDelegate, UIGestureRecognizerDelegate {
     enum Status: String {
         case saved = "已保存到本机", pending = "待保存", failed = "保存失败，点按重试"
+        case openingChanged = "笔记正在更新，请重新读取"
         case unreadable = "无法读取画板，原文件已保留"
     }
     enum SaveFailure: Equatable {
@@ -105,7 +142,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var backgroundSave = UIBackgroundTaskIdentifier.invalid
     private var history = CanvasController.makeHistory()
     override var undoManager: UndoManager? { history }
-    let canvas = PKCanvasView()
+    private let nativeCanvas = DeskInkCanvas()
+    var canvas: PKCanvasView { nativeCanvas }
     let trace = PencilTrace()
     let cursor = PencilCursor()
     let meter = FrameMonitor()
@@ -113,6 +151,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private let background = PaperView()
     @Published private(set) var pages: NotePages? {
         didSet {
+            if edgePageSelection != nil {
+                let samePages = oldValue?.sheets.elementsEqual(pages?.sheets ?? [], by: { $0.id == $1.id }) == true
+                if !samePages { edgePageSelection = nil }
+            }
             appliedPageClip = nil
             background.pages = pages
         }
@@ -120,6 +162,17 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var currentPage = 0
     @Published var showPageTools = false
     private var pageViewport = CGSize.zero
+    // A short page at a scroll end cannot always reach the centre of a tall
+    // split window. Only an explicit navigation keeps that visible selection.
+    private struct EdgePageSelection {
+        let index: Int
+        let id: UUID
+        let reserve: Bool
+        let y: CGFloat
+        let zoom: CGFloat
+        let size: CGSize
+    }
+    private var edgePageSelection: EdgePageSelection?
     // Pure geometry for the currently installed vector masks; no page content or bitmap.
     private struct PageClip: Equatable {
         let rows: ClosedRange<Int>
@@ -148,6 +201,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let inkControls = CanvasInkControlState()
     var inkBusy: Bool { usingTool || settlingTool || trace.trackingInput }
     let inkSurface = UIView()  // Non-interactive assistant cue only.
+    @Published private(set) var openingReadOnly = false
+    private var openingTask: Task<Void, Never>?
+    private var openingEpoch = UUID()
+    private let openingOwnerGeneration: @MainActor () -> UInt64?
+    private weak var openingSurface: OpeningPaperView?
+    private var observingHistory = false
     private var restoring = false
     private var activeSurface: (id: String, host: UIViewController)?
     private var hosts = [String: UIHostingController<BlockLayer>]()
@@ -196,14 +255,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var onSavedBlocks: (([BoardBlock]) -> Void)?
     private var editedBlocks = Set<String>()
     var recognizesQuestionsSince = Date()
-    var canLeaveAfterLoad: Bool { ready || status == .unreadable }
+    var requiresReadRetry: Bool { status == .openingChanged || status == .unreadable }
+    var canLeaveAfterLoad: Bool { ready || (!openingReadOnly && requiresReadRetry) }
+    // Navigating away is harmless when no edit was admitted. Importing a file
+    // into a transiently unavailable board is not.
+    var canHandleQueuedOpen: Bool { ready || (!openingReadOnly && status == .unreadable) }
     // Before the controller is mounted, no edit can be pending. During the
     // first layout we still require a successful (or explicitly failed) restore.
     var canLeaveWithoutLoading: Bool { !isViewLoaded && !restoring }
     private var pendingSave: Task<Void, Never>?
     private var firstDirty: ContinuousClock.Instant?
     private var saveDeadline = ContinuousClock.now
-    private(set) var committingNotebookEdit = false
+    private(set) var committingNotebookEdit = false {
+        didSet { if oldValue != committingNotebookEdit { refreshHistoryLayoutEdge() } }
+    }
     private(set) var lastNotebookEdit: NotebookEditReceipt?
     private let changeSession = UUID()
     private var changeSequence = 0
@@ -241,17 +306,24 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private var moving: BoardBlock? {
-        didSet { if moving == nil { movingSlot = nil } }
+        didSet {
+            if moving == nil { movingSlot = nil }
+            if (oldValue == nil) != (moving == nil) { refreshHistoryLayoutEdge() }
+        }
     }
     // A drag resolves the first committed ID both for the preview and for the
     // viewport's moving exception. Keep a slot only, never a stale block or array.
     private var movingSlot: (id: String, index: Int?)?
     private let pinch = UIPinchGestureRecognizer()
     private let turn = UIRotationGestureRecognizer()
-    private var transformSource: BoardBlock?
+    private var transformSource: BoardBlock? {
+        didSet { if (oldValue == nil) != (transformSource == nil) { refreshHistoryLayoutEdge() } }
+    }
     private weak var transformOwner: UIGestureRecognizer?
     private var transformFocus = CGPoint.zero
-    private var zoomingBoard = false
+    private var zoomingBoard = false {
+        didSet { if oldValue != zoomingBoard { refreshHistoryLayoutEdge() } }
+    }
     private var applyingViewport = false
     private var pinchStart: CGFloat = 1
     private var worldAnchor = CGPoint.zero
@@ -552,9 +624,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private let offerSavedWindow: ((Board, BoardStore.JournalFiles) -> Void)?
-    init(store: BoardStore, offerSavedWindow: ((Board, BoardStore.JournalFiles) -> Void)? = nil) {
+    init(store: BoardStore, offerSavedWindow: ((Board, BoardStore.JournalFiles) -> Void)? = nil,
+         openingOwnerGeneration: @escaping @MainActor () -> UInt64? = { 0 }) {
         self.offerSavedWindow = offerSavedWindow
         self.store = store
+        self.openingOwnerGeneration = openingOwnerGeneration
         super.init(nibName: nil, bundle: nil)
         voice.connect(self, store: store)
         recordingLockUpdates = voice.lockChanges.sink { [weak self] locked in
@@ -577,6 +651,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         background.isUserInteractionEnabled = false
         objects.isUserInteractionEnabled = false
         objects.clipsToBounds = true
+        canvas.isUserInteractionEnabled = false
         canvas.accessibilityIdentifier = "writing-surface"
         canvas.isAccessibilityElement = true
         canvas.accessibilityLabel = "书写画板"
@@ -720,102 +795,199 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func restoreIfNeeded() {
-        guard !ready, !restoring, status != .unreadable, !canvas.bounds.isEmpty else { return }
-        for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup,
-                     .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(historyEvent),
-                                                    name: name, object: nil)
+        guard !ready, !restoring, !requiresReadRetry, !canvas.bounds.isEmpty else { return }
+        if !observingHistory {
+            observingHistory = true
+            for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup,
+                         .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(historyEvent),
+                                                        name: name, object: nil)
+            }
         }
         restore()
     }
 
     func restore() {
-        // Explicit retry can read again; automatic layout restores still stop on an error.
-        guard !ready, !restoring else { return }
+        // Explicit retry is allowed after a failed read, but only for the current owner.
+        guard !ready, !restoring, let owner = openingOwnerGeneration() else { return }
         restoring = true
-        defer { restoring = false }
+        var budget = PagedOpening.CompleteReadBudget()
         do {
-            let openedFiles = try store.journalFiles()
-            var board = try store.load()
-            guard try store.journalFiles() == openedFiles else { throw BoardStore.SaveConflict() }
-            offerSavedWindow?(board, openedFiles)
-            let sequence = saveSequence
-            sequence.writer.sync { sequence.bind(openedFiles) }
-            for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
-                // Web archives and interrupted reader sessions can contain page-local ink.
-                // Leave damaged annotations intact instead of refusing the rest of the board.
-                if (try? Documents.restorePageInk(&board.blocks[index], drawing: &board.drawing)) == true {
-                    // Checkpoint the restored layer before any new strokes can be journaled above it.
-                    board.baseline = nil
+            let files = try store.journalFiles()
+            let ticket = PagedOpening.ticket(store: store, files: files)
+            // Large local archives also benefit without any preview metadata.
+            // A new notebook (no base) still opens immediately.
+            if ticket != nil || (store.bookID != nil && !store.practiceLayout && files.base != nil && !files.fitsInlineBudget) {
+                beginOpening(projection: ticket.map { ($0, files) }, owner: owner, budget: budget)
+                return
+            }
+            let (loaded, revision) = try PagedOpening.complete(store, initial: files)
+            try installOpenedBoard(loaded, files: revision)
+            restoring = false
+        } catch {
+            if budget.retry(after: error) {
+                // Do not synchronously decode a second large notebook on main.
+                beginOpening(projection: nil, owner: owner, budget: budget)
+            } else {
+                restoring = false
+                showOpeningFailure(error)
+            }
+        }
+    }
+
+    /// This is the sole writable admission path. Never pass a preview board
+    /// here: the input has gone through BoardStore.load and journal replay.
+    private func installOpenedBoard(_ complete: Board, files openedFiles: BoardStore.JournalFiles) throws {
+        var board = complete
+        guard try store.journalFiles() == openedFiles else { throw BoardStore.SaveConflict() }
+        offerSavedWindow?(complete, openedFiles)
+        let sequence = saveSequence
+        sequence.writer.sync { sequence.bind(openedFiles) }
+        for index in board.blocks.indices where board.blocks[index].pdfSizes != nil {
+            // Web archives and interrupted reader sessions can contain page-local ink.
+            // Leave damaged annotations intact instead of refusing the rest of the board.
+            if (try? Documents.restorePageInk(&board.blocks[index], drawing: &board.drawing)) == true {
+                // Checkpoint the restored layer before any new strokes can be journaled above it.
+                board.baseline = nil
+            }
+        }
+        // The saved viewport is only one part of a board. A new stroke or
+        // document placed well above or left of it must remain reachable
+        // when the board reopens. Keep the origin fixed during editing.
+        var extent = board.drawing.bounds
+        for block in board.blocks { extent = extent.union(block.canvasBounds) }
+        let topLeft = CGPoint(x: board.center.x - canvas.bounds.width / (2 * board.zoom),
+                              y: board.center.y - canvas.bounds.height / (2 * board.zoom))
+        func margin(_ first: CGFloat, _ visibleEdge: CGFloat) -> CGFloat {
+            let edge = first.isFinite ? min(first, visibleEdge) : visibleEdge
+            return edge <= -49_152 ? 49_152 + ceil(-edge / 24) * 24 : 49_152
+        }
+        edgePageSelection = nil
+        inkOrigin = CGPoint(x: margin(extent.minX, topLeft.x), y: margin(extent.minY, topLeft.y))
+        pages = board.pages
+        if pages != nil { inkOrigin = .zero }
+        trace.worldOrigin = inkOrigin
+        canvas.contentSize = CGSize(width: inkOrigin.x + Board.size.width, height: inkOrigin.y + Board.size.height)
+        paper = board.paper
+        tools = board.tools
+        instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
+        inkGroups = board.inkGroups
+        blockIndex = nil
+        blocks = board.blocks
+        install(board.drawing)
+        canvas.accessibilityValue = String(board.drawing.strokes.count)
+        if let pages {
+            pageViewport = canvas.bounds.size
+            canvas.showsVerticalScrollIndicator = true
+            showPageTools = board.blocks.isEmpty && board.drawing.strokes.isEmpty
+            let fit = NotePages.fit(pageViewport)
+            if board.center == .zero {
+                board.zoom = fit
+                board.center = CGPoint(x: NotePages.size.width / 2,
+                                       y: (pageViewport.height / 2 - topSpace) / fit)
+            } else { board.zoom = max(fit, board.zoom) }
+            canvas.minimumZoomScale = fit
+            canvas.contentSize = CGSize(width: NotePages.size.width, height: pages.frame(pages.count - 1).maxY)
+        }
+        canvas.zoomScale = board.zoom
+        trace.zoom = canvas.zoomScale
+        updateMargins()
+        canvas.contentOffset = CGPoint(x: (board.center.x + inkOrigin.x) * board.zoom - canvas.bounds.width / 2,
+                                       y: (board.center.y + inkOrigin.y) * board.zoom - canvas.bounds.height / 2)
+        if board.blocks.isEmpty, board.drawing.strokes.isEmpty,
+           board.center == Board().center, board.zoom == 1 {
+            let gap: CGFloat = 24
+            canvas.contentOffset = CGPoint(x: (canvas.contentOffset.x/gap).rounded()*gap,
+                                           y: (canvas.contentOffset.y/gap).rounded()*gap)
+        }
+        constrainPages()
+        canvas.isUserInteractionEnabled = true
+        zoomPercent = Int((board.zoom * 100).rounded())
+        if let id = board.baseline {
+            baseline = JournalBase(id: id, native: canvas.drawing, suffix: .init([]), contentRevision: contentRevision)
+        }
+        alignInkSurface()
+        measuredOrigin = canvas.bounds.origin
+        measuredZoom = canvas.zoomScale
+        ready = true
+        status = .saved
+        voice.recover()
+        canvas.delegate = self
+        history.removeAllActions()
+        positionObjects()
+    }
+
+    private func beginOpening(projection: (PagedOpening.Ticket, BoardStore.JournalFiles)?,
+                              owner: UInt64, budget initial: PagedOpening.CompleteReadBudget) {
+        let epoch = UUID(), source = store
+        openingEpoch = epoch
+        openingReadOnly = true
+        canvas.isUserInteractionEnabled = false
+        let surface = OpeningPaperView(frame: view.bounds)
+        surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(surface)
+        openingSurface = surface
+        openingTask = Task { [weak self] in
+            guard !Task.isCancelled, self?.openingEpoch == epoch else { return }
+            guard self?.openingOwnerGeneration() == owner else { self?.finishOpening(); return }
+            if let (ticket, files) = projection {
+                let preview = try? await PagedOpening.Loader.shared.project(source, ticket: ticket, files: files)
+                guard !Task.isCancelled, self?.openingEpoch == epoch else { return }
+                guard self?.openingOwnerGeneration() == owner else { self?.finishOpening(); return }
+                if let preview, let surface = self?.openingSurface, (try? source.journalFiles()) == files {
+                    surface.show(preview)
                 }
             }
-            // The saved viewport is only one part of a board. A new stroke or
-            // document placed well above or left of it must remain reachable
-            // when the board reopens. Keep the origin fixed during editing.
-            var extent = board.drawing.bounds
-            for block in board.blocks { extent = extent.union(block.canvasBounds) }
-            let topLeft = CGPoint(x: board.center.x - canvas.bounds.width / (2 * board.zoom),
-                                  y: board.center.y - canvas.bounds.height / (2 * board.zoom))
-            func margin(_ first: CGFloat, _ visibleEdge: CGFloat) -> CGFloat {
-                let edge = first.isFinite ? min(first, visibleEdge) : visibleEdge
-                return edge <= -49_152 ? 49_152 + ceil(-edge / 24) * 24 : 49_152
+            // A preview belongs to one revision. Hide it before retrying
+            // a replacement or if the loader captured a different revision.
+            var budget = initial
+            while !Task.isCancelled, self?.openingEpoch == epoch {
+                guard self?.openingOwnerGeneration() == owner else { self?.finishOpening(); return }
+                do {
+                    if let files = projection?.1, (try? source.journalFiles()) != files {
+                        self?.openingSurface?.clearPreview()
+                    }
+                    let (loaded, revision) = try await PagedOpening.Loader.shared.complete(source)
+                    guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
+                    guard self.openingOwnerGeneration() == owner else { self.finishOpening(); return }
+                    try self.installOpenedBoard(loaded, files: revision)
+                    self.finishOpening()
+                    if self.inlineText == nil, self.viewIfLoaded?.window != nil { self.canvas.becomeFirstResponder() }
+                    return
+                } catch {
+                    guard let self, !Task.isCancelled, self.openingEpoch == epoch else { return }
+                    guard self.openingOwnerGeneration() == owner else { self.finishOpening(); return }
+                    if budget.retry(after: error) {
+                        self.openingSurface?.clearPreview()
+                        continue
+                    }
+                    self.finishOpening()
+                    self.showOpeningFailure(error)
+                    return
+                }
             }
-            inkOrigin = CGPoint(x: margin(extent.minX, topLeft.x), y: margin(extent.minY, topLeft.y))
-            pages = board.pages
-            if pages != nil { inkOrigin = .zero }
-            trace.worldOrigin = inkOrigin
-            canvas.contentSize = CGSize(width: inkOrigin.x + Board.size.width, height: inkOrigin.y + Board.size.height)
-            paper = board.paper
-            tools = board.tools
-            instrument = Instrument(web: tools.lastTool ?? "pencil") ?? .pen
-            inkGroups = board.inkGroups
-            blockIndex = nil
-            blocks = board.blocks
-            install(board.drawing)
-            canvas.accessibilityValue = String(board.drawing.strokes.count)
-            if let pages {
-                pageViewport = canvas.bounds.size
-                canvas.showsVerticalScrollIndicator = true
-                showPageTools = board.blocks.isEmpty && board.drawing.strokes.isEmpty
-                let fit = NotePages.fit(pageViewport)
-                if board.center == .zero {
-                    board.zoom = fit
-                    board.center = CGPoint(x: NotePages.size.width / 2,
-                                           y: (pageViewport.height / 2 - topSpace) / fit)
-                } else { board.zoom = max(fit, board.zoom) }
-                canvas.minimumZoomScale = fit
-                canvas.contentSize = CGSize(width: NotePages.size.width, height: pages.frame(pages.count - 1).maxY)
-            }
-            canvas.zoomScale = board.zoom
-            trace.zoom = canvas.zoomScale
-            updateMargins()
-            canvas.contentOffset = CGPoint(x: (board.center.x + inkOrigin.x) * board.zoom - canvas.bounds.width / 2,
-                                           y: (board.center.y + inkOrigin.y) * board.zoom - canvas.bounds.height / 2)
-            if board.blocks.isEmpty, board.drawing.strokes.isEmpty,
-               board.center == Board().center, board.zoom == 1 {
-                let gap: CGFloat = 24
-                canvas.contentOffset = CGPoint(x: (canvas.contentOffset.x/gap).rounded()*gap,
-                                               y: (canvas.contentOffset.y/gap).rounded()*gap)
-            }
-            constrainPages()
-            canvas.isUserInteractionEnabled = true
-            zoomPercent = Int((board.zoom * 100).rounded())
-            if let id = board.baseline {
-                baseline = JournalBase(id: id, native: canvas.drawing, suffix: .init([]), contentRevision: contentRevision)
-            }
-            alignInkSurface()
-            measuredOrigin = canvas.bounds.origin
-            measuredZoom = canvas.zoomScale
-            ready = true
-            status = .saved
-            voice.recover()
-            canvas.delegate = self
-            history.removeAllActions()
-            positionObjects()
-        } catch {
-            canvas.isUserInteractionEnabled = false
-            status = .unreadable
         }
+    }
+
+    private func showOpeningFailure(_ error: Error) {
+        guard !(error is CancellationError) else { return }
+        canvas.isUserInteractionEnabled = false
+        status = error is BoardStore.SaveConflict ? .openingChanged : .unreadable
+    }
+
+    private func finishOpening() {
+        openingSurface?.removeFromSuperview()
+        openingSurface = nil
+        openingReadOnly = false
+        restoring = false
+        openingTask = nil
+    }
+
+    func cancelOpeningWindow() {
+        guard openingReadOnly else { return }
+        openingEpoch = UUID()
+        openingTask?.cancel()
+        finishOpening()
     }
 
     private func updateMargins() {
@@ -845,7 +1017,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let canSelect = instrument != .text && (editing || !enabled || voice.itemID != nil || voice.capturing)
         let canType = instrument == .text
         if typeTap.isEnabled != canType { typeTap.isEnabled = canType }
-        let canDrag = instrument == .move || !enabled
+        let canDrag = instrument == .move || (!enabled && !canType)
         if drag.isEnabled != canDrag { drag.isEnabled = canDrag }
         if pick.isEnabled != canSelect { pick.isEnabled = canSelect }
         let canOpen = instrument == .move || (!enabled && instrument != .text)
@@ -958,24 +1130,29 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         changed(incremental: true, viewportOnly: true)
     }
 
+    private func requiresTransformSelection(_ block: BoardBlock) -> Bool {
+        // Pictures already require selection. Ordinary text, tables and PDFs
+        // now follow that rule; question cards and live media keep their
+        // existing, separate gesture lifecycles until those flows are verified.
+        if block.kind == .image { return true }
+        guard questionCards[block.id] == nil else { return false }
+        return block.kind == .text || block.kind == .sheet || block.kind == .pdf
+    }
+
     private func target(for gesture: UIGestureRecognizer) -> BoardBlock? {
         guard !typingOnCanvas, gesture.numberOfTouches == 2, !isFocused || instrument == .move else { return nil }
+        // A selected image/diagram, text or table can be smaller than the fingers' span.
+        if instrument == .move, let selected, let center = hit(point(gesture)), center.id == selected,
+           questionCards[center.id]?.locked != true, [.image, .text, .sheet].contains(center.kind) { return center }
         let targets = (0..<2).compactMap { i -> BoardBlock? in
             let p = gesture.location(ofTouch: i, in: canvas)
             return hit(CGPoint(x: p.x / canvas.zoomScale - inkOrigin.x, y: p.y / canvas.zoomScale - inkOrigin.y))
         }
-        // A selected diagram may be smaller than the distance between fingers.
-        // A pinch centred on it should still move the object, not the paper.
-        if instrument == .move, let selected, let center = hit(point(gesture)), center.id == selected,
-           questionCards[center.id]?.locked != true, [.image, .text, .sheet].contains(center.kind) { return center }
         guard targets.count == 2, targets[0].id == targets[1].id, !targets[0].continuousPDF,
               targets[0].recording?.locked != true,
               questionCards[targets[0].id] == nil || (instrument == .move && questionCards[targets[0].id]?.locked != true) else { return nil }
         let block = targets[0]
-        // Merely landing on a picture (including a diagram) is not an edit.
-        // Require the move tool and a pre-existing selection; a pinch cannot
-        // create its own selection. Other block types keep their existing rules.
-        if block.kind == .image && (instrument != .move || selected != block.id) { return nil }
+        if requiresTransformSelection(block) && (instrument != .move || selected != block.id) { return nil }
         return block
     }
 
@@ -989,7 +1166,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             transformSource = block
             transformOwner = gesture
             transformFocus = point(gesture)
-            if selected != block.id { selected = block.id }
+            if selected != block.id { selected = block.id } // unchanged for media/other legacy owners
             moving = block
             canvas.panGestureRecognizer.isEnabled = false
             pinch.scale = 1
@@ -1629,11 +1806,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         replaceInk(result)
     }
 
+    private var historyLayoutBarrier: CanvasInkControlState.HistoryBarrier? {
+        if committingNotebookEdit { return .transaction }
+        if zoomingBoard { return .zoom }
+        if moving != nil || transformSource != nil { return .object }
+        return nil
+    }
+
+    private func refreshHistoryLayoutEdge() { inkControls.updateLayoutBarrier(historyLayoutBarrier) }
+
     // Refuse a transiently unsafe history request before UndoManager pops the
     // inverse. Finishing typing still checkpoints the IME exactly as before.
     private func prepareHistoryNavigation() -> Bool {
-        guard !committingNotebookEdit, !inkBusy, !zoomingBoard, moving == nil,
-              transformSource == nil, !voice.locked else { return false }
+        guard CanvasInkControlState.HistoryBarrier.current(ink: inkBusy, recording: voice.locked,
+                                                           layout: historyLayoutBarrier) == nil else { return false }
         finishCanvasText()
         captureNativeChanges()
         guard !hasUnreportedInk else { return false }
@@ -1932,7 +2118,14 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        g === trace || other === trace || g === pinch || other === pinch
+        // PencilKit installs its own tap recognizers on the scroll content.
+        // Let the text tool observe a single tap even if one of them wins.
+        if g === typeTap || other === typeTap {
+            let peer = g === typeTap ? other : g
+            if peer is UITapGestureRecognizer, let host = peer.view,
+               host === canvas || host.isDescendant(of: canvas) { return true }
+        }
+        return g === trace || other === trace || g === pinch || other === pinch
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -1951,8 +2144,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             return gestureRecognizer === pinch // UIKit owns selection; two fingers may still zoom the paper.
         }
         if gestureRecognizer === typeTap {
-            guard instrument == .text, let hit = touch.view else { return false }
-            return hit === canvas || hit.isDescendant(of: canvas)
+            guard ready, instrument == .text, let hit = touch.view else { return false }
+            // With native drawing disabled PencilKit may pass through an
+            // empty sheet to the controller. Never intercept editor controls.
+            return hit === view || hit === canvas || hit.isDescendant(of: canvas)
         }
         if gestureRecognizer === trace {
             if let hit = touch.view, questionButtons.values.contains(where: { hit === $0 || hit.isDescendant(of: $0) }) { return false }
@@ -2015,7 +2210,12 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             } else { voice.seek(note.duration * Double(max(0,min(1,(x-0.04)/0.92))), start: true) }
             return
         }
-        if gesture === typeTap { textPoint = position; return }
+        if gesture === typeTap {
+            guard ready, instrument == .text, !zoomingBoard, !canvas.isDragging else { return }
+            if store.practiceLayout { textPoint = position }
+            else { beginCanvasText(at: position, afterViewUpdate: true) }
+            return
+        }
         if gesture === pick, voice.tapInk(position) { return }
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
@@ -2038,15 +2238,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if moving != nil { moving = nil; positionObjects() }
     }
 
-    @objc private func dragBlock(_ gesture: UIPanGestureRecognizer) {
+    @objc func dragBlock(_ gesture: UIPanGestureRecognizer) {
         guard !zoomingBoard, transformSource == nil else { return }
         switch gesture.state {
         case .began:
             moving = hit(point(gesture))
             if moving?.recording?.locked == true { moving = nil }
-            // For a picture, commitTransform selects it on a completed drag.
-            // The first finger of a staggered pinch must not select it early.
-            if moving?.kind != .image { selected = moving?.id }
+            // Selection-backed objects wait until a completed drag; a second
+            // finger may still turn the preview into navigation. Preserve the
+            // original early selection for media and other specialised objects.
+            if moving.map({ !requiresTransformSelection($0) }) ?? true { selected = moving?.id }
         case .changed:
             guard let id = moving?.id, let original = dragOriginal(for: id) else { return }
             let delta = gesture.translation(in: view)
@@ -2054,7 +2255,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             meter.tick(lowPower: lowPower, action: .pan)
             positionObjects()
         case .ended:
-            if let moved = moving { moving = nil; commitTransform(moved) }
+            if let moved = moving {
+                moving = nil
+                commitTransform(moved)
+            }
         default: moving = nil; positionObjects()
         }
     }
@@ -2079,6 +2283,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             saved.rotation = result.rotation
             change(saved.id, to: saved)
         } else {
+            // A late gesture is never an insertion. A deleted target may be
+            // gone by the time UIKit delivers the final drag/rotation event.
+            guard blocks.contains(where: { $0.id == result.id }) else { positionObjects(); return }
             apply(result, centerNew: false)
         }
     }
@@ -2825,7 +3032,18 @@ extension CanvasController {
                                     canvas.contentSize.height - canvas.bounds.height + inset.bottom))
         let requestedOffset = CGPoint(x: x, y: y)
         if canvas.contentOffset != requestedOffset { canvas.contentOffset = requestedOffset }
-        let page = pages.index(visible.midY)
+        var page = pages.index(visible.midY)
+        if let anchor = edgePageSelection {
+            let owner = anchor.reserve ? pages.sheets.last?.id
+                : (pages.sheets.indices.contains(anchor.index) ? pages.sheets[anchor.index].id : nil)
+            let pixel = 1 / max(1, canvas.traitCollection.displayScale)
+            if owner == anchor.id, anchor.index < pages.count,
+               (!anchor.reserve || anchor.index == pages.sheets.count), canvas.bounds.size == anchor.size,
+               canvas.zoomScale == anchor.zoom, abs(canvas.contentOffset.y - anchor.y) <= pixel,
+               visible.intersects(pages.frame(anchor.index)) {
+                page = anchor.index
+            } else { edgePageSelection = nil }
+        }
         if currentPage != page { currentPage = page }
         // UIScrollView may align the requested offset to display pixels. Keep
         // the cache and both masks in the same viewport as the visible paper.
@@ -2852,12 +3070,80 @@ extension CanvasController {
         appliedPageClip = clip
     }
 
-    func showPage(_ index: Int) {
-        guard let pages, index >= 0, index < pages.count, !inkBusy else { return }
-        let z = canvas.zoomScale
-        let top = pages.frame(index).minY * z - (index == 0 ? topSpace : 72)
+    @discardableResult
+    func showPage(_ index: Int, explicit: Bool = false) -> Bool {
+        guard let pages, index >= 0, index < pages.count, !inkBusy else { return false }
+        let z = canvas.zoomScale, page = pages.frame(index), half = canvas.bounds.height / 2
+        var top = page.minY * z - (index == 0 ? topSpace : 72)
+        if explicit, pages.index((top + half) / z) != index {
+            top = page.midY * z - half
+        }
+        edgePageSelection = nil
         canvas.setContentOffset(CGPoint(x: canvas.contentOffset.x, y: top), animated: false)
         positionObjects()
+        if currentPage != index, explicit, !canvas.bounds.isEmpty, visible.intersects(page) {
+            let reserve = index == pages.sheets.count
+            guard let id = reserve ? pages.sheets.last?.id : pages.sheets[index].id else { return false }
+            edgePageSelection = .init(index: index, id: id, reserve: reserve, y: canvas.contentOffset.y,
+                                      zoom: z, size: canvas.bounds.size)
+            currentPage = index
+        }
+        return currentPage == index
+    }
+
+    enum PageListAction {
+        case insertAfter(UUID?) // nil means the current page, including the trailing writing surface
+        case move(UUID, by: Int, across: UUID)
+        case delete(UUID)
+
+        func indices(in sheets: [NotePages.Sheet], current: Int) -> (source: Int, target: Int)? {
+            guard !sheets.isEmpty else { return nil }
+            switch self {
+            case let .insertAfter(id):
+                guard sheets.count < NotePages.limit else { return nil }
+                let source: Int
+                if let id {
+                    guard let i = sheets.firstIndex(where: { $0.id == id }) else { return nil }
+                    source = i
+                } else {
+                    source = min(max(0, current), sheets.count - 1)
+                }
+                return (source, source + 1)
+            case let .move(id, delta, adjacent):
+                guard delta == -1 || delta == 1, let i = sheets.firstIndex(where: { $0.id == id }),
+                      sheets.indices.contains(i + delta), sheets[i + delta].id == adjacent else { return nil }
+                return (i, i + delta)
+            case let .delete(id):
+                guard sheets.count > 1, let i = sheets.firstIndex(where: { $0.id == id }) else { return nil }
+                return (i, min(i, sheets.count - 2))
+            }
+        }
+    }
+
+    /// Resolve a menu action against today's sheets, not the SwiftUI row's old
+    /// index. A refused menu action must not commit a draft or its IME composition.
+    func applyPageListAction(_ action: PageListAction) -> Bool {
+        guard canEditPages, !committingNotebookEdit, let before = pages else { return false }
+        if case .insertAfter = action, before.sheets.count >= NotePages.limit {
+            issue = String(localized: "页数或对象数量超过上限。")
+            return false
+        }
+        if let session = inlineText {
+            guard session.editor.markedTextRange == nil,
+                  action.indices(in: before.sheets, current: currentPage) != nil else { return false }
+            finishCanvasText()
+        }
+        // A completed text edit may have materialized the trailing virtual sheet.
+        guard canEditPages, !committingNotebookEdit, let pages,
+              let (source, target) = action.indices(in: pages.sheets, current: currentPage) else { return false }
+        var sheets = pages.sheets
+        switch action {
+        case .insertAfter: sheets.insert(.init(pattern: sheets[source].pattern), at: target)
+        case .move: sheets.swapAt(source, target)
+        case .delete: sheets.remove(at: source)
+        }
+        // commitPages checks again after native ink capture and creates one undo transaction.
+        return commitPages(sheets, focus: target, additions: [], replacing: pages, explicitFocus: true)
     }
 
     func fitPages() {
@@ -2951,29 +3237,62 @@ extension CanvasController {
         updateHistory()
     }
 
-    func editPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock] = []) {
+    var canInsertPendingPDFPages: Bool { canEditPages && !typingOnCanvas && !committingNotebookEdit }
+
+    // The unmaterialized last sheet means “after the last real sheet”.
+    var pdfInsertionPage: UUID? {
+        guard let sheets = pages?.sheets, !sheets.isEmpty else { return nil }
+        return sheets[min(max(0, currentPage), sheets.count - 1)].id
+    }
+
+    func containsPDFInsertionPage(_ id: UUID) -> Bool {
+        pages?.sheets.contains(where: { $0.id == id }) == true
+    }
+
+    @discardableResult
+    func editPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock] = []) -> Bool {
         finishCanvasText()
-        guard canEditPages, let pages else { return }
+        guard canEditPages, let pages else { return false }
+        return commitPages(updated, focus: index, additions: additions, replacing: pages)
+    }
+
+    private func commitPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock],
+                             replacing pages: NotePages, explicitFocus: Bool = false) -> Bool {
         guard !updated.isEmpty, updated.count <= NotePages.limit, blocks.count + additions.count <= 10_000,
               Set(updated.map(\.id)).count == updated.count else {
             issue = String(localized: "页数或对象数量超过上限。")
-            return
+            return false
         }
         captureNativeChanges()
-        guard pages == self.pages else { return }
+        // Native capture can materialize an additional sheet after the plan
+        // was made. The caller must retry instead of overwriting live work.
+        guard pages == self.pages, canEditPages, !hasUnreportedInk else { return false }
         let before = scene
         var next = pages.reordered(before, into: updated)
         next.blocks.append(contentsOf: additions)
         next.center.y = pages.frame(index).minY + (canvas.bounds.height / 2 - 72) / canvas.zoomScale
         installPages(next, replacing: before)
-        showPage(index)
+        showPage(index, explicit: explicitFocus)
+        return true
     }
 
-    func insertPages(_ files: [BoardBlock]) throws {
-        guard let pages, canEditPages, !files.isEmpty else { throw DocumentError.invalid }
+    @discardableResult
+    func insertPages(_ files: [BoardBlock], after destination: UUID? = nil) throws -> Bool {
+        guard pages != nil, canEditPages, !files.isEmpty else { throw DocumentError.invalid }
+        // Inline text can materialize the virtual trailing sheet. Plan insertions
+        // only after that final edit so a newly created sheet cannot be lost.
+        finishCanvasText()
+        guard canEditPages, let pages else { return false }
+        let previousIndex: Int
+        if let destination {
+            guard let index = pages.sheets.firstIndex(where: { $0.id == destination }) else { return false }
+            previousIndex = index
+        } else {
+            previousIndex = currentPage
+        }
         var sheets = pages.sheets
         if sheets.count == 1, blocks.isEmpty, drawing.strokes.isEmpty { sheets.removeAll() }
-        let position = min(currentPage + 1, sheets.count)
+        let position = min(previousIndex + 1, sheets.count)
         guard sheets.count + files.count <= NotePages.limit, blocks.count + files.count <= 10_000 else {
             throw DocumentError.large
         }
@@ -2983,19 +3302,45 @@ extension CanvasController {
             let box = pages.frame(position + i)
             placed[i].center(at: CGPoint(x: box.midX, y: box.midY))
         }
-        editPages(sheets, focus: position, additions: placed)
+        guard commitPages(sheets, focus: position, additions: placed, replacing: pages) else { return false }
         instrument = .pen
+        return true
     }
 }
 
-// The editor is a transient sibling of PencilKit, not a window/sheet. Its bounds
-// are in document points; the very same world transform as BlockLayer positions it.
+// Give UIKit's text view its normal undo lookup in a responder scope that
+// ends before the canvas controller's notebook history. A new inline session
+// gets a new fallback manager; the view never replaces UIKit's own manager.
+@MainActor private final class CanvasTypingUndoHost: UIView {
+    private let sessionHistory = UndoManager()
+    override var undoManager: UndoManager? { sessionHistory }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // The transparent overlay must never swallow paper or Pencil touches.
+        let result = super.hitTest(point, with: event)
+        return result === self ? nil : result
+    }
+}
+
+// The editor stays over the same paper, not in a separate window or sheet.
+// Its document-space bounds use the same world transform as BlockLayer.
 @MainActor private final class CanvasTypingView: UITextView {
-    private let typingHistory = UndoManager()
     var escape: (() -> Void)?
-    override var undoManager: UndoManager? { typingHistory }
     override var keyCommands: [UIKeyCommand]? {
-        (super.keyCommands ?? []) + [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelTyping))]
+        let undo = UIKeyCommand(input: "z", modifierFlags: .command, action: #selector(undoTyping))
+        let redo = UIKeyCommand(input: "z", modifierFlags: [.command, .shift], action: #selector(redoTyping))
+        undo.wantsPriorityOverSystemBehavior = true
+        redo.wantsPriorityOverSystemBehavior = true
+        let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelTyping))
+        return [undo, redo, escape] + (super.keyCommands ?? [])
+    }
+    @objc private func undoTyping() {
+        guard isFirstResponder, markedTextRange == nil, let manager = undoManager, manager.canUndo else { return }
+        manager.undo()
+    }
+    @objc private func redoTyping() {
+        guard isFirstResponder, markedTextRange == nil, let manager = undoManager, manager.canRedo else { return }
+        manager.redo()
     }
     @objc private func cancelTyping() {
         guard markedTextRange == nil else { return }
@@ -3048,6 +3393,7 @@ extension UIResponder {
     let seed: BoardBlock
     let original: BoardBlock?
     let editor = CanvasTypingView()
+    let undoHost = CanvasTypingUndoHost()
     let rich = NativeRichEditor.Coordinator(text: .constant(""))
     var draft: BoardBlock
     var checkpoint: Task<Void, Never>?
@@ -3156,8 +3502,14 @@ extension CanvasController {
         }
         input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
         inlineText = s
+        nativeCanvas.textEditor = input
         typingOnCanvas = true
-        view.addSubview(input)
+        s.undoHost.frame = view.bounds
+        s.undoHost.bounds = view.bounds
+        s.undoHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        s.undoHost.isOpaque = false
+        s.undoHost.addSubview(input)
+        view.addSubview(s.undoHost)
         positionObjects()
         view.keyboardLayoutGuide.followsUndockedKeyboard = true
         NotificationCenter.default.addObserver(self, selector: #selector(typingKeyboardChanged(_:)),
@@ -3375,6 +3727,8 @@ extension CanvasController {
         s.editor.delegate = nil
         s.editor.resignFirstResponder()
         s.editor.removeFromSuperview()
+        nativeCanvas.textEditor = nil
+        s.undoHost.removeFromSuperview()
         typingOnCanvas = false
         if blocks.first(where: { $0.id == s.seed.id }) != after {
             applyCanvasTypingBlock(after, session: s)

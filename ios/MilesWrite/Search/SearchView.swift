@@ -135,6 +135,8 @@ struct BoardSearch: View {
     var ask: (() -> Void)? = nil
     var initialQuery: String = ""
     var resume: SearchResume?
+    var initialArea: BoardSearchScope = .all
+    @State private var appliedOpeningArea = false
     @State private var settingsOpen = false
     @State private var restoredResult = false
     private var scopeBook: UUID? { if let resume { return resume.current }; return current?.id }
@@ -272,6 +274,10 @@ struct BoardSearch: View {
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("搜索画板")
             .onAppear {
+                if !appliedOpeningArea, initialArea == .current, resume == nil {
+                    area = .current
+                    appliedOpeningArea = true
+                }
                 guard query.isEmpty else { return }
                 query = resume?.query ?? initialQuery
                 if let resume {

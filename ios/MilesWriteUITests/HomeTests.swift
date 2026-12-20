@@ -326,3 +326,63 @@ extension HomeTests {
         XCTAssertTrue(app.buttons[prefix + a].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
     }
 }
+
+extension HomeTests {
+    @MainActor
+    func testSavedTwoPageGuestNotebookOffersReadOnlyReferenceAfterRelaunch() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        func shelfIDs() -> Set<String> {
+            Set(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+                .allElementsBoundByIndex.map(\.identifier))
+        }
+        let originalIDs = shelfIDs()
+        create.tap()
+        let token = String(UUID().uuidString.prefix(8))
+        let first = "F09-A-" + token, second = "F09-B-" + token
+        func typeInPage(_ page: Int, _ word: String) {
+            let location = app.buttons["note-page-count"].firstMatch
+            let atPage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", "第 \(page) 页"), object: location)
+            XCTAssertEqual(XCTWaiter.wait(for: [atPage], timeout: 8), .completed)
+            let tool = app.buttons["tool-text"].firstMatch
+            XCTAssertTrue(tool.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            tool.tap()
+            let canvas = app.descendants(matching: .any)["writing-surface"].firstMatch
+            XCTAssertTrue(canvas.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+            let editor = app.textViews["canvas-editor"].firstMatch
+            XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            editor.typeText(word)
+            XCTAssertEqual(editor.value as? String, word)
+            app.buttons["tool-pencil"].firstMatch.tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        }
+        typeInPage(1, first)
+        app.buttons["tool-file"].firstMatch.tap()
+        app.buttons["页面操作"].firstMatch.tap()
+        let addPage = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "note-add-following-page", "加一页同样的纸")).firstMatch
+        XCTAssertTrue(addPage.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        addPage.tap()
+        typeInPage(2, second)
+        app.buttons["go-home"].firstMatch.tap()
+        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let added = shelfIDs().subtracting(originalIDs)
+        XCTAssertEqual(added.count, 1)
+        let card = try XCTUnwrap(added.first)
+        let menu = app.buttons["library-category-" + card.dropFirst("library-board-".count)].firstMatch
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons[card].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        menu.tap()
+        let open = app.buttons["在新窗口只读对照"].firstMatch
+        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(open.isEnabled)
+    }
+}

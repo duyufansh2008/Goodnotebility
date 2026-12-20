@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import PencilKit
+import PDFKit
 
 // A reference is stable within this account session (openWindow reuses it).
 // Its restored value has no path, title, account identifier, or authority to
@@ -117,9 +118,7 @@ final class NotebookWindowWorkset {
     /// inline content; external PDFs and decoded ink need separate limits.
     /// No hashing, serialization, image rendering or file I/O on editor restore.
     static func eligible(_ scene: Board, files: BoardStore.JournalFiles) -> Bool {
-        let maxBase: UInt64 = 8 * 1024 * 1024
-        guard let base = files.base, base.size <= maxBase,
-              (files.suffix?.size ?? 0) <= maxBase - base.size,
+        guard files.fitsInlineBudget,
               scene.blocks.count <= 256, scene.inkGroups.count <= 2048,
               (scene.pages?.sheets.count ?? 0) <= 1024 else { return false }
         // Preserve app performance on busy/low-memory devices, and never
@@ -222,6 +221,7 @@ private struct NotebookReferenceReader: View {
     @State private var snapshot: NotebookWindowWorkset.Plan?
     private var contents: NotebookWindowWorkset.Plan.Contents? { snapshot?.contents }
     @State private var page = 0
+    @State private var readingText = false
     @State private var image: UIImage?
     @State private var revision = 0
     @State private var failed = false
@@ -242,8 +242,14 @@ private struct NotebookReferenceReader: View {
             } else if let image {
                 VStack(spacing: 6) {
                     Text(verbatim: book.name).font(.headline).lineLimit(2)
-                    ReferenceZoomImage(image: image)
-                        .accessibilityLabel(Text("只读快照"))
+                    if readingText, case .pages(let renderer) = contents {
+                        ReferencePageReading(blocks: renderer.referenceBlocks(on: page), pages: renderer.pages, index: page,
+                                             authorized: authorized)
+                            .id(page)
+                    } else {
+                        ReferenceZoomImage(image: image)
+                            .accessibilityLabel(Text("只读快照"))
+                    }
                     if case .pages(let renderer) = contents {
                         let count = renderer.pages.sheets.count
                         HStack {
@@ -256,7 +262,17 @@ private struct NotebookReferenceReader: View {
                                 .disabled(page + 1 >= count)
                         }
                         .padding(.horizontal)
-                        Text("只读快照").font(.footnote).foregroundStyle(.secondary)
+                        Button {
+                            readingText.toggle()
+                        } label: {
+                            Group {
+                                if readingText { Label("查看本页快照", systemImage: "photo") }
+                                else { Label("阅读本页文字", systemImage: "text.alignleft") }
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("reference-page-reading-mode")
                     } else {
                         Text("白板对照显示上次保存的视野").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -392,6 +408,108 @@ private struct NotebookReferenceReader: View {
         let files = try store.journalFiles()
         guard files.base != nil else { throw CocoaError(.fileReadUnknown) }
         return files
+    }
+}
+
+/// A transient, explicitly requested reading of this saved page. Never run OCR,
+/// index a book or send its contents. PDF text follows the same extraction policy
+/// as other local reading tools. Do not read neighbouring leaves in a PDF strip.
+struct ReferencePageTranscript: Sendable {
+    var passages: [String] = []
+    var partial = false
+
+    static func load(_ blocks: [BoardBlock], pages: NotePages, index: Int) throws -> Self {
+        guard pages.sheets.indices.contains(index) else { return Self() }
+        let paper = pages.frame(index)
+        var result = Self(), remaining = 24_000, byteBudget = 24 * 1024 * 1024
+        func append(_ source: String) {
+            // Character count does not bound work: one grapheme can contain
+            // thousands of combining scalars. Never copy/trim more than the
+            // remaining byte budget, and never introduce a replacement scalar.
+            let bytes = source.utf8
+            var end = bytes.index(bytes.startIndex, offsetBy: remaining, limitedBy: bytes.endIndex) ?? bytes.endIndex
+            if end != bytes.endIndex {
+                result.partial = true
+                while end > bytes.startIndex, bytes[end] & 0xC0 == 0x80 { bytes.formIndex(before: &end) }
+            }
+            let slice = bytes[..<end]
+            remaining -= slice.count
+            let piece = String(decoding: slice, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !piece.isEmpty { result.passages.append(piece) }
+        }
+        for block in blocks {
+            try Task.checkCancellation()
+            guard pages.index(block.frame.midY) == index else { continue }
+            // Legacy objects can cross the sheet edge; don't read an adjacent
+            // sheet's text when only a clipped fragment is visible in this one.
+            let renderedBounds = block.frame.applying(block.worldToPDF.inverted()).standardized
+            guard paper.contains(renderedBounds) else { result.partial = true; continue }
+            guard remaining > 0, result.passages.count < 64 else { result.partial = true; break }
+            switch block.kind {
+            case .text:
+                append(block.text)
+            case .pdf:
+                guard let bytes = block.data, bytes.count <= byteBudget else { result.partial = true; continue }
+                byteBudget -= bytes.count
+                guard let pdf = try? Documents.extractionPDF(bytes) else { result.partial = true; continue }
+                let leaves = PDFPageStrip(block).visible(in: block.frame)
+                if leaves.isEmpty { result.partial = true }
+                for leaf in leaves {
+                    try Task.checkCancellation()
+                    guard remaining > 0, result.passages.count < 64 else { result.partial = true; break }
+                    guard block.frame.contains(leaf.rect), let page = pdf.page(at: leaf.index),
+                          page.numberOfCharacters > 0, page.numberOfCharacters <= 96_000,
+                          let text = page.selection(for: page.bounds(for: .cropBox))?.string,
+                          !text.isEmpty else { result.partial = true; continue }
+                    append(text)
+                }
+            default:
+                result.partial = true
+            }
+        }
+        return result
+    }
+}
+
+private struct ReferencePageReading: View {
+    let blocks: [BoardBlock]
+    let pages: NotePages
+    let index: Int
+    let authorized: @MainActor () -> Bool
+    @State private var value: ReferencePageTranscript?
+
+    var body: some View {
+        Group {
+            if let value {
+                if value.passages.isEmpty {
+                    ContentUnavailableView("本页没有可读取的文字", systemImage: "text.magnifyingglass",
+                        description: Text("请回到原笔记查看手写内容、图像或附件。"))
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(value.passages.indices, id: \.self) { idx in
+                                Text(verbatim: value.passages[idx])
+                            }
+                            Text("这里只显示可读取的文字，请回到原笔记查看其余内容。")
+                                .font(.footnote)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding()
+                    }
+                }
+            } else { ProgressView() }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            guard authorized(), UIApplication.shared.isProtectedDataAvailable else { return }
+            let read = Task.detached(priority: .userInitiated) { [blocks, pages, index] in
+                try ReferencePageTranscript.load(blocks, pages: pages, index: index)
+            }
+            let result = await withTaskCancellationHandler {
+                await read.result
+            } onCancel: { read.cancel() }
+            guard !Task.isCancelled, authorized(), UIApplication.shared.isProtectedDataAvailable,
+                  case .success(let current) = result else { return }
+            value = current
+        }
     }
 }
 

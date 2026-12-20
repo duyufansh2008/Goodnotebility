@@ -300,3 +300,31 @@ extension WritingTests {
         XCTAssertTrue(graph.hasValue("1", within: 6))
     }
 }
+
+extension WritingTests {
+    @MainActor
+    func testTwoPageFileMenuDistinguishesHandoutFromEditableBackup() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        func tap(_ key: String) {
+            let control = app.buttons[key].firstMatch
+            XCTAssertTrue(control.becomesHittable(within: 10))
+            control.tap()
+        }
+        tap("library-create")
+        tap("tool-file")
+        tap("页面操作")
+        tap("加一页同样的纸")
+        let page = app.buttons["note-page-count"].firstMatch
+        XCTAssertTrue(page.hasValue("第 2 页，共 3 页", within: 8))
+        tap("tool-file")
+        let pdf = app.buttons["file-export-notebook-pdf"].firstMatch
+        let backup = app.buttons["file-export-board"].firstMatch
+        XCTAssertTrue(pdf.appears(within: 8))
+        XCTAssertTrue(pdf.label.contains("2 页") && pdf.label.contains("用于交作业或分享"), pdf.label)
+        XCTAssertTrue(backup.label.contains("用于恢复，不是 PDF"), backup.label)
+        XCTAssertTrue(app.buttons["file-import"].firstMatch.exists)
+    }
+}
