@@ -18325,6 +18325,23 @@
         }
       }
     },
+    "这次没有打开备份。请等当前操作结束，再从「文件」重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The backup wasn’t opened. Wait for the current task to finish, then try again from Files."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次未開啟備份。請等目前操作結束，再從「檔案」重試。"
+          }
+        }
+      }
+    },
     "这次导入未完成。请在当前笔记重新选择文件。": {
       "extractionState": "manual",
       "localizations": {
