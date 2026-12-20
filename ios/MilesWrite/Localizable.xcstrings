@@ -8869,6 +8869,38 @@
         }
       }
     },
+    "最新输入还未确认保存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The latest input hasn’t been saved yet"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新輸入尚未確認儲存"
+          }
+        }
+      }
+    },
+    "保留已保存的草稿并离开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave With Saved Draft"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保留已儲存的草稿並離開"
+          }
+        }
+      }
+    },
     "待确认": {
       "extractionState": "manual",
       "localizations": {

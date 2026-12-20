@@ -556,6 +556,8 @@ struct TutorCardReview: View {
     @State private var input = QuestionReviewInput()
     @State private var attempt = ""
     @State private var inputStillFinishing = false
+    @State private var offerLeavingWithSavedDraft = false
+    @State private var pendingDeparture: (@MainActor () -> Void)?
     @State private var inkPending = false
     @State private var keyboardComposing = false
     @State private var photos = [QuestionPicture]()
@@ -599,6 +601,12 @@ struct TutorCardReview: View {
         .onChange(of: account.generation) { _, next in if let openedGeneration, next != openedGeneration { revokeDraft() } }
         .onReceive(account.$workspaceLocked) { locked in if locked { revokeDraft() } }
         .accessibilityAction(.escape) { requestDeparture(close) }
+        .alert("最新输入还未确认保存", isPresented: $offerLeavingWithSavedDraft) {
+            Button("取消", role: .cancel) { pendingDeparture = nil }
+            Button("保留已保存的草稿并离开") { leaveWithSavedDraft() }
+        } message: {
+            Text("请先完成当前输入，再试一次。")
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
             revokeDraft()
         }
@@ -849,6 +857,8 @@ struct TutorCardReview: View {
         let ticket = draftTicket
         draftTicket = nil
         input.redact()
+        offerLeavingWithSavedDraft = false
+        pendingDeparture = nil
         keyboardComposing = false
         inkPending = false
         attempt = ""
@@ -865,11 +875,42 @@ struct TutorCardReview: View {
         guard !leavingDraft, !requestingGrade else { return }
         // A failed read never enabled editing, so leaving cannot overwrite it.
         guard let ticket = draftTicket, mayUseDraft else { action(); return }
-        guard prepareInputForCheckpoint() else { return }
+        guard prepareInputForCheckpoint() else {
+            // A no-op or interrupted native sequence might not deliver another
+            // drawing update. Offer an explicit safe exit without authorizing a grade.
+            if input.canLeaveWithPreviousDraft {
+                pendingDeparture = action
+                offerLeavingWithSavedDraft = true
+            }
+            return
+        }
         leavingDraft = true
         Task {
             defer { leavingDraft = false }
             if await settleLatestDraft(ticket) { action() }
+        }
+    }
+
+    private func leaveWithSavedDraft() {
+        guard let action = pendingDeparture else { return }
+        pendingDeparture = nil
+        guard let ticket = draftTicket, mayUseDraft, !requestingGrade, !leavingDraft else { return }
+        if input.canFinishInk {
+            requestDeparture(action)
+            return
+        }
+        guard input.canLeaveWithPreviousDraft else { return }
+        draftDelay?.cancel()
+        draftDelay = nil
+        leavingDraft = true
+        Task {
+            defer { leavingDraft = false }
+            // Allow already admitted earlier snapshots to finish. Never replace
+            // them with unconfirmed input, clear the durable draft, or reuse a stale route.
+            await QuestionReviewDraftWrites.wait(for: draftRoute)
+            guard mayUseDraft, draftTicket == ticket else { return }
+            revokeDraft()
+            action()
         }
     }
 
@@ -918,15 +959,24 @@ final class QuestionReviewInput {
     fileprivate weak var textView: UITextView?
     private enum Ink { case idle, usingTool, waitingForFinalChange }
     private var ink = Ink.idle
+    private var expectedStrokeCount = 0
 
     var usingInk: Bool { ink == .usingTool }
     var canFinishInk: Bool { ink == .idle }
+    var canLeaveWithPreviousDraft: Bool { ink == .waitingForFinalChange }
     var canCheckpoint: Bool { canFinishInk && textView?.markedTextRange == nil }
 
-    func beganInk() { ink = .usingTool }
+    func beganInk(strokeCount: Int) {
+        // A late update from one stroke must not make a following stroke look done.
+        expectedStrokeCount = max(strokeCount, canLeaveWithPreviousDraft ? expectedStrokeCount : 0) + 1
+        ink = .usingTool
+    }
+
     func endedInk() { if ink == .usingTool { ink = .waitingForFinalChange } }
     func cancelledInk() { ink = .idle }
-    func inkChanged() { if !usingInk { ink = .idle } }
+    func inkChanged(strokeCount: Int) {
+        if ink == .waitingForFinalChange && strokeCount >= expectedStrokeCount { ink = .idle }
+    }
     func clearInk() { if !usingInk { ink = .idle } }
 
     fileprivate func finishText(fallback: String) -> String? {
@@ -938,7 +988,7 @@ final class QuestionReviewInput {
     }
 
     fileprivate func redact() {
-        clearInk()
+        cancelledInk()
         textView?.resignFirstResponder()
         textView?.text = ""
     }
@@ -978,6 +1028,13 @@ private struct QuestionReviewAnswer: UIViewRepresentable {
         }
 
         func updatePlaceholder() { placeholder.isHidden = !((text ?? "").isEmpty) }
+
+        func permitEditing(_ enabled: Bool) {
+            if isEditable != enabled { isEditable = enabled }
+            if isSelectable != enabled { isSelectable = enabled }
+            if enabled { accessibilityTraits.remove(.notEnabled) }
+            else { accessibilityTraits.insert(.notEnabled) }
+        }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
@@ -1011,7 +1068,7 @@ private struct QuestionReviewAnswer: UIViewRepresentable {
         let view = Entry()
         view.prepare()
         view.text = text
-        view.isEditable = editable
+        view.permitEditing(editable)
         view.updatePlaceholder()
         view.delegate = context.coordinator
         input.textView = view
@@ -1021,7 +1078,7 @@ private struct QuestionReviewAnswer: UIViewRepresentable {
     func updateUIView(_ view: Entry, context: Context) {
         context.coordinator.text = $text
         context.coordinator.composing = $composing
-        if view.isEditable != editable { view.isEditable = editable }
+        view.permitEditing(editable)
         if !view.isFirstResponder, view.markedTextRange == nil, view.text != text { view.text = text }
         view.updatePlaceholder()
     }
@@ -1052,7 +1109,7 @@ private struct QuestionScratch: UIViewRepresentable {
         }
 
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-            input.beganInk()
+            input.beganInk(strokeCount: canvasView.drawing.strokes.count)
             pending.wrappedValue = true
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) { input.endedInk() }
@@ -1066,9 +1123,10 @@ private struct QuestionScratch: UIViewRepresentable {
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-            canvasView.accessibilityValue = String(canvasView.drawing.strokes.count)
+            let count = canvasView.drawing.strokes.count
+            canvasView.accessibilityValue = String(count)
             // Touch-up is not the final PencilKit drawing update.
-            input.inkChanged()
+            input.inkChanged(strokeCount: count)
             if input.canFinishInk {
                 pending.wrappedValue = false
                 didFinishEdit()
