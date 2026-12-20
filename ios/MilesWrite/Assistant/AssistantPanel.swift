@@ -251,7 +251,7 @@ struct AssistantPanel: View {
         }
         .sheet(isPresented: $showCapture) { captureSheet }
         .sheet(item: $practiceSheet) { page in
-            TutorMistakeBook(page: page, library: library, locate: locateSearch, compose: { message = $0 })
+            TutorMistakeBook(page: page, library: library, account: account, locate: locateSearch, compose: { message = $0 })
         }
         .sheet(item: $handout) { draft in
             TutorStudio(answer: draft.turn.answer, output: draft.turn.output, diagram: draft.turn.diagram) { items in
