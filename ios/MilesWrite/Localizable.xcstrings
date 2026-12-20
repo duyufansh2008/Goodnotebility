@@ -18359,6 +18359,23 @@
         }
       }
     },
+    "正在生成整本 PDF…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing the full notebook PDF…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在產生整本 PDF…"
+          }
+        }
+      }
+    },
     "正在处理…": {
       "extractionState": "manual",
       "localizations": {

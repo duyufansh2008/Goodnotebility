@@ -23,9 +23,64 @@ enum ExternalEditableBackupAdmission: Equatable {
     }
 }
 
+struct NotebookPDFExportTicket: Equatable {
+    let id = UUID()
+    let book: UUID
+    let directory: URL
+    let workspace: String
+    let generation: UInt64
+    let canvas: String
+}
+
+struct NotebookPDFExportProgress {
+    let ticket: NotebookPDFExportTicket
+    let total: Int
+    var completed = 0
+}
+
 enum NotebookPDFExport {
     case notebook(NotePages)
     case attachment(BoardBlock)
+
+    struct Prepared {
+        let directory: URL
+        let url: URL
+    }
+
+    @MainActor
+    static func prepareNotebook(_ scene: Board, pages: NotePages, job: UUID, title: String,
+                                parent: URL = FileManager.default.temporaryDirectory,
+                                check: () throws -> Void, completed: (Int) -> Void) async throws -> Prepared {
+        // Show progress and accept cancellation before grouping the snapshot.
+        await NoteRenderer.yieldPDFEventTurn()
+        try Task.checkCancellation()
+        try check()
+        let manager = FileManager.default
+        let directory = parent.appending(path: job.uuidString, directoryHint: .isDirectory)
+        // No other share uses this job directory before it has a final PDF.
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false,
+                                    attributes: [.protectionKey: FileProtectionType.completeUnlessOpen,
+                                                 .posixPermissions: 0o700])
+        var keep = false
+        defer { if !keep { try? manager.removeItem(at: directory) } }
+        let draft = directory.appending(path: UUID().uuidString + ".pdf")
+        try Data().write(to: draft, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+        let renderer = NoteRenderer(scene, pages: pages)
+        try await renderer.writePDFPages(to: draft, check: check, completed: completed)
+        try Task.checkCancellation()
+        try check()
+        guard CGPDFDocument(draft as CFURL)?.numberOfPages == pages.sheets.count else {
+            throw DocumentError.invalid
+        }
+        try manager.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: draft.path)
+        let name = title.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
+        let url = directory.appending(path: String(name.prefix(50)) + ".pdf")
+        try manager.moveItem(at: draft, to: url)
+        try Task.checkCancellation()
+        try check()
+        keep = true
+        return Prepared(directory: directory, url: url)
+    }
 
     private struct ScopeMissing: LocalizedError {
         var errorDescription: String? {
@@ -795,17 +850,7 @@ extension WritingDesk {
             let scene = board.scene
             switch scope {
             case let .notebook(pages):
-                try shareFile("pdf") { url in
-                    let manager = FileManager.default
-                    let draft = url.deletingLastPathComponent().appending(path: UUID().uuidString + ".pdf")
-                    defer { try? manager.removeItem(at: draft) }
-                    // Render to a protected draft; do not present partial bytes
-                    // on interruption or use an unprotected intermediate file.
-                    try Data().write(to: draft, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
-                    try NoteRenderer(scene, pages: pages).writePDF(to: draft)
-                    try manager.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: draft.path)
-                    try manager.moveItem(at: draft, to: url)
-                }
+                beginNotebookPDFExport(scene, pages: pages)
             case let .attachment(item):
                 try shareFile("pdf") { url in
                     let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
@@ -814,6 +859,63 @@ extension WritingDesk {
                 }
             }
         }
+    }
+
+    private func beginNotebookPDFExport(_ scene: Board, pages: NotePages) {
+        guard !busy, notebookPDFExport == nil else { return }
+        let ticket = NotebookPDFExportTicket(book: book.id, directory: book.directory,
+                                              workspace: library.workspace, generation: account.generation,
+                                              canvas: library.canvasID)
+        guard ownsNotebookPDFExport(ticket) else { return }
+        let title = book.name
+        notebookPDFExport = NotebookPDFExportProgress(ticket: ticket, total: pages.sheets.count)
+        busy = true
+        notebookPDFExportTask = Task { @MainActor in
+            var unpublished: NotebookPDFExport.Prepared?
+            defer {
+                if let unpublished { try? FileManager.default.removeItem(at: unpublished.directory) }
+                if notebookPDFExport?.ticket == ticket {
+                    notebookPDFExport = nil
+                    notebookPDFExportTask = nil
+                    busy = false
+                }
+            }
+            func check() throws {
+                try Task.checkCancellation()
+                guard notebookPDFExport?.ticket == ticket, ownsNotebookPDFExport(ticket) else {
+                    throw CancellationError()
+                }
+            }
+            do {
+                let prepared = try await NotebookPDFExport.prepareNotebook(scene, pages: pages, job: ticket.id,
+                                                                          title: title, check: check) { count in
+                    guard notebookPDFExport?.ticket == ticket else { return }
+                    notebookPDFExport?.completed = count
+                }
+                unpublished = prepared
+                try check()
+                // Adopt only this completed job into the existing share sheet
+                // and its cleanup. No progress view has a partial URL to share.
+                sharingFolder = prepared.directory.lastPathComponent
+                sharing = prepared.url
+                panel = .share
+                unpublished = nil
+            } catch is CancellationError {
+                // The job-specific staging directory is cleaned at the owner.
+            } catch {
+                if notebookPDFExport?.ticket == ticket, ownsNotebookPDFExport(ticket) {
+                    board.issue = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func cancelNotebookPDFExport() {
+        guard notebookPDFExport != nil else { return }
+        notebookPDFExport = nil
+        notebookPDFExportTask?.cancel()
+        notebookPDFExportTask = nil
+        busy = false
     }
 
     func share(_ ext: String, _ create: () throws -> Data) {

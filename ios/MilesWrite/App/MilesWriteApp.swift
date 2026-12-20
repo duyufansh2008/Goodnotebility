@@ -415,6 +415,8 @@ struct WritingDesk: View {
     @State var pending = BoardBlock(kind: .text)
     @State var confirmLessonExport = false
     @State var sharing: URL?
+    @State var notebookPDFExport: NotebookPDFExportProgress?
+    @State var notebookPDFExportTask: Task<Void, Never>?
     @State var reading = false
     private struct ReaderTicket: Equatable {
         let id = UUID()
@@ -457,6 +459,16 @@ struct WritingDesk: View {
         pending = try board.beginReading(item)
         readerTicket = ReaderTicket(workspace: library.workspace, generation: account.generation, file: book.store.url)
         reading = true
+    }
+
+    func ownsNotebookPDFExport(_ ticket: NotebookPDFExportTicket) -> Bool {
+        phase == .active && UIApplication.shared.isProtectedDataAvailable &&
+            !account.workspaceLocked && library.workspaceIsReadable &&
+            ticket.workspace == library.workspace && ticket.workspace == account.intendedWorkspaceKey &&
+            ticket.generation == account.generation && openingOwner() == ticket.generation &&
+            ticket.canvas == library.canvasID && ticket.book == book.id && ticket.directory == book.directory &&
+            ticket.book == library.current.id && ticket.directory == library.current.directory &&
+            board.ready && !showLibrary && panel == nil && sharing == nil
     }
 
     private func ownsReader(_ ticket: ReaderTicket?) -> Bool {
@@ -661,18 +673,35 @@ struct WritingDesk: View {
                 board.cancelOpeningWindow()
                 board.viewIfLoaded?.setNeedsLayout()
                 cancelFileBackup()
+                cancelNotebookPDFExport()
                 discardPendingPDFPages()
                 closeUnownedReader()
             }
-            .onChange(of: library.canvasID) { _, _ in discardPendingPDFPages() }
+            .onChange(of: library.canvasID) { _, _ in
+                discardPendingPDFPages()
+                cancelNotebookPDFExport()
+            }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
             .onChange(of: library.workspace) { _, _ in closeUnownedReader() }
-            .onChange(of: library.workspaceIsReadable) { _, _ in closeUnownedReader() }
+            .onChange(of: library.workspaceIsReadable) { _, readable in
+                closeUnownedReader()
+                if !readable { cancelNotebookPDFExport() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
+                            .receive(on: RunLoop.main)) { _ in
+                cancelNotebookPDFExport()
+            }
             .onReceive(library.$current) { current in
-                if current.id != book.id || current.directory != book.directory { cancelDeskFileImport() }
+                if current.id != book.id || current.directory != book.directory {
+                    cancelDeskFileImport()
+                    cancelNotebookPDFExport()
+                }
             }
             .onChange(of: showLibrary) { _, showing in
-                if showing { cancelDeskFileImport() }
+                if showing {
+                    cancelDeskFileImport()
+                    cancelNotebookPDFExport()
+                }
             }
             .onChange(of: account.workspaceLocked) { _, locked in
                 board.cancelOpeningWindow()
@@ -681,6 +710,7 @@ struct WritingDesk: View {
                     liveNavigation = nil
                     board.finishCanvasText()
                     cancelFileBackup()
+                    cancelNotebookPDFExport()
                     OfflineMaintenance.cancel()
                     graphLaunch = nil
                     showQuestions = false
@@ -805,6 +835,7 @@ struct WritingDesk: View {
                     if account.usesApple { Task { await account.validateAppleCredential() } }
                 } else {
                     liveNavigation = nil
+                    cancelNotebookPDFExport()
                     board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()
                 }
                 if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
@@ -934,6 +965,7 @@ struct WritingDesk: View {
             board.finishCanvasText()
             board.voice.leave()
             cancelFileBackup()
+            cancelNotebookPDFExport()
             // A compact system file sheet can cover the editor; accepting its result is not leaving the note.
             if panel != .importFile && fileImportSelection == nil { cancelDeskFileImport() }
         }
@@ -959,7 +991,24 @@ struct WritingDesk: View {
         .background { if permitsCollapsedTutorToolKeys { collapsedToolShortcuts } }
         .statusBarHidden(true)
         .overlay {
-            if busy && pendingPDFPages == nil { ProgressView("正在处理…").padding(20).deskMaterial() }
+            if let export = notebookPDFExport {
+                VStack(alignment: .leading, spacing: 12) {
+                    ProgressView("正在生成整本 PDF…", value: Double(export.completed), total: Double(export.total))
+                        .accessibilityIdentifier("notebook-pdf-preparing")
+                    Button(role: .cancel, action: cancelNotebookPDFExport) {
+                        Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("notebook-pdf-cancel")
+                }
+                .padding(20)
+                .frame(maxWidth: 350)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                .padding(.horizontal, 20)
+                .accessibilityElement(children: .contain)
+            } else if busy && pendingPDFPages == nil {
+                ProgressView("正在处理…").padding(20).deskMaterial()
+            }
         }
         .tint(accent)
     }
