@@ -505,7 +505,10 @@ struct QuestionBoard: View {
                             .frame(width: 44, height: 44)
                             .foregroundStyle(board.instrument == item ? Color.accentColor : Color.primary)
                             .background(board.instrument == item ? Color.accentColor.opacity(0.12) : Color.clear, in: Circle())
-                    }.accessibilityLabel(LocalizedStringKey(item.rawValue))
+                    }
+                    .accessibilityLabel(LocalizedStringKey(item.rawValue))
+                    .accessibilityIdentifier("questions-tool-" + item.web)
+                    .accessibilityAddTraits(board.instrument == item ? .isSelected : [])
                 }
                 Button { finger.toggle() } label: {
                     Image(systemName: finger ? "hand.draw.fill" : "hand.draw")
