@@ -394,11 +394,11 @@ extension HomeTests {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         let question = "Review \(Int.random(in: 100000...999999)): 7 plus 11"
-        let answer = "7 + 11"
-        let finalAnswer = answer + " = 18"
+        let answer = "1"
+        let finalAnswer = "18"
         let entry = app.buttons["library-questions"].firstMatch
         let add = app.buttons["questions-add"].firstMatch
-        let reviewText = app.descendants(matching: .any)["question-review-attempt"].firstMatch
+        let reviewText = app.textViews["question-review-attempt"].firstMatch
         let scratch = app.descendants(matching: .any)["question-review-scratch"].firstMatch
         let reveal = app.buttons["question-reveal"].firstMatch
 
@@ -417,6 +417,31 @@ extension HomeTests {
             XCTAssertTrue(reviewText.becomesEnabled(within: 8))
         }
 
+        // Use the real software keyboard. The simulator exposes this UIKit
+        // TextView as focused but XCTest's TextView.typeText cannot route to it.
+        func enterReviewDigit(_ digit: String, expecting value: String) {
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            let key = keyboard.keys[digit].firstMatch
+            if !key.isHittable {
+                let numbers = keyboard.keys["more"].firstMatch
+                XCTAssertTrue(numbers.becomesHittable(within: 4))
+                numbers.tap()
+            }
+            XCTAssertTrue(key.becomesHittable(within: 5))
+            key.tap()
+            XCTAssertTrue(reviewText.hasValue(value, within: 5), "The actual card answer must receive the key")
+        }
+
+        func hideReviewKeyboard() {
+            let keyboard = app.keyboards.firstMatch
+            guard keyboard.exists else { return }
+            let hide = keyboard.buttons["隐藏键盘"].firstMatch
+            XCTAssertTrue(hide.becomesHittable(within: 5))
+            hide.tap()
+            XCTAssertTrue(keyboard.wait(for: \.exists, toEqual: false, timeout: 5))
+        }
+
         app.launch()
         openBoard()
         add.tap()
@@ -428,9 +453,10 @@ extension HomeTests {
         XCTAssertTrue(add.becomesHittable(within: 8))
         openExactCard()
 
+        XCTAssertTrue(reviewText.becomesHittable(within: 6))
         reviewText.tap()
-        reviewText.typeText(answer)
-        if app.keyboards.firstMatch.exists { app.swipeUp() }
+        enterReviewDigit("1", expecting: answer)
+        hideReviewKeyboard()
         if !scratch.isHittable || scratch.frame.maxY > app.frame.maxY { app.swipeUp() }
         XCTAssertTrue(scratch.becomesHittable(within: 8))
         XCTAssertTrue(scratch.hasValue("0", within: 4))
@@ -446,11 +472,13 @@ extension HomeTests {
         if !reviewText.isHittable { app.swipeDown() }
         XCTAssertTrue(reviewText.becomesHittable(within: 6))
         reviewText.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.30)).tap()
-        reviewText.typeText(" = 18")
-        if app.keyboards.firstMatch.exists { app.swipeUp() }
+        enterReviewDigit("8", expecting: finalAnswer)
+        hideReviewKeyboard()
+        XCTAssertTrue(scratch.becomesHittable(within: 8))
         scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.64)).press(forDuration: 0.08,
             thenDragTo: scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.69)))
         close.tap()
+        XCTAssertTrue(close.wait(for: \.exists, toEqual: false, timeout: 8), "The reviewed card must actually close")
         openExactCard()
         XCTAssertTrue(reviewText.hasValue(finalAnswer, within: 6))
         XCTAssertTrue(scratch.hasValue("2", within: 6))
