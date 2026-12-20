@@ -1,7 +1,7 @@
 name: iOS 自动批量回归
 on:
   workflow_run:
-    workflows: [Goodnotebility iOS]
+    workflows: [Goodnotebility iOS, 核对合并请求说明]
     types: [completed]
   schedule:
     - cron: '2-57/5 * * * *'
@@ -12,10 +12,11 @@ on:
         type: boolean
         default: true
 
-# Each invocation reads ALL pending tickets. Replacing an older waiting tick
-# cannot drop a PR. Never cancel an active batch when a new one is queued.
+# Keep wakeups for the next batches when more than four tickets arrive.
+# Each run re-reads pending tickets after the previous run publishes.
 concurrency:
   group: ios-automatic-batch
+  queue: max
   cancel-in-progress: false
 
 permissions:
@@ -36,16 +37,19 @@ jobs:
       github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       (vars.MILES_AUTO_BATCH == 'true' || (github.event_name == 'workflow_dispatch' && inputs.inspect)) &&
-      (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))
+      (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      ((github.event.workflow_run.name == 'Goodnotebility iOS' && github.event.workflow_run.event == 'pull_request') ||
+      (github.event.workflow_run.name == '核对合并请求说明' &&
+      (github.event.workflow_run.event == 'pull_request_target' || github.event.workflow_run.event == 'workflow_dispatch')))))
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 5
     outputs:
       batch: ${{ steps.queue.outputs.batch }}
     steps:
-      - name: 定时唤醒时先查待处理状态，空队列不下载仓库
+      - name: 自动唤醒时先查待处理状态，空队列不下载仓库
         id: probe
-        if: github.event_name == 'schedule'
+        if: github.event_name != 'workflow_dispatch'
         working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}
