@@ -273,7 +273,7 @@ class AutomaticTests(unittest.TestCase):
             git("config", "user.email", "fixture@invalid")
             notes = root / "ios/CHANGELOG.md"
             notes.parent.mkdir()
-            sections = [f"## Section {n}\n" for n in range(1, 5)]
+            sections = [f"## Section {n}\n" for n in range(1, 6)]
             notes.write_text("".join(sections))
             git("add", ".")
             git("commit", "-qm", "base")
