@@ -2455,3 +2455,20 @@ extension BoardTests {
         XCTAssertEqual(try staged.load().blocks.first?.recording?.clips.first?.audio, bytes)
     }
 }
+
+extension BoardTests {
+    @MainActor
+    func testAccessibleRecordingCommandsBindToTheTakeAndAdvertisedAction() {
+        let one = "synthetic-take-one", two = "synthetic-take-two"
+        for action: RecordingSession.ActiveCommand in [.pause, .resume, .mark, .finish] {
+            XCTAssertFalse(RecordingSession.accepts(action, for: one, active: nil, paused: false))
+            XCTAssertFalse(RecordingSession.accepts(action, for: one, active: two, paused: true))
+        }
+        XCTAssertTrue(RecordingSession.accepts(.mark, for: one, active: one, paused: true))
+        XCTAssertTrue(RecordingSession.accepts(.finish, for: one, active: one, paused: false))
+        XCTAssertTrue(RecordingSession.accepts(.pause, for: one, active: one, paused: false))
+        XCTAssertFalse(RecordingSession.accepts(.pause, for: one, active: one, paused: true))
+        XCTAssertTrue(RecordingSession.accepts(.resume, for: one, active: one, paused: true))
+        XCTAssertFalse(RecordingSession.accepts(.resume, for: one, active: one, paused: false))
+    }
+}

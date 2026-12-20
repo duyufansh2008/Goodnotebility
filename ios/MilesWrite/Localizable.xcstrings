@@ -14588,6 +14588,22 @@
         }
       }
     },
+    "暂停录音": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause recording"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫停錄音"
+          }
+        }
+      }
+    },
     "暂停或继续": {
       "localizations": {
         "en": {

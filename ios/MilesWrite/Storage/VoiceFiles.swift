@@ -26,6 +26,17 @@ struct VoicePreferences: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(String(localized: "录音与转写")).font(.headline)
                 .onAppear { interrupted = voice.interruptedFiles }
+            if let take = voice.activeTakeForControls {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 12) {
+                        LiveRecordingCommands(voice: voice, take: take, paused: voice.paused)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(.borderless)
+                } label: {
+                    if voice.paused { Text("已暂停") } else { Text("正在录音") }
+                }
+            }
             if !interrupted.isEmpty {
                 DisclosureGroup("中断的原始录音") {
                     Text(String(localized: "这些片段可能无法播放，可导出原文件尝试恢复。")).font(.footnote).foregroundStyle(.secondary)
