@@ -20,7 +20,7 @@ query ($cursor: String) {
     pullRequests(states:OPEN,baseRefName:"main",first:50,after:$cursor) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title headRefName updatedAt isDraft baseRefOid headRefOid author {login}
+        number title headRefName updatedAt isDraft baseRef {target{oid}} baseRefOid headRefOid author {login}
         headRepository { nameWithOwner } reviewDecision mergeable mergeStateStatus
         labels(first:50) {nodes{name} pageInfo{hasNextPage}}
         files(first:13) {nodes{path} pageInfo{hasNextPage}}
@@ -36,9 +36,12 @@ query ($cursor: String) {
 """
 
 
-def entry(pr, base, *, published=None):
+def entry(pr, base, *, published=None, rebuild=False):
     n, head = pr["number"], pr["headRefOid"]
-    if (pr["isDraft"] or pr["baseRefOid"] != base or pr["reviewDecision"] == "CHANGES_REQUESTED"
+    stale = pr["baseRefOid"] != base
+    if stale and (not rebuild or ((pr.get("baseRef") or {}).get("target") or {}).get("oid") != base):
+        return None
+    if (pr["isDraft"] or pr["reviewDecision"] == "CHANGES_REQUESTED"
             or (pr["headRepository"] or {}).get("nameWithOwner") != REPO
             or (pr["author"] or {}).get("login") != REPO.split("/")[0]):
         return None
@@ -54,7 +57,7 @@ def entry(pr, base, *, published=None):
         return None
     merge = pr["potentialMergeCommit"]
     if (pr["mergeable"] != "MERGEABLE" or not merge or merge["parents"]["totalCount"] != 2
-            or [p["oid"] for p in merge["parents"]["nodes"]] != [base, head]):
+            or [p["oid"] for p in merge["parents"]["nodes"]] != [pr["baseRefOid"], head]):
         print(f"#{n} 等待当前主线的无冲突合并快照", file=sys.stderr)
         return None
     files = {item["path"] for item in pr["files"]["nodes"]}
@@ -65,7 +68,8 @@ def entry(pr, base, *, published=None):
     return dict(pr=n, head=oid(head), ticket=ticket["id"],
                 time=int(dt.datetime.fromisoformat(ticket["createdAt"].replace("Z", "+00:00")).timestamp()),
                 solo=pr["labels"]["pageInfo"]["hasNextPage"] or urgent(pr["title"], pr["headRefName"], labels),
-                paths=sorted(files - NOTES), tree=oid(merge["tree"]["oid"]), merge=oid(merge["oid"]))
+                paths=sorted(files - NOTES), tree=None if stale else oid(merge["tree"]["oid"]),
+                merge=None if stale else oid(merge["oid"]))
 
 
 class BaselineChanged(Exception):
@@ -93,11 +97,16 @@ def snapshot(base):
 
 
 def ready(base, rows):
-    return {n: item for n, pr in rows.items() if (item := entry(pr, base))}
+    return {n: item for n, pr in rows.items() if (item := entry(pr, base, rebuild=True))}
 
 
-def pending(base):
-    return ready(base, snapshot(base))
+def matches(row, base, member, *, published=None):
+    current = entry(row, base, rebuild=True, published=published)
+    if not current or not all(current[k] == member[k] for k in ("head", "pr", "ticket", "paths", "solo")):
+        return False
+    # If GitHub refreshed a stale preview mid-flight, the new tree must agree.
+    # Native composition independently recomputes the tree from the pinned IDs.
+    return current["tree"] == member["tree"] or (current["tree"] is None and member["merge"] is None)
 
 
 def choose(items):

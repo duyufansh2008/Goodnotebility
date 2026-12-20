@@ -244,7 +244,8 @@ jobs:
         env:
           MILES_CAS: ${{ vars.MILES_DISABLE_CAS != 'true' }}
           MILES_LOW_PRIORITY_DEVICE: '1'
-        run: ios/ci/package.sh verify
+        working-directory: ios
+        run: python3 -B ci/native_slot.py device
       - if: always() && env.MILES_OUTPUT_LEDGER != ''
         run: bash tools/ci/mac-cache.sh cleanup
 

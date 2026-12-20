@@ -85,9 +85,9 @@ class AutomaticTests(unittest.TestCase):
 
     def test_no_green_on_new_head_or_new_queue_ticket(self):
         for changed in (dict(head="a"*40), dict(ticket="new")):
-            with patch.object(batch_queue, "entry", return_value=dict(item(1), **changed)), \
+            with patch.object(batch_queue, "entry", return_value=dict(dict(item(1), ticket="old"), **changed)), \
                     patch.object(integration, "ticket", return_value={}), patch.object(subprocess, "run") as write:
-                order = dict(id="a", run=1, members=[item(1)], trees=["b"*40])
+                order = dict(id="a", run=1, members=[dict(item(1), ticket="old")], trees=["b"*40])
                 self.assertFalse(integration.publish("f"*40, {1: dict(headRefOid=item(1)["head"])}, order,
                     dict(id="a", passed=[1], trees=["b"*40], tree="b"*40)))
                 write.assert_not_called()

@@ -82,13 +82,14 @@ def trusted(run):
                     for k in ("repository", "head_repository")))
 
 
-def previous():
+def previous(parent=None):
     # Filter by the producer and the exact attempt. A successful select, or an
     # artifact from a PR, can never stand in for a successful native job.
-    for item in read(f"actions/artifacts?name={PLAN}&per_page=10")["artifacts"]:
+    endpoint = f"actions/runs/{int(parent)}/artifacts?name={PLAN}" if parent else f"actions/artifacts?name={PLAN}&per_page=10"
+    for item in read(endpoint)["artifacts"]:
         if item["expired"]:
             continue
-        rid = int(item["workflow_run"]["id"])
+        rid = int(parent or item["workflow_run"]["id"])
         run = read(f"actions/runs/{rid}")
         if not trusted(run):
             continue
@@ -112,6 +113,8 @@ def previous():
              and job["head_sha"] == order["base"], "native identity changed")
         artifact, = read(f"actions/runs/{rid}/artifacts?name={RESULT}")["artifacts"]
         verdict = load_artifact(artifact, RESULT)
+        if order.get("parent") and "Upload exact full auto-batch receipt" not in passed:
+            return order, None, "invalidated"
         current = read(f"actions/runs/{rid}")
         need(trusted(current) and current["run_attempt"] == order["attempt"]
              and current["head_sha"] == order["base"], "attempt changed")
@@ -165,6 +168,8 @@ def evaluate(base, rows, prior, get=read):
     members, trees = group(order, verdict)
     record = dict(state=state, id=order["id"], run=order["run"], base=order["base"],
                   members=order["members"], trees=trees, result=verdict, order=[m["pr"] for m in members])
+    if order.get("parent"):
+        record["parent"] = order["parent"]
     if not members or state in ("invalidated", "failed"):
         return dict(record, reason="no_verified_group")
     count = landed(base, order["base"], members, trees, get)
@@ -183,14 +188,17 @@ def evaluate(base, rows, prior, get=read):
         if not done and status.get("id") != member["ticket"]:
             return dict(record, state="invalidated", reason="ticket_replaced")
         published &= done
+        if row["baseRefOid"] != base and done:
+            return dict(record, state="waiting", reason="preview_pending")
         if row["mergeable"] == "UNKNOWN" or not row["potentialMergeCommit"] and row["mergeable"] != "CONFLICTING":
             return dict(record, state="waiting", reason="preview_pending")
-        item = queue.entry(row, base, published=RUNS + str(order["run"]))
+        item = queue.entry(row, base, published=RUNS + str(order["run"]), rebuild=True)
         if (not item or item["solo"] != member["solo"] or item["paths"] != member["paths"]
-                or (not count and item["tree"] != member["tree"])):
+                or (not count and item["tree"] is not None and item["tree"] != member["tree"])):
             return dict(record, state="invalidated", reason="scope_review_or_conflict")
     following = members[count]["pr"]
-    if queue.entry(rows[following], base, published=RUNS + str(order["run"]))["tree"] != trees[count]:
+    preview = queue.entry(rows[following], base, published=RUNS + str(order["run"]), rebuild=True)
+    if preview["tree"] is not None and preview["tree"] != trees[count]:
         return dict(record, state="invalidated", reason="unexpected_prefix_tree")
     if state == "verified" and published:
         record.update(state="integrating" if count else "awaiting_merge", next_pr=following,
@@ -213,9 +221,9 @@ def publish(base, rows, order, verdict):
         status = ticket(row)
         state = "success" if ok else "failure"
         if status.get("targetUrl") == RUNS + str(run) and status.get("state") == state.upper():
-            if not ok or queue.entry(row, base, published=RUNS + str(run)):
+            if not ok or queue.entry(row, base, published=RUNS + str(run), rebuild=True):
                 continue
-        if queue.entry(row, base) != member:
+        if not queue.matches(row, base, member):
             return False
         message = (f"离线回归与设备验证通过 {numbers} · main {base[:9]} · 树 {trees[-1][:9]}"
                    if ok else "批次验证失败，请查阅分组记录后修正")
@@ -228,22 +236,155 @@ def publish(base, rows, order, verdict):
     return True
 
 
+def resources():
+    """Observe assignments and waiting jobs without requiring runner-admin permissions."""
+    jobs, observed = [], set()
+    for status in ("in_progress", "queued"):
+        page = read("actions/runs?status=" + status + "&per_page=50")
+        need(page["total_count"] <= 50, "incomplete workflow list")
+        for run in page["workflow_runs"]:
+            if (run["id"] in observed or not run["path"].startswith(".github/workflows/ios")
+                    or (run["head_repository"] or {}).get("full_name") != REPO):
+                continue
+            observed.add(run["id"])
+            batch = read(f"actions/runs/{int(run['id'])}/attempts/{int(run['run_attempt'])}/jobs?per_page=100")
+            need(batch["total_count"] == len(batch["jobs"]), "incomplete job list")
+            for job in batch["jobs"]:
+                labels = sorted(set(job.get("labels", [])) & {"miles-ci", "miles-simulator", "miles-sim-1", "miles-sim-2"})
+                if labels and job["status"] in {"queued", "waiting", "in_progress", "pending"}:
+                    jobs.append(dict(run=run["id"], attempt=run["run_attempt"], job=job["id"], task=job["name"],
+                                     labels=labels, runner_id=job.get("runner_id"), status=job["status"],
+                                     queued_at=job["created_at"], started_at=job["started_at"]))
+    return jobs
+
+
+def next_step(record, rows):
+    n = record.get("next_pr")
+    if n is None:
+        return None
+    row = rows[n]
+    return dict(pr=n, head=row["headRefOid"], tree=record["expected_tree"],
+                preview=row["potentialMergeCommit"]["oid"], review=row["reviewDecision"],
+                action="review" if row["mergeStateStatus"] != "CLEAN" or row["reviewDecision"] not in (
+                    "APPROVED", None) else "confirm_authorization")
+
+
+def extend(record, selected, rows, base):
+    """One extra group at most. Only cumulative product-only trees qualify for offline_gate."""
+    if (os.environ.get("LOOKAHEAD") != "true" or record["state"] != "awaiting_merge"
+            or record["base"] != base or not selected or selected[0]["solo"] or record.get("parent")
+            or len(record["order"]) != len(record["members"]) or len(record["order"]) >= 4):
+        return []
+    prefix = [queue.entry(rows[n], base, published=RUNS + str(record["run"])) for n in record["order"]]
+    if any(not m or m["solo"] or rows[m["pr"]]["mergeStateStatus"] != "CLEAN"
+           or rows[m["pr"]]["reviewDecision"] not in (None, "APPROVED") for m in prefix):
+        return []
+    group = []
+    for m in prefix + selected:
+        if (any(not path.startswith("ios/MilesWrite/") for path in m["paths"])
+                or any(m["head"] == old["head"] or set(m["paths"]).intersection(old["paths"]) for old in group)):
+            if m in prefix:
+                return []
+            continue
+        group.append(m)
+        if len(group) == 4:
+            break
+    return group if len(group) > len(prefix) else []
+
+
+
+def legacy(base, rows, exclude):
+    """Only migrate a current ticket from an older, trusted workflow on a different base."""
+    changed = False
+    for n, row in rows.items():
+        t = ticket(row)
+        url = t.get("targetUrl") or ""
+        if (n in exclude or t.get("state") != "SUCCESS"
+                or not (t.get("description") or "").startswith("离线回归与设备验证通过 ")
+                or not queue.entry(row, base, published=url, rebuild=True)):
+            continue
+        run = read("actions/runs/" + str(int(url.removeprefix(RUNS))))
+        if trusted(run) and run["status"] == "completed" and run["head_sha"] != base:
+            queue.post(row["headRefOid"], "pending", f"等待拼批 #{n}", os.environ["GITHUB_RUN_ID"])
+            summary(f"#{n} 的旧回执不属于当前主线，已重新登记原提交。")
+            changed = True
+    return changed
+
+
 def report(base, rows, record, selected=()):
     waiting = [dict(pr=n, head=r["headRefOid"], ticket=ticket(r).get("state"),
-                    review=r["reviewDecision"], merge=r["mergeStateStatus"], draft=r["isDraft"])
+                    review=r["reviewDecision"], merge=r["mergeStateStatus"], draft=r["isDraft"],
+                    preview_base=r["baseRefOid"], refresh_preview=r["baseRefOid"] != base)
                for n, r in sorted(rows.items())]
     data = dict(schema=1, repository=REPO, main=base, batch=record, open=waiting,
                 ready=[m["pr"] for m in selected], merge_authorized=False)
+    data["next"] = next_step(record, rows)
+    data["observed_at"] = int(time.time())
+    data["waiting"] = [r["pr"] for r in waiting if r["ticket"] == "PENDING"
+                       and r["pr"] not in record.get("order", [])]
+    if os.environ.get("INSPECT") == "true":
+        data["resources"] = resources()
     summary(f"主线 {base}，队列 {record['state']}，原因 {record.get('reason', '—')}，"
             f"合入顺序 {record.get('order', [])}，下一个待审 {record.get('next_pr', '—')}，就绪 {data['ready']}。")
     save("queue.json", data)
     output("snapshot", True)
 
 
+def remaining(order, rows, base):
+    start = len(order["parent"]["order"])
+    suffix = []
+    for m in order["members"][start:]:
+        row = rows.get(m["pr"])
+        current = queue.entry(row, base, rebuild=True, published=RUNS + str(order["run"])) if row else None
+        if (not current or current["head"] != m["head"] or current["paths"] != m["paths"] or current["solo"]
+                or (current["ticket"] != m["ticket"] and ticket(row)["targetUrl"] != RUNS + str(order["run"]))):
+            return None
+        suffix.append(current)
+    return dict(order, base=base, members=suffix, trees=order["trees"][start:])
+
+
 def select(base, inspect=False):
     rows = queue.snapshot(base)
     prior = previous()
     record = evaluate(base, rows, prior)
+    if prior and prior[0].get("parent"):
+        order, verdict, phase = prior
+        parent = order["parent"]
+        predecessor = previous(parent["run"])
+        # A speculative job cannot replace the front batch or hold up its merge.
+        if not predecessor or predecessor[0]["id"] != parent["id"] or predecessor[2] != "verified":
+            record = dict(record, state="invalidated", reason="parent_attempt_changed")
+            record.pop("next_pr", None)
+        elif record.get("integrated", 0) < len(parent["order"]):
+            front = evaluate(base, rows, predecessor)
+            if front["state"] in ("integrating", "awaiting_merge", "waiting"):
+                front["prediction"] = dict(id=order["id"], order=order["order"], state=phase)
+                report(base, rows, front, queue.choose(queue.ready(base, rows).values()))
+                return
+            if front["state"] == "invalidated":
+                prior, record = predecessor, front
+        elif phase == "verified" and record["state"] == "verified" and not inspect:
+            # Absorb only a complete prefix. Independently recompose the remaining
+            # previews on real main, including the exact intermediate trees.
+            suffix = remaining(order, rows, base)
+            if suffix:
+                remaining_members = suffix["members"]
+                auto_batch.prepare(base, remaining_members)
+                combined = auto_batch.candidate(base, remaining_members,
+                    [m["pr"] for m in remaining_members], materialize=False)
+                if combined["prefix_trees"] == suffix["trees"]:
+                    result = dict(verdict, trees=suffix["trees"], passed=[m["pr"] for m in remaining_members])
+                    if publish(base, rows, suffix, result):
+                        rows = queue.snapshot(base)
+                        record = evaluate(base, rows, prior)
+                else:
+                    record = dict(record, state="invalidated", reason="prediction_tree_changed")
+            else:
+                record = dict(record, state="invalidated", reason="suffix_changed")
+    if not inspect:
+        protected = set(record.get("order", [])) if record["state"] != "invalidated" else set()
+        if legacy(base, rows, protected):
+            rows = queue.snapshot(base)
     if not inspect and prior:
         order, verdict, phase = prior
         if record["state"] == "invalidated":
@@ -261,8 +402,9 @@ def select(base, inspect=False):
                 record = evaluate(base, rows, prior)
                 summary("核对已有原生结果，已回写的状态不重复发送。")
     selected = queue.choose(queue.ready(base, rows).values())
-    if inspect or record["state"] in ("testing", "selected", "verified", "integrating", "awaiting_merge") or (
-            record.get("reason") == "preview_pending"):
+    prediction = extend(record, selected, rows, base) if not inspect else []
+    if inspect or (not prediction and record["state"] in (
+            "testing", "selected", "verified", "integrating", "awaiting_merge")) or record.get("reason") == "preview_pending":
         report(base, rows, record, selected)
         return
     # A bounded handoff lets the coordinator land CI updates between batches.
@@ -271,6 +413,10 @@ def select(base, inspect=False):
     if selected and not selected[0]["solo"] and 0 < hold <= 1800:
         report(base, rows, dict(record, reason="scheduled_handoff"), selected)
         return
+    parent = None
+    if prediction:
+        parent = dict(id=record["id"], run=record["run"], order=record["order"], url=RUNS + str(record["run"]))
+        selected = prediction
     window = min(90, max(0, int(os.environ.get("BATCH_WINDOW") or 75)))
     delay = short_wait(selected, rows, time.time(), window)
     until = time.monotonic() + delay
@@ -282,13 +428,16 @@ def select(base, inspect=False):
     if not selected:
         report(base, rows, record)
         return
-    auto_batch.prepare(base, selected)
+    auto_batch.prepare(base, selected, parent)
     numbers = [m["pr"] for m in selected]
     plan = auto_batch.candidate(base, selected, numbers, materialize=False)
     rid, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
     order = dict(schema=1, run=rid, attempt=attempt, base=base, members=selected, order=numbers,
                  trees=plan["prefix_trees"], digest=plan["plan_sha256"],
                  id=f"{rid}.{attempt}.{plan['plan_sha256']}", scope="offline-full+device")
+    if parent:
+        need(order["trees"][:len(parent["order"])] == record["trees"], "prediction changed the prefix")
+        order["parent"] = parent
     save(PLAN + ".json", order)
     output("batch", selected)
     output("plan", order)
@@ -306,6 +455,11 @@ def main():
             order = json.loads(env["ORDER"])
             need(order["base"] == base and order["run"] == int(env["GITHUB_RUN_ID"])
                  and order["attempt"] == int(env["GITHUB_RUN_ATTEMPT"]), "wrong publish attempt")
+            if order.get("parent"):
+                summary("预测组合只留存独立回执，前序全部按计划合入后才核对并回写新增成员。")
+                need(env["JOB"] == "success" and (not env["RESULT"] or
+                     json.loads(env["RESULT"])["passed"] == order["order"]), "prediction failed")
+                return
             rows = queue.snapshot(base)
             if env["JOB"] == "success" and not env["RESULT"]:
                 summary("调度快照已变化，未执行原生测试，等待重新规划。")

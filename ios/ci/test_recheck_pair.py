@@ -43,6 +43,25 @@ class Pair(unittest.TestCase):
         slot.release(first[1])
         self.assertEqual(slot.admit(*second), "first")
 
+    def test_swap_during_build_or_pressure_serializes_even_if_cpu_is_briefly_idle(self):
+        mib = 2**20
+        self.assertFalse(slot.stable(None, 0, 1))
+        self.assertFalse(slot.stable(0, 0, 2))
+        self.assertFalse(slot.stable(0, 256*mib, 1))
+        self.assertFalse(slot.stable(0, None, 1))
+        self.assertTrue(slot.stable(0, 255*mib, 1))
+        first, second, _ = self.locks
+        self.assertEqual(slot.admit(*first, parallel=False), "first")
+        self.assertIsNone(slot.admit(*second, parallel=False))
+        slot.release(first[1])
+        self.assertEqual(slot.admit(*second, parallel=False), "first")
+
+    @patch("native_slot.subprocess.Popen")
+    def test_device_never_exports_or_starts_an_ipad(self, popen):
+        popen.return_value.wait.return_value = 0
+        self.assertEqual(slot.supervise("first", *self.locks[0], "device"), 0)
+        self.assertEqual(popen.call_args.args[0], ["/bin/bash", "ci/package.sh", "verify"])
+
     def test_thermal_wait_does_not_hold_launch_lock_or_stop_first(self):
         self.thermal.return_value = 65
         first, second, third = self.locks

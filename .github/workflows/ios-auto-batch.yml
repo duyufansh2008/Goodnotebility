@@ -100,6 +100,7 @@ jobs:
           GIT_CONFIG_VALUE_1: '!gh auth git-credential'
           GH_TOKEN: ${{ github.token }}
           INSPECT: ${{ github.event_name == 'workflow_dispatch' && inputs.inspect }}
+          LOOKAHEAD: ${{ vars.MILES_BATCH_LOOKAHEAD }}
           HOLD_UNTIL: ${{ vars.MILES_BATCH_HOLD_UNTIL }}
           BATCH_WINDOW: ${{ vars.MILES_BATCH_WINDOW }}
         run: python3 -B tools/ci/integration.py select
