@@ -1,4 +1,4 @@
-"""Inspect this Mac's post-build load and verify overlap using XCTest's own timestamps."""
+"""Sample the Mac's current load and verify overlap using XCTest's own timestamps."""
 from datetime import datetime
 import os
 import re
@@ -23,7 +23,7 @@ def memory_sample():
     pages = {key: int(count) * int(size[1]) for key, count in
              re.findall(r"^([^:\n]+):\s*(\d+)\.?\s*$", raw, re.MULTILINE)}
     # File-backed pages are an indicator of cache size, not guaranteed free RAM.
-    return pages["Pages free"] + pages["File-backed pages"], pages["Swapouts"]
+    return pages["Pages free"] + pages["File-backed pages"], pages.get("Swapouts")
 
 
 def pressure_level():

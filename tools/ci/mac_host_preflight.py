@@ -27,11 +27,12 @@ def inspect(args):
         return ["--work-volume must be an existing job workspace directory"]
     if args.host_job_slots not in (1, 2) or (args.host_job_slots == 2 and args.simulators_per_runner != 1):
         errors.append("two concurrent Xcode jobs require one simulator per runner")
-    cores = 8 if args.host_job_slots == 2 else 4
-    if int(output("/usr/sbin/sysctl", "-n", "hw.physicalcpu")) < cores:
-        errors.append(f"need at least {cores} physical CPU cores")
-    if int(output("/usr/sbin/sysctl", "-n", "hw.memsize")) < 16 * GIB:
-        errors.append("need at least 16 GiB of memory")
+    # The simulator pool checks live CPU and available memory in native_slot.py.
+    if args.host_job_slots == 1:
+        if int(output("/usr/sbin/sysctl", "-n", "hw.physicalcpu")) < 4:
+            errors.append("need at least 4 physical CPU cores")
+        if int(output("/usr/sbin/sysctl", "-n", "hw.memsize")) < 16 * GIB:
+            errors.append("need at least 16 GiB of memory")
     if shutil.disk_usage(args.work_volume).free < 20 * GIB:
         errors.append("need at least 20 GiB free on the job volume")
     xcode = output("/usr/bin/xcodebuild", "-version").splitlines()
