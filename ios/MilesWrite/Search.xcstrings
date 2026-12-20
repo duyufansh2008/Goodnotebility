@@ -1,6 +1,142 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "手写识别未开启，未查找手写笔迹。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handwriting recognition is off. Handwritten strokes were not searched."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫辨識未開啟，未搜尋手寫筆跡。"
+          }
+        }
+      }
+    },
+    "图片识别未开启，未查找图片和扫描页中的文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image recognition is off. Text in images and scanned pages was not searched."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片辨識未開啟，未搜尋圖片和掃描頁中的文字。"
+          }
+        }
+      }
+    },
+    "图片识别尚未就绪，目前只能查找已识别的图片文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image recognition is not ready. Only previously recognized image text is searchable."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片辨識尚未就緒，目前只能搜尋已辨識的圖片文字。"
+          }
+        }
+      }
+    },
+    "图片识别已暂停，目前只能查找已识别的图片文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image recognition is paused. Only previously recognized image text is searchable."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片辨識已暫停，目前只能搜尋已辨識的圖片文字。"
+          }
+        }
+      }
+    },
+    "图片识别暂时不可用，可到搜索设置查看原因。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image recognition is unavailable. Check Search Settings for details."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片辨識暫時無法使用，可到搜尋設定查看原因。"
+          }
+        }
+      }
+    },
+    "部分资料尚未识别，当前只显示已有结果。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some material has not been recognized yet. Only available results are shown."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分資料尚未辨識，目前只顯示已有結果。"
+          }
+        }
+      }
+    },
+    "识别已暂停，目前只显示已有结果。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recognition is paused. Only existing results are shown."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "辨識已暫停，目前只顯示已有結果。"
+          }
+        }
+      }
+    },
+    "查看识别设置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View recognition settings"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看辨識設定"
+          }
+        }
+      }
+    },
     "正在从 Apple 下载识别文件": {
       "extractionState": "manual",
       "localizations": {
