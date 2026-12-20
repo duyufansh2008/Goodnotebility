@@ -818,16 +818,31 @@ actor BoardSearchIndex {
         }
     }
 
-    func cached(_ book: Notebook, ink: Bool) throws -> Bool {
-        try cachedCenter(book, ink: ink) != nil
+    enum CacheCoverage: Equatable {
+        case missing, handwritingOnly, complete
+
+        static func location(revision: String, allowHandwritingOnly: Bool,
+                             center: (String) throws -> CGPoint?) rethrows -> (center: CGPoint, coverage: Self)? {
+            if let point = try center(revision) { return (point, .complete) }
+            guard allowHandwritingOnly, let point = try center(revision + "-handwriting-only") else { return nil }
+            return (point, .handwritingOnly)
+        }
     }
 
-    private func cachedCenter(_ book: Notebook, ink: Bool) throws -> CGPoint? {
+    func cached(_ book: Notebook, ink: Bool) throws -> Bool {
+        try cacheCoverage(book, ink: ink) != .missing
+    }
+
+    func cacheCoverage(_ book: Notebook, ink: Bool) throws -> CacheCoverage {
+        try cachedLocation(book, ink: ink)?.coverage ?? .missing
+    }
+
+    private func cachedLocation(_ book: Notebook, ink: Bool) throws -> (center: CGPoint, coverage: CacheCoverage)? {
         let id = key(book, ink: ink)
         let version = try revision(book, ink: ink)
-        if let center = try store.center(id, revision: version) { return center }
-        guard ink && InkOptions.enabled && InkOptions.images else { return nil }
-        return try store.center(id, revision: version + "-handwriting-only")
+        return try CacheCoverage.location(revision: version, allowHandwritingOnly: ink && InkOptions.enabled && InkOptions.images) {
+            try store.center(id, revision: $0)
+        }
     }
 
     func search(_ book: Notebook, query: String, recognize: Bool, limit: Int, includeRecordings: Bool = true,
@@ -835,8 +850,8 @@ actor BoardSearchIndex {
         guard !book.archived, limit > 0, !query.isEmpty else { return [] }
         let center: CGPoint
         if cachedOnly {
-            guard let cached = try cachedCenter(book, ink: recognize) else { return [] }
-            center = cached
+            guard let cached = try cachedLocation(book, ink: recognize) else { return [] }
+            center = cached.center
         } else { center = try await update(book, ink: recognize) }
         var hits = [SearchHit](), similar = [SearchHit]()
         if !recognize && block == nil && (source == .all || source == .body) && Self.fold(book.name).contains(query) {

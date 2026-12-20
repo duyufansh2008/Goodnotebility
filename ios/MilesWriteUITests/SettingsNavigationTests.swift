@@ -434,4 +434,49 @@ extension SettingsNavigationTests {
         reveal(button(originalID), towardEnd: false)
         tap(button(originalID)); ink(2)
     }
+
+    // The normal composer, not a debug provider: the hosted simulator is a Guest
+    // with no configured receiver. Only the two local receipts allow a Send tap.
+    @MainActor
+    func testGuestTutorKeepsEditedWebQuestionLocalWhenSearchIsUnavailable() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let newNote = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(newNote.waitForExistence(timeout: 15))
+        newNote.tap()
+        let open = app.buttons["tool-search"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.tap()
+        let input = app.descendants(matching: .any)["chat-input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 15))
+        let preview = app.staticTexts["chat-blocked-preview"].firstMatch
+        let feedback = app.staticTexts["chat-send-feedback"].firstMatch
+        let unavailable = "这次没有发送联网查询。可以直接普通提问；若要搜索，请在设置中开启并验证网页搜索。"
+        input.tap()
+        input.typeText("Search the web for study tips")
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        XCTAssertEqual(preview.label, unavailable)
+        input.typeText(" for revision")
+        XCTAssertEqual(input.value as? String, "Search the web for study tips for revision")
+        XCTAssertEqual(preview.label, unavailable)
+        XCTAssertFalse(feedback.exists)
+        let send = app.buttons["chat-send"].firstMatch
+        XCTAssertTrue(send.isHittable && send.isEnabled)
+        send.tap()
+        XCTAssertTrue(feedback.waitForExistence(timeout: 8))
+        XCTAssertEqual(feedback.label, unavailable)
+        XCTAssertFalse(app.descendants(matching: .any)["chat-outgoing"].firstMatch.exists)
+        XCTAssertEqual(input.value as? String, "Search the web for study tips for revision")
+
+        // A student can change their mind without closing the assistant or
+        // granting search access. Do not send this second, ordinary question.
+        input.tap()
+        input.typeKey("a", modifierFlags: .command)
+        input.typeText("Explain fractions")
+        XCTAssertEqual(input.value as? String, "Explain fractions")
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(send.isEnabled)
+    }
 }

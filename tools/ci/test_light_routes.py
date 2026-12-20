@@ -31,6 +31,11 @@ class LightRouting(unittest.TestCase):
                     self.assertIn("vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web'", label)
                     for heavy in ["mac-cache.sh web", "ios/ci/test.sh full", "bun run", "playwright install"]:
                         self.assertNotIn(heavy, job)
+                elif workflow == "ios-recheck" and name == "dependencies":
+                    self.assertIn("miles-sim-{0}", label)
+                    self.assertIn("miles-ci", label)
+                    self.assertNotIn("secrets.", job)
+                    self.assertNotIn("ios/ci/test.sh", job)
                 elif workflow in {"ios", "ios-backlog", "ios-batch", "ios-auto-batch", "ios-recheck",
                                   "ios-merge-preview", "ios-main-simulator"} and name in {
                                       "simulator", "native", "batch", "verify"}:
@@ -62,8 +67,15 @@ class LightRouting(unittest.TestCase):
         self.assertIn("miles-sim-2]", tasks["simulator"])
         self.assertNotIn("secrets.", tasks["simulator"])
         self.assertIn("miles-sim-{0}", jobs("ios-recheck")["simulator"])
-        self.assertIn("slot: [1, 2]", verify)
-        self.assertIn("miles-light,", verify)
+        self.assertIn("inputs.operation == 'expand'", install)
+        self.assertIn("slot: [1, 2, 3, 4]", verify)
+        self.assertIn('runs-on: [self-hosted, macOS, ARM64, "miles-light-${{ matrix.slot }}"]', verify)
+        self.assertIn('[[ "$RUNNER_NAME" == "Goodnotebility-Light-$SLOT" ]]', verify)
+        script = Path(__file__).with_name("install-light-runners.sh").read_text()
+        self.assertIn("install) slots=(1 2 3 4) ;;", script)
+        self.assertIn("expand) slots=(3 4) ;;", script)
+        self.assertIn('labels="miles-light-$slot"', script)
+        self.assertIn('if [[ "$RUNNER_SETUP" == install ]]; then labels="miles-light,$labels"; fi', script)
         self.assertNotIn("miles-ci", install)
         changes = [("M", str(path.relative_to(WORKFLOWS.parents[1]))) for path in WORKFLOWS.glob("*.yml")
                    if path.stem in {"ios", "ios-recheck", "ios-split-pilot", "checks", "pr-description", "light-runners"}]
