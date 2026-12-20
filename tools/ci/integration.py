@@ -265,6 +265,12 @@ def select(base, inspect=False):
             record.get("reason") == "preview_pending"):
         report(base, rows, record, selected)
         return
+    # A bounded handoff lets the coordinator land CI updates between batches.
+    # Never block an urgent ticket or rely on an operator clearing a flag.
+    hold = int(os.environ.get("HOLD_UNTIL") or 0) - time.time()
+    if selected and not selected[0]["solo"] and 0 < hold <= 1800:
+        report(base, rows, dict(record, reason="scheduled_handoff"), selected)
+        return
     window = min(90, max(0, int(os.environ.get("BATCH_WINDOW") or 75)))
     delay = short_wait(selected, rows, time.time(), window)
     until = time.monotonic() + delay

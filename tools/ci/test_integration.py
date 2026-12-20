@@ -124,6 +124,19 @@ class Integration(unittest.TestCase):
                 self.assertEqual(ci.previous()[2], expected)
         self.assertFalse(ci.trusted(dict(run, event="pull_request")))
 
+    def test_handoff_expires_without_releasing_a_running_batch(self):
+        with patch.dict(os.environ, HOLD_UNTIL="1100"), patch.object(ci.time, "time", return_value=1000), \
+                patch.object(ci, "previous", return_value=None), patch.object(q, "snapshot", return_value=self.pending), \
+                patch.object(ci, "report") as report, patch.object(ci.auto_batch, "prepare") as prepare:
+            ci.select(BASE)
+            self.assertEqual(report.call_args.args[2]["reason"], "scheduled_handoff")
+            prepare.assert_not_called()
+            os.environ["HOLD_UNTIL"] = "999"
+            prepare.side_effect = q.BaselineChanged("new base")
+            with self.assertRaises(q.BaselineChanged):
+                ci.select(BASE)
+            prepare.assert_called_once()
+
     def test_window_only_for_recent_compatible_companion(self):
         first, other = self.order["members"]
         now = first["time"] + 15

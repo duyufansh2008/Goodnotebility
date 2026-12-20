@@ -16,6 +16,7 @@ class Pair(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.thermal = stack.enter_context(patch("native_slot.thermal_limit", return_value=None))
         self.locks = [(stack.enter_context(slot.lock_file(self.root, "start")),
                        stack.enter_context(slot.lock_file(self.root, "main"))) for _ in range(3)]
 
@@ -41,6 +42,14 @@ class Pair(unittest.TestCase):
         self.assertIsNone(slot.admit(*second))
         slot.release(first[1])
         self.assertEqual(slot.admit(*second), "first")
+
+    def test_thermal_wait_does_not_hold_launch_lock_or_stop_first(self):
+        self.thermal.return_value = 65
+        first, second, third = self.locks
+        self.assertEqual(slot.admit(*first), "first")
+        self.assertIsNone(slot.admit(*second))
+        slot.release(first[1])
+        self.assertEqual(slot.admit(*third), "first")
 
     def test_lock_rejects_symlinks(self):
         (self.root / "alias").symlink_to("start")

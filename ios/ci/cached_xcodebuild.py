@@ -40,6 +40,7 @@ def watched(command, derived, phase, timeout=None):
     if system < 10 or storage < 8:
         report(f"{phase} 未启动，系统卷余量 {system} GiB，CI 卷余量 {storage} GiB")
         return 1
+    started = time.time()
     with subprocess.Popen(command) as child:
         while True:
             try:
@@ -57,6 +58,7 @@ def watched(command, derived, phase, timeout=None):
                         child.kill()
                     status = 1
                     break
+    print(f"native-phase {phase} start={started:.3f} end={time.time():.3f} status={status}", flush=True)
     report(f"{phase} 耗时 {time.monotonic() - start:.1f} 秒，退出码 {status}，"
            f"采样最低余量为系统卷 {system} GiB、CI 卷 {storage} GiB")
     return status

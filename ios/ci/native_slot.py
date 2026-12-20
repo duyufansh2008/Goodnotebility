@@ -1,5 +1,8 @@
 """Admit independent single-iPad jobs on one Mac. No process or device discovery by PID."""
 import fcntl
+import json
+import re
+import threading
 import os
 from pathlib import Path
 import shutil
@@ -40,6 +43,34 @@ def release(file):
     fcntl.flock(file, fcntl.LOCK_UN)
 
 
+def thermal_limit():
+    try:
+        raw = subprocess.check_output(["/usr/bin/pmset", "-g", "therm"], text=True, timeout=3)
+        values = re.findall(r"CPU_Speed_Limit\s*=\s*(\d+)", raw)
+        return int(values[-1]) if values else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def observe(stop):
+    """Sample next to the child, never hold the startup lock for reporting."""
+    initial = None
+    while not stop.is_set():
+        try:
+            available, swap = sensors.memory_sample()
+            if initial is None:
+                initial = swap
+            sample = dict(at=time.time(), idle=sensors.idle_cpu(), available_mib=available // 2**20,
+                          pressure=sensors.pressure_level(), cpu_limit=thermal_limit(),
+                          swapout_mib=None if initial is None or swap is None else (swap-initial) // 2**20,
+                          system_gib=shutil.disk_usage(Path.home()).free // GIB,
+                          ci_gib=shutil.disk_usage(ROOT).free // GIB)
+            print("native-sample " + json.dumps(sample), flush=True)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            print(f"native-sample unavailable {type(error).__name__}", flush=True)
+        stop.wait(19)
+
+
 def can_join():
     try:
         idle = sensors.idle_cpu()
@@ -60,10 +91,16 @@ def admit(start, primary):
     # The primary owns only primary, even while booting and compiling.
     # The second job holds start until it exits or takes over primary.
     if not take(start):
+        print("等待启动锁，已有并行任务或正在检查准入", flush=True)
         return None
     if take(primary):
         release(start)
         return "first"
+    limit = thermal_limit()
+    if limit is not None and limit < 100:
+        print(f"等待系统解除热限速，CPU 上限 {limit}%", flush=True)
+        release(start)
+        return None
     if can_join():
         return "second"
     release(start)
@@ -123,7 +160,12 @@ def main(suite):
             time.sleep(6)
             role = admit(start, primary)
         report(f"本运行器仅启动一台 iPad，主机顺序 {role}，等待 {time.monotonic()-began:.1f} 秒")
-        return supervise(role, start, primary, suite)
+        stop_sample = threading.Event()
+        threading.Thread(target=observe, args=(stop_sample,), daemon=True).start()
+        try:
+            return supervise(role, start, primary, suite)
+        finally:
+            stop_sample.set()
 
 
 if __name__ == "__main__":
