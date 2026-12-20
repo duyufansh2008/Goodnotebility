@@ -1,6 +1,70 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "等这一笔完成后再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again after the current stroke finishes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等這一筆完成後再試。"
+          }
+        }
+      }
+    },
+    "当前音频操作结束后再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again after the current audio operation finishes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前的音訊操作結束後再試。"
+          }
+        }
+      }
+    },
+    "等当前手势完成后再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again after the current gesture finishes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等目前手勢完成後再試。"
+          }
+        }
+      }
+    },
+    "等当前笔记操作完成后再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again after the current notebook action finishes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等目前筆記操作完成後再試。"
+          }
+        }
+      }
+    },
     "批注还没保存。请点保存重试。": {
       "localizations": {
         "en": {
@@ -342,6 +406,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "尚未有 Drive V2 備份。"
+          }
+        }
+      }
+    },
+    "笔记正在更新，请重新读取": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This note is updating. Try opening it again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記正在更新，請重新讀取"
           }
         }
       }
@@ -1264,6 +1345,23 @@
         }
       }
     },
+    "更多筛选": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More Filters"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多篩選"
+          }
+        }
+      }
+    },
     "清除筛选": {
       "extractionState": "manual",
       "localizations": {
@@ -1685,6 +1783,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "選取這支筆。"
+          }
+        }
+      }
+    },
+    "加一页同样的纸": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Page with Same Paper"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加一頁相同的紙張"
+          }
+        }
+      }
+    },
+    "页面操作未完成，请确认当前页后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page action didn’t finish. Check the page and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "頁面操作未完成，請確認目前頁面後重試。"
           }
         }
       }
@@ -7822,6 +7954,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "縮圖"
+          }
+        }
+      }
+    },
+    "查看本页快照": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View page snapshot"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看本頁快照"
+          }
+        }
+      }
+    },
+    "阅读本页文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read page text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閱讀本頁文字"
+          }
+        }
+      }
+    },
+    "本页没有可读取的文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No readable text on this page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本頁沒有可讀取的文字"
+          }
+        }
+      }
+    },
+    "请回到原笔记查看手写内容、图像或附件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the original notebook for handwriting, pictures or attachments."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請回到原筆記查看手寫內容、圖像或附件。"
+          }
+        }
+      }
+    },
+    "这里只显示可读取的文字，请回到原笔记查看其余内容。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only readable text is shown here. Open the original notebook for the rest."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這裡只顯示可讀取的文字，請回到原筆記查看其餘內容。"
           }
         }
       }
@@ -30475,6 +30692,647 @@
           "stringUnit": {
             "state": "translated",
             "value": "已找到公開資料。未傳送給網上模型整理，以下是原文摘錄。"
+          }
+        }
+      }
+    },
+    "目标已变化，未结束录音。请重新查找。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The result changed. Your recording was not ended. Please search again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目標已變更，錄音並未結束。請重新搜尋。"
+          }
+        }
+      }
+    },
+    "录音仍在继续。要打开这个跨笔记或播放目标，请先在工具栏结束录音。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You are still recording. To open this result in another notebook or play it, end the recording in the toolbar first."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音仍在繼續。若要打開這個跨筆記或播放目標，請先在工具列結束錄音。"
+          }
+        }
+      }
+    },
+    "结束当前录音再打开？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End this recording before opening?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結束目前錄音再打開？"
+          }
+        }
+      }
+    },
+    "结束录音并打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End recording and open"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結束錄音並打開"
+          }
+        }
+      }
+    },
+    "继续录音会留在当前笔记，不会切断本次录音。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep recording to stay in this notebook without interrupting this take."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續錄音會留在目前的筆記，不會中斷本次錄音。"
+          }
+        }
+      }
+    },
+    "点按系统搜索结果会打开整本笔记。要找具体位置，可在打开后点「在本笔记中查找」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System search opens the whole notebook. To locate a passage, tap “Search This Notebook” after opening it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按系統搜尋結果會打開整本筆記。要找具體位置，可在打開後點「在本筆記中尋找」。"
+          }
+        }
+      }
+    },
+    "已打开整本笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened the whole notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已打開整本筆記"
+          }
+        }
+      }
+    },
+    "在本笔记中查找": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search This Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在本筆記中尋找"
+          }
+        }
+      }
+    },
+    "导出当前对话": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Current Conversation"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出目前對話"
+          }
+        }
+      }
+    },
+    "练习与复习": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Practice and Review"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "練習與複習"
+          }
+        }
+      }
+    },
+    "本笔记的助教设置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tutor Settings for This Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此筆記的助教設定"
+          }
+        }
+      }
+    },
+    "学习工具与偏好": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study Tools and Preferences"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "學習工具與偏好"
+          }
+        }
+      }
+    },
+    "直接提问即可。点左上角的提问范围，可以查看或调整这次使用的资料。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask a question. Tap the scope at the top left to review or change which materials are used."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接提問即可。點左上角的提問範圍，即可查看或調整這次使用的資料。"
+          }
+        }
+      }
+    },
+    "网页搜索尚未验证，目前未开启": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search hasn’t been verified and is off."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未驗證網頁搜尋，目前未開啟。"
+          }
+        }
+      }
+    },
+    "上次检查：此模型不支持网页搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last check: this model didn’t support web search."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次檢查：此模型不支援網頁搜尋。"
+          }
+        }
+      }
+    },
+    "上次已验证可搜索，目前未开启": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search worked at the last check. It is off now."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次已驗證可搜尋，目前未開啟。"
+          }
+        }
+      }
+    },
+    "尚未设置自定义模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom model not set up"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未設定自訂模型"
+          }
+        }
+      }
+    },
+    "暂时无法读取 AI 模型设置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI model settings are temporarily unavailable"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法讀取 AI 模型設定"
+          }
+        }
+      }
+    },
+    "继续": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續"
+          }
+        }
+      }
+    },
+    "正在获取模型列表": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading model list"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在取得模型清單"
+          }
+        }
+      }
+    },
+    "填写 HTTPS 接口根地址或版本路径。继续会获取模型列表，只发送密钥，不发送画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the base HTTPS URL or version path. Continue loads the model list using only your key, without sending notes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填寫 HTTPS 介面根位址或版本路徑。繼續會取得模型清單，只傳送金鑰，不傳送畫板。"
+          }
+        }
+      }
+    },
+    "助教模型 ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tutor model ID"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助教模型 ID"
+          }
+        }
+      }
+    },
+    "从列表选择模型": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a model from the list"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從清單選擇模型"
+          }
+        }
+      }
+    },
+    "手动输入助教模型 ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a tutor model ID manually"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動輸入助教模型 ID"
+          }
+        }
+      }
+    },
+    "手动输入的模型需要先通过文字验证。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify a text reply before saving a manually entered model."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動輸入的模型需要先通過文字驗證。"
+          }
+        }
+      }
+    },
+    "正在验证普通文字回答": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking text replies"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在驗證一般文字回答"
+          }
+        }
+      }
+    },
+    "普通文字回答尚未验证": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text replies not verified"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一般文字回答尚未驗證"
+          }
+        }
+      }
+    },
+    "未能验证普通文字回答": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't verify text replies"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能驗證一般文字回答"
+          }
+        }
+      }
+    },
+    "验证普通文字回答": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify text replies"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "驗證一般文字回答"
+          }
+        }
+      }
+    },
+    "重新验证普通文字回答": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify text replies again"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新驗證一般文字回答"
+          }
+        }
+      }
+    },
+    "网页搜索已验证并开启": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search verified and on"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "網頁搜尋已驗證並開啟"
+          }
+        }
+      }
+    },
+    "网页搜索未开启": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search is off"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "網頁搜尋未開啟"
+          }
+        }
+      }
+    },
+    "本次已收到文字测试回复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Received a text test reply this session"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次已收到文字測試回覆"
+          }
+        }
+      }
+    },
+    "模型列表并不代表模型已经回答过。验证只发送固定测试文字，不发送笔记。接口可能计费。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Being listed doesn't mean the model has replied. Verification sends fixed test text, not your notes. Your provider may charge."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型清單並不代表模型已經回答過。驗證只傳送固定測試文字，不傳送筆記。介面可能收費。"
+          }
+        }
+      }
+    },
+    "当前配置尚未验证网页搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search isn't verified for this setup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前的設定尚未驗證網頁搜尋"
+          }
+        }
+      }
+    },
+    "已保存配置的网页搜索仍开启": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web search is still on for the saved setup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已儲存設定的網頁搜尋仍開啟"
+          }
+        }
+      }
+    },
+    "关闭已保存配置的网页搜索": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off web search for the saved setup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉已儲存設定的網頁搜尋"
+          }
+        }
+      }
+    },
+    "暂时无法核对已保存配置。请关闭后重新打开。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can't verify the saved setup right now. Close and reopen these settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法核對已儲存的設定。請關閉後再開啟。"
           }
         }
       }

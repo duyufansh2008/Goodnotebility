@@ -211,7 +211,7 @@ extension WritingDesk {
                     switch studyReturn {
                     case .question(let id):
                         Button("返回刚才的题卡", systemImage: "arrow.uturn.backward") {
-                            if saveCurrent() { questionResume = id; showQuestions = true; self.studyReturn = nil }
+                            openFullQuestions { questionResume = id; showQuestions = true; self.studyReturn = nil }
                         }
                     case .search(let resume):
                         Button("返回搜索结果", systemImage: "magnifyingglass") {
@@ -229,7 +229,7 @@ extension WritingDesk {
                 HStack(spacing: 6) {
                     Label("已收录", systemImage: "checkmark.circle").font(.footnote)
                     Button("查看") {
-                        if saveCurrent() {
+                        openFullQuestions {
                             questionResume = collectedQuestion?.id
                             collectedQuestion = nil
                             showQuestions = true
@@ -323,10 +323,15 @@ extension WritingDesk {
 
     @ViewBuilder private func contextualControls(_ layout: DeskLayout) -> some View {
         if !filesOpen && !board.palette && board.pencilMenu == nil &&
-            (board.status == .unreadable || staged != nil || board.inkSelection != nil || board.activeBlock != nil) {
-            if board.status == .unreadable {
+            (board.requiresReadRetry || pendingPDFPages != nil || staged != nil ||
+             board.inkSelection != nil || board.activeBlock != nil) {
+            if board.requiresReadRetry {
                 contextualBar.frame(width: layout.workWidth)
                     .position(x: layout.workCenter, y: layout.work.midY)
+            } else if let pending = pendingPDFPages {
+                pdfPageInsertionStatus(pending)
+                    .frame(maxWidth: min(392, layout.workWidth))
+                    .position(x: layout.workCenter, y: layout.work.maxY - 86)
             } else if staged == nil, board.instrument == .lasso, let ink = board.inkSelection {
                 ViewThatFits(in: .horizontal) {
                     lassoActions(ink, words: true).fixedSize(horizontal: true, vertical: false)
@@ -348,13 +353,17 @@ extension WritingDesk {
     }
 
     private func collapseTutor() {
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
+        // Removing the Tutor's own input relinquishes its responder. Never broadcast a
+        // resignation to the key window: another canvas or scene may own its keyboard.
+        tutorCollapsedAt = tutorCanvasScope
         tutorCollapsed = true
     }
 
     func showTutor(auto: Bool, focus: TutorFocus? = nil) {
         if !tutorVisible || focus != nil { tutorFocus = focus }
-        if board.instrument == .lasso { board.instrument = .pen }
+        if focus != nil && board.instrument == .lasso { board.instrument = .pen }
+        tutorCollapsedAt = nil
+        tutorIdleAt = nil
         tutorAuto = auto
         board.summonCenter = nil
         tutorCollapsed = false
@@ -388,23 +397,27 @@ extension WritingDesk {
                                   return TutorStudySurface(canvas: library.canvasID, pageID: nil, paper: nil)
                               },
                               summoned: tutorAuto, close: { tutorVisible = false },
-                              search: { if saveCurrent() { panel = .search } },
+                              search: { openSearchForInspection() },
                               locate: { id, page, seconds in
                                   guard let block = board.allBlocks.first(where: { $0.id == id }) else { return }
-                                  navigate(Destination(point: CGPoint(x: block.frame.midX, y: block.frame.midY),
-                                                       block: id, page: page, recording: seconds.map { RecordingLocation(time: $0, summary: false) }))
-                                  tutorVisible = false
+                                  openResult(book, Destination(point: CGPoint(x: block.frame.midX, y: block.frame.midY),
+                                                       block: id, page: page, recording: seconds.map { RecordingLocation(time: $0, summary: false) })) {
+                                      tutorVisible = false
+                                  }
                               }, visible: board.visible, selectedID: board.selected, locateSearch: { hit in
-                                  tutorVisible = false
-                                  openResult(hit.book, Destination(point: hit.point, block: hit.block, page: hit.page, bounds: hit.bounds))
+                                  openResult(hit.book, Destination(point: hit.point, block: hit.block, page: hit.page, bounds: hit.bounds,
+                                                                    recording: hit.recording, graphFormula: hit.graphFormula)) {
+                                      tutorVisible = false
+                                  }
                               }, openQuestions: {
-                                  if saveCurrent() { tutorVisible = false; showQuestions = true }
+                                  openFullQuestions { tutorVisible = false; showQuestions = true }
                               }, openGraph: { launch in
                                   tutorVisible = false
                                   graphLaunch = launch
                               }, controller: board, collapse: { collapseTutor() },
                               expand: layout.work.width >= 720 ? { tutorWide.toggle() } : nil,
-                              expanded: tutorWide, minimized:tutorCollapsed)
+                              expanded: tutorWide, minimized:tutorCollapsed,
+                              reportIdle: { scope in tutorIdleAt = scope })
         }.id(account.subject)
     }
 
@@ -486,7 +499,7 @@ extension WritingDesk {
                     let value = try board.recoveryScene(for: book)
                     _ = try library.openRecoveryCopy(value, of: book, workspace: workspace)
                 })
-            } else if board.status == .unreadable {
+            } else if board.requiresReadRetry {
                 Button { board.restore() } label: {
                     Label("重新读取笔记", systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
@@ -537,12 +550,35 @@ extension WritingDesk {
         }.padding(2).contentShape(Capsule()).deskMaterial()
     }
 
+    private func pdfPageInsertionStatus(_ pending: DeskPDFPageInsertion) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: pending.candidate.block.title).lineLimit(1)
+            if pending.status == .inserting {
+                ProgressView("正在处理…")
+            } else {
+                Text("PDF 还未放入笔记。请完成当前操作后再试。")
+            }
+            HStack {
+                Button("取消", role: .cancel) { cancelPDFPageInsertion(pending.selection.id) }
+                    .accessibilityIdentifier("pdf-import-retry-cancel")
+                    .frame(minHeight: 44)
+                if pending.status == .retry {
+                    Button("重试") { retryPDFPageInsertion(pending.selection.id) }
+                        .accessibilityIdentifier("pdf-import-retry")
+                        .frame(minHeight: 44)
+                }
+            }
+        }
+        .font(.footnote).padding(.horizontal, 12).padding(.vertical, 6)
+        .deskMaterial()
+    }
+
     @ViewBuilder private var contextualBar: some View {
-        if board.status == .unreadable {
+        if board.requiresReadRetry {
             VStack {
                 Text(LocalizedStringKey(board.status.rawValue))
                 Button("重新读取") { board.restore() }.buttonStyle(.borderedProminent)
-                if book.store.hasPrevious {
+                if board.status == .unreadable, book.store.hasPrevious {
                     Button("恢复上次保存的副本") { perform { try library.recoverPrevious(book) } }
                 }
             }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
@@ -594,9 +630,11 @@ extension WritingDesk {
                         }
                     }
                     Button("编辑后收进题目本", systemImage: "square.and.pencil") {
-                        if let focus = TutorFocus(ink), saveCurrent() {
-                            questionSeed = focus
-                            showQuestions = true
+                        if let focus = TutorFocus(ink) {
+                            openFullQuestions {
+                                questionSeed = focus
+                                showQuestions = true
+                            }
                         }
                     }
                     lassoTransforms(includeLabels: false)
@@ -858,6 +896,35 @@ extension WritingDesk {
         }.clipped().frame(width: size.width, height: size.height)
     }
 
+    var collapsedToolShortcuts: some View {
+        ForEach(Instrument.allCases, id: \.self) { tool in
+            Button(LocalizedStringKey(tool.rawValue)) { selectCollapsedTool(tool) }
+                .keyboardShortcut(key(tool), modifiers: [])
+        }
+        .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private func selectCollapsedTool(_ tool: Instrument) {
+        guard permitsCollapsedTutorToolKeys, let window = board.viewIfLoaded?.window,
+              board.canvas.window === window else { return }
+        // Check only the window physically hosting this canvas. Never query UIApplication,
+        // activate a scene, or ask a responder to surrender/become first responder.
+        let presented = window.rootViewController?.presentedViewController != nil || board.presentedViewController != nil
+        let active = window.isKeyWindow && !window.isHidden && window.windowScene?.activationState == .foregroundActive
+        guard TutorCanvasShortcutScope.mayHandleKey(activeWindow: active, presentedSurface: presented,
+                  recordingSurface: board.voice.settings || board.voice.expanded || !board.voice.error.isEmpty,
+                  competingInput: Self.hasCompetingTutorKeyResponder(in: window, canvas: board.canvas)) else { return }
+        board.instrument = tool
+    }
+
+    private static func hasCompetingTutorKeyResponder(in view: UIView, canvas: UIView) -> Bool {
+        if view.isFirstResponder {
+            if view is any UIKeyInput || view is any UITextInput { return true }
+            return view !== canvas && view !== canvas.window && !view.isDescendant(of: canvas)
+        }
+        return view.subviews.contains { hasCompetingTutorKeyResponder(in: $0, canvas: canvas) }
+    }
+
     var deskShortcuts: some View {
         Group {
             ForEach(Instrument.allCases, id: \.self) { tool in
@@ -870,7 +937,8 @@ extension WritingDesk {
                     if let staged {
                         if staged.kind == .pdf { clearPDFImportOffer(staged.id) }
                         else { self.staged = nil }
-                    } else if filesOpen || board.palette { closePopups() }
+                    } else if let pendingPDFPages { cancelPDFPageInsertion(pendingPDFPages.selection.id) }
+                    else if filesOpen || board.palette { closePopups() }
                     else { board.selected = nil; board.instrument = .pen }
                 }.keyboardShortcut(.escape, modifiers: [])
             }
@@ -1124,7 +1192,9 @@ struct InkHistoryAvailability: ViewModifier {
     let action: Action
 
     func body(content: Content) -> some View {
-        content.disabled(!(action == .undo ? ink.canUndo : ink.canRedo))
+        let available = action == .undo ? ink.canUndo : ink.canRedo
+        content.disabled(!available)
+            .accessibilityHint(Text(verbatim: ink.historyBarrier?.hint ?? ""))
     }
 }
 

@@ -170,6 +170,9 @@ struct DeskCanvas: UIViewControllerRepresentable {
     let fingerDrawing: Bool
     let hover, lowPower, meter, shapes, gesture, summon: Bool
     func makeUIViewController(context: Context) -> CanvasController { controller }
+    static func dismantleUIViewController(_ controller: CanvasController, coordinator: ()) {
+        controller.cancelOpeningWindow()
+    }
     func updateUIViewController(_ c: CanvasController, context: Context) {
         c.tapChoice = tapChoice
         c.squeezeChoice = squeezeChoice
@@ -185,7 +188,7 @@ struct DeskCanvas: UIViewControllerRepresentable {
 
 enum DeskPanel: String, Identifiable {
     case pages, importFile, backupFolder, restoreBackup, restoreLegacyBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
-    case previewBackup, driveV2Backup
+    case previewBackup, driveV2Backup, searchCurrentBook
     var id: String { rawValue }
 }
 
@@ -233,6 +236,8 @@ struct WritingDesk: View {
     @State var collectedQuestion: TutorMistake?
     @State var collectingQuestion = false
     @State var showQuestions = false
+    @State var liveNavigation: LiveRecordingNavigation?
+    var activeRecordingScene: Bool { phase == .active && !account.workspaceLocked && UIApplication.shared.isProtectedDataAvailable }
     @State var questionSeed: TutorFocus?
     @State var tutorVisible = false
     @State var tutorAuto = false
@@ -245,6 +250,8 @@ struct WritingDesk: View {
     @State var showSettings = false
     @State var accountSettings = false
     @State var tutorCollapsed = false
+    @State var tutorCollapsedAt: TutorCanvasShortcutScope?
+    @State var tutorIdleAt: TutorCanvasShortcutScope?
     @State var filesOpen = false
     @AppStorage("fingerDrawing") var fingerDrawing = false
     @AppStorage("shapeAssist") var shapes = true
@@ -295,6 +302,7 @@ struct WritingDesk: View {
     @State var fileImportSelection: DeskFileImportSelection?
     @State var fileImportJob: (selection: DeskFileImportSelection, task: Task<Void, Never>)?
     @State var pdfImportOffer: (id: String, selection: DeskFileImportSelection)?
+    @State var pendingPDFPages: DeskPDFPageInsertion?
     @State var importPickerDismissing = false
     @State var placementPoint: CGPoint?
     @AppStorage("wideTutorPanel") var tutorWide = false
@@ -345,14 +353,47 @@ struct WritingDesk: View {
         self._destination = destination
         self._showLibrary = showLibrary
         self._studyReturn = studyReturn
+        let identity = library.canvasID, workspace = library.workspace
         _board = StateObject(wrappedValue: CanvasController(
-            store: book.store, offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account)))
+            store: book.store,
+            offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account),
+            openingOwnerGeneration: { [weak library, weak account] in
+                guard let library, let account, !account.workspaceLocked, library.workspaceIsReadable,
+                      library.workspace == workspace, library.canvasID == identity,
+                      library.current.id == book.id, library.current.directory == book.directory else { return nil }
+                return account.generation
+            }))
+    }
+
+    var acceptsPDFPageInsertion: Bool {
+        phase == .active && panel == nil && !reading && !showSettings && !showQuestions && !pickingPhoto &&
+            !filesOpen && !tutorVisible && graphLaunch == nil && sheetInPlace == nil &&
+            !rename && sharing == nil && !board.palette && board.pencilMenu == nil
     }
 
     var editorBusy: Bool {
         showQuestions || panel != nil || fileImportSelection != nil || reading || showSettings || tutorVisible || pickingPhoto || rename || busy ||
-        graphLaunch != nil || staged != nil || importedPDFChoice != nil || sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
-        account.workspaceLocked || phase != .active
+        graphLaunch != nil || staged != nil || importedPDFChoice != nil || pendingPDFPages != nil ||
+        sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
+        account.workspaceLocked || phase != .active || board.openingReadOnly
+    }
+
+    var tutorCanvasScope: TutorCanvasShortcutScope {
+        .init(generation: account.generation, workspace: library.workspace, book: library.current.id, canvas: library.canvasID)
+    }
+
+    var permitsCollapsedTutorToolKeys: Bool {
+        guard tutorVisible, tutorCollapsed, library.current.id == book.id else { return false }
+        // Keep editorBusy (system navigation and workspace switching) unchanged. These
+        // are only local instrument keys, never paste, delete, Return or a notebook switch.
+        let safe = phase == .active && !account.workspaceLocked && !showLibrary && !showQuestions &&
+            panel == nil && fileImportSelection == nil && !reading && !showSettings && !pickingPhoto && !rename && !busy &&
+            graphLaunch == nil && staged == nil && importedPDFChoice == nil && pendingPDFPages == nil && sheetInPlace == nil && sharing == nil &&
+            !filesOpen && board.ready && !board.typingOnCanvas && !board.isFocused && !board.inkBusy && !board.voice.locked &&
+            !board.voice.settings && !board.voice.expanded && board.voice.error.isEmpty &&
+            board.status == .saved && board.issue == nil && library.problem == nil && board.selected == nil &&
+            board.inkSelection == nil && !board.hasLassoLabels && board.pencilMenu == nil && !board.palette
+        return TutorCanvasShortcutScope.permits(tutorCanvasScope, collapsedAt: tutorCollapsedAt, idleAt: tutorIdleAt, canvasSafe: safe)
     }
 
     // Launch and browse the shelf without asking UIKit to load the current
@@ -361,7 +402,7 @@ struct WritingDesk: View {
     var canLeaveDesk: Bool { board.canLeaveWithoutLoading || board.canLeaveAfterLoad }
 
     @ViewBuilder private var mountedContent: some View {
-        if mountedDesk || wantsDesk { desk }
+        if mountedDesk || wantsDesk { desk.disabled(board.openingReadOnly) }
         else { Color.clear.ignoresSafeArea().statusBarHidden(true) }
     }
 
@@ -419,7 +460,20 @@ struct WritingDesk: View {
     private var deskWithSheets: some View {
         deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
-            .onChange(of: account.generation) { _, _ in cancelFileBackup(); closeUnownedReader() }
+            .task(id: pendingPDFPages?.selection.id) {
+                guard let nonce = pendingPDFPages?.selection.id, let deadline = pendingPDFPages?.expiresAt else { return }
+                do { try await ContinuousClock().sleep(until: deadline) } catch { return }
+                guard !Task.isCancelled else { return }
+                expirePDFPageInsertion(nonce)
+            }
+            .onChange(of: account.generation) { _, _ in
+                board.cancelOpeningWindow()
+                board.viewIfLoaded?.setNeedsLayout()
+                cancelFileBackup()
+                discardPendingPDFPages()
+                closeUnownedReader()
+            }
+            .onChange(of: library.canvasID) { _, _ in discardPendingPDFPages() }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
             .onChange(of: library.workspace) { _, _ in closeUnownedReader() }
             .onChange(of: library.workspaceIsReadable) { _, _ in closeUnownedReader() }
@@ -430,7 +484,10 @@ struct WritingDesk: View {
                 if showing { cancelDeskFileImport() }
             }
             .onChange(of: account.workspaceLocked) { _, locked in
+                board.cancelOpeningWindow()
+                board.viewIfLoaded?.setNeedsLayout()
                 if locked {
+                    liveNavigation = nil
                     board.finishCanvasText()
                     cancelFileBackup()
                     OfflineMaintenance.cancel()
@@ -458,7 +515,7 @@ struct WritingDesk: View {
                 QuestionBoard(library: library, account: account, seed: questionSeed, resume: questionResume,
                               locate: { item, target, card in
                     tutorVisible = false
-                    if openResult(item, target) { studyReturn = .question(card) }
+                    openResult(item, target) { studyReturn = .question(card) }
                 }, compose: { prompt in
                     let key = (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString
                     TutorDraftCache.put(TutorInput(text: prompt), boardID: key)
@@ -495,7 +552,7 @@ struct WritingDesk: View {
                    let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
                 if url.isFileURL && !account.workspaceLocked {
                     showLibrary = false
-                    if board.canLeaveAfterLoad { load(url) }
+                    if board.canHandleQueuedOpen { load(url) }
                     else { openingFile = url }
                 }
             }
@@ -507,6 +564,12 @@ struct WritingDesk: View {
 
     private var deskWithDialogs: some View {
         deskWithSheets
+            .confirmationDialog("结束当前录音再打开？", isPresented: Binding(
+                get: { liveNavigation != nil }, set: { if !$0 { liveNavigation = nil } }
+            ), titleVisibility: .visible, presenting: liveNavigation) { request in
+                Button("结束录音并打开") { finishRecordingAndNavigate(request) }
+                Button("继续录音", role: .cancel) {}
+            } message: { _ in Text("继续录音会留在当前笔记，不会切断本次录音。") }
             .confirmationDialog("讲义要怎样放进笔记？", isPresented: Binding(
                 get: { importedPDFChoice != nil && !importPickerDismissing }, set: { if !$0 && !importPickerDismissing { importedPDFChoice = nil } }
             ), titleVisibility: .visible, presenting: importedPDFChoice) { choice in
@@ -550,6 +613,7 @@ struct WritingDesk: View {
                     OfflineMaintenance.cancel(); board.synchronizeAppearance()
                     if account.usesApple { Task { await account.validateAppleCredential() } }
                 } else {
+                    liveNavigation = nil
                     board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()
                 }
                 if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
@@ -587,7 +651,7 @@ struct WritingDesk: View {
                 observeLocalEdits()
                 bindSync()
             }
-            .onChange(of: board.canLeaveAfterLoad && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
+            .onChange(of: board.canHandleQueuedOpen && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
                 if opened { finishOpen() }
             }
     }
@@ -612,7 +676,7 @@ struct WritingDesk: View {
     }
 
     private func finishOpen() {
-        guard library.current.id == book.id, library.current.directory == book.directory else { return }
+        guard board.canHandleQueuedOpen, library.current.id == book.id, library.current.directory == book.directory else { return }
         if let destination {
             self.destination = nil
             if board.ready, destination.notebook.id == book.id, destination.notebook.directory == book.directory {
@@ -664,6 +728,7 @@ struct WritingDesk: View {
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
         .onDisappear {
+            liveNavigation = nil
             board.finishCanvasText()
             board.voice.leave()
             cancelFileBackup()
@@ -689,9 +754,10 @@ struct WritingDesk: View {
             graphLaunch == nil && !board.typingOnCanvas && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
             deskShortcuts
         } }
+        .background { if permitsCollapsedTutorToolKeys { collapsedToolShortcuts } }
         .statusBarHidden(true)
         .overlay {
-            if busy { ProgressView("正在处理…").padding(20).deskMaterial() }
+            if busy && pendingPDFPages == nil { ProgressView("正在处理…").padding(20).deskMaterial() }
         }
         .tint(accent)
     }

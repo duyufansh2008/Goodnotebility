@@ -154,6 +154,40 @@
         }
       }
     },
+    "用于交作业或分享": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For submission or sharing"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "適合繳交作業或分享"
+          }
+        }
+      }
+    },
+    "用于恢复，不是 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For restoring, not a PDF"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於還原，不是 PDF"
+          }
+        }
+      }
+    },
     "保存可编辑备份": {
       "extractionState": "manual",
       "localizations": {

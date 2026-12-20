@@ -72,6 +72,51 @@ final class PencilTests: XCTestCase {
     }
 
     @MainActor
+    func testHistoryAvailabilityAndBlockedInputNeverConsumeOrQueueAnUndo() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let destination = BoardStore(url: dir.appending(path: "synthetic.mwpk"))
+        try destination.save(Board())
+        let board = makeBoard(destination.url)
+        let block = BoardBlock(kind: .text, text: "Keep this edit")
+        board.apply(block)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertTrue(board.inkControls.canUndo)
+        board.voice.preparing = true // Closed synthetic lock; never request the microphone.
+        XCTAssertEqual(board.inkControls.historyBarrier, .recording)
+        XCTAssertFalse(board.inkControls.canUndo)
+        board.undo(); board.redo()
+        XCTAssertTrue(board.allBlocks.contains { $0.id == block.id })
+        board.voice.preparing = false
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertTrue(board.inkControls.canUndo)
+        XCTAssertTrue(board.allBlocks.contains { $0.id == block.id }, "Refused input must not replay later.")
+        board.undo()
+        XCTAssertFalse(board.allBlocks.contains { $0.id == block.id })
+    }
+
+    @MainActor
+    func testHistoryBarriersPreserveIndependentUndoAndRedoEdges() {
+        let state = CanvasInkControlState()
+        state.updateHistory(undo: true, redo: true)
+        for barrier: CanvasInkControlState.HistoryBarrier in [.zoom, .object, .transaction] {
+            state.updateLayoutBarrier(barrier)
+            XCTAssertEqual(state.historyBarrier, barrier)
+            XCTAssertFalse(state.canUndo); XCTAssertFalse(state.canRedo)
+        }
+        state.updateBusy(true); state.updateRecordingLock(true)
+        XCTAssertEqual(state.historyBarrier, .ink)
+        state.updateBusy(false); XCTAssertEqual(state.historyBarrier, .recording)
+        state.updateLayoutBarrier(nil); state.updateRecordingLock(false)
+        XCTAssertTrue(state.canUndo); XCTAssertTrue(state.canRedo)
+    }
+
+    @MainActor
     func testBackupAvailabilityTracksOnlyActualRecordingLockChanges() {
         let c = CanvasController(store: BoardStore(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
         var edges = [Bool]()
@@ -542,6 +587,173 @@ extension PencilTests {
         c.undo()
         XCTAssertEqual(c.blocks, [item])
         XCTAssertFalse(c.undoManager?.canUndo ?? false)
+    }
+
+    @MainActor
+    private final class InitialObjectDrag: UIPanGestureRecognizer {
+        weak var surface: UIView?
+        var center = CGPoint.zero
+        var offset = CGPoint.zero
+        override func translation(in view: UIView?) -> CGPoint { offset }
+        var phase: UIGestureRecognizer.State = .began
+        override var state: UIGestureRecognizer.State {
+            get { phase }
+            set { phase = newValue }
+        }
+        override func location(in view: UIView?) -> CGPoint { surface?.convert(center, to: view) ?? .zero }
+    }
+
+    @MainActor
+    private final class FirstRotation: UIRotationGestureRecognizer {
+        weak var surface: UIView?
+        var center = CGPoint.zero
+        var phase: UIGestureRecognizer.State = .began
+        override var state: UIGestureRecognizer.State {
+            get { phase }
+            set { phase = newValue }
+        }
+        override var numberOfTouches: Int { phase == .ended ? 0 : 2 }
+        override func location(in view: UIView?) -> CGPoint { surface?.convert(center, to: view) ?? .zero }
+        override func location(ofTouch i: Int, in view: UIView?) -> CGPoint {
+            surface?.convert(CGPoint(x: center.x + (i == 0 ? -18 : 18), y: center.y), to: view) ?? .zero
+        }
+    }
+
+    @MainActor
+    func testFirstRotationDoesNotSelectAndCompletedOneFingerTextDragStillUndoesWithoutResurrection() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        c.apply(BoardBlock(kind: .text, text: "Lesson"))
+        let item = try XCTUnwrap(c.activeBlock)
+        let z = c.canvas.zoomScale
+        let centre = c.canvas.convert(CGPoint(x: (item.frame.midX + c.inkOrigin.x) * z,
+                                               y: (item.frame.midY + c.inkOrigin.y) * z), to: c.view)
+        c.selected = nil
+        c.undoManager?.removeAllActions()
+        let turn = FirstRotation()
+        turn.surface = c.view; turn.center = centre
+        c.turnObject(turn)
+        turn.rotation = .pi / 6
+        turn.phase = .changed; c.turnObject(turn)
+        turn.phase = .ended; c.turnObject(turn)
+        XCTAssertEqual(c.blocks, [item]); XCTAssertNil(c.selected)
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
+        let drag = InitialObjectDrag()
+        drag.surface = c.view; drag.center = centre
+        c.dragBlock(drag)
+        drag.offset = CGPoint(x: 24, y: 10); drag.phase = .changed; c.dragBlock(drag)
+        drag.phase = .ended; c.dragBlock(drag)
+        let moved = try XCTUnwrap(c.activeBlock)
+        XCTAssertEqual(moved.id, item.id)
+        XCTAssertEqual(moved.frame.minX, item.frame.minX + 24 / z, accuracy: 0.001)
+        c.undo()
+        XCTAssertEqual(c.blocks, [item])
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
+        c.selected = nil
+        drag.phase = .began; c.dragBlock(drag)
+        c.change(item.id, to: nil)
+        drag.phase = .ended; c.dragBlock(drag)
+        XCTAssertTrue(c.blocks.isEmpty)
+        XCTAssertNil(c.selected)
+    }
+
+    @MainActor
+    func testPinchAfterFirstFingerOnTextOrTableNavigatesWithoutSelectingOrSavingAnEdit() throws {
+        let frame = CGRect(x: 220, y: 280, width: 300, height: 220)
+        for item in [BoardBlock(kind: .text, frame: frame, text: "Class notes"),
+                     BoardBlock(kind: .sheet, frame: frame, rows: [["A", "B"]])] {
+            let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let store = BoardStore(url: url)
+            try store.save(Board(center: CGPoint(x: frame.midX, y: frame.midY), blocks: [item]))
+            let c = makeBoard(url)
+            c.instrument = .move
+            c.selected = nil
+            c.undoManager?.removeAllActions()
+            let before = try XCTUnwrap(c.blocks.first)
+            let z = c.canvas.zoomScale
+            let centre = c.canvas.convert(CGPoint(x: (frame.midX + c.inkOrigin.x) * z,
+                                                  y: (frame.midY + c.inkOrigin.y) * z), to: c.view)
+            let first = InitialObjectDrag()
+            first.surface = c.view
+            first.center = centre
+            c.dragBlock(first)
+            XCTAssertNil(c.selected)
+            let pinch = FixturePinch()
+            pinch.surface = c.view
+            pinch.center = centre
+            pinch.phase = .began; c.magnify(pinch)
+            pinch.scale = 1.3
+            pinch.phase = .changed; c.magnify(pinch)
+            pinch.phase = .ended; c.magnify(pinch)
+            first.phase = .ended; c.dragBlock(first)
+            XCTAssertEqual(c.canvas.zoomScale, z * 1.3, accuracy: 0.001)
+            XCTAssertNil(c.selected)
+            XCTAssertEqual(c.blocks, [before])
+            XCTAssertFalse(c.undoManager?.canUndo ?? true)
+            c.save()
+            XCTAssertEqual(try store.load().blocks, [before])
+        }
+    }
+
+    @MainActor
+    func testPinchOverPDFPreservesContinuousPaperAndRequiresSelectionForFlipPage() throws {
+        let size = CGSize(width: 300, height: 350)
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: size)).pdfData { context in context.beginPage() }
+        for (mode, select, edit) in [("single", true, false), ("flip", false, false), ("flip", true, true)] {
+            let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let c = makeBoard(url)
+            c.apply(BoardBlock(kind: .pdf, data: pdf, mode: mode, pdfSizes: [size]))
+            let item = try XCTUnwrap(c.activeBlock)
+            c.selected = select ? item.id : nil
+            c.undoManager?.removeAllActions()
+            let z = c.canvas.zoomScale
+            let pinch = FixturePinch()
+            pinch.surface = c.view
+            pinch.center = c.canvas.convert(CGPoint(x: (item.frame.midX + c.inkOrigin.x) * z,
+                                                    y: (item.frame.midY + c.inkOrigin.y) * z), to: c.view)
+            pinch.phase = .began; c.magnify(pinch)
+            pinch.scale = 1.2
+            pinch.phase = .changed; c.magnify(pinch)
+            pinch.phase = .ended; c.magnify(pinch)
+            XCTAssertEqual(c.selected, select ? item.id : nil)
+            XCTAssertEqual(c.canvas.zoomScale, edit ? z : z * 1.2, accuracy: 0.001)
+            let after = try XCTUnwrap(c.blocks.first)
+            XCTAssertEqual(after.frame.width, item.frame.width * (edit ? 1.2 : 1), accuracy: 0.001)
+            XCTAssertEqual(after.data, pdf)
+            XCTAssertEqual(c.undoManager?.canUndo, edit)
+            if edit { c.undo(); XCTAssertEqual(c.blocks, [item]) }
+        }
+    }
+
+    @MainActor
+    func testPinchOnExplicitlySelectedTextResizesOnlyTheTextAndUndoesOnce() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        c.apply(BoardBlock(kind: .text, text: "Class notes"))
+        let item = try XCTUnwrap(c.activeBlock)
+        XCTAssertEqual(c.instrument, .move)
+        let z = c.canvas.zoomScale
+        let pinch = FixturePinch()
+        pinch.surface = c.view
+        pinch.center = c.canvas.convert(CGPoint(x: (item.frame.midX + c.inkOrigin.x) * z,
+                                                y: (item.frame.midY + c.inkOrigin.y) * z), to: c.view)
+        c.undoManager?.removeAllActions()
+        pinch.phase = .began; c.magnify(pinch)
+        pinch.scale = 1.2
+        pinch.phase = .changed; c.magnify(pinch)
+        pinch.phase = .ended; c.magnify(pinch)
+        XCTAssertEqual(c.canvas.zoomScale, z)
+        let resized = try XCTUnwrap(c.activeBlock)
+        XCTAssertEqual(resized.id, item.id)
+        XCTAssertEqual(resized.frame.width, item.frame.width * 1.2, accuracy: 0.001)
+        XCTAssertEqual(resized.text, item.text)
+        c.undo()
+        XCTAssertEqual(c.blocks, [item])
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
     }
 
     @MainActor
@@ -1241,6 +1453,143 @@ extension PencilTests {
 }
 
 extension PencilTests {
+    @MainActor
+    func testContinuePageUsesItsSourcePaperPreservesContentAndRestoresOriginalIDs() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets[0].pattern = .lines
+        pages.sheets.append(.init(pattern: .grid))
+        board.pages = pages
+        board.blocks = [BoardBlock(kind: .text, frame: CGRect(x: 40, y: NotePages.pitch + 60, width: 110, height: 50), text: "B")]
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        let original = c.scene
+        c.undoManager?.removeAllActions()
+        XCTAssertTrue(c.applyPageListAction(.insertAfter(pages.sheets[0].id)))
+        let next = try XCTUnwrap(c.pages)
+        XCTAssertEqual(next.sheets.map(\.pattern), [.lines, .lines, .grid])
+        XCTAssertEqual(next.sheets[0].id, pages.sheets[0].id)
+        XCTAssertEqual(next.sheets[2].id, pages.sheets[1].id)
+        XCTAssertNotEqual(next.sheets[1].id, pages.sheets[0].id)
+        XCTAssertEqual(c.blocks.first?.id, original.blocks.first?.id)
+        XCTAssertEqual(next.index(try XCTUnwrap(c.blocks.first).frame.midY), 2)
+        c.undo()
+        XCTAssertEqual(c.pages, original.pages)
+        XCTAssertEqual(c.blocks, original.blocks)
+        c.redo()
+        XCTAssertEqual(c.pages, next)
+        XCTAssertTrue(c.showPage(next.sheets.count, explicit: true)) // virtual trailing writing surface
+        XCTAssertEqual(c.currentPage, next.sheets.count)
+        XCTAssertTrue(c.applyPageListAction(.insertAfter(nil)))
+        XCTAssertEqual(c.pages?.sheets.last?.pattern, .grid)
+        c.setPattern(.blank)
+        XCTAssertEqual(c.pages?.sheets.last?.pattern, .blank)
+    }
+
+    @MainActor
+    func testTallSplitWindowKeepsTheChosenMiddleAndReservePageWithoutChangingZoom() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets += [.init(pattern: .grid), .init(pattern: .lines), .init(pattern: .dots)]
+        board.pages = pages
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        c.view.frame = CGRect(x: 0, y: 0, width: 320, height: 1180)
+        c.view.setNeedsLayout()
+        c.view.layoutIfNeeded()
+        let fit = NotePages.fit(c.canvas.bounds.size)
+        c.setZoom(fit)
+        XCTAssertEqual(c.canvas.zoomScale, fit, accuracy: 0.001)
+        for index in [1, 0, pages.sheets.count] {
+            XCTAssertTrue(c.showPage(index, explicit: true))
+            XCTAssertEqual(c.currentPage, index)
+            XCTAssertTrue(c.visible.intersects(pages.frame(index)))
+            c.view.setNeedsLayout()
+            c.view.layoutIfNeeded()
+            XCTAssertEqual(c.currentPage, index)
+            XCTAssertEqual(c.canvas.zoomScale, fit, accuracy: 0.001)
+        }
+        XCTAssertTrue(c.applyPageListAction(.insertAfter(nil)))
+        XCTAssertEqual(c.pages?.sheets.last?.pattern, .dots)
+        XCTAssertEqual(c.currentPage, pages.sheets.count)
+        // Scrolling, rather than selecting another row, returns to viewport-based ownership.
+        c.canvas.setContentOffset(CGPoint(x: c.canvas.contentOffset.x, y: 100), animated: false)
+        c.scrollViewDidScroll(c.canvas)
+        let live = try XCTUnwrap(c.pages)
+        XCTAssertEqual(c.currentPage, live.index(c.visible.midY))
+    }
+
+    @MainActor
+    func testRefusedPageActionsKeepTheSameNativeEditorAndMarkedTextWithoutPageUndo() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try BoardStore(url: url).save(Board.notebook())
+        let c = makeBoard(url)
+        let pages = try XCTUnwrap(c.pages)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = c
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; prior?.makeKey() }
+        window.layoutIfNeeded()
+        c.instrument = .text
+        c.beginCanvasText(at: CGPoint(x: pages.frame(0).midX, y: pages.frame(0).midY))
+        let input = try XCTUnwrap(c.view.subviews.flatMap(\.subviews).first {
+            $0.accessibilityIdentifier == "canvas-editor"
+        } as? UITextView)
+        let host = try XCTUnwrap(input.superview)
+        XCTAssertTrue(host.superview === c.view)
+        XCTAssertTrue(input.isFirstResponder)
+        c.undoManager?.removeAllActions()
+        // No composition yet: an invalid ID or last-page deletion must not remove the empty field.
+        XCTAssertFalse(c.applyPageListAction(.insertAfter(UUID())))
+        XCTAssertFalse(c.applyPageListAction(.delete(pages.sheets[0].id)))
+        XCTAssertTrue(input.superview === host && host.superview === c.view)
+        XCTAssertTrue(input.isFirstResponder)
+        // A legitimate row target is not permission to end active keyboard composition.
+        input.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0))
+        XCTAssertNotNil(input.markedTextRange)
+        XCTAssertFalse(c.applyPageListAction(.insertAfter(pages.sheets[0].id)))
+        XCTAssertNotNil(input.markedTextRange)
+        XCTAssertTrue(input.superview === host && host.superview === c.view)
+        XCTAssertTrue(input.isFirstResponder)
+        XCTAssertTrue(c.typingOnCanvas)
+        XCTAssertEqual(c.pages, pages)
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
+        c.finishCanvasText(cancel: true)
+    }
+
+    @MainActor
+    func testPageMenuRefusesMissingMovedOrBusyTargetsWithoutUndoOrQueuedMutation() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets.append(.init(pattern: .dots))
+        pages.sheets.append(.init(pattern: .grid))
+        board.pages = pages
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        c.undoManager?.removeAllActions()
+        let missing = UUID()
+        XCTAssertFalse(c.applyPageListAction(.insertAfter(missing)))
+        XCTAssertFalse(c.applyPageListAction(.delete(missing)))
+        XCTAssertFalse(c.applyPageListAction(.move(pages.sheets[0].id, by: 1, across: pages.sheets[2].id)))
+        XCTAssertFalse(c.showPage(pages.count))
+        c.canvasViewDidBeginUsingTool(c.canvas)
+        XCTAssertFalse(c.showPage(1))
+        XCTAssertFalse(c.applyPageListAction(.delete(pages.sheets[0].id)))
+        XCTAssertEqual(c.pages, pages)
+        XCTAssertFalse(c.undoManager?.canUndo ?? true)
+        c.canvasViewDidEndUsingTool(c.canvas)
+    }
+
     @MainActor
     func testPageEditUndoRestoresRemovedInkAndRedoCapturesLiveContents() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
