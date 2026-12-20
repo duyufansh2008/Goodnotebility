@@ -348,7 +348,8 @@ extension WritingTests {
         let page = app.buttons["note-page-count"].firstMatch
         let pen = app.buttons["tool-pencil"].firstMatch
         let tutor = app.buttons["tool-search"].firstMatch
-        let otherTool = app.buttons["graph-tool"].firstMatch
+        let graphButtons = app.buttons.matching(identifier: "graph-tool")
+        let otherTool = graphButtons.firstMatch
         let progress = app.descendants(matching: .any).matching(identifier: "notebook-pdf-preparing")
         let cancels = app.buttons.matching(identifier: "notebook-pdf-cancel")
         let shares = app.descendants(matching: .any).matching(identifier: "activityCollectionView")
@@ -403,6 +404,17 @@ extension WritingTests {
         XCTAssertTrue(tutor.isSelected)
         tap(tutor)
         XCTAssertFalse(tutor.isSelected)
+        // Record the real target before the progress UI covers the desk.
+        let window = app.windows.firstMatch
+        XCTAssertTrue(otherTool.becomesHittable(within: 6))
+        XCTAssertEqual(graphButtons.count, 1)
+        XCTAssertTrue(otherTool.isEnabled)
+        let windowFrame = window.frame
+        let graphFrame = otherTool.frame
+        XCTAssertTrue(windowFrame.contains(graphFrame))
+        XCTAssertGreaterThan(graphFrame.width, 0)
+        XCTAssertGreaterThan(graphFrame.height, 0)
+        let graphPoint = CGPoint(x: graphFrame.midX, y: graphFrame.midY)
         exportFromFiles()
         let cancel = cancels.firstMatch
         XCTAssertTrue(progress.firstMatch.hasValue("50%", within: 8),
@@ -412,8 +424,23 @@ extension WritingTests {
         XCTAssertEqual(cancels.count, 1)
         XCTAssertTrue(cancel.isEnabled)
         XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
-        XCTAssertTrue(app.windows.firstMatch.frame.contains(cancel.frame))
-        XCTAssertFalse(otherTool.isHittable)
+        XCTAssertEqual(window.frame, windowFrame)
+        if otherTool.exists { XCTAssertEqual(otherTool.frame, graphFrame) }
+        XCTAssertTrue(windowFrame.contains(cancel.frame))
+        let modalControls = progress.firstMatch.frame.union(cancel.frame).insetBy(dx: -24, dy: -24)
+        XCTAssertFalse(modalControls.contains(graphPoint))
+        let graphDone = app.buttons["graph-done"].firstMatch
+        XCTAssertFalse(graphDone.exists)
+        XCTAssertFalse(shares.firstMatch.exists)
+
+        // XCUI can still report a geometric hit point for a disabled view.
+        // Tap the real former toolbar coordinate to prove no action escapes.
+        window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(.init(dx: graphPoint.x - windowFrame.minX, dy: graphPoint.y - windowFrame.minY)).tap()
+        XCTAssertTrue(progress.firstMatch.hasValue("50%", within: 5))
+        XCTAssertFalse(graphDone.exists, "The background tap must not open Math Studio.")
+        XCTAssertEqual(cancels.count, 1)
+        XCTAssertTrue(cancel.isEnabled && cancel.isHittable)
         XCTAssertFalse(shares.firstMatch.exists)
         cancel.tap()
         XCTAssertTrue(progress.firstMatch.waitForNonExistence(timeout: 8))
