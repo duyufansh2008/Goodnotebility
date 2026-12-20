@@ -1376,6 +1376,12 @@ struct OpeningUITestFixture {
     let root: URL
     let holdA: Bool
 
+    private static let keys = ["MW_UI_OPENING_A", "MW_UI_OPENING_B", "MW_UI_OPENING_MODE"]
+    static var isRequested: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return keys.contains { env[$0] != nil }
+    }
+
     static let active: Self? = {
         let env = ProcessInfo.processInfo.environment
         guard let rawA = env["MW_UI_OPENING_A"], let rawB = env["MW_UI_OPENING_B"],

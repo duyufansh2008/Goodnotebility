@@ -91,18 +91,22 @@ struct MilesWriteApp: App {
     @State private var studyReturn: StudyReturn?
 
     init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if OpeningUITestFixture.isRequested {
+            guard let fixture = OpeningUITestFixture.active, let seeded = try? fixture.library() else {
+                fatalError("Cannot prepare the isolated opening UI test fixture.")
+            }
+            _library = StateObject(wrappedValue: seeded)
+            return
+        }
+        #endif
         // Classify before the default Library is created or a launch is recorded.
         let defaults = UserDefaults.standard
         let support = URL.applicationSupportDirectory
         let offer = TutorialLaunch.prepare(defaults: defaults, root: support)
         TutorialLaunch.configureInitialInput(offer: offer, isPhone: UIDevice.current.userInterfaceIdiom == .phone,
                                              defaults: defaults, root: support, domain: Bundle.main.bundleIdentifier)
-        #if DEBUG && targetEnvironment(simulator)
-        let seeded = OpeningUITestFixture.active.flatMap { try? $0.library() }
-        _library = StateObject(wrappedValue: seeded ?? Library())
-        #else
         _library = StateObject(wrappedValue: Library())
-        #endif
         DeviceEvents.record(.launch)
         _ = PerformanceArchive.previous
         CrashSummaries.shared.start()
