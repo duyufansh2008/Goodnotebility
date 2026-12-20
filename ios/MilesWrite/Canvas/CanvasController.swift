@@ -327,6 +327,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         didSet { if oldValue != zoomingBoard { refreshHistoryLayoutEdge() } }
     }
     private var applyingViewport = false
+    private struct BoardViewportSample: Equatable {
+        var zoom: CGFloat
+        var center: CGPoint
+        var size: CGSize
+    }
+    private var pinchCheckpointViewport: BoardViewportSample?
+    private var endedPinchViewport: BoardViewportSample?
     private var pinchStart: CGFloat = 1
     private var worldAnchor = CGPoint.zero
     private let drag = UIPanGestureRecognizer()
@@ -1107,6 +1114,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard ready, !zoomingBoard, focus.x.isFinite, focus.y.isFinite,
               Board.magnification.contains(canvas.zoomScale) else { return }
         DeviceEvents.record(.zoom)
+        pinchCheckpointViewport = persistenceViewport
+        endedPinchViewport = nil
         zoomingBoard = true
         pinchStart = canvas.zoomScale
         let offset = canvas.contentOffset
@@ -1129,6 +1138,37 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             if canvas.contentOffset != offset { canvas.setContentOffset(offset, animated: false) }
         }
         zoomingBoard = false
+        let before = pinchCheckpointViewport
+        pinchCheckpointViewport = nil
+        let actual = persistenceViewport
+        endedPinchViewport = actual
+        if let before, before == actual { return }
+        changed(incremental: true, viewportOnly: true)
+    }
+
+    private var persistenceViewport: BoardViewportSample? {
+        let zoom = canvas.zoomScale, size = canvas.bounds.size, center = boardCenter
+        guard Board.magnification.contains(zoom), !canvas.bounds.isEmpty,
+              size.width.isFinite, size.height.isFinite, center.x.isFinite, center.y.isFinite else { return nil }
+        return .init(zoom: zoom, center: center, size: size)
+    }
+
+    private func requestViewportCheckpointFromDelegate() {
+        // The custom pinch owns its final checkpoint. UIKit can still report
+        // intermediate offsets here, and repeat the exact terminal view later.
+        guard !zoomingBoard else { return }
+        if let endedPinchViewport, endedPinchViewport == persistenceViewport { return }
+        endedPinchViewport = nil
+        changed(incremental: true, viewportOnly: true)
+    }
+
+    private func checkpointActivePinchBeforeLeaving() {
+        // Backgrounding or leaving can save before the recognizer sends end.
+        // Preserve a real viewport at that point; an identical sample needs no write.
+        guard zoomingBoard else { return }
+        let actual = persistenceViewport
+        if let actual, actual == pinchCheckpointViewport { return }
+        pinchCheckpointViewport = actual
         changed(incremental: true, viewportOnly: true)
     }
 
@@ -1868,7 +1908,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard !applyingViewport else { return }
         positionObjects()
         measureViewportChange()
-        changed(incremental: true, viewportOnly: true)
+        requestViewportCheckpointFromDelegate()
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
@@ -1878,7 +1918,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         let percent = Int((scrollView.zoomScale * 100).rounded())
         if percent != zoomPercent { zoomPercent = percent }
         positionObjects()
-        if !zoomingBoard { changed(incremental: true, viewportOnly: true) }
+        requestViewportCheckpointFromDelegate()
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -2751,6 +2791,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         // Freeze model values on the main actor, never read a live view from
         // the writer. Focus mode still merges the original layers here.
         let zoom = canvas.zoomScale, center = boardCenter
+        // A previously queued ink save can also capture an intermediate
+        // viewport. Its eventual lift must compare against that last write.
+        if zoomingBoard { pinchCheckpointViewport = persistenceViewport }
         let start = ProcessInfo.processInfo.systemUptime
         let content = contentRevision
         let scope = pendingScope
@@ -2862,6 +2905,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     func saveForInactivity() {
         guard ready, !committingNotebookEdit else { return }
         captureNativeChanges()
+        checkpointActivePinchBeforeLeaving()
         guard status != .saved else { return }
         if backgroundSave == .invalid {
             backgroundSave = UIApplication.shared.beginBackgroundTask(withName: "Save notebook") {
@@ -2906,6 +2950,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         guard ready, !committingNotebookEdit else { return }
         flushCanvasText()
         captureNativeChanges()
+        checkpointActivePinchBeforeLeaving()
         guard status != .saved else { return }
         defer { endBackgroundSave() }
         prepareSynchronousCheckpoint()
