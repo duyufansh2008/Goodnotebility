@@ -32,6 +32,18 @@ struct GraphFormulaLocation: Codable, Equatable {
     }
 }
 
+/// A return-to-result witness for indexed scan text, not a second OCR record.
+enum SearchScanFragment: Equatable {
+    case exact(Data)
+    // Semantic passages and OCR alternatives can represent only a portion
+    // of a row. They can open the right page, but cannot restore a result.
+    case unverifiable
+
+    fileprivate init(text: String) {
+        self = .exact(Data(SHA256.hash(data: Data(text.utf8))))
+    }
+}
+
 struct SearchHit: Identifiable {
     let id = UUID()
     let book: Notebook
@@ -45,6 +57,23 @@ struct SearchHit: Identifiable {
     var bounds: CGRect?
     var recording: RecordingLocation?
     var graphFormula: GraphFormulaLocation?
+    var scanFragment: SearchScanFragment?
+
+    static func indexed(_ row: BoardSearchIndex.Entry, book: Notebook, snippet: String,
+                        recognize: Bool, approximate: Bool = false, relevance: Double? = nil) -> SearchHit {
+        // Scan-PDF rows share the attachment centre; unlike recognised pen
+        // strokes they do not have individual bounds. Identify the full
+        // existing entry, not the possibly identical display excerpt.
+        let scanned = recognize && row.block != nil && row.page != nil && row.bounds == nil &&
+            row.localRecording != true && row.recording == nil && row.graphFormula == nil
+        let fragment: SearchScanFragment? = if !scanned { nil }
+        else if approximate || relevance != nil || row.boundary != nil { .unverifiable }
+        else { SearchScanFragment(text: row.text) }
+        return SearchHit(book: book, snippet: snippet, label: row.label, point: row.point,
+                         block: row.block, page: row.page, approximate: approximate, relevance: relevance,
+                         bounds: row.bounds, recording: row.recording, graphFormula: row.graphFormula,
+                         scanFragment: fragment)
+    }
 
     /// Exact results from a later book can displace an earlier approximate hit.
     static func ranked(_ existing: [SearchHit], adding batch: [SearchHit], limit: Int) -> [SearchHit] {
@@ -870,14 +899,13 @@ actor BoardSearchIndex {
                 }
                 guard hits.count < limit else { return false }
                 if let snippet = Self.excerpt(row.text, matching: query) {
-                    hits.append(SearchHit(book: book, snippet: snippet, label: row.label, point: row.point,
-                                          block: row.block, page: row.page, bounds: row.bounds, recording: row.recording, graphFormula: row.graphFormula))
+                    hits.append(SearchHit.indexed(row, book: book, snippet: snippet, recognize: recognize))
                 } else if recognize, similar.count < limit {
                     let alternative = row.alternatives.lazy.compactMap { Self.excerpt($0, matching: query) }.first
                     guard alternative != nil || Self.near(Self.fold(row.text), query) else { continue }
                     let snippet = row.text.isEmpty ? (alternative ?? "") : String(row.text.prefix(128))
-                    similar.append(SearchHit(book: book, snippet: snippet, label: row.label,
-                                             point: row.point, block: row.block, page: row.page, approximate: true, bounds: row.bounds, recording: row.recording, graphFormula: row.graphFormula))
+                    similar.append(SearchHit.indexed(row, book: book, snippet: snippet,
+                                                     recognize: recognize, approximate: true))
                 }
             }
             return hits.count < limit
@@ -919,9 +947,8 @@ actor BoardSearchIndex {
             throw CancellationError()
         }
         return found.map { row, score in
-            SearchHit(book: book, snippet: String(row.text.prefix(128)), label: row.label,
-                      point: row.point, block: row.block, page: row.page, approximate: true,
-                      relevance: score, bounds: row.bounds, recording: row.recording, graphFormula: row.graphFormula)
+            SearchHit.indexed(row, book: book, snippet: String(row.text.prefix(128)),
+                              recognize: ink, approximate: true, relevance: score)
         }
     }
 
