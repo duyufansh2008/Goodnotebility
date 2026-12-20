@@ -39,7 +39,8 @@ query ($cursor: String) {
 def entry(pr, base, *, published=None, rebuild=False):
     n, head = pr["number"], pr["headRefOid"]
     stale = pr["baseRefOid"] != base
-    if stale and (not rebuild or ((pr.get("baseRef") or {}).get("target") or {}).get("oid") != base):
+    live = ((pr.get("baseRef") or {}).get("target") or {}).get("oid")
+    if live not in (None, base) or (stale and (not rebuild or live != base)):
         return None
     if (pr["isDraft"] or pr["reviewDecision"] == "CHANGES_REQUESTED"
             or (pr["headRepository"] or {}).get("nameWithOwner") != REPO
@@ -56,8 +57,12 @@ def entry(pr, base, *, published=None, rebuild=False):
             or any((s["creator"] or {}).get("login") != "github-actions" for s in (ticket, text))):
         return None
     merge = pr["potentialMergeCommit"]
-    if (pr["mergeable"] != "MERGEABLE" or not merge or merge["parents"]["totalCount"] != 2
-            or [p["oid"] for p in merge["parents"]["nodes"]] != [pr["baseRefOid"], head]):
+    current = (not stale and pr["mergeable"] == "MERGEABLE" and merge
+               and merge["parents"]["totalCount"] == 2
+               and [p["oid"] for p in merge["parents"]["nodes"]] == [base, head])
+    # An absent or lagging preview is never evidence. A separately identified
+    # live base lets the trusted coordinator recompute the tree from Git objects.
+    if not current and not (rebuild and live == base and pr["mergeable"] in ("MERGEABLE", "UNKNOWN")):
         print(f"#{n} 等待当前主线的无冲突合并快照", file=sys.stderr)
         return None
     files = {item["path"] for item in pr["files"]["nodes"]}
@@ -68,8 +73,8 @@ def entry(pr, base, *, published=None, rebuild=False):
     return dict(pr=n, head=oid(head), ticket=ticket["id"],
                 time=int(dt.datetime.fromisoformat(ticket["createdAt"].replace("Z", "+00:00")).timestamp()),
                 solo=pr["labels"]["pageInfo"]["hasNextPage"] or urgent(pr["title"], pr["headRefName"], labels),
-                paths=sorted(files - NOTES), tree=None if stale else oid(merge["tree"]["oid"]),
-                merge=None if stale else oid(merge["oid"]))
+                paths=sorted(files - NOTES), tree=oid(merge["tree"]["oid"]) if current else None,
+                merge=oid(merge["oid"]) if current else None)
 
 
 class BaselineChanged(Exception):

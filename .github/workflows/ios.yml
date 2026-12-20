@@ -120,7 +120,7 @@ jobs:
     # Never check out a fork PR on the repository's Xcode runner.
     needs: plan
     if: needs.plan.outputs.simulator == 'true'
-    runs-on: [self-hosted, macOS, ARM64, "${{ needs.plan.outputs.paired == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 45
     outputs:
       device_verified: ${{ steps.tests.outputs.device_verified }}

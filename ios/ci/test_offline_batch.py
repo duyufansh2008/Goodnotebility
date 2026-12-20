@@ -104,6 +104,25 @@ class BatchReceipts(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.find_batch([HEAD, MID, BASE], TREE, read, lambda *_: None)
 
+    def test_many_inspections_do_not_evict_proof_or_hide_newer_failure(self):
+        get, proof = fixture()
+        wakes = [dict(RUN, id=n) for n in range(31, 55)]
+
+        def read(path, binary=False):
+            if path.startswith("actions/workflows/"):
+                self.assertIn("per_page=100", path)
+                return dict(workflow_runs=wakes + [RUN])
+            if path.startswith("actions/artifacts?"):
+                return dict(artifacts=[dict(name="offline-auto-batch-2", workflow_run=dict(id=30))])
+            return get(path, binary)
+
+        self.assertEqual(gate.find_batch([HEAD, MID, BASE], TREE, read, lambda *_: None), proof)
+        with self.assertRaises(ValueError):
+            gate.find_batch([HEAD, MID, BASE], MID, read, lambda *_: None)
+        wakes[-1]["conclusion"] = "failure"
+        with self.assertRaises(ValueError):
+            gate.find_batch([HEAD, MID, BASE], TREE, read, lambda *_: None)
+
     def test_failed_missing_partial_skipped_and_symlink_receipts_are_not_reused(self):
         cases = [
             fixture(artifact=False)[0],
@@ -129,6 +148,11 @@ class BatchReceipts(unittest.TestCase):
         product = b":100644 100644 old new M\0ios/MilesWrite/App/HomeView.swift\0"
         with patch.object(gate.subprocess, "check_output", return_value=product):
             gate.product_delta(BASE, HEAD)
+        for path in (b"MilesWriteTests/SettingsTests", b"MilesWriteUITests/HomeTests", b"MilesWriteTests/DocsTests"):
+            raw = product + b":100644 100644 old new M\0ios/" + path + b".swift\0"
+            with patch.object(gate.subprocess, "check_output", return_value=raw), \
+                    self.assertRaisesRegex(gate.ReceiptIneligible, "test_changes"):
+                gate.product_delta(BASE, HEAD)
         for raw in [
             product + b":100644 100644 old new M\0ios/MilesWriteUITests/HomeTests.swift\0",
             product + b":100644 100644 old new M\0.github/workflows/ios.yml\0",

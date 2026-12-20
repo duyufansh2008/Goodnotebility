@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 from batch_queue import BaselineChanged, REPO, matches, snapshot, summary
-from merge_batch import compose, hydrate_batch_blobs, need, oid
+from merge_batch import MergeConflict, compose, hydrate_batch_blobs, need, oid
 
 
 def isolate(numbers, attempt):
@@ -57,9 +57,14 @@ def prepare(base, selected, parent=None):
             local = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1",
                      "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
                      "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1"}
-            tree = subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", "merge-tree",
-                    "--write-tree", "--no-messages", oid(base), oid(m["head"])], env=local, text=True, timeout=60)
-            m["tree"] = oid(tree.strip())
+            try:
+                tree = subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", "merge-tree",
+                        "--write-tree", "--no-messages", oid(base), oid(m["head"])], env=local, timeout=60)
+            except subprocess.CalledProcessError as exc:
+                if exc.returncode != 1:
+                    raise
+                raise MergeConflict(m["pr"], exc) from exc
+            m["tree"] = oid(tree.decode().strip())
             summary(f"#{m['pr']} 服务端预览待更新，已按当前主线重建独立树 {m['tree']}。")
 
 

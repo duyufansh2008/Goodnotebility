@@ -1,7 +1,10 @@
 """Real incident shapes, with synthetic object IDs and a read-only GitHub double."""
 import copy
+import json
 import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -22,6 +25,7 @@ def row(n, *, base=BASE, tree=T1, published=False):
     status = dict(ticket=ticket, text=dict(creator=bot, state="SUCCESS"))
     page = dict(hasNextPage=False)
     return dict(number=n, title="修改", headRefName="feature", isDraft=False, baseRefOid=base,
+                baseRef=dict(target=dict(oid=base)),
                 headRefOid=head, author=dict(login=ci.OWNER), headRepository=dict(nameWithOwner=q.REPO),
                 updatedAt="2026-12-20T12:00:00Z", reviewDecision=None, mergeStateStatus="CLEAN",
                 mergeable="MERGEABLE", labels=dict(nodes=[], pageInfo=page),
@@ -90,7 +94,88 @@ class Integration(unittest.TestCase):
         self.assertEqual(ci.evaluate(BASE, {328: self.green[328]}, self.prior)["state"], "invalidated")
         rows = copy.deepcopy(self.green)
         rows[330]["mergeable"] = "UNKNOWN"
-        self.assertEqual(ci.evaluate(BASE, rows, self.prior)["reason"], "preview_pending")
+        rows[330]["potentialMergeCommit"] = None
+        self.assertEqual(ci.evaluate(BASE, rows, self.prior)["next_pr"], 328)
+        rows[330]["reviewDecision"] = "CHANGES_REQUESTED"
+        self.assertEqual(ci.evaluate(BASE, rows, self.prior)["state"], "invalidated")
+
+    def stale_front(self):
+        rows = copy.deepcopy(self.green)
+        for pr in rows.values():
+            pr["baseRefOid"] = "9"*40
+            pr["potentialMergeCommit"]["parents"]["nodes"][0]["oid"] = "9"*40
+            pr["potentialMergeCommit"]["tree"]["oid"] = "0"*40
+        repo = dict(full_name=q.REPO)
+        rest = dict(number=328, state="open", draft=False, mergeable=True,
+                    base=dict(repo=repo, sha="9"*40, ref="main"),
+                    head=dict(repo=repo, sha=rows[328]["headRefOid"]))
+        return rows, rest
+
+    def test_50643759240_50643867915_rebuild_only_front_and_never_return_stale_sha(self):
+        rows, rest = self.stale_front()
+        record = ci.evaluate(BASE, rows, self.prior)
+        self.assertEqual(record["reason"], "preview_pending")
+        with patch.object(ci, "request_preview", return_value=rest) as request, \
+                patch.object(ci.time, "sleep"), patch.object(q, "snapshot", return_value=rows), \
+                patch.object(ci.auto_batch, "fetch_members"), patch.object(ci, "hydrate_batch_blobs"), \
+                patch.object(ci.auto_batch, "candidate", return_value=dict(prefix_trees=[T1])) as rebuild:
+            _, result = ci.refresh_front(BASE, rows, self.prior, record)
+            self.assertEqual(request.call_count, 2)
+            self.assertEqual(rebuild.call_args.args[2], [328])
+            step = ci.next_step(result, rows)
+            self.assertEqual((result["state"], step["pr"], step["tree"]), ("awaiting_merge", 328, T1))
+            self.assertEqual(step["preview_source"], "pinned_merge_tree")
+            self.assertIsNone(step["preview"])
+            rebuild.return_value = dict(prefix_trees=[T2])
+            self.assertEqual(ci.refresh_front(BASE, rows, self.prior, record)[1]["state"], "invalidated")
+            rebuild.return_value = dict(prefix_trees=[T1])
+            q.snapshot.side_effect = [rows, rows, {328: rows[328], 330: dict(rows[330], headRefOid=AB)}]
+            self.assertEqual(ci.refresh_front(BASE, rows, self.prior, record)[1]["reason"], "withdrawn_or_updated")
+
+    def test_refresh_success_timeout_conflict_and_retry(self):
+        rows, rest = self.stale_front()
+        record = ci.evaluate(BASE, rows, self.prior)
+        with patch.object(ci, "request_preview", return_value=rest) as request, \
+                patch.object(ci.time, "sleep"), patch.object(q, "snapshot", return_value=rows), \
+                patch.object(ci.auto_batch, "fetch_members") as fetch:
+            request.side_effect = subprocess.TimeoutExpired("gh", 8)
+            _, stopped = ci.refresh_front(BASE, rows, self.prior, record)
+            self.assertEqual((request.call_count, stopped["reason"]), (2, "preview_timeout"))
+            self.assertIsNone(ci.next_step(stopped, rows))
+            request.side_effect = None
+            request.return_value = dict(rest, mergeable=False)
+            self.assertEqual(ci.refresh_front(BASE, rows, self.prior, record)[1]["reason"], "preview_conflict")
+            request.return_value = rest
+            q.snapshot.return_value = {328: self.green[328], 330: rows[330]}
+            _, current = ci.refresh_front(BASE, rows, self.prior, record)
+            self.assertEqual((current["next_pr"], current["preview_source"]), (328, "github"))
+            q.snapshot.return_value = rows
+            rest["base"]["sha"] = BASE
+            rest["merge_commit_sha"] = AB
+            commit = dict(sha=AB, parents=[dict(sha=BASE), rest["head"]], tree=dict(sha=T1))
+            with patch.object(ci, "read", return_value=commit):
+                _, current = ci.refresh_front(BASE, rows, self.prior, record)
+                self.assertEqual((current["preview"], current["preview_source"]), (AB, "github_rest"))
+                commit["tree"]["sha"] = T2
+                self.assertEqual(ci.refresh_front(BASE, rows, self.prior, record)[1]["state"], "invalidated")
+            fetch.assert_not_called()
+
+    def test_conflict_deferred_but_later_clean_member_keeps_order(self):
+        rows = {**self.pending, 331: row(331)}
+        conflict = subprocess.CalledProcessError(1, "merge-tree", output=b"tree\n100644 blob 1\tios/CHANGELOG.md\n")
+        with tempfile.TemporaryDirectory() as directory, patch.object(ci, "summary"), \
+                patch.dict(os.environ, GITHUB_OUTPUT=directory+"/out", RUNNER_TEMP=directory,
+                           GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1"), \
+                patch.object(ci, "previous", return_value=None), patch.object(q, "snapshot", return_value=rows), \
+                patch.object(ci.auto_batch, "prepare"), patch.object(q, "post") as post, \
+                patch.object(ci.auto_batch, "candidate", side_effect=[ci.MergeConflict(330, conflict),
+                    dict(prefix_trees=[T1, T2], plan_sha256="0"*64)]):
+            ci.select(BASE)
+            order = json.loads((Path(directory) / "ios-order-v1.json").read_text())
+            self.assertEqual(order["order"], [328, 331])
+            self.assertEqual(order["deferred"], [dict(pr=330, reason="changelog_conflict")])
+            self.assertEqual(json.loads((Path(directory) / "queue.json").read_text())["waiting"], [330])
+            post.assert_not_called()
 
     def test_interrupted_publish_only_writes_missing_status_and_duplicate_is_noop(self):
         rows = {328: self.green[328], 330: self.pending[330]}
@@ -173,7 +258,7 @@ class Integration(unittest.TestCase):
                 patch.object(ci.auto_batch, "hydrate_batch_blobs", return_value=0), \
                 patch.object(ci.auto_batch, "fetch_members"), patch.object(ci, "summary"), \
                 patch.object(ci.auto_batch, "summary"), \
-                patch.object(ci.auto_batch.subprocess, "check_output", return_value=T2+"\n") as merge:
+                patch.object(ci.auto_batch.subprocess, "check_output", return_value=(T2+"\n").encode()) as merge:
             ci.auto_batch.prepare(BASE, [candidate])
         self.assertEqual(merge.call_args.args[0][-2:], [BASE, candidate["head"]])
         self.assertEqual(candidate["tree"], T2)
