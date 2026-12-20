@@ -763,9 +763,19 @@ extension BoardTests {
         defer { window.isHidden = true; prior?.makeKey() }
         window.layoutIfNeeded()
         let p = board.boardCenter
+        let notebookUndo = try XCTUnwrap(board.undoManager)
+        let windowUndo = try XCTUnwrap(window.undoManager)
         board.instrument = .text
         func editor() throws -> UITextView {
-            try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let matches = board.view.subviews.flatMap(\.subviews).compactMap { $0 as? UITextView }
+                .filter { $0.accessibilityIdentifier == "canvas-editor" }
+            XCTAssertEqual(matches.count, 1)
+            let input = try XCTUnwrap(matches.first)
+            XCTAssertTrue(input.window === window)
+            let editingUndo = try XCTUnwrap(input.undoManager)
+            XCTAssertFalse(editingUndo === notebookUndo)
+            XCTAssertFalse(editingUndo === windowUndo)
+            return input
         }
         func type(_ text: String, into input: UITextView) {
             input.text = text
@@ -777,11 +787,13 @@ extension BoardTests {
         board.beginCanvasText(at: p)
         let input = try editor()
         XCTAssertTrue(input.isFirstResponder)
+        let firstEditingUndo = try XCTUnwrap(input.undoManager)
         type("第一行", into: input)
         board.save() // a synchronous navigation/save checkpoint need not dismiss the keyboard
         let first = try XCTUnwrap(store.load().blocks.first)
         XCTAssertEqual(first.text, "第一行")
         type("第一行\nsecond", into: input)
+        XCTAssertFalse(notebookUndo.canUndo, "Editing and checkpointing must not add a notebook undo before committing.")
         board.instrument = .pen
         board.save()
         let saved = try XCTUnwrap(store.load().blocks.first)
@@ -793,7 +805,11 @@ extension BoardTests {
         board.redo()
         XCTAssertEqual(board.blocks.first, saved)
         board.beginCanvasText(saved, existing: true)
-        type("temporary", into: try editor())
+        let reopened = try editor()
+        XCTAssertTrue(reopened.isFirstResponder)
+        XCTAssertFalse(try XCTUnwrap(reopened.undoManager) === firstEditingUndo)
+        XCTAssertTrue(board.undoManager === notebookUndo)
+        type("temporary", into: reopened)
         board.save()
         board.finishCanvasText(cancel: true)
         board.save()

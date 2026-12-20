@@ -519,10 +519,6 @@ struct NativeRichEditor: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, UITextViewDelegate {
         var canvasChange: ((UITextView) -> Void)?
-        #if DEBUG && targetEnvironment(simulator)
-        enum UndoProbeEdge: String { case entered, calling, returned }
-        var canvasUndoProbe: ((UndoProbeEdge) -> Void)?
-        #endif
         var canvasEnd: (() -> Void)?
         var dismissCanvasEditor: (() -> Void)?
         var canvasSelection: (() -> Void)?
@@ -595,20 +591,8 @@ struct NativeRichEditor: UIViewRepresentable {
         }
 
         @objc private func performEdit(_ button: UIButton) {
-            #if DEBUG && targetEnvironment(simulator)
-            if button.tag == 0 { canvasUndoProbe?(.entered) }
-            #endif
             guard let view = editor, view.markedTextRange == nil else { return }
-            if button.tag == 0 {
-                #if DEBUG && targetEnvironment(simulator)
-                canvasUndoProbe?(.calling)
-                #endif
-                view.undoManager?.undo()
-                #if DEBUG && targetEnvironment(simulator)
-                canvasUndoProbe?(.returned)
-                #endif
-                return
-            }
+            if button.tag == 0 { view.undoManager?.undo(); return }
             if button.tag == 1 { view.undoManager?.redo(); return }
             guard let command = RichSelection(rawValue: button.tag - 2) else {
                 if let dismissCanvasEditor { dismissCanvasEditor() }
