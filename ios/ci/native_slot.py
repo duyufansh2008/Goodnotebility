@@ -84,16 +84,16 @@ def enough_memory():
 
 
 def can_join():
+    # CPU utilization is telemetry only. Thermal throttling is checked in admit().
     try:
-        idle = sensors.idle_cpu()
         system = shutil.disk_usage(Path.home()).free // GIB
         storage = shutil.disk_usage(ROOT).free // GIB
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"并行资源采样失败（{type(error).__name__}），稍后重试", flush=True)
         return False
-    allowed = enough_memory() and system >= 10 and storage >= 30 and idle >= 20
+    allowed = enough_memory() and system >= 10 and storage >= 30
     print(f"第二份原生任务{'放行' if allowed else '等待'}，系统盘 {system}/10 GiB，"
-          f"CI 盘 {storage}/30 GiB，CPU 空闲 {idle}%/20%（实测值/最低值）", flush=True)
+          f"CI 盘 {storage}/30 GiB（实测值/最低值）", flush=True)
     return allowed
 
 
