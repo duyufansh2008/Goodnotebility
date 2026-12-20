@@ -760,8 +760,14 @@ struct QuestionBoard: View {
                        workspace == availableFilterScope, receipt == saveNavigation,
                        let saved = matches.first(where: { $0.id == id }) { focus(saved) }
                 }
+            } catch let receipt as QuestionReviewRefreshFailure {
+                guard workspace == availableFilterScope, account.generation == generation,
+                      initiated == saveNavigation else { return }
+                sheet = nil
+                self.error = receipt.localizedDescription
             } catch {
-                if workspace == availableFilterScope, initiated == saveNavigation { self.error = error.localizedDescription }
+                if workspace == availableFilterScope, initiated == saveNavigation,
+                   reviewDraft == nil || account.generation == generation { self.error = error.localizedDescription }
             }
         }
     }

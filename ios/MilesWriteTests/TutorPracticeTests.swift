@@ -566,6 +566,25 @@ extension TutorPracticeTests {
     }
 
     @MainActor
+    func testReviewInputDoesNotCheckpointAnActiveOrEndedButUncommittedPencilStroke() {
+        let input = QuestionReviewInput()
+        XCTAssertTrue(input.canCheckpoint)
+        input.beganInk()
+        XCTAssertTrue(input.usingInk)
+        input.inkChanged()
+        XCTAssertFalse(input.canCheckpoint, "An update while drawing is not a finished stroke")
+        input.endedInk()
+        XCTAssertFalse(input.usingInk)
+        XCTAssertFalse(input.canCheckpoint, "Pen-up is not PencilKit's final drawing update")
+        input.inkChanged()
+        XCTAssertTrue(input.canCheckpoint)
+        input.beganInk()
+        input.cancelledInk()
+        input.endedInk()
+        XCTAssertTrue(input.canCheckpoint, "Native cancellation must not leave a clean card unable to close")
+    }
+
+    @MainActor
     func testUnratedReviewDraftSurvivesRejectedGradeAndIsConsumedOnceEvenIfCatalogRefreshFails() async throws {
         let root = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -609,8 +628,10 @@ extension TutorPracticeTests {
         XCTAssertEqual(sqlite3_exec(connection, "UPDATE faces SET payload=X'00' WHERE id='\(other.id.uuidString)'", nil, nil, nil), SQLITE_OK)
         do {
             try await store.change(workspace, previous: original, new: rating, previews: true, reviewDraft: retry)
-            XCTFail("The broken list projection should fail after grade commit")
-        } catch is DecodingError {}
+            XCTFail("The broken list projection should report a committed rating")
+        } catch let receipt as QuestionReviewRefreshFailure {
+            XCTAssertEqual(receipt, .ratingRecorded)
+        }
         let after = try await store.detail(workspace, id: item.id)
         let scored = try XCTUnwrap(after)
         XCTAssertEqual(scored.reviews, original.reviews + 1)

@@ -8837,6 +8837,38 @@
         }
       }
     },
+    "请先完成当前输入，再试一次。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish the current input, then try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先完成目前的輸入，再試一次。"
+          }
+        }
+      }
+    },
+    "评分已保存，但暂时无法刷新列表。请重新打开后查看。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The rating was saved, but the list couldn’t refresh. Reopen it to view the rating."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "評分已儲存，但暫時無法重新整理清單。請重新開啟後查看。"
+          }
+        }
+      }
+    },
     "待确认": {
       "extractionState": "manual",
       "localizations": {

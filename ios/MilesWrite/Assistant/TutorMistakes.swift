@@ -239,7 +239,19 @@ actor TutorMistakeStore {
         // The score and draft consumption already committed together, even if
         // refreshing the catalog fails. A later edit cannot revive this attempt.
         if let reviewDraft { closeReviewDraft(reviewDraft) }
-        return try previews ? db.previews() : read(scope)
+        do { return try previews ? db.previews() : read(scope) }
+        catch {
+            if reviewDraft != nil { throw QuestionReviewRefreshFailure.ratingRecorded }
+            throw error
+        }
+    }
+}
+
+enum QuestionReviewRefreshFailure: LocalizedError, Equatable {
+    case ratingRecorded
+
+    var errorDescription: String? {
+        String(localized: "评分已保存，但暂时无法刷新列表。请重新打开后查看。")
     }
 }
 
@@ -407,7 +419,14 @@ struct TutorMistakeBook: View {
                 cards = list
                 selection = []
                 if case .save = page { dismiss() }
-            } catch { self.error = error.localizedDescription }
+            } catch let receipt as QuestionReviewRefreshFailure {
+                guard library.workspace == workspace, account.generation == generation, !account.workspaceLocked else { return }
+                selection = []
+                self.error = receipt.localizedDescription
+            } catch {
+                guard library.workspace == workspace, account.generation == generation, !account.workspaceLocked else { return }
+                self.error = error.localizedDescription
+            }
         }
     }
 }
@@ -534,7 +553,11 @@ struct TutorCardReview: View {
 
     @State private var revealed = false
     @State private var scratch = PKCanvasView()
+    @State private var input = QuestionReviewInput()
     @State private var attempt = ""
+    @State private var inputStillFinishing = false
+    @State private var inkPending = false
+    @State private var keyboardComposing = false
     @State private var photos = [QuestionPicture]()
     @State private var zoomed: QuestionPicture?
     @Environment(\.scenePhase) private var scenePhase
@@ -704,17 +727,22 @@ struct TutorCardReview: View {
 
     @ViewBuilder private var draftEditor: some View {
         Section {
-            TextField("先写下你的解答", text: $attempt, axis: .vertical)
-                .lineLimit(2...8).accessibilityIdentifier("question-review-attempt")
-                .disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft)
+            QuestionReviewAnswer(input: input, text: $attempt, composing: $keyboardComposing,
+                                 editable: draftLoaded && mayUseDraft && !requestingGrade && !leavingDraft)
         }
         Section("手写解答") {
-            QuestionScratch(view: scratch, didFinishEdit: draftEdited).frame(height: 210)
+            QuestionScratch(view: scratch, input: input, pending: $inkPending, didFinishEdit: draftEdited).frame(height: 210)
                 .allowsHitTesting(draftLoaded && mayUseDraft && !requestingGrade && !leavingDraft)
             Button("清空手写解答") {
+                guard !input.usingInk else { inputStillFinishing = true; return }
+                input.clearInk()
+                inkPending = false
                 scratch.drawing = PKDrawing()
                 draftEdited()
             }.disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft)
+            if inputStillFinishing {
+                Label("请先完成当前输入，再试一次。", systemImage: "pencil.and.outline").font(.footnote)
+            }
             if draftFailed {
                 Label("暂时无法读取或保存草稿。", systemImage: "exclamationmark.circle").font(.footnote)
                 Button("重试") {
@@ -727,8 +755,8 @@ struct TutorCardReview: View {
                         close()
                     }.disabled(requestingGrade || leavingDraft)
                 }
-            } else if confirmedDraft == lastEnqueued, confirmedDraft?.isEmpty == false,
-                      confirmedDraft?.answer == attempt, draftDelay == nil {
+            } else if !keyboardComposing, !inkPending, confirmedDraft == lastEnqueued,
+                      confirmedDraft?.isEmpty == false, confirmedDraft?.answer == attempt, draftDelay == nil {
                 Text("草稿已保存在本机。").font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("question-review-draft-saved")
             }
@@ -777,6 +805,7 @@ struct TutorCardReview: View {
 
     private func draftEdited() {
         guard draftLoaded, mayUseDraft, draftTicket != nil, !leavingDraft, !requestingGrade else { return }
+        if input.canCheckpoint { inputStillFinishing = false }
         draftDelay?.cancel()
         draftDelay = Task {
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
@@ -790,7 +819,7 @@ struct TutorCardReview: View {
         draftDelay = nil
         guard let ticket = draftTicket else { return }
         if closing { draftTicket = nil }
-        let snapshot = mayUseDraft ? snapshotDraft() : nil
+        let snapshot = mayUseDraft && input.canCheckpoint ? snapshotDraft() : nil
         let changed = snapshot != nil && (snapshot != lastEnqueued || draftFailed)
         if changed { lastEnqueued = snapshot; draftSequence &+= 1 }
         let sequence = draftSequence
@@ -819,6 +848,9 @@ struct TutorCardReview: View {
         draftDelay = nil
         let ticket = draftTicket
         draftTicket = nil
+        input.redact()
+        keyboardComposing = false
+        inkPending = false
         attempt = ""
         scratch.drawing = PKDrawing()
         confirmedDraft = nil
@@ -833,6 +865,7 @@ struct TutorCardReview: View {
         guard !leavingDraft, !requestingGrade else { return }
         // A failed read never enabled editing, so leaving cannot overwrite it.
         guard let ticket = draftTicket, mayUseDraft else { action(); return }
+        guard prepareInputForCheckpoint() else { return }
         leavingDraft = true
         Task {
             defer { leavingDraft = false }
@@ -840,13 +873,21 @@ struct TutorCardReview: View {
         }
     }
 
+    private func prepareInputForCheckpoint() -> Bool {
+        guard input.canFinishInk, let committedText = input.finishText(fallback: attempt) else {
+            inputStillFinishing = true
+            return false
+        }
+        attempt = committedText
+        inputStillFinishing = false
+        return true
+    }
+
     private func settleLatestDraft(_ ticket: QuestionReviewTicket) async -> Bool {
-        // Let the native input queue deliver the last committed keyboard/ink change.
-        await Task.yield()
-        guard mayUseDraft, draftTicket == ticket else { return false }
+        guard mayUseDraft, draftTicket == ticket, input.canCheckpoint else { return false }
         persistDraft()
         await QuestionReviewDraftWrites.wait(for: draftRoute)
-        guard mayUseDraft, draftTicket == ticket, !draftFailed else { return false }
+        guard mayUseDraft, draftTicket == ticket, !draftFailed, input.canCheckpoint else { return false }
         guard confirmedDraft == snapshotDraft() else {
             draftFailed = true
             return false
@@ -856,6 +897,7 @@ struct TutorCardReview: View {
 
     private func rate(_ rating: TutorMistake.Grade) {
         guard let ticket = draftTicket, mayUseDraft, !requestingGrade, !leavingDraft else { return }
+        guard prepareInputForCheckpoint() else { return }
         requestingGrade = true
         Task {
             defer { requestingGrade = false }
@@ -871,35 +913,177 @@ struct TutorCardReview: View {
     }
 }
 
-private struct QuestionScratch: UIViewRepresentable {
-    let view: PKCanvasView
-    let didFinishEdit: @MainActor () -> Void
+@MainActor
+final class QuestionReviewInput {
+    fileprivate weak var textView: UITextView?
+    private enum Ink { case idle, usingTool, waitingForFinalChange }
+    private var ink = Ink.idle
 
-    final class Coordinator: NSObject, PKCanvasViewDelegate {
-        var didFinishEdit: @MainActor () -> Void
-        private var usingTool = false
+    var usingInk: Bool { ink == .usingTool }
+    var canFinishInk: Bool { ink == .idle }
+    var canCheckpoint: Bool { canFinishInk && textView?.markedTextRange == nil }
 
-        init(_ edit: @escaping @MainActor () -> Void) { didFinishEdit = edit }
+    func beganInk() { ink = .usingTool }
+    func endedInk() { if ink == .usingTool { ink = .waitingForFinalChange } }
+    func cancelledInk() { ink = .idle }
+    func inkChanged() { if !usingInk { ink = .idle } }
+    func clearInk() { if !usingInk { ink = .idle } }
 
-        func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) { usingTool = true }
-        func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
-            usingTool = false
-            didFinishEdit()
+    fileprivate func finishText(fallback: String) -> String? {
+        guard let textView else { return fallback }
+        if textView.isFirstResponder && !textView.resignFirstResponder() { return nil }
+        // UITextView closes pending native edits before reporting did-end.
+        guard !textView.isFirstResponder, textView.markedTextRange == nil else { return nil }
+        return textView.text ?? ""
+    }
+
+    fileprivate func redact() {
+        clearInk()
+        textView?.resignFirstResponder()
+        textView?.text = ""
+    }
+}
+
+private struct QuestionReviewAnswer: UIViewRepresentable {
+    let input: QuestionReviewInput
+    @Binding var text: String
+    @Binding var composing: Bool
+    let editable: Bool
+
+    final class Entry: UITextView {
+        private let placeholder = UILabel()
+
+        func prepare() {
+            backgroundColor = .clear
+            textContainerInset = .zero
+            textContainer.lineFragmentPadding = 0
+            font = .preferredFont(forTextStyle: .body)
+            adjustsFontForContentSizeCategory = true
+            accessibilityLabel = String(localized: "先写下你的解答")
+            accessibilityIdentifier = "question-review-attempt"
+            placeholder.text = accessibilityLabel
+            placeholder.textColor = .placeholderText
+            placeholder.font = font
+            placeholder.adjustsFontForContentSizeCategory = true
+            placeholder.numberOfLines = 2
+            placeholder.isAccessibilityElement = false
+            placeholder.isUserInteractionEnabled = false
+            placeholder.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(placeholder)
+            NSLayoutConstraint.activate([
+                placeholder.leadingAnchor.constraint(equalTo: frameLayoutGuide.leadingAnchor),
+                placeholder.topAnchor.constraint(equalTo: frameLayoutGuide.topAnchor),
+                placeholder.trailingAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.trailingAnchor)
+            ])
         }
-        // Undo or a native edit outside a stroke also needs a checkpoint.
-        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-            canvasView.accessibilityValue = String(canvasView.drawing.strokes.count)
-            if !usingTool { didFinishEdit() }
+
+        func updatePlaceholder() { placeholder.isHidden = !((text ?? "").isEmpty) }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        let input: QuestionReviewInput
+        var text: Binding<String>
+        var composing: Binding<Bool>
+
+        init(_ input: QuestionReviewInput, text: Binding<String>, composing: Binding<Bool>) {
+            self.input = input
+            self.text = text
+            self.composing = composing
+        }
+
+        func textViewDidChange(_ textView: UITextView) { readCommittedText(textView) }
+        func textViewDidEndEditing(_ textView: UITextView) { readCommittedText(textView) }
+
+        private func readCommittedText(_ view: UITextView) {
+            guard input.textView === view else { return }
+            (view as? Entry)?.updatePlaceholder()
+            let marked = view.markedTextRange != nil
+            if composing.wrappedValue != marked { composing.wrappedValue = marked }
+            guard !marked else { return }
+            let value = view.text ?? ""
+            if value != text.wrappedValue { text.wrappedValue = value }
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(didFinishEdit) }
+    func makeCoordinator() -> Coordinator { Coordinator(input, text: $text, composing: $composing) }
+
+    func makeUIView(context: Context) -> Entry {
+        let view = Entry()
+        view.prepare()
+        view.text = text
+        view.isEditable = editable
+        view.updatePlaceholder()
+        view.delegate = context.coordinator
+        input.textView = view
+        return view
+    }
+
+    func updateUIView(_ view: Entry, context: Context) {
+        context.coordinator.text = $text
+        context.coordinator.composing = $composing
+        if view.isEditable != editable { view.isEditable = editable }
+        if !view.isFirstResponder, view.markedTextRange == nil, view.text != text { view.text = text }
+        view.updatePlaceholder()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Entry, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0, width.isFinite else { return nil }
+        let line = uiView.font?.lineHeight ?? UIFont.preferredFont(forTextStyle: .body).lineHeight
+        let height = uiView.sizeThatFits(CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: ceil(min(max(height, 2 * line), 8 * line)))
+    }
+}
+
+private struct QuestionScratch: UIViewRepresentable {
+    let view: PKCanvasView
+    let input: QuestionReviewInput
+    @Binding var pending: Bool
+    let didFinishEdit: @MainActor () -> Void
+
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        let input: QuestionReviewInput
+        var pending: Binding<Bool>
+        var didFinishEdit: @MainActor () -> Void
+
+        init(_ input: QuestionReviewInput, pending: Binding<Bool>, edit: @escaping @MainActor () -> Void) {
+            self.input = input
+            self.pending = pending
+            didFinishEdit = edit
+        }
+
+        func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+            input.beganInk()
+            pending.wrappedValue = true
+        }
+        func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) { input.endedInk() }
+
+        @objc func drawingGestureChanged(_ gesture: UIGestureRecognizer) {
+            if gesture.state == .cancelled || gesture.state == .failed {
+                input.cancelledInk()
+                pending.wrappedValue = false
+                didFinishEdit()
+            }
+        }
+
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            canvasView.accessibilityValue = String(canvasView.drawing.strokes.count)
+            // Touch-up is not the final PencilKit drawing update.
+            input.inkChanged()
+            if input.canFinishInk {
+                pending.wrappedValue = false
+                didFinishEdit()
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(input, pending: $pending, edit: didFinishEdit) }
 
     func makeUIView(context: Context) -> PKCanvasView {
         view.drawingPolicy = .anyInput
         view.tool = PKInkingTool(.pen, color: .black, width: 3)
         view.isScrollEnabled = false
         view.delegate = context.coordinator
+        view.drawingGestureRecognizer.addTarget(context.coordinator, action: #selector(Coordinator.drawingGestureChanged(_:)))
         view.isAccessibilityElement = true
         view.accessibilityLabel = String(localized: "手写解答")
         view.accessibilityIdentifier = "question-review-scratch"
@@ -909,7 +1093,14 @@ private struct QuestionScratch: UIViewRepresentable {
 
     func updateUIView(_ view: PKCanvasView, context: Context) {
         context.coordinator.didFinishEdit = didFinishEdit
+        context.coordinator.pending = $pending
         view.accessibilityValue = String(view.drawing.strokes.count)
+    }
+
+    static func dismantleUIView(_ view: PKCanvasView, coordinator: Coordinator) {
+        view.drawingGestureRecognizer.removeTarget(coordinator, action: #selector(Coordinator.drawingGestureChanged(_:)))
+        if view.delegate === coordinator { view.delegate = nil }
+        coordinator.input.cancelledInk()
     }
 }
 
