@@ -92,31 +92,64 @@ struct SearchResume {
     let documentID: String?
     let documentPage: Int?
     let resultBook: UUID
+    let resultDirectory: URL
     let resultBlock: String?
     let resultPage: Int?
     let resultPoint: CGPoint
     var resultFormula: GraphFormulaLocation?
     var resultCue: RecordingLocation?
+    let resultScanFragment: SearchScanFragment?
+    private var scanSelectionWasUnique = false
 
     static func route(_ row: SearchHit, bounds: CGRect?, query: String, area: BoardSearchScope,
                       source: BoardSearchIndex.Source, current: UUID?, document: String?, page: Int?,
-                      books: [Notebook]) -> (Destination, SearchResume)? {
+                      books: [Notebook], openingResults: [SearchHit] = [],
+                      finishedOpeningSearch: Bool = false) -> (Destination, SearchResume)? {
         guard books.contains(where: { $0.id == row.book.id && $0.directory == row.book.directory &&
                                       area.includes($0, currentID: current) }) else { return nil }
         let point = row.block == nil ? (bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? row.point) : row.point
         let target = Destination(point: point, block: row.block, page: row.page,
             bounds: bounds, pageCoordinates: row.block != nil && row.bounds != nil,
             recording: row.recording, graphFormula: row.graphFormula)
-        return (target, SearchResume(query: query, area: area, source: source, current: current,
-            documentID: document, documentPage: page, resultBook: row.book.id, resultBlock: row.block,
-            resultPage: row.page, resultPoint: row.point, resultFormula: row.graphFormula, resultCue: row.recording))
+        var resume = SearchResume(query: query, area: area, source: source, current: current,
+            documentID: document, documentPage: page, resultBook: row.book.id, resultDirectory: row.book.directory,
+            resultBlock: row.block, resultPage: row.page, resultPoint: row.point, resultFormula: row.graphFormula,
+            resultCue: row.recording, resultScanFragment: row.scanFragment)
+        if row.scanFragment != nil, finishedOpeningSearch {
+            resume.scanSelectionWasUnique = resume.uniqueScanRow(in: openingResults)?.id == row.id
+        }
+        return (target, resume)
     }
 
     func matches(_ hit: SearchHit) -> Bool {
-        guard hit.book.id == resultBook, hit.block == resultBlock, hit.page == resultPage,
+        guard resultScanFragment != .unverifiable, !hit.book.archived,
+              hit.book.id == resultBook, hit.book.directory == resultDirectory,
+              hit.block == resultBlock, hit.page == resultPage, hit.scanFragment == resultScanFragment,
               hit.graphFormula == resultFormula, hit.recording == resultCue else { return false }
         // A moved graph is still the same evidence; two layers or cues at its centre are not.
         return resultFormula != nil || resultCue != nil || hit.point == resultPoint
+    }
+
+    func matchesRequest(query: String, area: BoardSearchScope, source: BoardSearchIndex.Source,
+                        directory: URL?) -> Bool {
+        query == self.query && area == self.area && source == self.source && directory == resultDirectory
+    }
+
+    func restorationRow(in hits: [SearchHit], finished: Bool, complete: Bool) -> SearchHit? {
+        guard resultScanFragment != nil else { return hits.first(where: matches) }
+        guard scanSelectionWasUnique, finished, complete else { return nil }
+        return uniqueScanRow(in: hits)
+    }
+
+    private func uniqueScanRow(in hits: [SearchHit]) -> SearchHit? {
+        // A clipped list cannot establish uniqueness without another search.
+        guard hits.count < BoardSearchIndex.resultLimit else { return nil }
+        var found: SearchHit?
+        for hit in hits where matches(hit) {
+            guard found == nil else { return nil }
+            found = hit
+        }
+        return found
     }
 }
 
@@ -186,6 +219,11 @@ struct BoardSearch: View {
         Set(books.compactMap { $0.archived ? nil : $0.category }).sorted {
             $0.localizedStandardCompare($1) == .orderedAscending
         }
+    }
+
+    private struct ScrollResults: Equatable {
+        let ids: [UUID]
+        let finished: Bool
     }
 
     var body: some View {
@@ -293,11 +331,8 @@ struct BoardSearch: View {
                     source = resume.source
                 }
             }
-            .onChange(of: hits.map(\.id)) { _, _ in
-                guard request.active, presentation.owns(request),
-                      !restoredResult, let resume, query == resume.query, let row = hits.first(where: resume.matches) else { return }
-                restoredResult = true
-                scroll.scrollTo(row.id, anchor: .center)
+            .onChange(of: ScrollResults(ids: hits.map(\.id), finished: presentation.didFinish(key))) { _, result in
+                restoreScroll(for: key, finished: result.finished, using: scroll)
             }
             .onChange(of: choices) { _, available in
                 if case .category(let name) = area, !available.contains(name) {
@@ -333,7 +368,8 @@ struct BoardSearch: View {
                 }
                 guard !Task.isCancelled, self.opening == opening, key == request else { return }
                 guard let (target, resume) = SearchResume.route(row, bounds: bounds, query: query, area: area,
-                    source: source, current: scopeBook, document: scopeDocument, page: scopePage, books: books) else { return }
+                    source: source, current: scopeBook, document: scopeDocument, page: scopePage, books: books,
+                    openingResults: hits, finishedOpeningSearch: presentation.didFinish(key) && !incomplete) else { return }
                 navigate(row.book, target, resume)
                 dismiss()
             }
@@ -411,6 +447,20 @@ struct BoardSearch: View {
                 Text("默认由系统识别手写。图片与扫描件需另行下载 PaddleOCR。")
             }
             if let engineError { Text(engineError) }
+        }
+    }
+
+    @MainActor
+    private func restoreScroll(for key: Request, finished: Bool, using scroll: ScrollViewProxy) {
+        guard key == request, key.active, presentation.owns(key), !restoredResult, let resume,
+              resume.matchesRequest(query: key.text, area: key.area, source: key.source,
+                                    directory: key.directory) else { return }
+        if let row = resume.restorationRow(in: hits, finished: finished, complete: !incomplete) {
+            restoredResult = true
+            scroll.scrollTo(row.id, anchor: .center)
+        } else if finished && resume.resultScanFragment != nil {
+            // No exact place to restore in this request. Leave the list alone.
+            restoredResult = true
         }
     }
 
