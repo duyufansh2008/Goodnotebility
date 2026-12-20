@@ -728,7 +728,7 @@ extension SettingsNavigationTests {
 
 extension SettingsNavigationTests {
     @MainActor
-    func testWideShelfDistinguishesSameNameCategoriesAcrossColdLaunch() {
+    func testWideShelfDistinguishesSameNameCategoriesAcrossColdLaunch() throws {
         continueAfterFailure = false
         let a = UUID().uuidString, b = UUID().uuidString
         let app = XCUIApplication()
@@ -762,6 +762,36 @@ extension SettingsNavigationTests {
             XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 12))
             XCTAssertTrue(sidebarHeading.exists, "This heading is in the wide sidebar only.")
             XCTAssertLessThan(sidebarHeading.frame.maxX, create.frame.minX)
+        }
+
+        func visibleCards() -> [XCUIElement] {
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+                .allElementsBoundByIndex
+        }
+        func archiveOnlySyntheticStarter() throws -> Bool {
+            let prefix = "library-board-"
+            XCTAssertTrue(boardA.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertTrue(boardB.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            let cards = visibleCards()
+            let extra = cards.filter { $0.identifier != prefix + a && $0.identifier != prefix + b }
+            guard cards.count == 3, extra.count == 1, let starter = extra.first,
+                  starter.label == "Board 1" else {
+                XCTFail("Expected only the two fresh fixture notes and their own default starter.")
+                return false
+            }
+            let id = String(starter.identifier.dropFirst(prefix.count))
+            XCTAssertEqual(try XCTUnwrap(UUID(uuidString: id)).uuidString, id)
+            tap(app.buttons["library-category-" + id].firstMatch)
+            tap(app.buttons["library-delete-" + id].firstMatch)
+            let alert = app.alerts["Remove"].firstMatch
+            XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Board 1\n")).firstMatch.exists)
+            tap(alert.buttons["Remove"].firstMatch)
+            return starter.waitForNonExistence(timeout: 8)
+        }
+        func checkTwoFixtureCards() {
+            XCTAssertTrue(boardA.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertTrue(boardB.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertEqual(Set(visibleCards().map(\.identifier)), ["library-board-" + a, "library-board-" + b])
         }
         func enterNewCategory(for id: String, action: String) {
             tap(app.buttons["library-category-" + id].firstMatch)
@@ -807,8 +837,8 @@ extension SettingsNavigationTests {
 
         checkWideShelf()
         tap(all)
-        XCTAssertTrue(boardA.exists)
-        XCTAssertTrue(boardB.exists)
+        guard try archiveOnlySyntheticStarter() else { XCTFail("The isolated starter did not disappear."); return }
+        checkTwoFixtureCards()
         enterNewCategory(for: a, action: "Cancel")
         XCTAssertFalse(custom.exists)
         XCTAssertFalse(system.exists)
@@ -823,6 +853,8 @@ extension SettingsNavigationTests {
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
         app.launch()
         checkWideShelf()
+        tap(all)
+        checkTwoFixtureCards()
         checkBothSources()
         select(custom, other: system, label: customName, shown: boardA, hidden: boardB)
         openAndCheck(boardA, id: a, ink: "1")
