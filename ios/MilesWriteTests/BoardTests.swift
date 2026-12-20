@@ -753,6 +753,19 @@ extension BoardTests {
     }
 
     @MainActor
+    private func canvasEditor(in board: CanvasController, window: UIWindow) throws -> UITextView {
+        // The real UIKit editor is the child of the board's per-session undo host.
+        // Do not search other windows, fall back to a different text input, or accept duplicates.
+        let matches = board.view.subviews.flatMap(\.subviews).compactMap { $0 as? UITextView }
+            .filter { $0.accessibilityIdentifier == "canvas-editor" }
+        let input = try XCTUnwrap(matches.count == 1 ? matches.first : nil, "Expected one inline canvas editor.")
+        let host = try XCTUnwrap(input.superview)
+        XCTAssertTrue(host.superview === board.view)
+        XCTAssertTrue(board.view.window === window && input.window === window)
+        return input
+    }
+
+    @MainActor
     func testCanvasTypingCheckpointsOneBlockAndOneUndo() throws {
         let board = openBoard()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -767,11 +780,7 @@ extension BoardTests {
         let windowUndo = try XCTUnwrap(window.undoManager)
         board.instrument = .text
         func editor() throws -> UITextView {
-            let matches = board.view.subviews.flatMap(\.subviews).compactMap { $0 as? UITextView }
-                .filter { $0.accessibilityIdentifier == "canvas-editor" }
-            XCTAssertEqual(matches.count, 1)
-            let input = try XCTUnwrap(matches.first)
-            XCTAssertTrue(input.window === window)
+            let input = try canvasEditor(in: board, window: window)
             let editingUndo = try XCTUnwrap(input.undoManager)
             XCTAssertFalse(editingUndo === notebookUndo)
             XCTAssertFalse(editingUndo === windowUndo)
@@ -889,7 +898,7 @@ extension BoardTests {
         let page = try XCTUnwrap(board.pages).frame(0)
         let point = CGPoint(x: page.midX, y: page.midY)
         func editor() throws -> UITextView {
-            try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            try canvasEditor(in: board, window: window)
         }
         func afterViewUpdate() async {
             await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
@@ -969,7 +978,7 @@ extension BoardTests {
 
         func beginWithoutSoftwareKeyboard() throws -> (UITextView, UIButton) {
             board.beginCanvasText(at: CGPoint(x: page.midX, y: page.midY), afterViewUpdate: true)
-            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let input = try canvasEditor(in: board, window: window)
             let accessory = try XCTUnwrap(input.inputAccessoryView)
             let button = try XCTUnwrap(accessory.subviews.flatMap(\.subviews).compactMap { $0 as? UIButton }
                 .first { $0.accessibilityIdentifier == "rich-keyboard.chevron.compact.down" })
@@ -1040,7 +1049,7 @@ extension BoardTests {
         defer { window.isHidden = true; prior?.makeKey() }
         window.layoutIfNeeded()
         board.beginCanvasText(block, existing: true)
-        let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+        let input = try canvasEditor(in: board, window: window)
         XCTAssertEqual(input.text, raw)
         XCTAssertTrue(input.isEditable)
         XCTAssertTrue(input.isFirstResponder)
@@ -1093,7 +1102,7 @@ extension BoardTests {
         func edit(_ value: String) throws {
             let block = try XCTUnwrap(board.blocks.first)
             board.beginCanvasText(block, existing: true)
-            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let input = try canvasEditor(in: board, window: window)
             input.text = value
             input.delegate?.textViewDidChange?(input)
         }
@@ -1125,7 +1134,7 @@ extension BoardTests {
         board.instrument = .text
         func typeAndCheckpoint() throws {
             board.beginCanvasText(at: p)
-            let input = try XCTUnwrap(board.view.subviews.first { $0.accessibilityIdentifier == "canvas-editor" } as? UITextView)
+            let input = try canvasEditor(in: board, window: window)
             input.text = "临时文字"
             input.delegate?.textViewDidChange?(input)
             board.save()
