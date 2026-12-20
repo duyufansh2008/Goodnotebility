@@ -1,6 +1,7 @@
 """Offline regression fixtures: actual Git trees, synthetic GitHub API responses."""
 import copy
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -113,6 +114,97 @@ class BatchTests(unittest.TestCase):
                 "parents": {"totalCount": 2, "nodes": [{"oid": self.base}, {"oid": head}]}}
             self.git("switch", "-q", "main")
         self.assertEqual(len(self.plan(3, 4)["ordered_members"]), 2)
+
+    def test_filtered_prepare_hydrates_exact_missing_notes_and_source_without_checkout(self):
+        notes = self.path / "ios/CHANGELOG.md"
+        notes.parent.mkdir()
+        notes.write_text("## Pending\n")
+        self.git("add", "ios/CHANGELOG.md")
+        self.git("commit", "-qm", "release notes base")
+        base = self.base = self.git("rev-parse", "HEAD")
+        self.pr(3, "ios/MilesWrite/App/Fixture.swift")
+        self.git("switch", "-q", "feature-3")
+        notes.write_text("## Pending\n- one\n")
+        (self.path / "ios/MilesWrite/Search.xcstrings").write_text("{}\n")
+        self.git("add", "ios/CHANGELOG.md", "ios/MilesWrite/Search.xcstrings")
+        self.git("commit", "-qm", "new notes and localization")
+        head = self.git("rev-parse", "HEAD")
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        blobs = [self.git("rev-parse", base + ":ios/CHANGELOG.md")]
+        blobs += [self.git("rev-parse", head + ":" + name) for name in
+                  ("ios/CHANGELOG.md", "ios/MilesWrite/App/Fixture.swift", "ios/MilesWrite/Search.xcstrings")]
+        self.git("switch", "-q", "main")
+        self.git("config", "uploadpack.allowFilter", "true")
+        self.git("config", "uploadpack.allowReachableSHA1InWant", "true")
+        env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / "filtered"
+            batch.git(self.path, env, "clone", "--quiet", "--no-checkout", "--filter=blob:none",
+                      "--depth=1", "--branch=main", self.path.as_uri(), str(fixture))
+            batch.git(fixture, env, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--unshallow",
+                      "origin", "refs/heads/feature-3")
+            # Remove even the toy origin: the reader below is an explicit local fixture.
+            batch.git(fixture, env, "remote", "remove", "origin")
+            before = batch.git(fixture, env, "show-ref")
+            worktree = batch.git(fixture, env, "status", "--porcelain")
+            def read(_repo, _numbers):
+                return base, [dict(pr=3, head=head, individual_tree=tree)]
+            with self.assertRaises(subprocess.CalledProcessError):
+                batch.compose(REPO, [3], fixture, read, materialize=True, automatic=True)
+            with self.assertRaisesRegex(ValueError, "hash does not match"):
+                batch.hydrate_batch_blobs(REPO, base, [head], fixture, read_blob=lambda *_: b"wrong content")
+            with self.assertRaisesRegex(ValueError, "oversized"):
+                batch.hydrate_batch_blobs(REPO, base, [head], fixture,
+                                         read_blob=lambda *_: b"x" * (batch.MAX_BATCH_BLOB_BYTES + 1))
+            for sha in blobs:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    batch.git(fixture, env, "cat-file", "-e", sha)
+            fetched = []
+            def read_blob(repo, sha, _timeout):
+                self.assertEqual(repo, REPO)
+                self.assertIn(sha, blobs)
+                fetched.append(sha)
+                return batch.git(self.path, env, "cat-file", "blob", sha)
+            self.assertEqual(batch.hydrate_batch_blobs(REPO, base, [head], fixture, read_blob=read_blob), 4)
+            self.assertCountEqual(fetched, blobs)
+            self.assertEqual(batch.hydrate_batch_blobs(REPO, base, [head], fixture, read_blob=read_blob), 0)
+            self.assertCountEqual(fetched, blobs)
+            result = batch.compose(REPO, [3], fixture, read, materialize=True, automatic=True)
+            self.assertEqual(result["combined_tree"], tree)
+            self.assertFalse(result["tests_run"] or result["merge_authorized"])
+            self.assertEqual(batch.git(fixture, env, "show-ref"), before)
+            self.assertEqual(batch.git(fixture, env, "remote"), b"")
+            self.assertEqual(batch.git(fixture, env, "status", "--porcelain"), worktree)
+
+    def test_complete_checkout_does_not_fetch_and_wrong_base_fails_before_api(self):
+        member = self.pr(3, "ios/MilesWrite/App/Fixture.swift")
+        head = member["headRefOid"]
+        before = self.git("show-ref")
+        with patch.object(batch, "fetch_batch_blob") as read:
+            self.assertEqual(batch.hydrate_batch_blobs(REPO, self.base, [head], self.path, read_blob=read), 0)
+            with self.assertRaisesRegex(ValueError, "not pinned main"):
+                batch.hydrate_batch_blobs(REPO, head, [head], self.path, read_blob=read)
+            with self.assertRaisesRegex(ValueError, "unexpected blob hydration scope"):
+                batch.hydrate_batch_blobs(REPO, self.base, [self.prs[1]["headRefOid"]], self.path, read_blob=read)
+            read.assert_not_called()
+        self.assertEqual(self.git("show-ref"), before)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_remote_batch_blob_parser_refuses_malformed_length_or_identity(self):
+        sha = "a" * 40
+        for answer in [
+            b"",
+            json.dumps(dict(sha="c" * 40, size=1, content="eA==")).encode(),
+            json.dumps(dict(sha=sha, size=batch.MAX_BATCH_BLOB_BYTES + 1, content="eA==")).encode(),
+            json.dumps(dict(sha=sha, size=1, content="####")).encode(),
+            json.dumps(dict(sha=sha, size=2, content="eA==")).encode(),
+        ]:
+            with self.subTest(payload=answer), patch.object(batch.subprocess, "check_output", return_value=answer) as call:
+                with self.assertRaises(ValueError):
+                    batch.fetch_batch_blob(REPO, sha, 2)
+                self.assertEqual(call.call_args.args[0][:7],
+                    ["gh", "api", "--hostname", "github.com", "--method", "GET", f"repos/{REPO}/git/blobs/{sha}"])
+                self.assertEqual(call.call_args.kwargs["timeout"], 2)
 
     def test_refuses_invalid_members_and_stale_review(self):
         changes = [("isDraft", True), ("state", "CLOSED"), ("isCrossRepository", True),

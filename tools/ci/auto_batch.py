@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from batch_queue import REPO, pending, summary
-from merge_batch import compose, need, oid
+from merge_batch import compose, hydrate_batch_blobs, need, oid
 
 
 def isolate(numbers, attempt):
@@ -40,6 +40,9 @@ def prepare(base, selected):
     current = pending(base)
     need(all(current.get(m["pr"]) == m for m in selected), "batch changed before checkout")
     fetch_members(selected)
+    hydrated = hydrate_batch_blobs(REPO, base, [m["head"] for m in selected], ".")
+    if hydrated:
+        summary(f"已按当前批次修复 {hydrated} 个缺少的 Git 文件对象。")
 
 
 def fetch_members(selected):

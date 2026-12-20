@@ -1,5 +1,6 @@
 """Read-only merge batch planning; output is never test evidence or merge authority."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -68,6 +70,82 @@ def member(repo, base, n, pr):
 def git(cwd, env, *args, data=None):
     return subprocess.run(["git", "-C", str(cwd), *args], env=env, input=data,
                           stdout=subprocess.PIPE, check=True, timeout=90).stdout
+
+
+MAX_MISSING_BATCH_BLOBS = 16
+MAX_BATCH_BLOB_BYTES = 2 * 1024 * 1024
+MAX_BATCH_REPAIR_SECONDS = 50
+
+
+def fetch_batch_blob(repo, sha, timeout):
+    # This is called only from the authenticated, owner-only preparation step.
+    # The scratch repository never receives the token or an origin remote.
+    reply = subprocess.check_output(["gh", "api", "--hostname", "github.com", "--method", "GET",
+        f"repos/{repo}/git/blobs/{sha}", "--jq",
+        f'select(.encoding == "base64" and .size <= {MAX_BATCH_BLOB_BYTES}) | {{sha, size, content}}'],
+        timeout=timeout)
+    need(reply and len(reply) <= 2 * MAX_BATCH_BLOB_BYTES, "batch blob exceeds the download limit")
+    data = json.loads(reply)
+    need(data["sha"] == sha and type(data["size"]) is int and
+         0 <= data["size"] <= MAX_BATCH_BLOB_BYTES, "wrong batch blob metadata")
+    content = base64.b64decode("".join(data["content"].splitlines()), validate=True)
+    need(len(content) == data["size"], "wrong batch blob length")
+    return content
+
+
+def hydrate_batch_blobs(repo, base, heads, checkout, *, read_blob=fetch_batch_blob):
+    """Supply missing bytes for the pinned native diff, no refs or working-tree edits."""
+    from batch_rules import policy
+    need(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo), "invalid batch repository")
+    base = oid(base)
+    need(1 <= len(heads) <= 4 and len(set(heads)) == len(heads), "invalid batch heads")
+    env = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+           "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+
+    def local(*args, data=None):
+        return git(checkout, env, *args, data=data)
+
+    need(local("rev-parse", "HEAD").decode().strip() == base, "batch checkout is not pinned main")
+    blobs = set()
+    for value in heads:
+        head = oid(value)
+        fork = oid(local("merge-base", base, head).decode().strip())
+        changed = local("diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z",
+                        fork, head, "--")
+        paths = set(filter(None, map(os.fsdecode, changed.split(b"\0"))))
+        need(policy(paths) == "batch", "unexpected blob hydration scope")
+        for revision in dict.fromkeys((fork, base, head)):
+            entries = local("ls-tree", "--full-tree", "-z", revision, "--", *sorted(paths))
+            for entry in filter(None, entries.split(b"\0")):
+                header, name = entry.split(b"\t", 1)
+                mode, kind, sha = header.decode("ascii").split()
+                need(os.fsdecode(name) in paths and mode == "100644" and kind == "blob",
+                     "unexpected blob hydration path or file mode")
+                blobs.add(oid(sha))
+
+    if not blobs:
+        return 0
+    ordered = sorted(blobs)
+    found = local("cat-file", "--batch-check=%(objectname) %(objecttype)",
+                  data=("\n".join(ordered) + "\n").encode()).decode("ascii").splitlines()
+    need(len(found) == len(ordered), "incomplete local blob check")
+    missing = []
+    for sha, answer in zip(ordered, found):
+        need(answer in (f"{sha} blob", f"{sha} missing"), "unexpected local blob check")
+        if answer == f"{sha} missing":
+            missing.append(sha)
+    need(len(missing) <= MAX_MISSING_BATCH_BLOBS, "too many missing batch blobs; check the runner checkout")
+    deadline = time.monotonic() + MAX_BATCH_REPAIR_SECONDS
+    for sha in missing:
+        remaining = deadline - time.monotonic()
+        need(remaining > 0, "batch blob preparation timed out")
+        content = read_blob(repo, sha, min(12, remaining))
+        need(isinstance(content, bytes) and len(content) <= MAX_BATCH_BLOB_BYTES, "oversized batch blob")
+        need(local("hash-object", "-t", "blob", "--stdin", data=content).decode().strip() == sha,
+             "batch blob hash does not match the pinned revision")
+        need(local("hash-object", "-w", "-t", "blob", "--stdin", data=content).decode().strip() == sha
+             and local("cat-file", "-t", sha).strip() == b"blob", "could not store the pinned blob")
+    return len(missing)
 
 
 def plan(repo, numbers, checkout, read=snapshot, *, materialize=False):
