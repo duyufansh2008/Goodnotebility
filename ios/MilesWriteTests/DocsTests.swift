@@ -2239,8 +2239,8 @@ extension DocsTests {
         }
 
         func redStroke(y: CGFloat) -> PKStroke {
-            let points = (0..<7).map { i in
-                PKStrokePoint(location: CGPoint(x: 38 + 12 * i, y: y), timeOffset: Double(i) / 60,
+            let points = (0..<7).map { (i: Int) in
+                PKStrokePoint(location: CGPoint(x: CGFloat(38 + 12 * i), y: y), timeOffset: Double(i) / 60,
                               size: CGSize(width: 12, height: 12), opacity: 1, force: 1, azimuth: 0, altitude: 1)
             }
             return PKStroke(ink: PKInk(.pen, color: .red), path: PKStrokePath(controlPoints: points, creationDate: Date()))
