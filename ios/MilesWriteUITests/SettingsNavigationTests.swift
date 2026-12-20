@@ -1,6 +1,69 @@
 import XCTest
 
 final class SettingsNavigationTests: XCTestCase {
+    /// A local, rejected-before-transport endpoint exercises the actual setup view without
+    /// a keychain write, external provider, remote search, or sending any notebook content.
+    @MainActor
+    func testModelSetupRecoversFromUnavailableCatalogWithoutMarkingUnverifiedAbilitiesAsReady() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        create.tap()
+        let settings = app.buttons["tool-settings"].firstMatch
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        settings.tap()
+        let board = app.buttons["settings-page-book.closed"].firstMatch
+        let strip = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
+        for _ in 0..<4 where !board.isHittable && strip.exists { strip.swipeLeft() }
+        XCTAssertTrue(board.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        board.tap()
+        let row = app.buttons["settings-ai-models"].firstMatch
+        let unconfigured = NSPredicate(format: "label CONTAINS %@", "尚未设置自定义模型")
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unconfigured, object: row)], timeout: 6), .completed)
+        row.tap()
+        let address = app.textFields["model-endpoint"].firstMatch, key = app.secureTextFields["model-api-key"].firstMatch
+        XCTAssertTrue(address.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        address.tap()
+        address.typeText("http://setup.invalid/v1")
+        key.tap()
+        key.typeText("synthetic-key")
+        func reveal(_ element: XCUIElement) {
+            // Scroll inside the actual form; do not scroll the keyboard or use screen coordinates.
+            let form = app.collectionViews.containing(.textField, identifier: "model-endpoint").firstMatch
+            for _ in 0..<4 where !element.isHittable && form.exists { form.swipeUp() }
+            XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        }
+        let next = app.buttons["models-discover"].firstMatch
+        reveal(next)
+        next.tap()
+        let manual = app.buttons["手动输入助教模型 ID"].firstMatch
+        reveal(manual)
+        manual.tap()
+        let id = app.textFields["assistant-model-id"].firstMatch
+        reveal(id)
+        id.tap()
+        id.typeText("manual-fixture")
+        let verify = app.buttons["tutor-text-verify"].firstMatch
+        reveal(verify)
+        verify.tap()
+        let status = app.descendants(matching: .any)["tutor-text-verification"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 6))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "未能验证普通文字回答"), object: status)], timeout: 6), .completed)
+        XCTAssertFalse(app.buttons["models-save"].firstMatch.isEnabled)
+        XCTAssertFalse(app.switches["tutor-relay-web"].exists)
+        let webStatus = app.descendants(matching: .any)["tutor-search-draft-unverified"].firstMatch
+        reveal(webStatus)
+        let cancel = app.buttons["取消"].firstMatch
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(unconfigured.evaluate(with: row))
+    }
+
     @MainActor
     func testCanvasTextCommitsAndUndoesFromPaper() {
         continueAfterFailure = false

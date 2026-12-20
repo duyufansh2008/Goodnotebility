@@ -448,6 +448,11 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var boardSettings: some View {
+        SettingsCard {
+            TutorModelSettingsEntry(account: account, presented: showModelSettings) {
+                showModelSettings = true
+            }
+        }
         SettingsCard(String(localized: "系统集成")) {
             SystemPreferences(book: library.current)
             NotebookShortcutPreference(library: library, account: account)
@@ -459,9 +464,6 @@ private struct NativeSettings: View {
             note("新画板用第一段文字或文件名命名。自己改过的名字会保留。")
         }
         card("AI 与画布助教") {
-            action("AI 模型") { showModelSettings = true }
-                .accessibilityIdentifier("settings-ai-models")
-            Divider()
             toggle("检索工作区资料", $tutorSearchWorkspace)
             note("普通提问默认提供当前画板目录，助教按需读取。开启此项还会从同一工作区的其他画板查找相关摘录。圈选和仅文字模式除外。")
             Divider()
@@ -780,6 +782,84 @@ private struct SettingsPaper: UIViewRepresentable {
     func updateUIView(_ view: PaperView, context: Context) {
         view.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
         view.paper = paper
+    }
+}
+
+/// A single settings entry. Its subtitle describes the selected source, never connectivity.
+private struct TutorModelSettingsEntry: View {
+    @ObservedObject var account: CloudAccount
+    let presented: Bool
+    let open: () -> Void
+
+    private struct Identity: Equatable {
+        let scope: String
+        let generation: UInt64
+        let locked: Bool
+        let managed: Bool
+    }
+
+    @State private var loaded: Identity?
+    @State private var source: LocalizedStringKey?
+    @State private var model: String?
+
+    private var identity: Identity {
+        Identity(scope: TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace),
+                 generation: account.generation, locked: account.workspaceLocked,
+                 managed: account.isAdmin && account.inAccountWorkspace)
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: "cpu").accessibilityHidden(true)
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("AI 模型").font(.body.weight(.medium))
+                    if loaded == identity, !identity.locked, let source {
+                        Text(source).foregroundStyle(.secondary)
+                        if let model {
+                            Text(verbatim: model)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .privacySensitive()
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(account.workspaceLocked)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("settings-ai-models")
+        .task(id: identity) { refresh() }
+        .onChange(of: presented) { _, isPresented in if !isPresented { refresh() } }
+    }
+
+    private func refresh() {
+        let current = identity
+        model = nil
+        if current.locked {
+            source = nil
+        } else if TutorModelChoice.read(current.scope) == .apple {
+            source = "Apple 本机模型"
+        } else if current.managed {
+            source = "管理员默认模型"
+        } else {
+            do {
+                let saved = try TutorVault.read(current.scope)
+                source = saved == nil ? "尚未设置自定义模型" : "自定义模型"
+                model = saved?.assistant
+            } catch {
+                source = "暂时无法读取 AI 模型设置"
+            }
+        }
+        loaded = current
     }
 }
 

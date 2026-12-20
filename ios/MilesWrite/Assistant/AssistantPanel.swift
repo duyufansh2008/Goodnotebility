@@ -34,7 +34,6 @@ struct TutorHistoryTicket: Identifiable {
 
     func permits(_ conversation: UUID, in active: Scope?) -> Bool {
         active == scope && displayed.contains(conversation)
->>>>>>> refs/review1220/272
     }
 }
 
