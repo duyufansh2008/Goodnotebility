@@ -468,7 +468,10 @@ struct WritingDesk: View {
             ticket.generation == account.generation && openingOwner() == ticket.generation &&
             ticket.canvas == library.canvasID && ticket.book == book.id && ticket.directory == book.directory &&
             ticket.book == library.current.id && ticket.directory == library.current.directory &&
-            board.ready && !showLibrary && panel == nil && sharing == nil
+            board.ready && !board.typingOnCanvas && !showLibrary && panel == nil && sharing == nil &&
+            !showSettings && !reading && !showQuestions && !tutorVisible && !pickingPhoto &&
+            !rename && !filesOpen && graphLaunch == nil && sheetInPlace == nil &&
+            fileImportSelection == nil && staged == nil && importedPDFChoice == nil && pendingPDFPages == nil
     }
 
     private func ownsReader(_ ticket: ReaderTicket?) -> Bool {
@@ -869,7 +872,12 @@ struct WritingDesk: View {
             .onChange(of: book.name) { _, _ in bindSync() }
             .onChange(of: staged?.id) { _, _ in placementPoint = nil }
             .onChange(of: panel != nil || showSettings || tutorVisible || showQuestions || showLibrary || filesOpen || reading || graphLaunch != nil || board.palette) { _, covered in
-                if covered { board.finishCanvasText() }
+                if covered {
+                    board.finishCanvasText()
+                    if let export = notebookPDFExport, !ownsNotebookPDFExport(export.ticket) {
+                        cancelNotebookPDFExport()
+                    }
+                }
             }
             .onChange(of: board.openSelected) { _, open in
                 if open { board.openSelected = false; openBlock() }
@@ -984,12 +992,17 @@ struct WritingDesk: View {
         .onChange(of: focusMode) { _, enabled in
             if !enabled { board.exitFocus() }
         }
-        .background { if !showLibrary && panel == nil && !reading && !showSettings &&
+        .background { if notebookPDFExport == nil && !showLibrary && panel == nil && !reading && !showSettings &&
             graphLaunch == nil && !board.typingOnCanvas && sheetInPlace == nil && !tutorVisible && !account.workspaceLocked {
             deskShortcuts
         } }
-        .background { if permitsCollapsedTutorToolKeys { collapsedToolShortcuts } }
+        .background { if notebookPDFExport == nil && permitsCollapsedTutorToolKeys { collapsedToolShortcuts } }
         .statusBarHidden(true)
+        // The asynchronous export keeps the same desk ownership as the old
+        // synchronous action. Only its progress and cancellation remain active.
+        .disabled(notebookPDFExport != nil)
+        .allowsHitTesting(notebookPDFExport == nil)
+        .accessibilityHidden(notebookPDFExport != nil)
         .overlay {
             if let export = notebookPDFExport {
                 VStack(alignment: .leading, spacing: 12) {
@@ -999,6 +1012,7 @@ struct WritingDesk: View {
                         Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("notebook-pdf-cancel")
                 }
                 .padding(20)

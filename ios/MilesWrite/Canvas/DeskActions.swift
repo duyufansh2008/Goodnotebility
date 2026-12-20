@@ -847,11 +847,13 @@ extension WritingDesk {
         guard board.ready else { return }
         perform {
             let scope = try NotebookPDFExport.scope(pages: board.pages, selected: board.activeBlock)
-            let scene = board.scene
             switch scope {
             case let .notebook(pages):
-                beginNotebookPDFExport(scene, pages: pages)
+                guard !busy else { return }
+                board.finishCanvasText()
+                beginNotebookPDFExport(board.scene, pages: pages)
             case let .attachment(item):
+                let scene = board.scene
                 try shareFile("pdf") { url in
                     let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
                                                          above: Documents.blocksAbove(item.id, in: scene.blocks))
@@ -874,11 +876,7 @@ extension WritingDesk {
             var unpublished: NotebookPDFExport.Prepared?
             defer {
                 if let unpublished { try? FileManager.default.removeItem(at: unpublished.directory) }
-                if notebookPDFExport?.ticket == ticket {
-                    notebookPDFExport = nil
-                    notebookPDFExportTask = nil
-                    busy = false
-                }
+                finishNotebookPDFExport(ticket)
             }
             func check() throws {
                 try Task.checkCancellation()
@@ -896,6 +894,7 @@ extension WritingDesk {
                 try check()
                 // Adopt only this completed job into the existing share sheet
                 // and its cleanup. No progress view has a partial URL to share.
+                finishNotebookPDFExport(ticket)
                 sharingFolder = prepared.directory.lastPathComponent
                 sharing = prepared.url
                 panel = .share
@@ -910,12 +909,18 @@ extension WritingDesk {
         }
     }
 
-    func cancelNotebookPDFExport() {
-        guard notebookPDFExport != nil else { return }
+    private func finishNotebookPDFExport(_ ticket: NotebookPDFExportTicket) {
+        guard notebookPDFExport?.ticket == ticket else { return }
         notebookPDFExport = nil
-        notebookPDFExportTask?.cancel()
         notebookPDFExportTask = nil
         busy = false
+    }
+
+    func cancelNotebookPDFExport() {
+        guard let ticket = notebookPDFExport?.ticket else { return }
+        let task = notebookPDFExportTask
+        finishNotebookPDFExport(ticket)
+        task?.cancel()
     }
 
     func share(_ ext: String, _ create: () throws -> Data) {
