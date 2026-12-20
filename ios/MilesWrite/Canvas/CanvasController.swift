@@ -2187,7 +2187,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     /// Prepare just this page's annotations without publishing an undoable edit.
-    /// The board's existing navigation/mode changes still happen on reader exit.
+    /// Commit its actual page and position alongside the ink.
     func commitReaderMarkup(from page: BoardBlock, ink: Data?) throws {
         guard ready, !committingNotebookEdit, !typingOnCanvas, !inkBusy, !hasUnreportedInk,
               readerContentRevision == contentRevision, let source = readerLiveSource,
@@ -2199,30 +2199,70 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
               let current = blocks.first(where: { $0.id == source.id }), current == source
         else { throw ReaderMarkupCommitError.stale }
 
-        var replacement = current
-        var nextDrawing = drawing
+        var pageState = current
+        var detached = drawing
         let above = Documents.blocksAbove(current.id, in: blocks)
-        try Documents.collectPageInk(&replacement, drawing: &nextDrawing, above: above)
+        try Documents.collectPageInk(&pageState, drawing: &detached, above: above)
+        pageState.page = page.page
+        pageState.mode = page.mode
+        if pageState.kind == .pdf {
+            if current.mode != page.mode { pageState.rotation = 0 }
+            pageState.updatePDFFrame()
+        }
+        if let pages { pageState = pages.fitted(pageState) }
+
+        var replacement = pageState
+        var nextDrawing = detached
         replacement.setReaderMarkup(ink, at: page.page)
         try Documents.restorePageInk(&replacement, drawing: &nextDrawing)
-        // The replaced object retains its canvas layout and ID.
-        guard replacement.valid, (pages?.fitted(replacement) ?? replacement) == replacement
-        else { throw DocumentError.invalid }
+        guard replacement.valid else { throw DocumentError.invalid }
+
+        // Stage the undo baseline on the destination page without changing
+        // history or moving the canvas until the checkpoint has succeeded.
+        let navigates = current.page != page.page && current.mode == page.mode
+        let continuous = navigates && current.continuousPDF && current.frame == replacement.frame
+        var anchored = pageState
+        var anchoredDrawing = detached
+        if navigates && !continuous {
+            try Documents.restorePageInk(&anchored, drawing: &anchoredDrawing)
+            guard anchored.valid else { throw DocumentError.invalid }
+        }
 
         var snapshot = scene
         guard let slot = snapshot.blocks.firstIndex(where: { $0.id == source.id }),
+              let liveSlot = blocks.firstIndex(where: { $0.id == source.id }),
               snapshot.blocks[slot] == source else { throw ReaderMarkupCommitError.stale }
         snapshot.blocks[slot] = replacement
         snapshot.drawing = focus?.merging(nextDrawing) ?? nextDrawing
+        let destination = replacement.pdfSizes.map { _ in
+            FilePanelLayout.destination(item: replacement, viewport: canvas.bounds.size)
+        }
+        if let destination {
+            snapshot.zoom = min(Board.magnification.upperBound, max(canvas.minimumZoomScale, destination.scale))
+            snapshot.center = destination.center
+        }
 
         // The synchronous checkpoint shares the serial writer and journal CAS
         // with ordinary Save. No canvas or reader edit can escape a rejected write.
         let checkpoint: NotebookChangeSet.Commit
         do { checkpoint = try writeCheckpoint(snapshot, scope: .all) }
         catch { throw ReaderMarkupCommitError.write(SaveFailure(error)) }
-        change(source.id, to: replacement, drawing: nextDrawing)
+        if continuous {
+            // As with normal PDF scrolling, this changes position, not undo.
+            blocks[liveSlot].page = page.page
+            changed(navigation: true)
+        } else if navigates {
+            change(source.id, to: anchored, drawing: anchoredDrawing, navigation: true, inlineCheckpoint: false, fitOnPage: false)
+        }
+        change(source.id, to: replacement, drawing: nextDrawing, navigation: false, inlineCheckpoint: false, fitOnPage: false)
+        if let destination {
+            setZoom(snapshot.zoom)
+            go(to: destination.center, animated: false)
+        }
         prepareSynchronousCheckpoint()
         acceptSynchronousCheckpoint(checkpoint)
+        self.readerSnapshot?.page = page.page
+        self.readerSnapshot?.mode = page.mode
         self.readerSnapshot?.setReaderMarkup(ink, at: page.page)
         readerLiveSource = replacement
         readerContentRevision = contentRevision
@@ -2274,6 +2314,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func change(_ id: String, to incoming: BoardBlock?, drawing: PKDrawing? = nil, navigation: Bool = false, inlineCheckpoint: Bool = false) {
+        change(id, to: incoming, drawing: drawing, navigation: navigation, inlineCheckpoint: inlineCheckpoint, fitOnPage: true)
+    }
+
+    private func change(_ id: String, to incoming: BoardBlock?, drawing: PKDrawing?, navigation: Bool,
+                        inlineCheckpoint: Bool, fitOnPage: Bool) {
         if !inlineCheckpoint, inlineText?.seed.id == id {
             let previouslyVisible = blocks.first { $0.id == id }
             finishCanvasText()
@@ -2283,7 +2328,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         }
         guard ready else { return }
         var block = incoming
-        if let pages, let value = block { block = pages.fitted(value) }
+        if fitOnPage, let pages, let value = block { block = pages.fitted(value) }
         if history.isUndoing || history.isRedoing, let visible = blocks.first(where: { $0.id == id }),
            visible.continuousPDF, visible.mode == incoming?.mode, visible.data == incoming?.data {
             block?.page = visible.page

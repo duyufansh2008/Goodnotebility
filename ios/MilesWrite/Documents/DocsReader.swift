@@ -653,6 +653,7 @@ actor DocumentMarkupDrafts {
     struct Payload: Codable, Equatable, Sendable {
         let base: Data
         let ink: Data?
+        var commitID: UUID? = nil
     }
 
     func read(_ key: String, base: Data) throws -> Payload? {
@@ -681,6 +682,12 @@ actor DocumentMarkupDrafts {
 
     func remove(_ key: String, base: Data) throws {
         guard try read(key, base: base) != nil else { return }
+        try FileManager.default.removeItem(at: directory.appending(path: key))
+    }
+
+    /// Retire only the exact draft consumed by a successful main checkpoint.
+    func remove(_ key: String, matching payload: Payload) throws {
+        guard try read(key, base: payload.base) == payload else { return }
         try FileManager.default.removeItem(at: directory.appending(path: key))
     }
 
@@ -725,14 +732,20 @@ enum ReaderMarkupSave {
     }
 
     static func perform(_ ink: Data?, key: String?, base: Data, drafts: DocumentMarkupDrafts = .shared,
-                        commit: () throws -> Void) async throws {
+                        onlyDraft: Bool = false, commit: () throws -> Void) async throws {
+        let payload = DocumentMarkupDrafts.Payload(base: base, ink: ink, commitID: UUID())
         if let key {
-            do { try await drafts.write(.init(base: base, ink: ink), key: key) }
+            do { try await drafts.write(payload, key: key) }
+            catch is CancellationError { throw CancellationError() }
             catch { throw Failure.draft(error) }
         }
         try Task.checkCancellation()
+        guard !onlyDraft else { return }
         do { try commit() }
         catch { throw Failure.notebook(error) }
+        // The commit already succeeded. A failed cleanup must not tell the
+        // student to redo the confirmed write or remove a different draft.
+        if let key { try? await drafts.remove(key, matching: payload) }
     }
 
     static func confirm(_ ink: Data?, target: BoardBlock, displayed: BoardBlock,
@@ -812,18 +825,22 @@ private struct PageMarkup: View {
         .interactiveDismissDisabled()
         .safeAreaInset(edge: .bottom) {
             if let commitError {
-                Label(commitError, systemImage: "exclamationmark.circle")
-                    .font(.footnote).padding(10)
-                    .frame(maxWidth: .infinity)
-                    .background(.regularMaterial)
-                    .accessibilityIdentifier("reader-markup-save-error")
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(commitError, systemImage: "exclamationmark.circle")
+                        .font(.footnote)
+                        .accessibilityIdentifier("reader-markup-save-error")
+                    if draftKey != nil {
+                        Button("保留草稿并返回") { saveMarkup(onlyDraft: true) }
+                            .disabled(saving)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.regularMaterial)
             }
         }
         .confirmationDialog("丢弃未保存的批注？", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("丢弃批注", role: .destructive) { discardMarkup() }
-            if commitError != nil && draftKey != nil {
-                Button("保留草稿并返回") { saveMarkup(onlyDraft: true) }
-            }
             Button("继续编辑", role: .cancel) {}
         }
         .alert("无法处理批注草稿", isPresented: Binding(get: { draftError != nil }, set: { if !$0 { draftError = nil } })) {
@@ -895,8 +912,8 @@ private struct PageMarkup: View {
         Task {
             defer { saving = false }
             do {
-                try await ReaderMarkupSave.perform(ink, key: draftKey, base: base) {
-                    if !onlyDraft { try finish(ink) }
+                try await ReaderMarkupSave.perform(ink, key: draftKey, base: base, onlyDraft: onlyDraft) {
+                    try finish(ink)
                 }
                 dismiss()
             } catch ReaderMarkupSave.Failure.draft(let error) {

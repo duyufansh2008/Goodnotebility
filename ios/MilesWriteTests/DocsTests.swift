@@ -1644,6 +1644,13 @@ extension DocsTests {
         try await reopened.remove(key, base: revision)
         let discarded = try await reopened.read(key, base: revision)
         XCTAssertNil(discarded)
+
+        let consumed = DocumentMarkupDrafts.Payload(base: revision, ink: bytes, commitID: UUID())
+        let replacement = DocumentMarkupDrafts.Payload(base: revision, ink: bytes, commitID: UUID())
+        try await reopened.write(replacement, key: key)
+        try await reopened.remove(key, matching: consumed)
+        let preserved = try await reopened.read(key, base: revision)
+        XCTAssertEqual(preserved, replacement, "A successful older write must not remove another draft, even with identical ink")
     }
 
     @MainActor
@@ -1829,7 +1836,23 @@ extension DocsTests {
         }
         let file = BoardBlock(kind: .pdf, title: "Handout.pdf", frame: rect.offsetBy(dx: 3900, dy: 3900),
                               data: original, pdfSizes: [rect.size, rect.size])
-        var initial = Board()
+        func mark(_ color: UIColor, at point: CGPoint, width: CGFloat) -> PKStroke {
+            let points = (0..<4).map {
+                PKStrokePoint(location: CGPoint(x: point.x + CGFloat($0) * width / 3, y: point.y),
+                              timeOffset: Double($0) / 60, size: CGSize(width: 4, height: 4),
+                              opacity: 1, force: 1, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: PKInk(.pen, color: color),
+                            path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: Double(point.y))))
+        }
+
+        var secondPage = file
+        secondPage.page = 1
+        let firstRect = try XCTUnwrap(PDFPageStrip.currentPlacement(in: file)).page
+        let secondRect = try XCTUnwrap(PDFPageStrip.currentPlacement(in: secondPage)).page
+        let oldFirst = mark(.blue, at: CGPoint(x: firstRect.minX + 40, y: firstRect.minY + 70), width: 25)
+        let oldSecond = mark(.green, at: CGPoint(x: secondRect.minX + 40, y: secondRect.minY + 70), width: 55)
+        var initial = Board(drawing: PKDrawing(strokes: [oldFirst, oldSecond]))
         initial.blocks = [file]
         try store.save(initial, sharePDF: false)
         let before = try store.journalFiles()
@@ -1846,16 +1869,24 @@ extension DocsTests {
         displayed.page = 1
         let target = displayed
 
-        let points = (0..<4).map {
-            PKStrokePoint(location: CGPoint(x: 48 + CGFloat($0) * 9, y: 100), timeOffset: Double($0) / 60,
-                          size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        let ink = PKDrawing(strokes: [mark(.red, at: CGPoint(x: 116, y: 205), width: 32)]).dataRepresentation()
+        let unchangedOutput = try Documents.document(Documents.annotatedPDF(displayed, drawing: PKDrawing()))
+        func markBounds(_ document: PDFDocument, page: Int) throws -> CGRect {
+            let leaf = try XCTUnwrap(document.page(at: page))
+            XCTAssertFalse(leaf.annotations.isEmpty)
+            return leaf.annotations.reduce(CGRect.null) { $0.union($1.bounds) }
         }
-        let stroke = PKStroke(ink: PKInk(.pen, color: .red),
-                              path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 500)))
-        let ink = PKDrawing(strokes: [stroke]).dataRepresentation()
+        func sameBounds(_ actual: CGRect, _ expected: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(actual.minX, expected.minX, accuracy: 1, file: file, line: line)
+            XCTAssertEqual(actual.minY, expected.minY, accuracy: 1, file: file, line: line)
+            XCTAssertEqual(actual.width, expected.width, accuracy: 1, file: file, line: line)
+            XCTAssertEqual(actual.height, expected.height, accuracy: 1, file: file, line: line)
+        }
+        let unchangedFirst = try markBounds(unchangedOutput, page: 0)
+        let oldSecondBounds = try markBounds(unchangedOutput, page: 1)
         let draftFolder = folder.appending(path: "Drafts", directoryHint: .isDirectory)
         let drafts = DocumentMarkupDrafts(directory: draftFolder)
-        let base = DocumentMarkupDrafts.digest(nil)
+        let base = DocumentMarkupDrafts.digest(target.markupInk?[1])
         let key = DocumentMarkupDrafts.key(scope: "synthetic-notebook", document: file.id, page: 1, source: original)
 
         do {
@@ -1875,8 +1906,10 @@ extension DocsTests {
         XCTAssertEqual(canvas.savedContentRevision, revision)
         XCTAssertEqual(canvas.blocks, [live])
         XCTAssertEqual(canvas.canUndo, originalUndo)
-        XCTAssertNil(displayed.markupInk?[1])
-        XCTAssertEqual(try Documents.annotatedPDF(displayed, drawing: PKDrawing()), original)
+        XCTAssertEqual(displayed, target)
+        let stillOld = try Documents.document(Documents.annotatedPDF(displayed, drawing: PKDrawing()))
+        sameBounds(try markBounds(stillOld, page: 0), unchangedFirst)
+        sameBounds(try markBounds(stillOld, page: 1), oldSecondBounds)
 
         var otherPage = displayed
         otherPage.page = 0
@@ -1890,29 +1923,42 @@ extension DocsTests {
         let after = try store.journalFiles()
         XCTAssertNotEqual(after, before)
         XCTAssertEqual(canvas.durableChanges.last?.commit.after, after)
-        XCTAssertEqual(canvas.savedContentRevision, revision + 1)
+        XCTAssertGreaterThan(canvas.savedContentRevision, revision)
         XCTAssertEqual(displayed.markupInk?[1], ink)
         XCTAssertTrue(canvas.canUndo)
 
+        // This reopen needs neither a later reader dismissal nor a page jump.
         let reopened = try BoardStore(url: url, bookID: store.bookID).load()
         let reloaded = try XCTUnwrap(reopened.blocks.first)
         XCTAssertEqual(reloaded.id, file.id)
+        XCTAssertEqual(reloaded.page, 1)
         XCTAssertEqual(reloaded.data, original)
-        XCTAssertNil(reloaded.markupInk?[0])
-        XCTAssertEqual(reloaded.markupInk?[1], ink)
+        XCTAssertEqual(reopened.center.y, secondRect.midY, accuracy: 1)
         let readerOutput = try Documents.document(Documents.annotatedPDF(displayed, drawing: PKDrawing()))
         let reopenedOutput = try Documents.document(Documents.annotatedPDF(reloaded, drawing: reopened.drawing))
+        let newSecondBounds = try markBounds(readerOutput, page: 1)
+        XCTAssertNotEqual(oldSecondBounds, newSecondBounds)
         for output in [readerOutput, reopenedOutput] {
             XCTAssertEqual(output.pageCount, 2)
             let first = try XCTUnwrap(output.page(at: 0))
             let second = try XCTUnwrap(output.page(at: 1))
             XCTAssertTrue(first.string?.contains("PAGE ONE") == true)
             XCTAssertTrue(second.string?.contains("PAGE TWO") == true)
-            XCTAssertTrue(first.annotations.isEmpty)
-            XCTAssertFalse(second.annotations.isEmpty)
+            sameBounds(try markBounds(output, page: 0), unchangedFirst)
+            sameBounds(try markBounds(output, page: 1), newSecondBounds)
         }
+
+        canvas.finishReading(displayed)
         canvas.undo()
-        XCTAssertNil(canvas.blocks.first?.markupInk?[1])
+        canvas.save()
+        let undone = try store.load()
+        let undoneFile = try XCTUnwrap(undone.blocks.first)
+        XCTAssertEqual(undoneFile.page, 1)
+        let undoneOutput = try Documents.document(Documents.annotatedPDF(undoneFile, drawing: undone.drawing))
+        sameBounds(try markBounds(undoneOutput, page: 0), unchangedFirst)
+        sameBounds(try markBounds(undoneOutput, page: 1), oldSecondBounds)
+        let stale = try await DocumentMarkupDrafts(directory: draftFolder).read(key, base: base)
+        XCTAssertNil(stale, "Undo must not revive a draft already consumed by a successful Save")
     }
 }
 #endif
