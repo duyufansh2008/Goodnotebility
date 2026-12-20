@@ -39,6 +39,8 @@ struct BoardStore {
     // Only the local practice document has many lightweight, geometry-only faces.
     // Keep imported files and ordinary documents on their original validation path.
     var practiceLayout = false
+    // Only a library notebook whose manifest entry requires a published file sets this.
+    var requiresCheckpointOnOpen = false
     #if DEBUG
     // Instance-scoped interruption point. No global state or production fault switch.
     enum WritePoint: Sendable { case checkpoint, journal }
@@ -250,6 +252,7 @@ struct BoardStore {
                 if hasPrevious || FileManager.default.fileExists(atPath: journal.path) {
                     throw CocoaError(.fileReadCorruptFile)
                 }
+                if requiresCheckpointOnOpen { throw error }
                 return nil
             }
         }
@@ -766,7 +769,12 @@ struct Notebook: Identifiable, Codable, Hashable, Sendable {
     // Never honor a path supplied by the decoded index.
     var directory: URL = .applicationSupportDirectory
     private enum CodingKeys: String, CodingKey { case id, name, filename, archived, waitingForName, category, notabilitySource }
-    var store: BoardStore { BoardStore(url: directory.appending(path: filename), bookID: id) }
+    var store: BoardStore {
+        // UUID notebooks are written before they enter the library. Only the
+        // legacy default is allowed to be indexed before its first write.
+        BoardStore(url: directory.appending(path: filename), bookID: id,
+                   requiresCheckpointOnOpen: filename == id.uuidString + ".mwpk")
+    }
 }
 
 @MainActor
@@ -1043,15 +1051,22 @@ final class Library: ObservableObject {
         guard !locked, books.contains(target), ["manual", "merge", "conflict", "removed", "cloud"].contains(reason) else {
             throw CocoaError(.fileWriteNoPermission)
         }
-        let original = target.store.url
+        let storage = target.store
+        let original = storage.url
+        let requiresSavedSource = reason == "manual" && storage.requiresCheckpointOnOpen
+        if requiresSavedSource, case nil = scene, try BoardFileVersion.File.optional(original) == nil {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
         let folder = historyFolder(for: target)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let time = Int64(Date().timeIntervalSince1970 * 1000)
         let path = folder.appending(path: "\(time)_\(reason)_\(UUID().uuidString).mwpk")
         if let scene {
             try BoardStore.encode(scene).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
-        } else if FileManager.default.fileExists(atPath: original.path) {
-            let shared = FileManager.default.fileExists(atPath: target.store.assetFolder.path)
+        } else if requiresSavedSource || FileManager.default.fileExists(atPath: original.path) {
+            // If the source disappears after the required-file check, reading it
+            // still fails below rather than synthesizing an empty manual entry.
+            let shared = FileManager.default.fileExists(atPath: storage.assetFolder.path)
             if shared || !target.store.journalStamp.isEmpty || FileManager.default.fileExists(atPath: original.appendingPathExtension("audio").path) {
                 try BoardStore.encode(target.store.load()).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
                 return
