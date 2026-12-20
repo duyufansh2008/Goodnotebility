@@ -7,13 +7,13 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 
 import recheck_pair as sensors
 from cached_xcodebuild import report, GIB
 
 ROOT = Path("/Volumes/CI-Storage/Goodnotebility-Simulator-Slots")
+MIN_MEMORY = 2 * GIB
 
 
 def lock_file(root, name):
@@ -42,24 +42,27 @@ def release(file):
 
 def can_join():
     try:
+        idle = sensors.idle_cpu()
+        available, _ = sensors.memory_sample()
         system = shutil.disk_usage(Path.home()).free // GIB
         storage = shutil.disk_usage(ROOT).free // GIB
-        if system < 32 or storage < 60 or sensors.pressure_level() != 1:
-            return False
-        _, before = sensors.memory_sample()
-        idle = sensors.idle_cpu()
-        _, after = sensors.memory_sample()
-        return idle >= 50 and 0 <= after - before <= 4 * 2**20 and sensors.pressure_level() == 1
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"并行资源采样失败（{type(error).__name__}），稍后重试", flush=True)
         return False
+    allowed = system >= 10 and storage >= 30 and idle >= 20 and available >= MIN_MEMORY
+    print(f"第二台 iPad {'放行' if allowed else '等待'}，系统盘 {system}/10 GiB，"
+          f"CI 盘 {storage}/30 GiB，CPU 空闲 {idle}%/20%，"
+          f"估算可用内存 {available // 2**20}/2048 MiB（实测值/最低值）", flush=True)
+    return allowed
 
 
 def admit(start, primary):
-    # The first job holds both locks through build. During XCTest it releases
-    # start. A second job must keep start until cleanup, even if primary exits.
+    # The primary owns only primary, even while booting and compiling.
+    # The second job holds start until it exits or takes over primary.
     if not take(start):
         return None
     if take(primary):
+        release(start)
         return "first"
     if can_join():
         return "second"
@@ -68,34 +71,31 @@ def admit(start, primary):
 
 
 def guard(previous):
-    _, current = sensors.memory_sample()
-    pressure = sensors.pressure_level()
-    if pressure not in (1, 2) or current - previous >= 256 * 2**20:
-        raise RuntimeError(f"内存保护触发，压力等级 {pressure}，仅停止后启动的任务")
+    available, current = sensors.memory_sample()
+    if available < MIN_MEMORY:
+        burst = previous is not None and current is not None and current - previous >= 256 * 2**20
+        if burst or sensors.pressure_level() not in (1, 2):
+            raise RuntimeError("内存保护触发，可用内存不足 2 GiB 且出现高压或大量换出，仅停止后启动的任务")
     return current
 
 
-def supervise(role, start, primary, ready, suite):
+def supervise(role, start, primary, suite):
     extra = role == "second"
-    env = dict(os.environ, MILES_GATE_HELD="1", MILES_TEST_READY=str(ready),
-               MILES_EXTRA_JOB="1" if extra else "0")
-    previous = sensors.memory_sample()[1] if extra else None
+    env = dict(os.environ, MILES_GATE_HELD="1", MILES_EXTRA_JOB="1" if extra else "0")
+    previous = None
     child = subprocess.Popen(["/bin/bash", "ci/test.sh", suite], env=env, start_new_session=True)
     try:
-        while True:
+        while extra:
             try:
                 return child.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
-            if role == "first" and ready.exists():
+            if take(primary):
+                # Leave room for another eligible job as soon as the first exits.
                 release(start)
-                role = "testing"
-            if extra:
-                if take(primary):
-                    # The other job finished. Hold both locks until our own cleanup.
-                    extra = False
-                else:
-                    previous = guard(previous)
+                break
+            previous = guard(previous)
+        return child.wait()
     finally:
         if child.poll() is None:
             # Only signal this invocation. test.sh owns the UDID and its EXIT trap.
@@ -118,13 +118,12 @@ def main(suite):
         began = time.monotonic()
         role = admit(start, primary)
         if not role:
-            report("已有原生作业正在编译或当前资源不足，暂不创建第二台 iPad")
+            report("模拟器名额已满或并行资源不足，等待重试")
         while not role:
             time.sleep(6)
             role = admit(start, primary)
         report(f"本运行器仅启动一台 iPad，主机顺序 {role}，等待 {time.monotonic()-began:.1f} 秒")
-        with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
-            return supervise(role, start, primary, Path(tmp) / "testing", suite)
+        return supervise(role, start, primary, suite)
 
 
 if __name__ == "__main__":
