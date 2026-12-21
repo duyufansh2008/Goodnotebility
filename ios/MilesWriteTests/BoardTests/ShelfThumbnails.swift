@@ -4,11 +4,6 @@ import UIKit
 @testable import MilesWrite
 
 extension BoardTests {
-    private func shelfBook() -> Notebook {
-        Notebook(id: UUID(), name: "Synthetic", filename: store.url.lastPathComponent,
-                 directory: store.url.deletingLastPathComponent())
-    }
-
     func testShelfUsesFirstNotebookPageInsteadOfSavedScroll() async throws {
         let book = shelfBook()
         let worker = ShelfThumbnailWorker()

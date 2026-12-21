@@ -7,6 +7,108 @@ import XCTest
 
 extension PencilTests {
     @MainActor
+    func testLassoDeletionPreservesCanonicalInkAndHistoryOnDarkAndLightPaper() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let leaf = CGSize(width: 120, height: 160)
+        let bytes = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: leaf)).pdfData { context in
+            context.beginPage()
+            ("Lasso fixture" as NSString).draw(at: CGPoint(x: 10, y: 15),
+                                                 withAttributes: [.font: UIFont.systemFont(ofSize: 12)])
+        }
+        let attachment = BoardBlock(kind: .pdf, frame: CGRect(x: 550, y: 640, width: leaf.width, height: leaf.height),
+                                    data: bytes, mode: "single", pdfSizes: [leaf])
+        let date = Date(timeIntervalSinceReferenceDate: 1)
+        var selected = mark(CGPoint(x: 34, y: 82), PKInk(.pen, color: .black), date: date, seed: 301)
+        selected.mask = UIBezierPath(rect: CGRect(x: 34, y: 77, width: 4, height: 10))
+        let remainder = (0..<256).map { index in
+            let point = CGPoint(x: 160 + (index % 16) * 22, y: 175 + (index / 16) * 25)
+            return mark(point, PKInk(.pen, color: index.isMultiple(of: 2) ? .black : .red),
+                        date: date, seed: UInt32(index + 1))
+        }
+        let slot = 90
+        var source = remainder
+        source.insert(selected, at: slot)
+
+        for (file, paper, isDark) in [("Dark", Paper.dark, true), ("Light", Paper.plain, false)] {
+            let store = BoardStore(url: directory.appending(path: file + ".mwpk"))
+            var scene = Board.notebook()
+            scene.paper = paper
+            scene.blocks = [attachment]
+            scene.drawing = PKDrawing(strokes: source)
+            try store.save(scene, sharePDF: false)
+            let c = makeBoard(store.url)
+            XCTAssertTrue(c.ready)
+            XCTAssertEqual(c.darkPaper, isDark)
+            let history = try XCTUnwrap(c.undoManager)
+            history.groupsByEvent = false
+            history.removeAllActions()
+            let original = c.drawing
+            let originalPages = c.pages
+            let originalBlocks = c.blocks
+            XCTAssertEqual(originalBlocks.map(\.id), [attachment.id])
+            XCTAssertEqual(originalBlocks.first?.frame, attachment.frame)
+            XCTAssertEqual(originalBlocks.first?.data, bytes)
+            let before = original.strokes
+            XCTAssertEqual(before.count, source.count)
+            guard before.indices.contains(slot), c.canvas.drawing.strokes.indices.contains(slot) else {
+                XCTFail("The masked target must exist in both coordinate spaces.")
+                return
+            }
+            XCTAssertNotNil(before[slot].mask)
+            XCTAssertEqual(before[slot].randomSeed, 301)
+            XCTAssertEqual(before[slot].ink.color.inkHex.lowercased(), "#000000")
+            XCTAssertEqual(c.canvas.drawing.strokes[slot].ink.color.inkHex.lowercased(), isDark ? "#ffffff" : "#000000")
+            XCTAssertEqual(c.canvas.drawing.strokes[1].ink.color.inkHex.lowercased(), "#ff0000")
+
+            func verify(_ live: CanvasController, drawing: PKDrawing, line: UInt = #line) {
+                let actual = live.drawing.strokes
+                XCTAssertEqual(actual.count, drawing.strokes.count, line: line)
+                XCTAssertTrue(BoardStore.hasPrefix(actual, drawing), "Order, transforms, color, paths and masks.", line: line)
+                XCTAssertEqual(live.pages, originalPages, line: line)
+                XCTAssertEqual(live.blocks, originalBlocks, line: line)
+            }
+
+            lassoRectangle(c, CGRect(x: 22, y: 66, width: 32, height: 32))
+            XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [301])
+            XCTAssertNotNil(c.inkSelection?.strokes.first?.mask)
+            XCTAssertEqual(c.inkSelection?.strokes.first?.ink.color.inkHex.lowercased(), "#000000")
+            c.transformSelection(by: CGAffineTransform(translationX: -1000, y: 0))
+            verify(c, drawing: original)
+            XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [301])
+            XCTAssertFalse(history.canUndo)
+            XCTAssertEqual(c.issue, "所选笔迹不能移出纸张")
+            c.issue = nil
+
+            let afterDelete = PKDrawing(strokes: before.enumerated().compactMap { $0.offset == slot ? nil : $0.element })
+            history.beginUndoGrouping()
+            c.transformSelection(by: nil)
+            history.endUndoGrouping()
+            XCTAssertNil(c.inkSelection)
+            XCTAssertTrue(history.canUndo)
+            verify(c, drawing: afterDelete)
+
+            c.undo()
+            verify(c, drawing: original)
+            XCTAssertTrue(history.canRedo)
+            c.redo()
+            verify(c, drawing: afterDelete)
+            c.undo()
+            verify(c, drawing: original)
+            XCTAssertFalse(history.canUndo)
+            c.save()
+            XCTAssertEqual(c.status, .saved)
+            let reopened = makeBoard(store.url)
+            XCTAssertTrue(reopened.ready)
+            XCTAssertEqual(reopened.darkPaper, isDark)
+            verify(reopened, drawing: original)
+            XCTAssertEqual(reopened.blocks.first?.data, bytes)
+        }
+    }
+
+    @MainActor
     func testPagedLassoDoesNotRebindSelectionToUnselectedInk() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

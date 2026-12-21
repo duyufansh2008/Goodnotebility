@@ -1,6 +1,6 @@
 import {tr} from '../locales/i18n.ts';
 import { limits, oldGraphite, validateBackup, type Camera, type Item, type Tool } from '../ink/ink';
-import { validColor } from '../text/text';
+import { validColor } from '../../shared/board-text.ts';
 
 export const ranges={...limits,text:[10,72]} as const;
 export type BoardView={

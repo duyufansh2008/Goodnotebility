@@ -326,6 +326,12 @@ struct MilesWriteApp: App {
                 iCloudBackup.didChangeAppleAccount()
             }
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
+            .onReceive(library.$current) { current in
+                // This binding outlives individual desk views. A genuine
+                // A→B→A must not resurrect an unconsumed route.
+                if let review = target?.questionPlayback, current.id != review.scope.book ||
+                    current.directory != review.scope.directory { target = nil }
+            }
             .onChange(of: library.workspace) { _, workspace in
                 NotebookWindowWorkset.shared.reset()
                 if StudyAccess.shared.ready { StudyAccess.shared.updateRequestWorkspace(workspace) }
@@ -438,6 +444,49 @@ struct Destination {
 struct NotebookDestination {
     let notebook: Notebook
     let value: Destination
+    var questionPlayback: QuestionPlaybackDestination?
+}
+
+struct QuestionPlaybackTarget: Equatable {
+    let book: UUID
+    let directory: URL
+    let block: String?
+    let page: Int?
+    let bounds: CGRect?
+    let pageCoordinates: Bool
+
+    init(_ destination: Destination, in notebook: Notebook) {
+        book = notebook.id
+        directory = notebook.directory
+        block = destination.block
+        page = destination.page
+        bounds = destination.bounds
+        pageCoordinates = destination.pageCoordinates
+    }
+}
+
+struct QuestionPlaybackDestination {
+    let id = UUID()
+    let scope: QuestionPlaybackScope
+    let target: QuestionPlaybackTarget
+    let files: BoardStore.JournalFiles
+    let liveSource: QuestionPlaybackLiveSource?
+
+    @MainActor
+    func stillAddresses(_ value: Destination, notebook: Notebook, board: CanvasController) -> Bool {
+        guard value.reviewInk, value.recording == nil, value.graphFormula == nil,
+              target == QuestionPlaybackTarget(value, in: notebook) else { return false }
+        if let liveSource { return liveSource.matches(value, board: board) }
+        return (try? notebook.store.journalFiles()) == files
+    }
+}
+
+private struct QuestionPlaybackDeparture {
+    let notebook: Notebook
+    let destination: Destination
+    let card: UUID
+    let cover: UUID
+    let witness: QuestionPlaybackDestination
 }
 
 enum StudyReturn {
@@ -477,19 +526,46 @@ enum DeskPanel: String, Identifiable {
 // A Files picker may complete while its sheet is still animating away.
 // Remember a single result for the exact editor that opened that picker.
 struct DeskFileImportSelection {
+    enum Origin {
+        case ordinary
+        case pageToolbar(UUID?)
+    }
+
+    enum ToolbarPDFPlacement: Equatable {
+        case useExistingPlacement, inserted, retry
+    }
+
     let id = UUID()
     let context: NotebookBackupTicket
     let canvas: String
+    let origin: Origin
     private(set) var url: URL?
     private var completed = false
 
-    init(context: NotebookBackupTicket, canvas: String) {
+    init(context: NotebookBackupTicket, canvas: String, origin: Origin = .ordinary) {
         self.context = context
         self.canvas = canvas
+        self.origin = origin
     }
 
     func ownsDestination(_ current: NotebookBackupTicket, canvas: String) -> Bool {
         self.canvas == canvas && context.workspace == current.workspace && context.book == current.book
+    }
+
+    @MainActor
+    func insertToolbarSinglePDF(_ candidate: Documents.ImportCandidate, into board: CanvasController,
+                                current: NotebookBackupTicket, canvas: String,
+                                writerGeneration: UInt64?) throws -> ToolbarPDFPlacement {
+        guard case .pageToolbar(let capturedPage) = origin, candidate.block.kind == .pdf,
+              Documents.pageCount(candidate.block) == 1
+        else { return .useExistingPlacement }
+        // insertPages settles inline text before planning. A retired destination
+        // must be declined first, without settling an unrelated draft on another page.
+        guard url?.isFileURL == true, context == current, ownsDestination(current, canvas: canvas),
+              writerGeneration == current.generation, let capturedPage,
+              board.containsPDFInsertionPage(capturedPage), board.canEditPages else { return .retry }
+        let inserted = try board.insertPages([NotePages.singleImportPage(candidate.block)], after: capturedPage)
+        return inserted ? .inserted : .retry
     }
 
     mutating func receive(_ url: URL?, id: UUID) -> Bool {
@@ -518,6 +594,8 @@ struct WritingDesk: View {
     @State var collectedQuestion: TutorMistake?
     @State var collectingQuestion = false
     @State var showQuestions = false
+    @State private var questionPlaybackCover: UUID?
+    @State private var questionPlaybackDeparture: QuestionPlaybackDeparture?
     @State var liveNavigation: LiveRecordingNavigation?
     var activeRecordingScene: Bool { phase == .active && !account.workspaceLocked && UIApplication.shared.isProtectedDataAvailable }
     @State var questionSeed: TutorFocus?
@@ -553,6 +631,7 @@ struct WritingDesk: View {
     @State private var mountedDesk = false
     @Binding private var openingSession: NotebookOpeningSession
     private let openingToken: UUID
+    private let openingCanvasID: String
     private let openingOwner: @MainActor () -> UInt64?
     #if DEBUG && targetEnvironment(simulator)
     @State private var openingFixtureHeld = false
@@ -667,6 +746,7 @@ struct WritingDesk: View {
         self._openingSession = openingSession
         let identity = library.canvasID, workspace = library.workspace, token = openingSession.wrappedValue.id
         self.openingToken = token
+        self.openingCanvasID = identity
         let owner: @MainActor () -> UInt64? = { [weak library, weak account] in
             guard openingSession.wrappedValue.owns(token),
                   let library, let account, !account.workspaceLocked, library.workspaceIsReadable,
@@ -679,6 +759,86 @@ struct WritingDesk: View {
             store: book.store,
             offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account),
             openingOwnerGeneration: owner))
+    }
+
+    var questionPlaybackScope: QuestionPlaybackScope? {
+        guard let generation = openingOwner(), generation == account.generation,
+              library.workspace == account.intendedWorkspaceKey, UIApplication.shared.isProtectedDataAvailable,
+              library.books.contains(where: { $0.id == book.id && $0.directory == book.directory && !$0.archived })
+        else { return nil }
+        return .init(book: book.id, directory: book.directory, workspace: library.workspace,
+                     generation: generation, canvas: openingCanvasID, editor: openingToken)
+    }
+
+    // Opening a notebook and dismissing the source question are not competing
+    // intents. Deliberately keep them separate from opening anything else.
+    private var questionPlaybackCovered: Bool {
+        panel != nil || fileImportSelection != nil || reading || showSettings || tutorVisible ||
+            pickingPhoto || rename || busy || graphLaunch != nil || staged != nil || importedPDFChoice != nil ||
+            pendingPDFPages != nil || sheetInPlace != nil || sharing != nil || filesOpen ||
+            board.voice.expanded || board.voice.settings || !board.voice.error.isEmpty ||
+            board.issue != nil || library.problem != nil || access.request != nil ||
+            notebookPDFExport != nil || board.palette || board.pencilMenu != nil
+    }
+
+    var acceptsQuestionPlayback: Bool {
+        board.ready && !editorBusy && !showLibrary && !questionPlaybackCovered && questionPlaybackScope != nil &&
+            !board.inkBusy && !board.committingNotebookEdit && !board.voice.locked
+    }
+
+    func abandonQuestionPlayback() {
+        questionPlaybackDeparture = nil
+        board.voice.cancelQuestionPlayback()
+        // A retiring desk may still receive a lifecycle callback after the
+        // new book gets its ticket. Never clear the newer desk's route.
+        if let scope = destination?.questionPlayback?.scope, scope.book == book.id && scope.directory == book.directory &&
+            scope.canvas == openingCanvasID && scope.editor == openingToken { destination = nil }
+    }
+
+    var canBeginQuestionPlaybackCover: Bool {
+        // The Boolean binding can clear before the native dismissal callback.
+        !showQuestions && questionPlaybackCover == nil
+    }
+
+    func beginQuestionPlaybackCover() -> Bool {
+        guard canBeginQuestionPlaybackCover else { return false }
+        abandonQuestionPlayback()
+        questionPlaybackCover = UUID()
+        return true
+    }
+
+    private func stageQuestionPlayback(_ item: Notebook, _ target: Destination, card: UUID, cover: UUID?) {
+        guard let cover, cover == questionPlaybackCover, showQuestions else { return }
+        abandonQuestionPlayback()
+        guard phase == .active, let owner = questionPlaybackScope,
+              library.books.contains(where: { $0.id == item.id && $0.directory == item.directory && !$0.archived }),
+              item.directory == owner.directory else { return }
+        guard let files = try? item.store.journalFiles() else {
+            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+            return
+        }
+        let sameLoaded = item.id == book.id && board.ready
+        let liveSource = sameLoaded ? QuestionPlaybackLiveSource.capture(target, board: board) : nil
+        if sameLoaded && target.pageCoordinates && liveSource == nil {
+            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+            return
+        }
+        questionPlaybackDeparture = .init(notebook: item, destination: target, card: card, cover: cover,
+                                          witness: .init(scope: owner, target: .init(target, in: item),
+                                                         files: files, liveSource: liveSource))
+    }
+
+    private func finishQuestionDismissal(cover: UUID?) {
+        guard let cover, cover == questionPlaybackCover else { return }
+        questionPlaybackCover = nil
+        questionSeed = nil
+        questionResume = nil
+        guard let departure = questionPlaybackDeparture, departure.cover == cover else { return }
+        questionPlaybackDeparture = nil
+        guard phase == .active, !questionPlaybackCovered, questionPlaybackScope == departure.witness.scope else { return }
+        openResult(departure.notebook, departure.destination, questionPlayback: departure.witness) {
+            studyReturn = .question(departure.card)
+        }
     }
 
     var acceptsPDFPageInsertion: Bool {
@@ -833,7 +993,8 @@ struct WritingDesk: View {
     }
 
     private var deskWithSheets: some View {
-        deskWithOverlays
+        let cover = questionPlaybackCover
+        return deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .task(id: pendingPDFPages?.selection.id) {
                 guard let nonce = pendingPDFPages?.selection.id, let deadline = pendingPDFPages?.expiresAt else { return }
@@ -842,6 +1003,7 @@ struct WritingDesk: View {
                 expirePDFPageInsertion(nonce)
             }
             .onChange(of: account.generation) { _, _ in
+                abandonQuestionPlayback()
                 board.cancelOpeningWindow()
                 board.viewIfLoaded?.setNeedsLayout()
                 cancelFileBackup()
@@ -850,17 +1012,22 @@ struct WritingDesk: View {
                 closeUnownedReader()
             }
             .onChange(of: library.canvasID) { _, _ in
+                abandonQuestionPlayback()
                 discardPendingPDFPages()
                 cancelNotebookPDFExport()
             }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
-            .onChange(of: library.workspace) { _, _ in closeUnownedReader() }
+            .onChange(of: library.workspace) { _, _ in
+                abandonQuestionPlayback()
+                closeUnownedReader()
+            }
             .onChange(of: library.workspaceIsReadable) { _, readable in
                 closeUnownedReader()
-                if !readable { cancelNotebookPDFExport() }
+                if !readable { abandonQuestionPlayback(); cancelNotebookPDFExport() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
                             .receive(on: RunLoop.main)) { _ in
+                abandonQuestionPlayback()
                 cancelNotebookPDFExport()
             }
             .onReceive(library.$current) { current in
@@ -871,6 +1038,7 @@ struct WritingDesk: View {
             }
             .onChange(of: showLibrary) { _, showing in
                 if showing {
+                    abandonQuestionPlayback()
                     cancelDeskFileImport()
                     cancelNotebookPDFExport()
                 }
@@ -880,6 +1048,7 @@ struct WritingDesk: View {
                 board.viewIfLoaded?.setNeedsLayout()
                 if locked {
                     liveNavigation = nil
+                    abandonQuestionPlayback()
                     board.finishCanvasText()
                     cancelFileBackup()
                     cancelNotebookPDFExport()
@@ -904,11 +1073,12 @@ struct WritingDesk: View {
                     photo = nil
                 }
             }
-            .fullScreenCover(isPresented: $showQuestions, onDismiss: { questionSeed = nil; questionResume = nil }) {
+            .fullScreenCover(isPresented: $showQuestions, onDismiss: { finishQuestionDismissal(cover: cover) }) {
                 QuestionBoard(library: library, account: account, seed: questionSeed, resume: questionResume,
                               locate: { item, target, card in
                     tutorVisible = false
-                    openResult(item, target) { studyReturn = .question(card) }
+                    if target.reviewInk { stageQuestionPlayback(item, target, card: card, cover: cover) }
+                    else { openResult(item, target) { studyReturn = .question(card) } }
                 }, compose: { prompt in
                     let key = (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString
                     TutorDraftCache.put(TutorInput(text: prompt), boardID: key)
@@ -1007,6 +1177,7 @@ struct WritingDesk: View {
                     if account.usesApple { Task { await account.validateAppleCredential() } }
                 } else {
                     liveNavigation = nil
+                    abandonQuestionPlayback()
                     cancelNotebookPDFExport()
                     board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()
                 }
@@ -1064,6 +1235,18 @@ struct WritingDesk: View {
             .onChange(of: board.canHandleQueuedOpen && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
                 if opened { finishOpen() }
             }
+            .onChange(of: acceptsQuestionPlayback ? destination?.questionPlayback?.id : nil, initial: true) { _, handoff in
+                if handoff != nil { finishOpen() }
+            }
+            .onChange(of: questionPlaybackCovered) { _, covered in
+                if covered { abandonQuestionPlayback() }
+            }
+            .onChange(of: acceptsQuestionPlayback) { _, visible in
+                if !visible { board.voice.cancelQuestionPlayback() }
+            }
+            .onReceive(board.voice.lockChanges) { locked in
+                if locked { abandonQuestionPlayback() }
+            }
     }
 
     private func refreshSavedNotebookIndex() async {
@@ -1088,9 +1271,24 @@ struct WritingDesk: View {
     private func finishOpen() {
         guard board.canHandleQueuedOpen, library.current.id == book.id, library.current.directory == book.directory else { return }
         if let destination {
-            self.destination = nil
-            if board.ready, destination.notebook.id == book.id, destination.notebook.directory == book.directory {
-                navigate(destination.value)
+            if let review = destination.questionPlayback {
+                if !board.ready || questionPlaybackScope != review.scope {
+                    self.destination = nil
+                } else if acceptsQuestionPlayback {
+                    self.destination = nil
+                    guard review.stillAddresses(destination.value, notebook: book, board: board) else {
+                        board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                        return
+                    }
+                    navigate(destination.value, questionPlayback: review.scope)
+                }
+                // A healthy editor may have become ready before all sheet
+                // state has settled. Keep this exact scoped ticket until visible.
+            } else {
+                self.destination = nil
+                if board.ready, destination.notebook.id == book.id, destination.notebook.directory == book.directory {
+                    navigate(destination.value)
+                }
             }
         }
         if let openingFile {

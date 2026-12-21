@@ -6,6 +6,107 @@ import XCTest
 
 extension PencilTests {
     @MainActor
+    func testReselectingReservedPagePaperKeepsItsSavedPagesUndoAndPDF() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var initial = Board.notebook()
+        var original = try XCTUnwrap(initial.pages)
+        original.sheets[0].pattern = .lines
+        initial.pages = original
+        initial.drawing = PKDrawing(strokes: [mark(CGPoint(x: 60, y: 90), PKInk(.pen, color: .black))])
+
+        func openFixture(_ tag: String) throws -> (CanvasController, BoardStore, UndoManager) {
+            let store = BoardStore(url: folder.appending(path: tag + ".mwpk"))
+            try store.save(initial, sharePDF: false)
+            let c = makeBoard(store.url)
+            XCTAssertTrue(c.ready)
+            XCTAssertEqual(c.pages, original)
+            XCTAssertTrue(c.showPage(original.sheets.count, explicit: true))
+            XCTAssertEqual(c.currentPage, original.sheets.count)
+            // A real viewport change may have dirtied the note before the paper action.
+            c.save()
+            XCTAssertEqual(c.status, .saved)
+            let history = try XCTUnwrap(c.undoManager)
+            history.groupsByEvent = false
+            history.removeAllActions()
+            return (c, store, history)
+        }
+        func check(_ scene: Board, sheets expected: NotePages, ink: PKDrawing, line: UInt = #line) throws {
+            let pages = try XCTUnwrap(scene.pages, line: line)
+            XCTAssertEqual(pages, expected, line: line)
+            XCTAssertEqual(scene.drawing.strokes.count, 1, line: line)
+            XCTAssertTrue(BoardStore.hasPrefix(scene.drawing.strokes, ink), line: line)
+            let pdf = try Documents.document(NoteRenderer(scene, pages: pages).pdf())
+            XCTAssertEqual(pdf.pageCount, expected.sheets.count, line: line)
+        }
+
+        let (c, store, history) = try openFixture("Unchanged")
+        let ink = c.drawing
+        let revision = c.savedContentRevision
+        let files = try store.journalFiles()
+        let bytes = try Data(contentsOf: store.url)
+        history.beginUndoGrouping()
+        c.setPattern(.lines)
+        history.endUndoGrouping()
+        XCTAssertEqual(c.currentPage, original.sheets.count)
+        XCTAssertFalse(history.canUndo)
+        XCTAssertFalse(history.canRedo)
+        XCTAssertEqual(c.status, .saved)
+        XCTAssertEqual(c.savedContentRevision, revision)
+        try check(c.scene, sheets: original, ink: ink)
+        c.save()
+        XCTAssertEqual(c.savedContentRevision, revision)
+        XCTAssertEqual(try store.journalFiles(), files)
+        XCTAssertEqual(try Data(contentsOf: store.url), bytes)
+        try check(makeBoard(store.url).scene, sheets: original, ink: ink)
+
+        // The same equality rule on a real page must not consume a history edge.
+        XCTAssertTrue(c.showPage(0, explicit: true))
+        c.save()
+        let sheetRevision = c.savedContentRevision
+        history.beginUndoGrouping()
+        c.setPattern(.lines)
+        history.endUndoGrouping()
+        XCTAssertEqual(c.pages, original)
+        XCTAssertEqual(c.status, .saved)
+        XCTAssertEqual(c.savedContentRevision, sheetRevision)
+        XCTAssertFalse(history.canUndo)
+        history.beginUndoGrouping()
+        c.setPattern(.grid)
+        history.endUndoGrouping()
+        var actualChange = original
+        actualChange.sheets[0].pattern = .grid
+        XCTAssertEqual(c.pages, actualChange)
+        c.undo()
+        XCTAssertEqual(c.pages, original)
+
+        for (name, explicitAdd, pattern) in [("Different", false, Paper.Pattern.grid), ("AddSame", true, Paper.Pattern.lines)] {
+            let (control, controlStore, controlHistory) = try openFixture(name)
+            let controlInk = control.drawing
+            controlHistory.beginUndoGrouping()
+            if explicitAdd { XCTAssertTrue(control.applyPageListAction(.insertAfter(nil))) }
+            else { control.setPattern(pattern) }
+            controlHistory.endUndoGrouping()
+            let added = try XCTUnwrap(control.pages)
+            XCTAssertEqual(added.sheets.count, 2)
+            XCTAssertEqual(added.sheets.first, original.sheets.first)
+            XCTAssertNotEqual(added.sheets.last?.id, original.sheets.first?.id)
+            XCTAssertEqual(added.sheets.last?.pattern, pattern)
+            XCTAssertTrue(controlHistory.canUndo)
+            try check(control.scene, sheets: added, ink: controlInk)
+            control.undo()
+            XCTAssertEqual(control.pages, original)
+            XCTAssertTrue(controlHistory.canRedo)
+            control.redo()
+            XCTAssertEqual(control.pages, added, "Redo must restore the same new page identity.")
+            control.save()
+            XCTAssertEqual(control.status, .saved)
+            try check(makeBoard(controlStore.url).scene, sheets: added, ink: controlInk)
+        }
+    }
+
+    @MainActor
     func testPagedClipPreservesExactGeometryAndReinstallsDetachedMask() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

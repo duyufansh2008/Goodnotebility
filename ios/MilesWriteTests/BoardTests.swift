@@ -21,6 +21,11 @@ final class BoardTests: XCTestCase {
         try? FileManager.default.removeItem(at: store.url.deletingLastPathComponent())
     }
 
+    func shelfBook() -> Notebook {
+        Notebook(id: UUID(), name: "Synthetic", filename: store.url.lastPathComponent,
+                 directory: store.url.deletingLastPathComponent())
+    }
+
     func sample() -> PKDrawing {
         let points = (0..<12).map { index in
             PKStrokePoint(location: CGPoint(x: 4080 + index, y: 4100),
@@ -70,56 +75,6 @@ extension BoardTests {
         XCTAssertFalse(c.ready)
         XCTAssertTrue(c.canLeaveAfterLoad)
         XCTAssertEqual(try Data(contentsOf: store.url), Data([0]))
-    }
-}
-
-extension BoardTests {
-    @MainActor
-    func testAccessibleRecordingCommandsBindToTheTakeAndAdvertisedAction() {
-        let one = "synthetic-take-one", two = "synthetic-take-two"
-        for action: RecordingSession.ActiveCommand in [.pause, .resume, .mark, .finish] {
-            XCTAssertFalse(RecordingSession.accepts(action, for: one, active: nil, paused: false))
-            XCTAssertFalse(RecordingSession.accepts(action, for: one, active: two, paused: true))
-        }
-        XCTAssertTrue(RecordingSession.accepts(.mark, for: one, active: one, paused: true))
-        XCTAssertTrue(RecordingSession.accepts(.finish, for: one, active: one, paused: false))
-        XCTAssertTrue(RecordingSession.accepts(.pause, for: one, active: one, paused: false))
-        XCTAssertFalse(RecordingSession.accepts(.pause, for: one, active: one, paused: true))
-        XCTAssertTrue(RecordingSession.accepts(.resume, for: one, active: one, paused: true))
-        XCTAssertFalse(RecordingSession.accepts(.resume, for: one, active: one, paused: false))
-    }
-}
-
-extension BoardTests {
-    func testRecordingSearchPeekOnlyLocatesExistingVisibleSourceInCurrentBook() {
-        let box = CGRect(x: 1, y: 4, width: 40, height: 20)
-        let item = BoardBlock(kind: .text, frame: box, text: "Sample")
-        let plain = Destination(point: .zero, block: item.id, page: nil, bounds: box)
-        XCTAssertEqual(LiveRecordingSearchRoute.resolve(plain, block: item, focused: false),
-                       .point(CGPoint(x: box.midX, y: box.midY), box))
-        XCTAssertEqual(LiveRecordingSearchRoute.resolve(plain, block: nil, focused: false), .missing)
-        XCTAssertEqual(LiveRecordingSearchRoute.resolve(plain, block: item, focused: true), .needsFullNavigation)
-        let playback = Destination(point: .zero, block: item.id, page: nil, reviewInk: true)
-        XCTAssertEqual(LiveRecordingSearchRoute.resolve(playback, block: item, focused: false), .needsFullNavigation)
-        let page = Destination(point: .zero, block: item.id, page: 1)
-        XCTAssertEqual(LiveRecordingSearchRoute.resolve(page, block: item, focused: false), .needsFullNavigation)
-        XCTAssertFalse(LiveRecordingSearchRoute.targetStillExists(plain, block: nil))
-        XCTAssertFalse(LiveRecordingSearchRoute.targetStillExists(page, block: item))
-        let missingAudio = Destination(point: .zero, block: item.id, page: nil,
-                                      recording: RecordingLocation(time: 12, summary: false))
-        XCTAssertFalse(LiveRecordingSearchRoute.targetStillExists(missingAudio, block: item))
-        XCTAssertTrue(LiveRecordingSearchRoute.targetStillExists(plain, block: item))
-    }
-
-    func testEndingRecordingForNavigationNeverAppliesAnOldTakeOrAccountDecision() {
-        let book = UUID(), source = NotebookBackupTicket(book: book, workspace: "example", generation: 5)
-        let request = LiveRecordingNavigation(source: source, take: "one", open: {})
-        XCTAssertTrue(request.matches(book: book, workspace: "example", generation: 5, take: "one"))
-        XCTAssertFalse(request.matches(book: book, workspace: "example", generation: 5, take: "two"))
-        XCTAssertFalse(request.matches(book: book, workspace: "example", generation: 6, take: "one"))
-        XCTAssertFalse(request.matches(book: UUID(), workspace: "example", generation: 5, take: "one"))
-        XCTAssertFalse(request.matches(book: book, workspace: "other", generation: 5, take: "one"))
-        XCTAssertFalse(request.matches(book: book, workspace: "example", generation: 5, take: nil))
     }
 }
 

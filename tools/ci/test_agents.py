@@ -55,6 +55,32 @@ class History(unittest.TestCase):
         self.assertEqual(parallel.suggest([fourth, first], [])["merge_order"], [a, d])
         self.assertEqual(dict(sources.read_tree(a))[str(self.source)], self.original.replace("begin()", "start()"))
 
+    def test_body_only_edits_in_distinct_files_share_a_persistence_transaction(self):
+        other = self.source.with_name("Library.swift")
+        install = "struct Library {\n    func installSync() {\n        apply()\n    }\n}\n"
+        journal = "extension BoardStore {\n    func commitJournal() {\n        publish()\n    }\n}\n"
+        other.write_text(install)
+        base = self.save(journal, self.initial)
+        a = self.save(journal.replace("publish()", "replace()"), base)
+        other.write_text(install.replace("apply()", "replace()"))
+        b = self.save(journal, base)
+        tasks = [{"id": sha, "source": "git", **sources.diff(base, sha)} for sha in (a, b)]
+        pair = parallel.compare(*tasks)
+        self.assertFalse(pair["common_files"])
+        self.assertEqual(pair["hints"], {"transactions": ["笔记提交与恢复"]})
+        self.assertIn("同步基线", tasks[1]["transactions"])
+        self.assertEqual(pair["risk"], "高")
+
+    def test_transaction_context_ends_at_the_next_declaration(self):
+        text = ("struct DriveChangeFeed {\n    func observe() {\n        begin()\n    }\n}\n"
+                "extension WritingDesk {\n    func ownsDeskWork() {\n        check()\n    }\n"
+                "    func display() {\n        draw()\n    }\n}\n")
+        base = self.save(text, self.initial)
+        for call, hints in (("begin()", ["同步基线"]), ("check()", ["打开与退出笔记"]), ("draw()", [])):
+            with self.subTest(call=call):
+                head = self.save(text.replace(call, "another()"), base)
+                self.assertEqual(sources.diff(base, head)["transactions"], hints)
+
     def test_cli_with_git_and_local_plan(self):
         a = self.save(self.original.replace("begin()", "start()"), self.initial, subject="修复 (#18)")
         Path("plan.json").write_text('[{"id":"copy","files":["server/other.mjs"]}]')
