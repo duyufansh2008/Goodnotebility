@@ -28,7 +28,6 @@ extension PencilTests {
             c.save()
             XCTAssertEqual(c.status, .saved)
             let history = try XCTUnwrap(c.undoManager)
-            history.groupsByEvent = false
             history.removeAllActions()
             return (c, store, history)
         }
@@ -46,9 +45,10 @@ extension PencilTests {
         let revision = c.savedContentRevision
         let files = try store.journalFiles()
         let bytes = try Data(contentsOf: store.url)
-        history.beginUndoGrouping()
+        // An explicit empty group can itself make canUndo true. Let each
+        // reselection register any history it would create in the app.
+        XCTAssertFalse(history.canUndo)
         c.setPattern(.lines)
-        history.endUndoGrouping()
         XCTAssertEqual(c.currentPage, original.sheets.count)
         XCTAssertFalse(history.canUndo)
         XCTAssertFalse(history.canRedo)
@@ -65,13 +65,13 @@ extension PencilTests {
         XCTAssertTrue(c.showPage(0, explicit: true))
         c.save()
         let sheetRevision = c.savedContentRevision
-        history.beginUndoGrouping()
+        XCTAssertFalse(history.canUndo)
         c.setPattern(.lines)
-        history.endUndoGrouping()
         XCTAssertEqual(c.pages, original)
         XCTAssertEqual(c.status, .saved)
         XCTAssertEqual(c.savedContentRevision, sheetRevision)
         XCTAssertFalse(history.canUndo)
+        history.groupsByEvent = false
         history.beginUndoGrouping()
         c.setPattern(.grid)
         history.endUndoGrouping()
@@ -84,6 +84,7 @@ extension PencilTests {
         for (name, explicitAdd, pattern) in [("Different", false, Paper.Pattern.grid), ("AddSame", true, Paper.Pattern.lines)] {
             let (control, controlStore, controlHistory) = try openFixture(name)
             let controlInk = control.drawing
+            controlHistory.groupsByEvent = false
             controlHistory.beginUndoGrouping()
             if explicitAdd { XCTAssertTrue(control.applyPageListAction(.insertAfter(nil))) }
             else { control.setPattern(pattern) }
