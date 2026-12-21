@@ -72,6 +72,22 @@ class Pair(unittest.TestCase):
         self.assertEqual(slot.supervise("first", *self.locks[0], "device"), 0)
         self.assertEqual(popen.call_args.args[0], ["/bin/bash", "ci/package.sh", "verify"])
 
+    def test_only_unclaimed_peer_can_leave_resource_queue_early(self):
+        with patch.object(slot, "ROOT", self.root), patch.object(slot.signal, "signal"), \
+                patch.object(slot.time, "sleep") as sleep, patch.object(slot.threading, "Thread"), \
+                patch.object(slot, "report"), patch.object(slot, "supervise", return_value=65) as start, \
+                patch.object(slot, "admit", side_effect=[None, "first", "first", "first"]) as admit, \
+                patch("ui_split.peer_expired", side_effect=[True, False, True, False]) as expired:
+            self.assertEqual(slot.main("ui-peer"), 0)
+            admit.assert_not_called()
+            self.assertEqual(slot.main("ui-peer"), 0)
+            sleep.assert_called_once_with(6)
+            start.assert_not_called()
+            for suite in ("ui-peer", "full", "device"):
+                self.assertEqual(slot.main(suite), 65)
+                self.assertEqual(start.call_args.args[-1], suite)
+            self.assertEqual(expired.call_count, 4)
+
     @patch("native_slot.enough_memory", return_value=True)
     def test_thermal_wait_does_not_hold_launch_lock_or_stop_first(self, _memory):
         self.thermal.return_value = 65
