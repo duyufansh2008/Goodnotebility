@@ -567,6 +567,14 @@ struct WritingDesk: View {
     private var wantsDesk: Bool { !account.workspaceLocked && (!showLibrary || showSettings) }
     var canLeaveDesk: Bool { board.canLeaveWithoutLoading || board.canLeaveAfterLoad }
 
+    var inlineSheetOwnerGeneration: UInt64? {
+        guard phase == .active, UIApplication.shared.isProtectedDataAvailable, !showLibrary,
+              !showSettings, !showQuestions, !reading, graphLaunch == nil,
+              library.workspace == account.intendedWorkspaceKey, board.ready, !board.openingReadOnly
+        else { return nil }
+        return openingOwner()
+    }
+
     private var permitsPendingShelfReturn: Bool {
         phase == .active && UIApplication.shared.isProtectedDataAvailable && openingOwner() != nil && !showLibrary &&
             panel == nil && !reading && !showSettings && !showQuestions && !tutorVisible &&

@@ -2409,3 +2409,37 @@ extension DocsTests {
         XCTAssertEqual(try Data(contentsOf: untouched), sample)
     }
 }
+
+extension DocsTests {
+    func testInlineSheetOnlyUpdatesTheUnchangedOriginalInItsAdmittedDesk() {
+        var original = BoardBlock(kind: .sheet)
+        original.rows = [["42"]]
+        var draft = original
+        draft.rows = [["43"]]
+
+        func decision(_ current: BoardBlock?, owner: UInt64? = 9,
+                      edited: BoardBlock? = nil) -> InlineSheetCommit {
+            InlineSheetCommit.decision(original: original, draft: edited ?? draft, current: current,
+                                       admittedOwner: 9, currentOwner: owner)
+        }
+
+        XCTAssertEqual(decision(nil, edited: original), .close)
+        XCTAssertEqual(decision(original), .update)
+        XCTAssertEqual(decision(nil), .keepDraft)
+        var newer = original
+        newer.rows = [["67"]]
+        XCTAssertEqual(decision(newer), .keepDraft)
+        newer = original
+        newer.frame.origin.x += 12
+        XCTAssertEqual(decision(newer), .keepDraft)
+        XCTAssertEqual(decision(original, owner: 10), .keepDraft) // Account generation changed.
+        XCTAssertEqual(decision(original, owner: nil), .keepDraft) // Locked or no current desk lease.
+        var wrongID = draft
+        wrongID.id = UUID().uuidString
+        XCTAssertEqual(decision(original, edited: wrongID), .keepDraft)
+
+        let legacy = BoardBlock(kind: .sheet)
+        XCTAssertEqual(InlineSheetCommit.decision(original: legacy, draft: InlineSheetCommit.initialDraft(legacy),
+                                                current: nil, admittedOwner: 9, currentOwner: 9), .close)
+    }
+}
