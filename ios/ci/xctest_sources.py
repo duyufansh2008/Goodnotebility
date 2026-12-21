@@ -27,7 +27,19 @@ def suite_files(root, suite):
 
 
 def is_extension(suite, text):
-    return not CASE.search(text) and set(EXTENSION.findall(text)) == {suite}
+    if CASE.search(text) or set(EXTENSION.findall(text)) != {suite}:
+        return False
+    # Test extensions use top-level closing braces. A conditional method
+    # accidentally moved past one is a free function, invisible to XCTest.
+    owner = False
+    for line in text.splitlines():
+        if EXTENSION.match(line):
+            owner = not line.rstrip().endswith("}")
+        elif line.startswith("}"):
+            owner = False
+        elif DECLARATION.match(line) and not owner:
+            return False
+    return True
 
 
 def source_map(root):
