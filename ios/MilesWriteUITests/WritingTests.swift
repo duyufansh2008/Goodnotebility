@@ -481,3 +481,100 @@ extension WritingTests {
     }
 }
 #endif
+
+extension WritingTests {
+    @MainActor
+    func testDismissingExcelShareAllowsWholePDFAndBackupInTheSameNotebook() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        let home = app.buttons["go-home"].firstMatch
+        let page = app.buttons["note-page-count"].firstMatch
+        let pen = app.buttons["tool-pencil"].firstMatch
+        let activity = app.descendants(matching: .any).matching(identifier: "activityCollectionView")
+        let activityHost = app.descendants(matching: .any).matching(identifier: "ShareSheet.RemoteContainerView")
+
+        func tap(_ control: XCUIElement) {
+            XCTAssertTrue(control.becomesHittable(within: 10))
+            control.tap()
+        }
+        func stroke(y: CGFloat) {
+            let start = paper.coordinate(withNormalizedOffset: .init(dx: 0.25, dy: y))
+            let end = paper.coordinate(withNormalizedOffset: .init(dx: 0.44, dy: y + 0.04))
+            start.press(forDuration: 0.08, thenDragTo: end)
+        }
+        func dismissRealShare() {
+            XCTAssertTrue(activity.firstMatch.appears(within: 10))
+            XCTAssertEqual(activity.count, 1)
+            let host = activityHost.firstMatch
+            XCTAssertTrue(host.appears(within: 6))
+            XCTAssertEqual(activityHost.count, 1)
+            XCTAssertTrue(host.frame.intersects(activity.firstMatch.frame))
+            let close = host.buttons["header.closeButton"].firstMatch
+            tap(close)
+            XCTAssertTrue(activity.firstMatch.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(activityHost.firstMatch.waitForNonExistence(timeout: 8))
+        }
+        func showFiles() {
+            XCTAssertFalse(activity.firstMatch.exists)
+            tap(app.buttons["tool-file"].firstMatch)
+            XCTAssertTrue(app.descendants(matching: .any)["file-panel"].firstMatch.appears(within: 6))
+        }
+
+        tap(app.buttons["library-create"].firstMatch)
+        XCTAssertTrue(home.becomesHittable(within: 8))
+        let notebookID = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
+        func checkNotebook(_ strokes: Int) {
+            XCTAssertTrue(home.becomesHittable(within: 8))
+            XCTAssertEqual(home.value as? String, notebookID.uuidString)
+            XCTAssertTrue(page.hasValue("第 1 页，共 2 页", within: 6))
+            XCTAssertTrue(paper.hasValue(String(strokes), within: 6))
+        }
+
+        checkNotebook(0)
+        if !pen.isSelected { tap(pen) }
+        XCTAssertTrue(pen.isSelected)
+        tap(pen)
+        let finger = app.switches["finger-input"].firstMatch
+        XCTAssertTrue(finger.appears(within: 6))
+        if finger.value as? String == "1" { tap(pen) }
+        else {
+            XCTAssertEqual(finger.value as? String, "0")
+            finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
+        stroke(y: 0.40)
+        checkNotebook(1)
+
+        tap(app.buttons["board-picker"].firstMatch)
+        tap(app.buttons["更多操作"].firstMatch)
+        tap(app.buttons["添加表格"].firstMatch)
+        let cell = app.textFields["第 1 行，第 1 列"].firstMatch
+        tap(cell)
+        cell.typeText("42")
+        XCTAssertTrue(cell.hasValue("42", within: 6))
+        tap(app.navigationBars["表格"].buttons["完成"].firstMatch)
+        XCTAssertTrue(cell.waitForNonExistence(timeout: 8))
+        checkNotebook(1)
+
+        showFiles()
+        let excel = app.buttons["下载 Excel 表格"].firstMatch
+        tap(excel)
+        dismissRealShare() // Close the system controller; never choose a receiver.
+        checkNotebook(1)
+
+        showFiles()
+        tap(app.buttons["file-export-notebook-pdf"].firstMatch)
+        dismissRealShare()
+        checkNotebook(1)
+
+        showFiles()
+        tap(app.buttons["file-export-board"].firstMatch)
+        dismissRealShare()
+        checkNotebook(1)
+        stroke(y: 0.58)
+        checkNotebook(2)
+    }
+}
