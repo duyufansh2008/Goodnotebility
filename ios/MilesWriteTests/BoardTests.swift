@@ -2052,6 +2052,165 @@ extension BoardTests {
         XCTAssertEqual(Set(cold.books.filter { !$0.archived }.map(\.id)), [replacement.id, only.id])
     }
 
+    #if DEBUG
+    @MainActor
+    func testLastNotebookArchivePublishesOnlyTheFinalShelfAndKeepsTheOldShelfOnFailure() throws {
+        enum Injected: Error { case index }
+        let fm = FileManager.default
+        let root = store.url.deletingLastPathComponent().appending(path: "last-archive-" + UUID().uuidString,
+                                                                  directoryHint: .isDirectory)
+        let library = Library(root: root)
+        let neighboring = library.current
+        try neighboring.store.save(.notebook())
+        var originalScene = Board.notebook()
+        originalScene.drawing = sample()
+        originalScene.blocks = [BoardBlock(kind: .text, text: "Original lesson")]
+        try library.create(originalScene, title: "Only active notebook")
+        try library.categorize(library.current, as: "Math")
+        let original = library.current
+        try library.archive(neighboring)
+        let baseline = library.books
+        let owner = library.canvasID
+        let archivedNeighbor = try XCTUnwrap(baseline.first { $0.id == neighboring.id })
+        XCTAssertTrue(archivedNeighbor.archived)
+        XCTAssertEqual(baseline.filter { !$0.archived }, [original])
+        let indexURL = root.appending(path: "Library.json")
+        let indexBytes = try Data(contentsOf: indexURL)
+        let originalBytes = try Data(contentsOf: original.store.url)
+        let neighboringBytes = try Data(contentsOf: neighboring.store.url)
+        let originalInk = try original.store.load().drawing.strokes.map(\.groupKey)
+        XCTAssertFalse(originalInk.isEmpty)
+        func bodyNames() throws -> Set<String> {
+            Set(try fm.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".mwpk") })
+        }
+        let baselineNames = try bodyNames()
+        var shelves: [[Notebook]] = [], currents: [Notebook] = []
+        let shelfObserver = library.$books.dropFirst().sink { shelves.append($0) }
+        let currentObserver = library.$current.dropFirst().sink { currents.append($0) }
+        defer { shelfObserver.cancel(); currentObserver.cancel(); library.beforeIndexWrite = nil }
+
+        func assertUnchanged(_ info: StaticString = #filePath, _ line: UInt = #line) throws {
+            XCTAssertEqual(library.books, baseline, file: info, line: line)
+            XCTAssertEqual(library.current, original, file: info, line: line)
+            XCTAssertEqual(library.canvasID, owner, file: info, line: line)
+            XCTAssertTrue(shelves.isEmpty && currents.isEmpty, file: info, line: line)
+            XCTAssertEqual(try Data(contentsOf: indexURL), indexBytes, file: info, line: line)
+            XCTAssertEqual(try Data(contentsOf: original.store.url), originalBytes, file: info, line: line)
+            XCTAssertEqual(try Data(contentsOf: neighboring.store.url), neighboringBytes, file: info, line: line)
+            XCTAssertEqual(try original.store.load().drawing.strokes.map(\.groupKey), originalInk, file: info, line: line)
+            let cold = Library(root: root)
+            XCTAssertEqual(cold.books, baseline, file: info, line: line)
+            XCTAssertEqual(cold.current, original, file: info, line: line)
+            XCTAssertEqual(cold.current.category, "Math", file: info, line: line)
+        }
+
+        var proposals: [[Notebook]] = []
+        var proposedReplacement: Notebook?
+        library.beforeIndexWrite = { proposal in
+            proposals.append(proposal)
+            // On the old two-write path the first proposal would succeed and
+            // publish a blank notebook; only fail the proposal archiving A.
+            guard let archivedOriginal = proposal.first(where: { $0.id == original.id }),
+                  archivedOriginal.archived else { return }
+            var expectedOriginal = original
+            expectedOriginal.archived = true
+            let replacement = try XCTUnwrap(proposal.first)
+            proposedReplacement = replacement
+            XCTAssertNotEqual(replacement.id, original.id)
+            XCTAssertFalse(replacement.archived)
+            XCTAssertEqual(replacement.directory, original.directory)
+            XCTAssertEqual(proposal, [replacement, expectedOriginal, archivedNeighbor])
+            XCTAssertTrue(shelves.isEmpty && currents.isEmpty)
+            XCTAssertEqual(try Library.index(at: root), baseline)
+            XCTAssertEqual(try replacement.store.load().blocks.count, 0)
+            throw Injected.index
+        }
+        XCTAssertThrowsError(try library.archive(original)) { XCTAssertTrue($0 is Injected) }
+        XCTAssertEqual(proposals.count, 1)
+        let refused = try XCTUnwrap(proposedReplacement)
+        XCTAssertFalse(fm.fileExists(atPath: refused.store.url.path))
+        XCTAssertEqual(try bodyNames(), baselineNames)
+        try assertUnchanged()
+
+        // Failure before a replacement body can be prepared must not reach persist.
+        proposals.removeAll()
+        let parked = root.deletingLastPathComponent().appending(path: UUID().uuidString)
+        let blockerURL = root.deletingLastPathComponent().appending(path: root.lastPathComponent, directoryHint: .notDirectory)
+        do {
+            try fm.moveItem(at: root, to: parked)
+            let blocker = Data("synthetic regular file".utf8)
+            defer {
+                if (try? Data(contentsOf: blockerURL)) == blocker { try? fm.removeItem(at: blockerURL) }
+                try? fm.moveItem(at: parked, to: root)
+            }
+            try blocker.write(to: blockerURL, options: .withoutOverwriting)
+            XCTAssertThrowsError(try library.archive(original))
+            XCTAssertTrue(proposals.isEmpty)
+        }
+        try assertUnchanged()
+        XCTAssertEqual(try bodyNames(), baselineNames)
+
+        // A different inode put at the unpublished UUID is not ours to remove.
+        let foreignBytes = Data("independent synthetic file".utf8)
+        var foreignURL: URL?
+        library.beforeIndexWrite = { proposal in
+            let replacement = try XCTUnwrap(proposal.first)
+            XCTAssertNotEqual(replacement.id, original.id)
+            let path = replacement.store.url
+            try fm.removeItem(at: path)
+            try foreignBytes.write(to: path, options: .withoutOverwriting)
+            foreignURL = path
+            throw Injected.index
+        }
+        XCTAssertThrowsError(try library.archive(original)) { XCTAssertTrue($0 is Injected) }
+        let foreign = try XCTUnwrap(foreignURL)
+        XCTAssertEqual(try Data(contentsOf: foreign), foreignBytes)
+        try assertUnchanged()
+        try fm.removeItem(at: foreign)
+
+        proposals.removeAll()
+        library.beforeIndexWrite = { proposals.append($0) }
+        try library.archive(original)
+        let replacement = library.current
+        let archivedOriginal = try XCTUnwrap(library.books.first { $0.id == original.id })
+        XCTAssertNotEqual(replacement.id, original.id)
+        XCTAssertEqual(replacement.waitingForName, true)
+        XCTAssertEqual(proposals, [[replacement, archivedOriginal, archivedNeighbor]])
+        XCTAssertEqual(shelves, proposals)
+        XCTAssertEqual(currents, [replacement])
+        XCTAssertEqual(archivedOriginal.category, "Math")
+        XCTAssertTrue(archivedOriginal.archived)
+        XCTAssertEqual(Library(root: root).current, replacement)
+        XCTAssertEqual(try replacement.store.load().drawing.strokes.count, 0)
+        XCTAssertEqual(try bodyNames(), baselineNames.union([replacement.filename]))
+        var work = Board.notebook()
+        work.blocks = [BoardBlock(kind: .text, text: "Keep the replacement")]
+        try replacement.store.save(work)
+        let replacementBytes = try Data(contentsOf: replacement.store.url)
+        let replacementEditor = library.canvasID
+
+        library.beforeIndexWrite = nil
+        try library.restoreToShelf(archivedOriginal)
+        XCTAssertEqual(library.current, replacement)
+        XCTAssertEqual(library.canvasID, replacementEditor)
+        XCTAssertEqual(currents, [replacement])
+        let cold = Library(root: root)
+        XCTAssertEqual(cold.current, replacement)
+        XCTAssertEqual(cold.books.filter { !$0.archived }, [replacement, original])
+        XCTAssertEqual(try Data(contentsOf: original.store.url), originalBytes)
+        XCTAssertEqual(try Data(contentsOf: replacement.store.url), replacementBytes)
+
+        // With two active notebooks the ordinary path does not create another.
+        let withTwo = try bodyNames()
+        try library.archive(original)
+        XCTAssertEqual(try bodyNames(), withTwo)
+        XCTAssertEqual(library.current, replacement)
+        XCTAssertEqual(library.books, [replacement, archivedOriginal, archivedNeighbor])
+        XCTAssertEqual(try Data(contentsOf: original.store.url), originalBytes)
+        XCTAssertEqual(try Data(contentsOf: neighboring.store.url), neighboringBytes)
+    }
+    #endif
+
     @MainActor
     func testShelfCategoryLabelsKeepMatchingCustomAndUncategorizedNotebooksDistinctAfterReopen() throws {
         let root = store.url.deletingLastPathComponent()
