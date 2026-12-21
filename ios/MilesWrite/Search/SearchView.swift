@@ -207,6 +207,13 @@ struct BoardSearch: View {
         let area: BoardSearchScope
         let source: BoardSearchIndex.Source
         let images: Bool
+
+        func indexRevision(after id: UUID, books: [Notebook], scopeBook: UUID?) -> Int? {
+            guard !text.isEmpty, let directory,
+                  books.contains(where: { $0.id == id && $0.directory == directory &&
+                                          area.includes($0, currentID: scopeBook) }) else { return nil }
+            return revision + 1
+        }
     }
     private var request: Request {
         Request(directory: current?.directory ?? books.first?.directory, text: query, semantic: semantic, recognize: recognize, active: phase == .active,
@@ -374,7 +381,10 @@ struct BoardSearch: View {
                 dismiss()
             }
             .onReceive(NotificationCenter.default.publisher(for: .inkIndexReady).receive(on: RunLoop.main)) { notice in
-                if let id = notice.object as? UUID, !query.isEmpty, books.contains(where: { $0.id == id }) { revision += 1 }
+                if let id = notice.object as? UUID,
+                   let updated = request.indexRevision(after: id, books: books, scopeBook: scopeBook) {
+                    revision = updated
+                }
             }
             .task(id: request) { await run(request) }
             .task(id: missingInk, priority: .utility) {

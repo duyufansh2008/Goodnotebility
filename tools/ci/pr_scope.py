@@ -16,7 +16,11 @@ DEVICE_FILES = {"ios/Podfile", "ios/Podfile.lock", "ios/ci/device-mode.sh", "ios
 STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios/ci/check-ink-model.ts",
               "ios/ci/check-test-plans.py"}
 CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
+NATIVE_NOTE = re.compile(r"changes/(ios|development)/[a-f0-9]{32}\.md")
 MAINTENANCE = {
+    "tools/agents/parallel.py", "tools/agents/health.py", "tools/agents/sources.py",
+    "tools/ci/changelog.py", ".github/workflows/changelog.yml",
+    ".github/workflows/guides.yml", ".github/workflows/engineering-health.yml",
     ".github/workflows/ios-backlog.yml", "tools/ci/backlog.py",
     "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py", "ios/ci/native_slot.py",
     ".github/workflows/ios-batch.yml", ".github/workflows/ios-main-simulator.yml",
@@ -34,6 +38,32 @@ MAINTENANCE = {
 }
 
 
+def excluded_guides(diff, revision):
+    """Only regular instructions proven absent from the synchronized targets."""
+    changed = []
+    for status, path in diff or []:
+        if status not in {"A", "M"}:
+            return False
+        if (NATIVE_NOTE.fullmatch(path) or path in {"AGENTS.md", "ios/AGENTS.md", "tools/ci/test_module_docs.py"}
+                or re.fullmatch(r"docs/[a-zA-Z0-9_-]+\.md", path)):
+            continue
+        if not re.fullmatch(r"ios/(?:MilesWrite(?:/[A-Za-z0-9_]+)?|MilesWrite(?:UI)?Tests)/AGENTS\.md", path):
+            return False
+        changed.append(path)
+    if not changed:
+        return False
+    sys.path.insert(0, str(ROOT / "ios/ci"))
+    try:
+        from native_membership import owns
+        # Validate the entire synchronized membership and explicit exceptions
+        # using only the Git objects at the merge being evaluated.
+        return owns(ROOT, lambda _, *args: git(*args), revision, {}, guides=changed)
+    except ImportError:
+        return False
+    finally:
+        sys.path.pop(0)
+
+
 def maintenance_only(diff):
     # Limit the fast path to CI routing and its fixtures. Product tests,
     # packaging, proof, test plans, shared resources and unknown edits stay out.
@@ -41,7 +71,8 @@ def maintenance_only(diff):
     for status, path in diff or []:
         if status not in ("A", "M") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
             return False
-        if path in {"CHANGELOG.md", "AGENTS.md", "README.md"} or (path.startswith("docs/") and path.endswith(".md")):
+        if (path in {"CHANGELOG.md", "AGENTS.md", "README.md", "ios/AGENTS.md", ".github/PULL_REQUEST_TEMPLATE.md"}
+                or (path.startswith("docs/") and path.endswith(".md")) or NATIVE_NOTE.fullmatch(path)):
             continue
         if path not in MAINTENANCE and not re.fullmatch(r"(tools|ios)/ci/test_[a-z_]+\.py", path):
             return False
@@ -83,7 +114,7 @@ def scope(diff):
     for status, p in diff:
         if not p or any(ord(c) < 32 for c in p) or status not in ("A", "M", "D"):
             return ALL
-        if p.startswith(("docs/", ".agents/")) or re.fullmatch(r"(?:ios/|server/|src/|ios/ci/)?[^/]+\.md", p):
+        if p.startswith(("docs/", ".agents/", "changes/")) or re.fullmatch(r"(?:ios/|server/|src/|ios/ci/)?[^/]+\.md", p):
             continue
         if p in DEVICE_FILES:
             lanes |= {"device", "ci"}
@@ -109,7 +140,7 @@ def scope(diff):
             lanes |= NATIVE | {"ci"}
         elif p == ".github/workflows/checks.yml":
             lanes |= WEB_CHECKS | {"ci"}
-        elif p.startswith(("tools/ci/", ".github/")):
+        elif p.startswith(("tools/ci/", "tools/agents/", ".github/")):
             lanes.add("ci")
         elif p == "shared/tutor-prompts.json":
             lanes |= NATIVE | WEB_CHECKS
@@ -133,7 +164,7 @@ def main():
         diff = changes(env.get("PR_BASE_SHA", ""), env.get("PR_HEAD_SHA", ""), env["GITHUB_SHA"])
     elif main_push:
         diff = changes(env.get("PUSH_BEFORE", ""), "", env["GITHUB_SHA"], push=True)
-    fast = maintenance_only(diff)
+    fast = maintenance_only(diff) or excluded_guides(diff, env.get("GITHUB_SHA", ""))
     if fast:
         lanes = {"ci"}
     elif pr:
@@ -151,7 +182,7 @@ def main():
     selected = lanes & (NATIVE if sys.argv[1] == "native" else ALL - NATIVE)
     message = "本次检查范围为 " + (", ".join(sorted(selected)) or "基础校验")
     if fast:
-        message += "（仅维护工程脚本，跳过应用编译、模拟器和浏览器）"
+        message += "（仅维护工程脚本或已排除的开发说明，跳过应用编译、模拟器和浏览器）"
     if pr and not diff:
         message += "（无法验证合并快照，执行完整检查）"
     print(message)

@@ -6,4 +6,4 @@
 - 画板界面从 `MilesWrite/App/MilesWriteApp.swift` 进入。持久化见 `MilesWrite/Storage/BoardStore.swift`。游客与登录账户各有独立空间，保留原应用标识、URL scheme、钥匙串和旧版文件类型。
 - 参阅[跨端来源表](../docs/compatibility.md)再改图标、工具协议、更新日志或笔刷样例。新增本地化字符串时核对对应的 xcstrings。
 - 界面用例点击菜单项前应确认它可见且能点击。以 `WritingTests` 的分享流程为例，插入表格后先确认选中状态和页码隐藏，切回画笔再核对页码。保留对系统分享面板打开和关闭的断言。该流程可用 `suite=writing` 复现。
-- 在专用 Mac 的 Xcode 27.3 环境按 [iOS 指南](README.md#验证)运行相关 XCTest。共享资源与样例也在该 Mac 检查。模拟器不验证真实压感、手掌接触和高刷延迟。产品变更写入 [iOS 更新日志](CHANGELOG.md)。
+- 在专用 Mac 的 Xcode 27.3 环境按 [iOS 指南](README.md#验证)运行相关 XCTest。共享资源与样例也在该 Mac 检查。模拟器不验证真实压感、手掌接触和高刷延迟。产品变更新增 [原生更新条目](../docs/changelog.md)，发布准备时统一汇总。

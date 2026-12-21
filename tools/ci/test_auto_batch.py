@@ -72,6 +72,12 @@ class AutomaticTests(unittest.TestCase):
                      "ios/MilesWrite/App/X.swift\n", "ios/MilesWrite/App/X.mm"]:
             self.assertEqual(batch_rules.policy([path, changes[0][1]]), "direct")
 
+    def test_validation_follows_persistence_and_permissions_after_moves(self):
+        for stem in ("Canvas/CanvasSaving", "Canvas/CanvasReader", "App/EditorScenes", "App/DeskLifecycle",
+                     "App/StudyAccess", "App/DeskSystemActions", "Settings/SystemPreferences"):
+            self.assertEqual(batch_rules.policy([f"ios/MilesWrite/{stem}.swift"]), "full")
+        self.assertEqual(batch_rules.policy(["ios/MilesWrite/Canvas/DeskLayout.swift"]), "batch")
+
     def test_single_bad_member_requires_final_combination(self):
         seen = []
 
