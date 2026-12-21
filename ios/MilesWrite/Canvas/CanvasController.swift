@@ -1598,7 +1598,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
 
     private func applySelectionTransform(_ transform: CGAffineTransform?) -> (indices: IndexSet, strokes: [PKStroke])? {
         guard let selected = inkSelection else { return nil }
-        var strokes = drawing.strokes
+        let previous = drawing
+        var strokes = previous.strokes
         guard let indices = matchingIndices(selected, in: strokes) else { inkSelection = nil; return nil }
         if let transform {
             for index in indices {
@@ -1620,7 +1621,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         } else {
             strokes = strokes.enumerated().compactMap { indices.contains($0.offset) ? nil : $0.element }
         }
-        commitInk(PKDrawing(strokes: strokes), slotEdit: transform == nil ? .remove(indices) : .replace(indices))
+        commitInk(PKDrawing(strokes: strokes), slotEdit: transform == nil ? .remove(indices) : .replace(indices),
+                  previousDrawing: previous)
         return transform.map { _ in (indices, indices.map { strokes[$0] }) }
     }
 
@@ -1706,8 +1708,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         commitInk(PKDrawing(strokes: cleaned))
     }
 
-    private func commitInk(_ next: PKDrawing, restoringSheets: NotePages? = nil, slotEdit: InkSlotEdit? = nil) {
-        let previous = drawing
+    private func commitInk(_ next: PKDrawing, restoringSheets: NotePages? = nil,
+                           slotEdit: InkSlotEdit? = nil, previousDrawing: PKDrawing? = nil) {
+        // A synchronous edit may already own its exact canonical before-value.
+        // Undo/redo omit it and capture whatever is live when replay begins.
+        let previous = previousDrawing ?? drawing
         let previousSheets = pages
         if let restoringSheets, pages != restoringSheets {
             pages = restoringSheets
