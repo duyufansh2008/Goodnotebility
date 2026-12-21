@@ -11,6 +11,7 @@ import sys
 
 from native_membership import owns
 from pr_impact import SOURCES, WITNESSES
+from xctest_sources import is_extension, suite_name
 
 UNIT = "MilesWriteTests"
 UI = "MilesWriteUITests"
@@ -43,6 +44,7 @@ def documentation(path):
 
 def select(paths):
     sources, tests, domains = set(), set(), set()
+    ui_files = 0
     for p in paths:
         if documentation(p):
             continue
@@ -57,19 +59,22 @@ def select(paths):
                 return None  # Do not assume two edited modules are independent.
             sources.update(DOMAINS[domain])
             sources.update(suite for suite, _ in WITNESSES.get(domain + "/" + stem, ()))
-        elif len(parts) == 3 and parts[0] == "ios" and parts[2].endswith(".swift"):
-            name = parts[2][:-6]
-            if parts[1] + "/" + name not in KNOWN:
+        elif p == f"ios/{UI}/Support/UITestSupport.swift":
+            tests.update(UI_SUITES)
+        elif len(parts) in (3, 4) and parts[0] == "ios" and parts[1] in (UNIT, UI):
+            name = suite_name("/".join(parts[2:]))
+            if not name or f"{parts[1]}/{name}" not in KNOWN:
                 return None
             tests.add(name)
+            if parts[1] == UI:
+                ui_files += 1
         else:
             return None
     if (sources and not tests <= sources) or (not sources and len(tests) > 1 and not tests <= UI_SUITES):
         return None  # Test edits outside the declared impact require offline full.
     suites = sources | tests
-    # HomeTests.swift also contains the shared XCTestCase and XCUIElement helpers.
-    # For changes to multiple UI files, keep every UI case as well.
-    if "HomeTests" in tests or (not sources and len(tests) > 1):
+    # Keep the complete UI lane for Home, shared helpers and multi-file UI changes.
+    if "HomeTests" in tests or ui_files > 1:
         suites.update(UI_SUITES)
     if "SearchTests" in suites:
         # Never combine a whole-class inclusion with a nested exclusion of
@@ -99,9 +104,23 @@ def from_merge(root, expected_base, expected_head):
         if not raw.endswith(b"\0"):
             return None
         fields = raw[:-1].split(b"\0")
-        if len(fields) % 2 or any(status != b"M" and not documentation(os.fsdecode(path))
-                                  for status, path in zip(fields[::2], fields[1::2])):
-            return None  # Added/removed/renamed/type-changed file: unknown dependency edges.
+        if len(fields) % 2:
+            return None
+        for status, raw_path in zip(fields[::2], fields[1::2]):
+            path = os.fsdecode(raw_path)
+            if documentation(path):
+                continue
+            parts = path.split("/")
+            if len(parts) == 4 and parts[0] == "ios" and parts[1] in (UNIT, UI) and parts[2] != "Support":
+                # Only admit new tests inside a known class. The name, declaration
+                # and target must agree in the tested tree, even on a new file.
+                if status not in (b"A", b"M") or f"{parts[1]}/{parts[2]}" not in KNOWN:
+                    return None
+                body = git(root, "show", f"{revision}:{path}").decode()
+                if not is_extension(parts[2], body):
+                    return None
+            elif status != b"M":
+                return None
         paths = [os.fsdecode(p) for p in fields[1::2]]
         selected = select(paths)
         if selected is None:
@@ -111,7 +130,7 @@ def from_merge(root, expected_base, expected_head):
         membership = {p: p.split("/")[1] for p in paths if not documentation(p)}
         membership.update({f"ios/{s}.swift": s.split("/")[0] for s in selected})
         return selected if owns(root, git, revision, membership) else None
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, UnicodeError, subprocess.CalledProcessError):
         return None
 
 

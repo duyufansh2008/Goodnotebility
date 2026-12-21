@@ -13,17 +13,18 @@ import sys
 # closure is the directories below (including dynamically discovered new cases).
 # Unrelated CI tests/docs can change without opting a new reader into this lane.
 HELPERS = {
-    "check-test-plans.py": "c5bcc94ac940b9ea7f7449df5a32e4a765e9a74d",
+    "check-test-plans.py": "cb29f35f1720c863ac5fd8f72572cc66b25d7c4a",
     # Imported by pr_tests; full matrix planning never calls its project reader.
     "native_membership.py": "057e771ccbe51c60729315e0644fa127094dc253",
     "pr_impact.py": "00db06c0ff8ea7f97b2f0c76f01ade788e8d9b36",
     # Existing namesake of a standard module; do not silently trust changed code.
     "profile.py": "13854000cc10ef17101fad3c1f817eb7836d2327",
-    "pr_tests.py": "128e8d7adbc8bc526e5f79ccbf0e8be478531be4",
+    "pr_tests.py": "486c8a315394396690116da650dc6a3481e6aa0f",
     "shard_schedule.py": "6aaf86db80e4ea4db3a63ba7dae452a829d895a3",
     "sim_products.py": "51a8db2f6f77f906f2f1ea2615736bcab3b27749",
     "split_pilot.py": "436c79e5be5c553e93c2fdd61f70c6f7474d65c5",
     "test_shards.py": "92bfe6b0a0df69e770eec03bd8d84bba08bb1319",
+    "xctest_sources.py": "26c152ed13caa9b40c688677091838ee3670b700",
 }
 ROOTS = ("ios/ci", "ios/MilesWriteTests", "ios/MilesWriteUITests", "ios/TestPlans",
          "ios/MilesWrite.xcodeproj/xcshareddata/xcschemes")

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Check the native test-plan partition from source, without an SDK or simulator."""
+import argparse
 from collections import Counter
 import json
 from pathlib import Path
 import re
 from xml.etree import ElementTree as ET
+
+from xctest_sources import source_map, suite_files
 
 IOS = Path(__file__).resolve().parents[1]
 PROJECT = IOS / "MilesWrite.xcodeproj"
@@ -19,21 +22,7 @@ def require(condition, message):
 
 
 def inventory(bundle):
-    # Repository convention: one XCTestCase per source file, optionally with
-    # extensions. Fail visibly if the source shape changes rather than guessing.
-    methods = set()
-    for source in sorted((IOS / bundle).rglob("*.swift")):
-        body = source.read_text()
-        cases = re.findall(r"(?m)^\s*(?:final\s+)?class\s+(\w+)\s*:\s*XCTestCase\b", body)
-        tests = re.findall(r"(?m)^\s*(?:@\w+\s+)*func\s+(test\w+)\s*\(\s*\)", body)
-        if not tests:
-            continue
-        require(cases == [source.stem], f"Inventory needs an explicit suite mapping: {source}")
-        selectors = {f"{cases[0]}/{test}()" for test in tests}
-        require(len(tests) == len(selectors) and not methods & selectors, f"Duplicate case: {source}")
-        methods.update(selectors)
-    require(methods, f"No tests found in {bundle}")
-    return methods
+    return set(source_map(IOS / bundle))
 
 
 def expand(selectors, inventory):
@@ -88,7 +77,7 @@ def partitions():
                 require(all(re.fullmatch(r"\w+/test\w+\(\)", s) for s in selectors),
                         "Parallel Core requires explicit audited methods, never whole/new suites")
                 for suite in {s.split("/")[0] for s in selectors}:
-                    text = (IOS / bundle / f"{suite}.swift").read_text()
+                    text = "\n".join(path.read_text() for path in suite_files(IOS / bundle, suite))
                     require(not re.search(r"\bfunc\s+(?:setUp|tearDown)(?:WithError)?\s*\(", text),
                             f"Recheck parallel safety: {suite} now has a shared fixture lifecycle")
             expected_skips.update(selectors)
@@ -113,7 +102,16 @@ def partitions():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sources", action="store_true", help="Print the current XCTest selector to source map")
+    args = parser.parse_args()
     parts = partitions()
+    if args.sources:
+        paths = {f"{bundle}/{selector.removesuffix('()')}": str(path.relative_to(IOS.parent))
+                 for bundle in ("MilesWriteTests", "MilesWriteUITests")
+                 for selector, path in source_map(IOS / bundle).items()}
+        print(json.dumps(paths, indent=2, sort_keys=True))
+        return
     amounts = {name: len(parts[name.lower()]["expected"]) for name in PLANS}
     print("Static focused plan selection: " + ", ".join(f"{k}={v}" for k, v in amounts.items()))
     print(f"{sum(amounts.values())} unique offline cases, 1 opt-in live OCR case excluded (not executed).")

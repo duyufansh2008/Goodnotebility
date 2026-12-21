@@ -9,6 +9,7 @@ import time
 
 from native_slot import ROOT
 from offline_gate import oid
+from xctest_sources import suite_name
 
 UI = "MilesWriteUITests/"
 PAPER_TEXT = UI + "SettingsNavigationTests/testCanvasTextCommitsAndUndoesFromPaper"
@@ -20,7 +21,7 @@ FAILED = re.compile(r"Test Case '-\[(MilesWriteUITests)\.(\w+) (test\w+)\]' fail
 
 def affected(suite, source, diff):
     # Use the current side of zero-context hunks, including zero-width deletions.
-    # The repository inventory already requires one XCTestCase per file.
+    # Each file with tests has exactly one owning suite in the inventory.
     spans = []
     for line in diff.splitlines():
         if match := HUNK.match(line):
@@ -46,8 +47,8 @@ def changed(base):
         diff = subprocess.check_output(
             ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0",
              oid(base), "HEAD", "--", str(path)], cwd=root, text=True, timeout=10)
-        if diff:
-            result.update(affected(path.stem, path.read_text(), diff))
+        if diff and (suite := suite_name(path.relative_to(root / UI))):
+            result.update(affected(suite, path.read_text(), diff))
     return result
 
 

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import native_membership as membership
 import pr_tests as route
+from xctest_sources import suite_files
 import test_lanes   # Its fake xcodebuild/xcrun are just executable log fixtures.
 
 CI = Path(__file__).resolve().parent
@@ -93,7 +94,7 @@ class PRRouting(unittest.TestCase):
                 with self.subTest(key=key, suite=suite, symbol=symbol):
                     self.assertRegex(source, rf"(?m)^.*?\b(?:class|enum|struct|actor|protocol) {symbol}\b")
                     target = route.UI if suite in route.UI_SUITES else route.UNIT
-                    tests = (CI.parent / target / (suite + ".swift")).read_text()
+                    tests = "\n".join(path.read_text() for path in suite_files(CI.parent / target, suite))
                     bodies = re.findall(r"^    func test\w+\([^\n]*\{(.*?)^    \}", tests, re.M | re.S)
                     self.assertTrue(any(re.search(rf"\b{symbol}\b", body) for body in bodies))
 
@@ -194,7 +195,7 @@ class PRRouting(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         root = f.root
         (root / "git").unlink()  # Real merge diff, not the lanes fixture's git stub.
-        for helper in ("pr_tests.py", "pr_impact.py", "native_membership.py"):
+        for helper in ("pr_tests.py", "pr_impact.py", "native_membership.py", "xctest_sources.py"):
             shutil.copy2(CI / helper, root / "ios/ci")
         groups = route.select([AI])
         graph = "ios/MilesWrite/Ink/MathGraph.swift"
