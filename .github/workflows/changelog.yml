@@ -3,6 +3,9 @@ on:
   pull_request:
     paths: &paths
       - 'changes/**'
+      - 'CHANGELOG.md'
+      - 'ios/CHANGELOG.md'
+      - 'ios/MilesWrite/JournalReleases.json'
       - 'tools/ci/changelog.py'
       - '.github/workflows/changelog.yml'
   push:
@@ -53,8 +56,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         with:
           persist-credentials: false
-      - name: 检查条目格式和重复记录
-        run: python3 -B tools/ci/changelog.py check
+          fetch-depth: 2
+      - name: 检查条目格式、重复记录、归档和三语日志标识
+        if: github.event_name != 'workflow_dispatch'
+        run: python3 -B tools/ci/changelog.py check --compare-parent
       - name: 在当前主线的临时副本中准备发布说明
         if: github.event_name == 'workflow_dispatch'
         env:

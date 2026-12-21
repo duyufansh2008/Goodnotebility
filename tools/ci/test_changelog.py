@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -26,6 +27,42 @@ class Notes(unittest.TestCase):
         path = self.root / "changes" / platform / (identifier * 32 + "." + ext)
         path.write_text(text)
         return path
+
+    def commit(self):
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True)
+
+        if not (self.root / ".git").exists():
+            git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "snapshot")
+
+    def test_archive_only_becomes_immutable_after_publication(self):
+        note = self.note("ios", "a", "修正前\n")
+        self.commit()
+        note.write_text("修正后\n")
+        self.commit()
+        changelog.check_history(self.root)
+        changelog.prepare(self.root, "ios", "2.0.0", "2026-12-21")
+        self.commit()
+        changelog.check_history(self.root)
+        log = self.root / "ios/CHANGELOG.md"
+        log.write_text(log.read_text().replace("## 未发布\n", "## 未发布\n- 旧分支新增\n"))
+        self.commit()
+        changelog.check_history(self.root)
+        changelog.inventory(self.root)
+
+        archived = note.parent / "2.0.0" / note.name
+        archived.write_text("同时改动\n")
+        log.write_text(log.read_text().replace("修正后", "同时改动"))
+        self.commit()
+        changelog.inventory(self.root)
+        with self.assertRaises(ValueError):
+            changelog.check_history(self.root)
+        archived.unlink()
+        self.commit()
+        with self.assertRaises(ValueError):
+            changelog.check_history(self.root)
 
     def test_sorted_repeatable_release_with_legacy_notes_and_separate_platforms(self):
         self.note("ios", "d", "第二项\n")
@@ -83,14 +120,29 @@ class Notes(unittest.TestCase):
         bundle = self.root / "ios/MilesWrite/JournalReleases.json"
         old = json.loads(bundle.read_text())
         data = {"title": ["标题", "標題", "Title"], "body": ["正文", "內文", "Text\nwith \"quotes\""]}
-        self.note("web", "a", json.dumps(data), "json")
+        note = self.note("web", "a", json.dumps(data), "json")
+        self.commit()
         changelog.prepare(self.root, "web", "2.0.0", "2026-12-22")
+        self.commit()
+        changelog.check_history(self.root)
         new = json.loads(bundle.read_text())
         self.assertEqual(new["items"][1]["english"], "December 22, 2026")
         self.assertEqual(new["items"][2]["traditional"], "標題")
         self.assertEqual(new["items"][3]["english"], data["body"][2])
         self.assertEqual([x["id"] for x in old["items"][2:]], [x["id"] for x in new["items"][4:]])
         self.assertEqual(new["items"][2]["id"], new["newestRelease"])
+        archived = note.parent / "2.0.0" / note.name
+        archived.write_text(json.dumps({**data, "title": ["标题", "標題", "Another title"]}))
+        with self.assertRaises(ValueError):
+            changelog.inventory(self.root)
+        archived.write_text(json.dumps(data))
+        for row in new["items"][2:4]:
+            row["id"] = row["id"].replace("2026-12-22", "2026-12-24")
+        new["newestRelease"] = new["items"][2]["id"]
+        bundle.write_text(json.dumps(new))
+        self.commit()
+        with self.assertRaises(ValueError):
+            changelog.check_history(self.root)
         self.note("web", "b", '{"title":[],"body":[]}', "json")
         with self.assertRaises(ValueError):
             changelog.inventory(self.root)
