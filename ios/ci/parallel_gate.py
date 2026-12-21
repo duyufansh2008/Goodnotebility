@@ -97,7 +97,7 @@ class TestProgress:
               flush=True)
 
 
-def execute(commands, derived, free, report, *, cases):
+def execute(commands, derived, free, report, *, cases, monitor=None):
     children = []
     start = time.monotonic()
     try:
@@ -112,6 +112,8 @@ def execute(commands, derived, free, report, *, cases):
         progress = TestProgress(cases, start)
         offsets, alerted = {}, set()
         while pending:
+            if monitor:
+                monitor()
             for label, child, log in children:
                 if child.pid in pending and (child.pid == test_pid or child.pid not in alerted):
                     offset = offsets.get(child.pid, 0)
@@ -154,7 +156,43 @@ def execute(commands, derived, free, report, *, cases):
                         print(line, end="")
 
 
+def only(cases):
+    return ["-only-testing:" + c for c in sorted(cases)] + ["-skip-testing:" + LIVE]
+
+
+def stage(derived, result, common, log, selectors, cases, free, report, extra=(), monitor=None):
+    require(cases, "empty XCTest stage")
+    cmd = ["xcodebuild", "test-without-building", *common, "-parallel-testing-enabled", "NO",
+           "-resultBundlePath", str(result), *selectors]
+    commands = [(f"iPad（{len(cases)} 项）", cmd, log, None), *extra]
+    status = execute(commands, derived, free, report, cases=cases, monitor=monitor)
+    if status:
+        return status, None
+    summary = json.loads(subprocess.check_output(
+        ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
+    validate_log(log, summary, cases, report)
+    return 0, summary
+
+
+def combine(records, cases):
+    seen = set()
+    total = dict(result="Passed", passedTests=0, failedTests=0, skippedTests=0, totalTestCount=0,
+                 expectedFailures=0)
+    for group, summary in records:
+        require(group and not seen.intersection(group) and summary["result"] == "Passed"
+                and summary["totalTestCount"] == len(group) and summary["failedTests"] == 0
+                and summary["expectedFailures"] == 0, "overlapping or incomplete stages")
+        seen.update(group)
+        for key in total.keys() - {"result"}:
+            total[key] += summary[key]
+    require(seen == cases and total["passedTests"] + total["skippedTests"] == len(cases),
+            "incomplete XCTest coverage")
+    return total
+
+
 def run(derived, result, selectors, common, free, report, *, focused=False):
+    import ui_priority
+    import ui_split
     out = Path(result).parent
     if focused:
         require(selectors and all(s.startswith("-only-testing:" + UI) for s in selectors),
@@ -164,28 +202,68 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
     prior = promotion() if full else None
     if prior:
         report(f"核对通过，引用同树完整验证 {prior}，本次重跑核心及组件测试")
-        selectors = ["-only-testing:" + c for c in sorted(sample())] + ["-skip-testing:" + LIVE]
+        selectors = only(sample())
     cases = selected_cases(selectors, inventory())
-    cmd = ["xcodebuild", "test-without-building", *common, "-parallel-testing-enabled", "NO",
-           "-resultBundlePath", str(result), *selectors]
-    log = out / "lane-0.log"
-    commands = [(f"iPad（{len(cases)} 项）", cmd, log, None)]
+    paths = [] if focused or prior else ui_priority.indexes()
+    first = ui_priority.select(cases, paths, report) if paths else set()
+    split = full and not prior and os.environ.get("MILES_UI_SPLIT") == "true"
+    peer = ui_split.peer_cases(cases - first) if split else set()
+    if not any(c.startswith(UI) for c in cases - first - peer):
+        peer.clear()  # Keep a measurable UI interval on both runners.
     overlap = (not focused and not prior and os.environ.get("MILES_DEVICE_CACHE")
                and os.environ.get("MILES_OVERLAP") == "true" and device_capacity(free(derived))
                and os.environ.get("GITHUB_EVENT_NAME") in ("pull_request", "push")
                and not os.environ.get("GITHUB_REF", "").startswith("refs/tags/"))
+    extra = []
     if overlap:
-        commands.append(("设备编译", ["/usr/bin/nice", "-n", "8", "bash", "ci/package.sh", "verify"],
-                         out / "device.log", device_env()))
-    report(f"本次作业使用一台 iPad，设备编译{'并行' if overlap else '独立调度'}")
-    status = execute(commands, derived, free, report, cases=cases)
-    if status:
+        extra.append(("设备编译", ["/usr/bin/nice", "-n", "8", "bash", "ci/package.sh", "verify"],
+                      out / "device.log", device_env()))
+    records = []
+
+    def local(group, bundle, log, flags, additional=(), monitor=None):
+        status, summary = stage(derived, bundle, common, log, flags, group, free, report, additional, monitor)
+        if status:
+            ui_priority.remember(paths, [log])
+        else:
+            records.append((group, summary))
         return status
-    summary = json.loads(subprocess.check_output(
-        ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
-    validate_log(log, summary, cases, report)
+
+    if first and first != cases:
+        report(f"优先执行 {len(first)} 项界面测试，失败即保留结果并停止后续分组。")
+        status = local(first, out / "Priority.xcresult", out / "priority.log", only(first))
+        if status:
+            return status
+    else:
+        first.clear()
+    log = out / "lane-0.log"
+    with ui_split.offer(derived, peer, report) as ticket:
+        if ticket is None:
+            peer.clear()
+        remaining = cases - first - peer
+        flags = [*selectors, *("-skip-testing:" + c for c in sorted(first | peer))]
+        report(f"本次作业使用一台 iPad，设备编译{'并行' if overlap else '独立调度'}")
+        monitor = (lambda: ui_split.check_peer(ticket)) if ticket else None
+        status = local(remaining, result, log, flags, extra, monitor)
+        if status:
+            return status
+        if ticket:
+            remote = ui_split.collect(ticket, peer, log, report)
+            if remote is None:
+                status = local(peer, out / "Settings.xcresult", out / "settings.log", only(peer))
+                if status:
+                    return status
+            else:
+                records.append((peer, remote))
+    summary = combine(records, cases)
+    if len(records) > 1:
+        report(f"合计核对 {len(cases)} 项，实际通过 {summary['passedTests']} 项，跳过 {summary['skippedTests']} 项。")
     (out / "lane-0.json").write_text(json.dumps(summary))
     (out / "summary.json").write_text(json.dumps(summary))
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            report("未能清除上次失败提示。")
     if prior:
         (out / "reused-run").write_text(str(prior))
     if overlap:

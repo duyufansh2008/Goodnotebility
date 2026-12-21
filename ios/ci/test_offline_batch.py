@@ -146,17 +146,29 @@ class BatchReceipts(unittest.TestCase):
             with self.subTest(run=run), self.assertRaises(ValueError):
                 gate.batch_receipt(run, [HEAD, MID, BASE], TREE, get, lambda *_: None)
 
-    def test_tests_infrastructure_dependencies_and_nonregular_paths_fail_closed(self):
+    def test_single_member_requires_one_exact_merge_and_all_the_same_gates(self):
+        get, proof = fixture(edit=dict(members=MEMBERS[:1]))
+        self.assertEqual(gate.find_batch([MID, BASE], TREE, get, lambda *_: None), proof)
+        for wrong in [fixture(edit=dict(members=MEMBERS[1:]))[0], fixture()[0],
+                      fixture(edit=dict(members=MEMBERS[:1]), job_steps=STEPS[:1])[0]]:
+            with self.assertRaises(ValueError):
+                gate.find_batch([MID, BASE], TREE, wrong, lambda *_: None)
+
+    def test_swift_test_sources_allowed_but_infrastructure_and_nonregular_paths_fail_closed(self):
         product = b":100644 100644 old new M\0ios/MilesWrite/App/HomeView.swift\0"
         with patch.object(gate.subprocess, "check_output", return_value=product):
             gate.product_delta(BASE, HEAD)
         for path in (b"MilesWriteTests/SettingsTests", b"MilesWriteUITests/HomeTests", b"MilesWriteTests/DocsTests"):
             raw = product + b":100644 100644 old new M\0ios/" + path + b".swift\0"
-            with patch.object(gate.subprocess, "check_output", return_value=raw), \
-                    self.assertRaisesRegex(gate.ReceiptIneligible, "test_changes"):
-                gate.product_delta(BASE, HEAD)
+            for delta in (raw, raw[len(product):]):
+                with patch.object(gate.subprocess, "check_output", return_value=delta):
+                    gate.product_delta(BASE, HEAD)
         for raw in [
-            product + b":100644 100644 old new M\0ios/MilesWriteUITests/HomeTests.swift\0",
+            product + b":100644 120000 old new M\0ios/MilesWriteUITests/HomeTests.swift\0",
+            product + b":100644 100644 old new M\0ios/MilesWriteTests/Fixture.json\0",
+            product + b":100644 100644 old new M\0ios/TestPlans/UITests.xctestplan\0",
+            product + b":100644 100644 old new M\0ios/ci/parallel_gate.py\0",
+            product + b":100644 000000 old new D\0ios/MilesWriteUITests/HomeTests.swift\0",
             product + b":100644 100644 old new M\0.github/workflows/ios.yml\0",
             product + b":100644 100644 old new M\0ios/Package.resolved\0",
             product + b":100644 120000 old new M\0ios/MilesWrite/App/Other.swift\0",
@@ -200,6 +212,9 @@ class BatchReceipts(unittest.TestCase):
                 gate.batch_record(root, plan)
                 self.assertEqual(json.loads(receipt.read_text())["members"], MEMBERS)
                 self.assertEqual(output.read_text(), "offline_batch=true\n")
+                receipt.unlink()
+                gate.batch_record(root, dict(plan, ordered_members=MEMBERS[:1]))
+                self.assertEqual(json.loads(receipt.read_text())["members"], MEMBERS[:1])
 
     def test_receipt_archive_cannot_hide_a_second_entry(self):
         buf = io.BytesIO()

@@ -24,6 +24,7 @@ BATCH_UPLOAD_STEP = "Upload exact full auto-batch receipt"
 BATCH_FILE = "offline-batch-receipt.json"
 NOTES = {b"CHANGELOG.md", b"ios/CHANGELOG.md"}
 PRODUCT = re.compile(rb"ios/MilesWrite/([A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.(swift|xcstrings)")
+TEST_SOURCE = re.compile(rb"ios/MilesWrite(?:UI)?Tests/([A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.swift")
 CASE = re.compile(r"Test Case '-\[(MilesWrite(?:UI)?Tests)\.(\w+) (test\w+)\]' (passed|skipped) \([0-9.]+ seconds?\)\.")
 
 
@@ -138,14 +139,13 @@ def product_delta(base, tested):
     require(raw.endswith(b"\0"), "zero or unreadable delta")
     fields = raw[:-1].split(b"\0")
     require(len(fields) % 2 == 0, "malformed git delta")
-    if any(p.startswith((b"ios/MilesWriteTests/", b"ios/MilesWriteUITests/")) for p in fields[1::2]):
-        raise ReceiptIneligible("test_changes")
-    if not any(PRODUCT.fullmatch(p) for p in fields[1::2]):
+    if not any(PRODUCT.fullmatch(p) or TEST_SOURCE.fullmatch(p) for p in fields[1::2]):
         raise ReceiptIneligible("no_product_delta")
     for header, path in zip(fields[::2], fields[1::2]):
         mode0, mode1, _, _, change = header.split()
         require((mode0, mode1, change) in {(b":100644", b"100644", b"M"), (b":000000", b"100644", b"A")}
-                and (path in NOTES or PRODUCT.fullmatch(path)), "batch changes workflow, tests, dependencies or file type")
+                and (path in NOTES or PRODUCT.fullmatch(path) or TEST_SOURCE.fullmatch(path)),
+                "batch changes workflow, test infrastructure, dependencies or file type")
 
 
 def batch_record(out, plan):
@@ -154,9 +154,7 @@ def batch_record(out, plan):
     try:
         base, tested, tree = (oid(plan[k]) for k in ("base", "combined_commit", "combined_tree"))
         members = [{"pr": number(m["pr"]), "head": oid(m["head"])} for m in plan["ordered_members"]]
-        if len(members) == 1:
-            raise ReceiptIneligible("single_member")
-        require(2 <= len(members) <= 4 and len({m["pr"] for m in members}) == len(members)
+        require(1 <= len(members) <= 4 and len({m["pr"] for m in members}) == len(members)
                 and len({m["head"] for m in members}) == len(members)
                 and plan["repository"] == REPO and env["GITHUB_REPOSITORY"] == REPO
                 and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_SHA"] == base and env["MILES_BATCH"] == "true"
@@ -190,7 +188,7 @@ class BatchAttemptChanged(ValueError):
 def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
     rid, attempt = number(run["id"]), number(run["run_attempt"])
     base = oid(run["head_sha"])
-    require(base in commits[2:5] and run["head_branch"] == "main"
+    require(base in commits[1:5] and run["head_branch"] == "main"
             and run["event"] in ("workflow_dispatch", "workflow_run", "schedule")
             and run["path"] == f".github/workflows/{BATCH_WORKFLOW}"
             and run["status"] == "completed" and run["conclusion"] == "success"
@@ -238,7 +236,7 @@ def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
 
 
 def find_batch(commits, tree, get=api, check_delta=product_delta):
-    require(3 <= len(commits) <= 5 and len(set(commits)) == len(commits), "no recent integration chain")
+    require(2 <= len(commits) <= 5 and len(set(commits)) == len(commits), "no recent integration chain")
     # The API shows the newest attempt of each run. Bound API load. An unavailable
     # or ambiguous lookup is only a cache miss, never proof of validation.
     runs = get(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=100")["workflow_runs"]
@@ -250,7 +248,7 @@ def find_batch(commits, tree, get=api, check_delta=product_delta):
     checked = 0
     for run in sorted(runs, key=lambda item: number(item["id"]), reverse=True):
         base = run.get("head_sha")
-        if base not in commits[2:] or base in blocked:
+        if base not in commits[1:] or base in blocked:
             continue
         if run.get("status") != "completed" or run.get("conclusion") not in ("success", "skipped"):
             # Be conservative about a newer unfinished or failed batch on the same base.

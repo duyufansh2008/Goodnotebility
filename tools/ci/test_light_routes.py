@@ -49,7 +49,7 @@ class LightRouting(unittest.TestCase):
         self.assertIn("mode == 'adhoc' && github.event.repository.private == true && inputs.sign", jobs("ios")["build"])
 
     def test_routes_are_bounded(self):
-        for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish", "replay"},
+        for workflow, light in {"ios": {"plan", "enqueue", "ui-ready"}, "ios-auto-batch": {"select", "publish", "replay"},
                                 "ios-backlog": {"plan", "publish"}, "ios-recheck": {"plan", "overlap"},
                                 "ios-batch": set(), "ios-main-simulator": set(), "ios-merge-preview": set(),
                                 "ios-split-pilot": {"authorize", "plan", "static", "verdict"},
@@ -67,6 +67,14 @@ class LightRouting(unittest.TestCase):
                         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.inspect", job)
                     for heavy in ["mac-cache.sh web", "ios/ci/test.sh full", "bun run", "playwright install"]:
                         self.assertNotIn(heavy, job)
+                elif workflow == "ios" and name == "ui-peer":
+                    self.assertIn("miles-sim-1]", label)
+                    self.assertIn("needs: [plan, verify-device, ui-ready]", job)
+                    self.assertIn("needs.ui-ready.outputs.available == 'true'", job)
+                    self.assertIn("needs: [plan, verify-device]", tasks["ui-ready"])
+                    self.assertIn("needs.plan.outputs.split == 'true'", job)
+                    self.assertIn("ios/ci/test.sh ui-peer", job)
+                    self.assertNotIn("secrets.", job)
                 elif workflow == "ios-recheck" and name == "dependencies":
                     self.assertIn("miles-sim-{0}", label)
                     self.assertIn("miles-ci", label)
@@ -76,8 +84,12 @@ class LightRouting(unittest.TestCase):
                                   "ios-merge-preview", "ios-main-simulator"} and name in {
                                       "simulator", "native", "batch", "verify"}:
                     self.assertIn("vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci'", label)
-                    self.assertIn("vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2'", label)
+                    if workflow != "ios-recheck":
+                        self.assertIn("vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2'", label)
+                    if workflow == "ios":
+                        self.assertIn("needs.plan.outputs.device != 'true'", label)
                     if workflow == "ios-recheck":
+                        self.assertIn("vars.MILES_PIN_SIM == 'true'", label)
                         self.assertIn("inputs.suite == 'pair' && format('miles-sim-{0}', matrix.part) ||", label)
                     self.assertIn("MILES_SIM_POOL:", job)
                     self.assertNotIn("secrets.", job)
