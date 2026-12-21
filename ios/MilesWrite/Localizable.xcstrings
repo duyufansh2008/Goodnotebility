@@ -5510,6 +5510,23 @@
         }
       }
     },
+    "画板对象已满，录音尚未结束。请先腾出一个对象位置，或在工具栏点「结束录音」，再决定是否离开。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This notebook is at its object limit, and the recording hasn’t ended. Free one object slot, or tap Stop Recording in the toolbar before deciding whether to leave."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板物件已滿，錄音尚未結束。請先騰出一個物件位置，或在工具列點「結束錄音」，再決定是否離開。"
+          }
+        }
+      }
+    },
     "本机保存失败，录音草稿仍保留。请检查剩余空间。": {
       "extractionState": "manual",
       "localizations": {
