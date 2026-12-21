@@ -187,7 +187,7 @@ extension WritingDesk {
     }
 
     func openFullQuestions(_ open: @escaping @MainActor () -> Void) {
-        requestRecordingNavigation { if saveCurrent() { open() } }
+        requestRecordingNavigation { if saveCurrent(), beginQuestionPlaybackCover() { open() } }
     }
 
     private func requestRecordingNavigation(validTarget: @escaping @MainActor () -> Bool = { true },
@@ -213,7 +213,17 @@ extension WritingDesk {
     }
 
     @discardableResult
-    func openResult(_ book: Notebook, _ target: Destination, didOpen: (@MainActor () -> Void)? = nil) -> Bool {
+    func openResult(_ book: Notebook, _ target: Destination, questionPlayback origin: QuestionPlaybackDestination? = nil,
+                    didOpen: (@MainActor () -> Void)? = nil) -> Bool {
+        if target.reviewInk {
+            guard let origin, questionPlaybackScope == origin.scope else { return false }
+            guard origin.stillAddresses(target, notebook: book, board: board) else {
+                board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                return false
+            }
+        } else {
+            abandonQuestionPlayback()
+        }
         guard !account.workspaceLocked, !book.archived, book.directory == library.current.directory,
               let entry = library.books.first(where: { $0.id == book.id && !$0.archived }) else { return false }
         if board.voice.capturing {
@@ -258,9 +268,38 @@ extension WritingDesk {
             requestRecordingNavigation(validTarget: validTarget) { openResult(book, target, didOpen: didOpen) }
             return false
         }
+        if origin != nil, board.voice.locked {
+            board.issue = String(localized: "请先完成当前录音或转写，再打开另一段录音。")
+            return false
+        }
         guard saveCurrent() else { return false }
         do {
-            if library.current.id == entry.id && board.ready { navigate(target) }
+            if let origin {
+                // Bind a cross-notebook request to the actual newly opened
+                // destination, never to the departing desk's canvas.
+                let sameBook = library.current.id == entry.id
+                if !sameBook { try library.open(entry) }
+                guard !account.workspaceLocked, library.workspaceIsReadable,
+                      account.generation == origin.scope.generation, library.workspace == origin.scope.workspace,
+                      library.current.id == entry.id, library.current.directory == entry.directory else { return false }
+                let files = try entry.store.journalFiles()
+                // saveCurrent may legitimately advance this desk's own revision.
+                // It cannot authorize a change in a different notebook.
+                let ownSavePreservesSource = sameBook && origin.liveSource?.matches(target, board: board) == true
+                guard files == origin.files || ownSavePreservesSource else {
+                    board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                    return false
+                }
+                let scope = QuestionPlaybackScope(book: entry.id, directory: entry.directory, workspace: origin.scope.workspace,
+                                                  generation: origin.scope.generation, canvas: library.canvasID, editor: origin.scope.editor)
+                let admission = QuestionPlaybackDestination(scope: scope, target: origin.target, files: files,
+                                                            liveSource: origin.liveSource)
+                guard admission.stillAddresses(target, notebook: entry, board: board) else {
+                    board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                    return false
+                }
+                destination = NotebookDestination(notebook: entry, value: target, questionPlayback: admission)
+            } else if library.current.id == entry.id && board.ready { navigate(target) }
             else {
                 if library.current.id != entry.id { try library.open(entry) }
                 destination = NotebookDestination(notebook: entry, value: target)

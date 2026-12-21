@@ -113,6 +113,158 @@ final class RecordingClock {
     }
 }
 
+struct QuestionPlaybackScope: Equatable {
+    let book: UUID
+    let directory: URL
+    let workspace: String
+    let generation: UInt64
+    let canvas: String
+    let editor: UUID
+}
+
+/// Freeze the exact ink region plus document identity, not just its visible coordinates.
+/// Data has value semantics and is not read or hashed again when the offer is created.
+struct QuestionPlaybackAnchor: Equatable {
+    let block: String?
+    let page: Int?
+    let local: CGRect
+    let world: CGRect
+    private let pdf: Data?
+
+    init?(target: Destination, source: BoardBlock?) {
+        guard let local = target.bounds, Self.valid(local),
+              target.block == source?.id else { return nil }
+        self.block = target.block
+        self.page = target.page
+        self.local = local
+        if target.pageCoordinates {
+            guard let source, source.kind == .pdf, let data = source.data, let page = target.page,
+                  source.page == page, let world = Documents.annotationBounds(local, page: page, in: source),
+                  Self.valid(world) else { return nil }
+            self.world = world
+            self.pdf = data
+        } else {
+            if let page = target.page {
+                guard let source, source.page == page, (0..<Documents.pageCount(source)).contains(page) else { return nil }
+            }
+            self.world = local
+            self.pdf = nil
+        }
+    }
+
+    func stillMatches(in blocks: [BoardBlock]) -> Bool {
+        guard let block else { return page == nil && pdf == nil }
+        guard let source = blocks.first(where: { $0.id == block }) else { return false }
+        if let pdf {
+            guard let page, source.kind == .pdf, source.page == page,
+                  source.data == pdf else { return false }
+            return Documents.annotationBounds(local, page: page, in: source) == world
+        }
+        if let page { return source.page == page && (0..<Documents.pageCount(source)).contains(page) }
+        return true
+    }
+
+    private static func valid(_ rect: CGRect) -> Bool {
+        !rect.isEmpty && !rect.isInfinite && rect.minX.isFinite && rect.minY.isFinite &&
+            rect.maxX.isFinite && rect.maxY.isFinite
+    }
+}
+
+/// Only a loaded ordinary editor can prove its own save did not change
+/// the requested source. A cold destination uses its pinned file revision.
+enum QuestionPlaybackLiveSource: Equatable {
+    case ink(CGRect, Set<String>)
+    case pdf(id: String, page: Int, bytes: Data)
+
+    @MainActor
+    static func capture(_ target: Destination, board: CanvasController) -> Self? {
+        if target.pageCoordinates {
+            guard let source = board.allBlocks.first(where: { $0.id == target.block }),
+                  source.kind == .pdf, let page = target.page, (0..<Documents.pageCount(source)).contains(page),
+                  let bytes = source.data else { return nil }
+            return .pdf(id: source.id, page: page, bytes: bytes)
+        }
+        guard let bounds = target.bounds, !bounds.isEmpty, !bounds.isInfinite,
+              bounds.minX.isFinite, bounds.minY.isFinite, bounds.maxX.isFinite, bounds.maxY.isFinite
+        else { return nil }
+        // Focus retains world positions but temporarily hides other strokes.
+        // The existing scene merges them in the same coordinates as exitFocus.
+        let strokes = board.isFocused ? board.scene.drawing.strokes : board.drawing.strokes
+        return .ink(bounds, Set(strokes.lazy.filter { bounds.intersects($0.renderBounds) }.map(\.groupKey)))
+    }
+
+    @MainActor
+    func matches(_ target: Destination, board: CanvasController) -> Bool {
+        Self.capture(target, board: board) == self
+    }
+
+    @MainActor
+    static func inkKeys(in bounds: CGRect, board: CanvasController) -> Set<String> {
+        Set(board.drawing.strokes.lazy.filter { bounds.intersects($0.renderBounds) }.map(\.groupKey))
+    }
+}
+
+struct QuestionPlaybackOffer: Identifiable, Equatable {
+    struct Candidate: Identifiable, Equatable {
+        fileprivate struct Segment: Equatable {
+            let clip: String
+            let offset: Double
+            let duration: Double
+        }
+
+        let id: String
+        let ordinal: Int
+        let title: String
+        let frame: CGRect
+        let anchorTime: Double
+        let playTime: Double
+        fileprivate let key: String
+        fileprivate let anchorSegment: Segment
+        fileprivate let playSegment: Segment
+    }
+
+    let id = UUID()
+    let scope: QuestionPlaybackScope
+    let anchor: QuestionPlaybackAnchor
+    let options: [Candidate]
+
+    static func candidates(in blocks: [BoardBlock], keys: Set<String>, only wanted: String? = nil) -> [Candidate] {
+        guard !keys.isEmpty else { return [] }
+        var ordinal = 0
+        return blocks.compactMap { item in
+            guard item.kind == .recording, let note = item.recording else { return nil }
+            ordinal += 1
+            guard wanted == nil || item.id == wanted, !note.ink.isEmpty else { return nil }
+            let duration = note.duration
+            guard duration.isFinite, duration > 0,
+                  let match = keys.lazy.compactMap({ key -> (String, Double)? in
+                      guard let time = note.ink[key], time.isFinite, (0...duration).contains(time) else { return nil }
+                      return (key, time)
+                  }).min(by: { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 < $1.1 }) else { return nil }
+            let start = max(0, match.1 - 3)
+            guard let anchor = segment(at: match.1, in: note), let play = segment(at: start, in: note) else { return nil }
+            return Candidate(id: item.id, ordinal: ordinal, title: item.title, frame: item.frame, anchorTime: match.1,
+                             playTime: start, key: match.0, anchorSegment: anchor, playSegment: play)
+        }
+    }
+
+    private static func segment(at time: Double, in note: Recording) -> Candidate.Segment? {
+        var start = 0.0
+        for (index, clip) in note.clips.enumerated() {
+            let end = start + clip.duration
+            if time < end || (index == note.clips.count - 1 && time == end) {
+                return .init(clip: clip.digest, offset: start, duration: clip.duration)
+            }
+            start = end
+        }
+        return nil
+    }
+
+    func authenticates(_ selected: Candidate, in live: [Candidate], scope current: QuestionPlaybackScope) -> Bool {
+        scope == current && options.contains(selected) && live.contains(selected)
+    }
+}
+
 @MainActor
 final class RecordingSession: ObservableObject {
     weak var board: CanvasController?
@@ -171,22 +323,50 @@ final class RecordingSession: ObservableObject {
         return map
     }
 
-    /// An explicit question action may play only one unambiguous recording.
-    func reviewInk(in bounds: CGRect) -> Bool {
-        guard let board, !locked, !bounds.isEmpty else { return false }
-        let notes = board.blocks.filter { $0.recording?.ink.isEmpty == false }
-        guard !notes.isEmpty else { return false }
-        let keys = Set(board.drawing.strokes.lazy.filter { bounds.intersects($0.renderBounds) }.map(\.groupKey))
-        guard !keys.isEmpty else { return false }
-        var match: (BoardBlock, Double)?
-        for item in notes {
-            guard let note = item.recording, let start = keys.compactMap({ note.ink[$0] }).min() else { continue }
-            guard match == nil else { return false }
-            match = (item, start)
-        }
-        guard let (item, time) = match, selectForReview(item) else { return false }
+    @Published private(set) var questionPlaybackOffer: QuestionPlaybackOffer?
+
+    func cancelQuestionPlayback(nonce: UUID? = nil) {
+        guard let offer = questionPlaybackOffer, nonce == nil || offer.id == nonce else { return }
+        questionPlaybackOffer = nil
+    }
+
+    private func questionInkKeys(_ anchor: QuestionPlaybackAnchor, board: CanvasController) -> Set<String> {
+        QuestionPlaybackLiveSource.inkKeys(in: anchor.world, board: board)
+    }
+
+    /// A question tap already authorizes the sole match. Multiple matches
+    /// never start a player until an exact offered item is chosen.
+    func reviewInk(at anchor: QuestionPlaybackAnchor, scope: QuestionPlaybackScope) -> Bool {
+        cancelQuestionPlayback()
+        guard let board, board.ready, !locked, anchor.stillMatches(in: board.blocks),
+              board.blocks.contains(where: { $0.recording?.ink.isEmpty == false }) else { return false }
+        let options = QuestionPlaybackOffer.candidates(in: board.blocks, keys: questionInkKeys(anchor, board: board))
+        guard let first = options.first else { return false }
+        if options.count == 1 { return startQuestionPlayback(first) }
+        questionPlaybackOffer = .init(scope: scope, anchor: anchor, options: options)
+        return true
+    }
+
+    func chooseQuestionPlayback(nonce: UUID, option: QuestionPlaybackOffer.Candidate,
+                                scope: QuestionPlaybackScope) -> Bool {
+        guard let offer = questionPlaybackOffer, offer.id == nonce else { return false }
+        cancelQuestionPlayback()
+        guard let board, board.ready, !locked, offer.scope == scope,
+              offer.anchor.stillMatches(in: board.blocks) else { return false }
+        let live = QuestionPlaybackOffer.candidates(in: board.blocks, keys: questionInkKeys(offer.anchor, board: board), only: option.id)
+        guard offer.authenticates(option, in: live, scope: scope) else { return false }
+        return startQuestionPlayback(option)
+    }
+
+    private func startQuestionPlayback(_ option: QuestionPlaybackOffer.Candidate) -> Bool {
+        guard !locked, let item = board?.blocks.first(where: { $0.id == option.id }),
+              selectForReview(item) else { return false }
+        // The old player cache does not identify a replacement clip at the
+        // same index. Only after this exact option wins, discard that cache.
+        pause()
+        player = nil
         followInk = true
-        seek(max(0, time - 3), start: true)
+        seek(option.playTime, start: true)
         return true
     }
     private var anchor: URL?
@@ -363,6 +543,7 @@ final class RecordingSession: ObservableObject {
             return
         }
         if FileManager.default.fileExists(atPath: anchor.path) { recover(); return }
+        cancelQuestionPlayback()
         preparing = true
         let request = microphoneRequest.begin()
         Task { [weak self, weak board] in
@@ -455,6 +636,7 @@ final class RecordingSession: ObservableObject {
     }
 
     func interrupt() {
+        cancelQuestionPlayback()
         if capturing && !paused { togglePause() }
         pause()
     }
@@ -686,6 +868,7 @@ final class RecordingSession: ObservableObject {
 
     // Card taps and search must never act on a different recording while busy.
     func selectForReview(_ item: BoardBlock) -> Bool {
+        cancelQuestionPlayback()
         guard item.recording != nil else { return false }
         guard !capturing, !preparing, busy.isEmpty || itemID == item.id else {
             board?.issue = String(localized: "请先完成当前录音或转写，再打开另一段录音。")
@@ -703,6 +886,7 @@ final class RecordingSession: ObservableObject {
     }
 
     func close() {
+        cancelQuestionPlayback()
         guard !capturing else { return }
         stopTask(); pause(); player = nil; itemID = nil; elapsed = 0; invalidateInk()
         expanded = false; tab = 0
@@ -717,6 +901,7 @@ final class RecordingSession: ObservableObject {
         if playing { player?.pause(); playing = false; deactivate() }
     }
     func togglePlay() {
+        cancelQuestionPlayback()
         if playing { pause() }
         else { seek(elapsed >= (note?.duration ?? 0) - 0.05 ? 0 : elapsed, start: true) }
     }
@@ -783,6 +968,7 @@ final class RecordingSession: ObservableObject {
         guard let board, let note, followInk, !capturing, !note.ink.isEmpty else { return false }
         guard let key = inkMap(board, note).key(at: location, margin: 12 / board.canvas.zoomScale),
               let time = note.ink[key] else { return false }
+        cancelQuestionPlayback()
         seek(max(0, time - 3), start: true)
         return true
     }

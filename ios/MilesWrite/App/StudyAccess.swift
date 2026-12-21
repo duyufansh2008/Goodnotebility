@@ -531,6 +531,7 @@ extension WritingDesk {
         guard access.ready, !busy, board.issue == nil, library.problem == nil, !board.voice.locked,
               canLeaveDesk, library.current.id == book.id, let request = access.request,
               access.canDispatchRequest(id: request.id, workspace: workspace, boardSaved: saved) else { return nil }
+        if case .questions = request.action, !canBeginQuestionPlaybackCover { return nil }
         return SystemRequestKey(id: request.id, workspace: workspace, canvas: library.canvasID, saved: saved)
     }
 
@@ -584,6 +585,7 @@ extension WritingDesk {
             panel = .scanner
         case .library: showLibrary = true
         case .questions:
+            guard beginQuestionPlaybackCover() else { return }
             showLibrary = false
             questionSeed = nil
             showQuestions = true
