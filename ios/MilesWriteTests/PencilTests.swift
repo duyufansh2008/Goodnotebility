@@ -205,6 +205,76 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
+    func testContinuePageUsesItsSourcePaperPreservesContentAndRestoresOriginalIDs() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets[0].pattern = .lines
+        pages.sheets.append(.init(pattern: .grid))
+        board.pages = pages
+        board.blocks = [BoardBlock(kind: .text, frame: CGRect(x: 40, y: NotePages.pitch + 60, width: 110, height: 50), text: "B")]
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        let original = c.scene
+        c.undoManager?.removeAllActions()
+        XCTAssertTrue(c.applyPageListAction(.insertAfter(pages.sheets[0].id)))
+        let next = try XCTUnwrap(c.pages)
+        XCTAssertEqual(next.sheets.map(\.pattern), [.lines, .lines, .grid])
+        XCTAssertEqual(next.sheets[0].id, pages.sheets[0].id)
+        XCTAssertEqual(next.sheets[2].id, pages.sheets[1].id)
+        XCTAssertNotEqual(next.sheets[1].id, pages.sheets[0].id)
+        XCTAssertEqual(c.blocks.first?.id, original.blocks.first?.id)
+        XCTAssertEqual(next.index(try XCTUnwrap(c.blocks.first).frame.midY), 2)
+        c.undo()
+        XCTAssertEqual(c.pages, original.pages)
+        XCTAssertEqual(c.blocks, original.blocks)
+        c.redo()
+        XCTAssertEqual(c.pages, next)
+        XCTAssertTrue(c.showPage(next.sheets.count, explicit: true)) // virtual trailing writing surface
+        XCTAssertEqual(c.currentPage, next.sheets.count)
+        XCTAssertTrue(c.applyPageListAction(.insertAfter(nil)))
+        XCTAssertEqual(c.pages?.sheets.last?.pattern, .grid)
+        c.setPattern(.blank)
+        XCTAssertEqual(c.pages?.sheets.last?.pattern, .blank)
+    }
+
+    @MainActor
+    func testTallSplitWindowKeepsTheChosenMiddleAndReservePageWithoutChangingZoom() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        var pages = try XCTUnwrap(board.pages)
+        pages.sheets += [.init(pattern: .grid), .init(pattern: .lines), .init(pattern: .dots)]
+        board.pages = pages
+        try BoardStore(url: url).save(board)
+        let c = makeBoard(url)
+        c.view.frame = CGRect(x: 0, y: 0, width: 320, height: 1180)
+        c.view.setNeedsLayout()
+        c.view.layoutIfNeeded()
+        let fit = NotePages.fit(c.canvas.bounds.size)
+        c.setZoom(fit)
+        XCTAssertEqual(c.canvas.zoomScale, fit, accuracy: 0.001)
+        for index in [1, 0, pages.sheets.count] {
+            XCTAssertTrue(c.showPage(index, explicit: true))
+            XCTAssertEqual(c.currentPage, index)
+            XCTAssertTrue(c.visible.intersects(pages.frame(index)))
+            c.view.setNeedsLayout()
+            c.view.layoutIfNeeded()
+            XCTAssertEqual(c.currentPage, index)
+            XCTAssertEqual(c.canvas.zoomScale, fit, accuracy: 0.001)
+        }
+        XCTAssertTrue(c.applyPageListAction(.insertAfter(nil)))
+        XCTAssertEqual(c.pages?.sheets.last?.pattern, .dots)
+        XCTAssertEqual(c.currentPage, pages.sheets.count)
+        // Scrolling, rather than selecting another row, returns to viewport-based ownership.
+        c.canvas.setContentOffset(CGPoint(x: c.canvas.contentOffset.x, y: 100), animated: false)
+        c.scrollViewDidScroll(c.canvas)
+        let live = try XCTUnwrap(c.pages)
+        XCTAssertEqual(c.currentPage, live.index(c.visible.midY))
+    }
+
+    @MainActor
     func testNativeSameCountEditPromotesReserveBeforePDFOrPageReorder() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

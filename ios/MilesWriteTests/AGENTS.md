@@ -5,7 +5,7 @@
 | 改动位置 | 应核对的输入和结果 |
 | --- | --- |
 | [BoardTests](BoardTests/) | 以 [临时 store](BoardTests.swift) 创建样本。保存与恢复见 `BoardAutosave`、`CheckpointRecovery` 和 `ChunkHistory`，核对故障注入后原件、检查点和下次打开。书架、录音、分页开板各有独立文件 |
-| [PencilTests](PencilTests/) | 复用同类的画布与手势夹具。笔迹、缩放、套索和撤销分别核对显示、持久化、历史记录 |
+| [PencilTests](PencilTests/) | [原生画布回归和夹具](PencilTests.swift) 保留预留页、视口和原色笔迹的联动场景。新增分页编辑、套索、笔迹和撤销用例分别放在 `PagedDrawing`、`LassoTransactions`、`NativeDrawing` 和 `UndoAndControls` |
 | [DocsTests](DocsTests/) 与 [InteropTests](InteropTests/) | 分别检查导入和阅读器边界、跨端笔记与录音打开。保留格式、权限、损坏数据和容量边界用例 |
 | [CloudTests](CloudTests/) 与 [NativeServicesTests](NativeServicesTests/) | 用 [Support](Support/) 中的模拟传输和请求记录检查并发及外发限制。按用例重置状态，禁止发送真实笔记或凭据 |
 | [SearchTests](SearchTests/) 与 [SettingsTests](SettingsTests/) | 核对索引和账户隔离、模型许可及系统入口。真实 OCR 用例继续单独显式启用 |
