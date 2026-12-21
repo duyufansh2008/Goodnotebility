@@ -32,34 +32,42 @@ jobs:
           artifact-ids: 17456357826
           merge-multiple: true
           path: ${{ runner.temp }}/search
-      - name: 仅查看记录格式，不生成测试回执
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: b51017582198338ec77d89de436c3a5b341e53a0
+          persist-credentials: false
+      - name: 只读复核失败的两组历史记录，不生成回执
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
-          python3 -IB - <<'PY'
-          from collections import Counter
-          import json, subprocess
+          PYTHONPATH=ios/ci python3 -B - "$RUNNER_TEMP/desk" "$RUNNER_TEMP/search" <<'PY'
+          import json, sys, shlex, shutil, subprocess, tempfile
           from pathlib import Path
-          for area in ["desk", "search"]:
-              print(area)
-              result, = Path(area).rglob("Test.xcresult")
-              cmd = ["xcrun","xcresulttool","get","test-results"]
-              summary = json.loads(subprocess.check_output([*cmd,"summary","--path",str(result)]))
-              print({k:summary[k] for k in ("passedTests","failedTests","skippedTests","totalTestCount","result")})
-              counts = Counter()
-              def walk(node):
-                  kind = node.get("nodeType")
-                  key = kind, node.get("result"), tuple(sorted(node))
-                  counts[key] += 1
-                  if kind=="Test Case" and (node.get("result")=="Skipped" or counts[key]==1):
-                      print({k:node.get(k) for k in ("nodeIdentifierURL","nodeIdentifier","name","result")})
-                      for child in node.get("children",[]):
-                          print(child.get("nodeType"), sorted(child))
-                  for child in node.get("children",[]):
-                      walk(child)
-              tree = json.loads(subprocess.check_output([*cmd,"tests","--path",str(result)]))
-              for root in tree["testNodes"]:
-                  walk(root)
-              for key,count in counts.items():
-                  print(count, key)
+          import offline_gate as gate, parallel_gate as p, ui_split
+          base = gate.inventory()
+          peer = ui_split.peer_cases(base)
+          assert len(peer) == 10 and len(base) == 590
+          extra = {'MilesWriteTests/DeskLifetimeTests/' + name for name in 'testCancellingOneEditorLeavesOtherJobsAndImportCleanupAlone testCoverPreservesEachSavedQuestionScanUntilOwnerChanges testClosingCoveredEditorCancelsSavedQuestionScans testSavedQuestionSourceRejectsMissingMovedArchivedOrForeignNotebook testSwitchingNotebooksDeliversBothDeltasOnlyToTheirOriginalSource testPageProgressOnlyNotifiesOverlayUntilExportEnds'.split()}
+          for i, folder in enumerate(map(Path, sys.argv[1:])):
+              raw, = folder.rglob('lane-0.log')
+              result = raw.with_name('Test.xcresult')
+              cmd = shlex.split(raw.read_text(errors='replace').splitlines()[1])
+              assert sorted(x for x in cmd if x.startswith(('-only-testing:', '-skip-testing:'))) == sorted('-skip-testing:' + c for c in peer | {gate.LIVE})
+              expected = (base - peer) | (extra if i == 0 else set())
+              summary = json.loads(subprocess.check_output(['xcrun','xcresulttool','get','test-results','summary','--path',str(result)]))
+              with tempfile.TemporaryDirectory() as tmp:
+                  lane = Path(tmp) / raw.name
+                  shutil.copyfile(raw, lane)
+                  assert len(list(p.interruptions(lane))) == 1
+                  p.validate_log(lane, summary, expected, print, result)
+                  assert lane.with_suffix('.raw.log').read_bytes() == raw.read_bytes()
+                  with lane.open(errors='replace') as lines:
+                      assert gate.validate(summary, lines, expected) == [gate.WIDGET]
+              print('Historical first group only, nothing re-run. Missing peer cases:', len(peer))
           PY
