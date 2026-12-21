@@ -197,7 +197,6 @@ extension BoardTests {
         try library.activate(subject: "other-workspace")
         XCTAssertThrowsError(try library.rename(active, to: "Cross-workspace"))
     }
-}
 
     #if DEBUG
     @MainActor
@@ -357,3 +356,4 @@ extension BoardTests {
         XCTAssertEqual(try Data(contentsOf: neighboring.store.url), neighboringBytes)
     }
     #endif
+}

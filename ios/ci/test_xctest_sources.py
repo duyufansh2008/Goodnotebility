@@ -77,6 +77,14 @@ class XCTestSources(unittest.TestCase):
         with self.assertRaises(ValueError):
             source_map(self.root)
 
+    def test_conditional_test_outside_its_extension_is_not_a_selector(self):
+        method = DRAW.replace("testDraw", "testArchive")
+        self.topic.write_text(f"extension {SUITE} {{\n}}\n#if DEBUG\n{method}#endif\n")
+        with self.assertRaisesRegex(ValueError, "Expected extension"):
+            source_map(self.root)
+        self.topic.write_text(f"#if DEBUG\nextension {SUITE} {{\n{method}}}\n#endif\n")
+        self.assertEqual(source_map(self.root)["WritingTests/testArchive()"], self.topic)
+
     def test_shared_helpers_cannot_hide_test_cases(self):
         support = self.root / "Support/UITestSupport.swift"
         support.parent.mkdir()
