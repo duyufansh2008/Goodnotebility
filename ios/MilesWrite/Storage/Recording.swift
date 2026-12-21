@@ -11,6 +11,13 @@ struct Recording: Codable, Equatable {
         let digest: String
         private enum Keys: CodingKey { case duration, audio, file }
         static let folderKey = CodingUserInfoKey(rawValue: "bar.miles.recordingFolder")!
+        #if DEBUG && targetEnvironment(simulator)
+        struct VerifiedLocalReadProbe: Sendable {
+            let expectedDigest: String
+            let reached: @Sendable () -> Void
+        }
+        static let verifiedLocalReadProbeKey = CodingUserInfoKey(rawValue: "bar.miles.verifiedLocalAudioReadProbe")!
+        #endif
 
         // Embedded audio is the portable representation. Only a trusted, app-owned
         // BoardStore can opt into external blobs, never a file supplied by a user.
@@ -38,6 +45,12 @@ struct Recording: Codable, Equatable {
                       let size = meta.fileSize, size <= 512 * 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
                 self.init(duration: duration, audio: try Data(contentsOf: file, options: .mappedIfSafe))
                 guard digest == key else { throw CocoaError(.fileReadCorruptFile) }
+                #if DEBUG && targetEnvironment(simulator)
+                if let probe = decoder.userInfo[Self.verifiedLocalReadProbeKey] as? VerifiedLocalReadProbe,
+                   probe.expectedDigest == digest {
+                    probe.reached()
+                }
+                #endif
             } else {
                 self.init(duration: duration, audio: try fields.decode(Data.self, forKey: .audio))
             }

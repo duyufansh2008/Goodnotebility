@@ -1,4 +1,7 @@
 import AVFoundation
+#if DEBUG && targetEnvironment(simulator)
+import Dispatch
+#endif
 import XCTest
 import PencilKit
 @testable import MilesWrite
@@ -322,10 +325,45 @@ extension InteropTests {
         let scope = SessionBox()
         let oldToken = scope.session.id
         var oldPublications = 0
-        let abandoned = CanvasController(store: a, offerSavedWindow: { _, _ in oldPublications += 1 },
+        var observedA = a
+        #if DEBUG && targetEnvironment(simulator)
+        let (firstClip, reportFirstClip) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (releasedClip, reportReleasedClip) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let releaseAudioRead = DispatchSemaphore(value: 0)
+        observedA.verifiedLocalAudioReadProbe = .init(expectedDigest: large[0].digest) {
+            let offMain = !Thread.isMainThread
+            // This exact clip has finished validation; the next has not started.
+            guard case .enqueued = reportFirstClip.yield(offMain) else { return }
+            reportFirstClip.finish()
+            if offMain {
+                let released = releaseAudioRead.wait(timeout: .now() + .seconds(10)) == .success
+                reportReleasedClip.yield(released)
+            }
+            reportReleasedClip.finish()
+        }
+        let deadline = Task {
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            reportFirstClip.finish()
+            reportReleasedClip.finish()
+        }
+        defer {
+            releaseAudioRead.signal()
+            reportFirstClip.finish()
+            reportReleasedClip.finish()
+            deadline.cancel()
+        }
+        #endif
+        let abandoned = CanvasController(store: observedA, offerSavedWindow: { _, _ in oldPublications += 1 },
             openingOwnerGeneration: { scope.session.owns(oldToken) ? 1 : nil })
         abandoned.view.frame = CGRect(x: 0, y: 0, width: 768, height: 1024)
         abandoned.restore()
+        #if DEBUG && targetEnvironment(simulator)
+        var firstClipEvents = firstClip.makeAsyncIterator()
+        guard await firstClipEvents.next() == true else {
+            XCTFail("The first external audio clip must finish real validation off main before cancelling A.")
+            return
+        }
+        #endif
         XCTAssertTrue(abandoned.openingReadOnly)
         XCTAssertFalse(abandoned.ready)
         XCTAssertFalse(abandoned.canvas.isUserInteractionEnabled)
@@ -342,6 +380,18 @@ extension InteropTests {
         replacement.restore()
         XCTAssertTrue(replacement.openingReadOnly, "The directory hint is conservative even for short audio.")
         XCTAssertFalse(replacement.ready)
+        #if DEBUG && targetEnvironment(simulator)
+        // B is selected/queued while A still owns the serial reader; it does not have to finish before release.
+        XCTAssertTrue(scope.session.owns(replacementToken))
+        XCTAssertFalse(scope.session.owns(oldToken))
+        XCTAssertFalse(replacement.canvas.isUserInteractionEnabled)
+        releaseAudioRead.signal()
+        var releaseEvents = releasedClip.makeAsyncIterator()
+        guard await releaseEvents.next() == true else {
+            XCTFail("The fixture must release the real partial audio read, not its watchdog.")
+            return
+        }
+        #endif
         try await checkAdmitted(replacement)
         XCTAssertEqual(replacement.blocks.map(\.id), [recordingB.id])
         XCTAssertEqual(replacement.blocks.first?.recording, originalB)
