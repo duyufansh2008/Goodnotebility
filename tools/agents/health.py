@@ -227,6 +227,72 @@ def job_text(path):
     return re.sub(r"\x1b\[[0-9;]*m", "", raw.decode(errors="replace"))
 
 
+def ui_intervals(text):
+    # Actions may flush a whole suite at once. Use the suite's local clock,
+    # never log delivery times, and keep gaps between separate invocations.
+    pattern = re.compile(r"Test Suite 'MilesWriteUITests\.xctest' (started|passed|failed) at (.+?)\.$")
+    windows = []
+    start = None
+    for line in text.splitlines():
+        marker = pattern.search(line.strip())
+        if not marker:
+            continue
+        try:
+            stamp = datetime.fromisoformat(marker[2])
+        except ValueError:
+            return None
+        if stamp.tzinfo is not None:
+            return None
+        if marker[1] == "started" and start is None and (not windows or stamp >= windows[-1][1]):
+            start = stamp
+        elif marker[1] == "passed" and start is not None and stamp > start:
+            windows.append((start, stamp))
+            start = None
+        else:
+            return None
+    return windows if windows and start is None else None
+
+
+def compare_jobs(ids):
+    if not all(re.fullmatch("[1-9][0-9]*", item) for item in ids):
+        raise ValueError("需要数字作业编号")
+    jobs, intervals, pairs = {}, {}, []
+    for item in dict.fromkeys(ids):
+        path = "repos/{owner}/{repo}/actions/jobs/" + item
+        job = json.loads(subprocess.check_output(["gh", "api", path]))
+        if job["name"] not in {"simulator", "ui-peer", "verify-device", "ui-ready"}:
+            raise ValueError("只支持原生验证作业")
+        row = jobs[item] = dict(run=job["run_id"], attempt=job["run_attempt"], name=job["name"],
+                                status=job["conclusion"] or job["status"])
+        if job["status"] not in ("in_progress", "completed") or not job["runner_id"] or not job["started_at"]:
+            continue  # GitHub may prefill started_at even on queued jobs.
+        row.update(runner=job["runner_id"], start=job["started_at"], end=job["completed_at"],
+                   wait_seconds=seconds(job["created_at"], job["started_at"]))
+        if not row["end"]:
+            continue
+        row["run_seconds"] = seconds(row["start"], row["end"])
+        if row["status"] == "success" and row["name"] in {"simulator", "ui-peer"}:
+            try:
+                log = job_text(path)
+                row.update(log_metrics(log))
+                if windows := ui_intervals(log):
+                    intervals[item] = windows
+                    row["ui_seconds"] = round(sum((b - a).total_seconds() for a, b in windows), 3)
+            except subprocess.CalledProcessError:
+                row["unavailable"] = True
+    for a, b in combinations((item for item, row in jobs.items() if row.get("end")), 2):
+        x, y = jobs[a], jobs[b]
+        active = max(0, seconds(max(x["start"], y["start"]), min(x["end"], y["end"])))
+        ui = None
+        if a in intervals and b in intervals:
+            ui = round(sum(max(0, (min(j, end) - max(i, k)).total_seconds())
+                           for i, j in intervals[a] for k, end in intervals[b]), 3)
+            if ui > active + 1 or (ui and x["runner"] == y["runner"]):
+                ui = None  # Clock inconsistency or replayed output.
+        pairs.append(dict(jobs=[a, b], job_seconds=active, ui_seconds=ui))
+    return dict(jobs=jobs, pairs=pairs)
+
+
 def simulator_job(number, job_id):
     path = "repos/{owner}/{repo}/actions/jobs/" + job_id
     row = {"number": number, "job": job_id}
@@ -303,10 +369,22 @@ def main():
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--github", action="store_true", help="read merged PR metadata using gh")
     parser.add_argument("--jobs", action="store_true", help="include online simulator job timings and logs")
+    parser.add_argument("--compare-jobs", nargs="+", metavar="ID", help="compare native Actions jobs instead of history")
     parser.add_argument("--conflicts", action="store_true", help="replay historical main syncs in a temporary Git object store")
     parser.add_argument("--replay-to", metavar="REF", help="estimate historical overlap after changing Swift and catalog paths")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.compare_jobs:
+        report = compare_jobs(args.compare_jobs)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+        else:
+            for job, row in report["jobs"].items():
+                print(job, row["name"], row["status"], "排队秒数", row.get("wait_seconds", "未知"))
+            for pair in report["pairs"]:
+                print(*pair["jobs"], "作业交集秒数", pair["job_seconds"], "界面测试交集秒数",
+                      pair["ui_seconds"] if pair["ui_seconds"] is not None else "未知")
+        return
     if args.limit < 1:
         parser.error("limit 必须大于零")
     base = commit(args.base)

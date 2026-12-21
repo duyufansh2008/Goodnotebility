@@ -1,7 +1,9 @@
+from contextlib import redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,6 +17,8 @@ A, B, C, D, TREE = (letter * 40 for letter in "abcde")
 UNIT = "MilesWriteTests/BoardTests/testFirstOpenThenSaveAndReopen"
 UI = "MilesWriteUITests/HomeTests/testOpen"
 LIVE_SKIP = "-skip-testing:" + gate.LIVE
+REFLOW = ("2026-12-22 00:47:19.323361+0800 MilesWrite[44273:13700683] [TextTransform] "
+          "Invalid reflowable tokens count: result tokens:1 reflowable tokens:0")
 
 
 def line(case, state="passed"):
@@ -25,6 +29,117 @@ def line(case, state="passed"):
 def summary(count, skipped=0):
     return dict(result="Passed", totalTestCount=count, passedTests=count - skipped,
                 skippedTests=skipped, failedTests=0, expectedFailures=0)
+
+
+def result_tree(*cases):
+    bundles = {}
+    for case in cases:
+        target, suite, method = case.split("/")
+        bundle = bundles.setdefault(target, dict(nodeType="UI test bundle" if target == "MilesWriteUITests"
+                                                 else "Unit test bundle", name=target, result="Passed", children=[]))
+        record = dict(nodeType="Test Case", name=method + "()", nodeIdentifier=f"{suite}/{method}()",
+                      nodeIdentifierURL="test://com.apple.xcode/MilesWrite/" + case,
+                      result="Skipped" if case == gate.WIDGET else "Passed")
+        if case == gate.WIDGET:
+            record["children"] = [dict(nodeType="Skip Message",
+                                       name="Independent volume probe lacks complete file protection")]
+        if case == UI:
+            record["children"] = [dict(nodeType="Runtime Warning", name="UIKit diagnostic")]
+        bundle["children"].append(dict(nodeType="Test Suite", name=suite, result="Passed", children=[record]))
+    return dict(testNodes=[dict(nodeType="Test Plan", name="MilesWrite", result="Passed",
+                                children=list(bundles.values()))])
+
+
+class InterleavedEvidence(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.log = Path(tmp.name) / "lane-0.log"
+        self.bundle = Path(tmp.name) / "Test.xcresult"
+        self.raw = self.log.with_suffix(".raw.log")
+        self.mixed = line(UNIT).replace("Reopen", "Reop" + REFLOW + "\nen") + "\n"
+
+    def stage(self, cases, report):
+        return parallel.stage(self.log.parent, self.bundle, [], self.log, parallel.only(cases),
+                              cases, None, report)
+
+    def test_both_interleavings_yield_the_same_evidence_for_peer_and_final_readers(self):
+        # Real failure shapes: a diagnostic inside a method name, then a whole
+        # case inside the text system's "reflowable" diagnostic.
+        reverse = REFLOW.replace("reflowable", "reflow" + line(UI) + "\r\nable", 1) + "\n"
+        probe = line(gate.WIDGET, "skipped") + "\n"
+        original = "iPad 日志\n" + self.mixed + reverse + probe
+        self.log.write_bytes(original.encode())
+        reports, output = [], io.StringIO()
+        cases = {UNIT, UI, gate.WIDGET}
+        totals = summary(3, 1)
+        with patch.object(parallel, "execute", return_value=0), redirect_stdout(output), \
+                patch("subprocess.check_output", side_effect=[json.dumps(totals), json.dumps(result_tree(*cases))]) as get:
+            self.assertEqual(self.stage(cases, reports.append), (0, totals))
+        for command, kind in zip(get.call_args_list, ("summary", "tests"), strict=True):
+            self.assertEqual(command.args[0], ["xcrun", "xcresulttool", "get", "test-results", kind,
+                                               "--path", str(self.bundle)])
+        self.assertIn(self.raw.name, reports[0])
+        self.assertEqual(self.raw.read_bytes(), original.encode())
+        expected = f"iPad 日志\n{REFLOW}\n{line(UNIT)}\n{line(UI)}\r\n{REFLOW}\n{probe}"
+        self.assertEqual(self.log.read_bytes(), expected.encode())
+        self.assertEqual(output.getvalue(), self.log.read_text())
+        self.assertEqual(gate.validate(totals, output.getvalue().splitlines(), cases), [gate.WIDGET])
+
+    def test_corruption_extra_records_and_new_skips_still_fail_before_querying_methods(self):
+        for raw in (self.mixed.replace("TextTransform", "OtherWarning"), self.mixed.replace("tokens:0", ""),
+                    self.mixed.replace("Reop", "Re"), self.mixed.replace("passed", "skipped"),
+                    self.mixed.rstrip("\n"), self.mixed + self.mixed, self.mixed + line(UNIT),
+                    self.mixed + line(UI), self.mixed.replace("\n", "\n--- xcodebuild stderr ---\n")):
+            self.log.write_bytes(raw.encode())
+            with self.subTest(raw=raw), patch("subprocess.check_output") as get:
+                with self.assertRaises(ValueError):
+                    parallel.validate_log(self.log, summary(1), {UNIT}, print, self.bundle)
+                get.assert_not_called()
+                self.assertEqual(self.log.read_bytes(), raw.encode())
+                self.assertFalse(self.raw.exists())
+
+    def test_unrelated_method_mismatch_or_retry_rejects_the_entire_stage_and_prints_raw(self):
+        raw = self.mixed + line(UI) + "\n"
+        self.log.write_text(raw)
+        tree = result_tree(UNIT, UI)
+        leaf = tree["testNodes"][0]["children"][1]["children"][0]["children"][0]
+        for wrong in (dict(result="Failed"), dict(result="Skipped"), dict(nodeIdentifier="Other/testOpen()"),
+                      dict(nodeIdentifierURL=leaf["nodeIdentifierURL"] + "Wrong"),
+                      dict(children=[dict(nodeType="Repetition", name="1")])):
+            output = io.StringIO()
+            with self.subTest(wrong=wrong), patch.dict(leaf, wrong), redirect_stdout(output), \
+                    patch.object(parallel, "execute", return_value=0), \
+                    patch("subprocess.check_output", side_effect=[json.dumps(summary(2)), json.dumps(tree)]):
+                with self.assertRaises(ValueError):
+                    self.stage({UNIT, UI}, print)
+            self.assertEqual(output.getvalue(), raw)
+            self.assertEqual(self.log.read_text(), raw)
+            self.assertFalse(self.raw.exists())
+        for invalid in (result_tree(UNIT), result_tree(UNIT, UI, UI), result_tree(UNIT, UI, gate.WIDGET), {}):
+            with patch("subprocess.check_output", return_value=json.dumps(invalid)), self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(2), {UNIT, UI}, print, self.bundle)
+
+    def test_allowed_widget_skip_still_needs_its_exact_outcome_and_one_skip_notice(self):
+        self.log.write_text(self.mixed + line(gate.WIDGET, "skipped") + "\n")
+        tree = result_tree(UNIT, gate.WIDGET)
+        probe = tree["testNodes"][0]["children"][0]["children"][1]["children"][0]
+        for wrong in (dict(result="Passed", children=[]), dict(children=[]),
+                      dict(children=probe["children"] * 2), dict(children=[dict(nodeType="Repetition", name="1")])):
+            with patch.dict(probe, wrong), patch("subprocess.check_output", return_value=json.dumps(tree)), \
+                    self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(2, 1), {UNIT, gate.WIDGET}, print, self.bundle)
+
+    def test_nonzero_exit_untouched_and_clean_log_needs_no_extra_query(self):
+        for status, raw in [(65, self.mixed), (0, line(UNIT) + "\n" + REFLOW + "\n")]:
+            self.log.write_text(raw)
+            output = io.StringIO()
+            with patch.object(parallel, "execute", return_value=status), redirect_stdout(output), \
+                    patch("subprocess.check_output", return_value=json.dumps(summary(1))) as get:
+                self.assertEqual(self.stage({UNIT}, lambda _: None)[0], status)
+                self.assertEqual(get.call_count, 0 if status else 1)
+            self.assertEqual(output.getvalue(), raw)
+            self.assertFalse(self.raw.exists())
 
 
 class Gates(unittest.TestCase):
@@ -80,6 +195,35 @@ class Gates(unittest.TestCase):
             self.assertEqual(len(updates), 3)
             self.assertIn("距上次测试输出 20 秒", updates[-1])
             self.assertEqual(log.read_bytes(), b"fixture: error: failed\n")
+
+    def test_split_diagnostic_cannot_swallow_a_result_or_hide_a_duplicate(self):
+        code = ("import os, sys; os.write(2, b'Invalid reflow'); os.write(1, sys.argv[1].encode()); "
+                "os.write(2, b'able tokens count\\n'); os.write(2, sys.argv[2].encode())")
+        result = line(UNIT) + "\n"
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            for index, extra in enumerate(("", result)):
+                log = Path(folder) / f"lane-{index}.log"
+                command = [sys.executable, "-I", "-c", code, result, extra]
+                status = parallel.execute([("iPad", command, log, None)], folder,
+                                          lambda _: (30, 100), lambda _: None, cases={UNIT})
+                self.assertEqual(status, 0)
+                self.assertIn("Invalid reflowable tokens count", log.read_text())
+                if extra:
+                    with self.assertRaises(ValueError):
+                        parallel.validate_log(log, summary(1), {UNIT}, print)
+                else:
+                    parallel.validate_log(log, summary(1), {UNIT}, print)
+        with self.assertRaises(ValueError):
+            gate.validate(summary(1), ["garbled" + result], {UNIT})
+
+    def test_progress_never_joins_fragments_from_different_streams(self):
+        progress = parallel.TestProgress({UNIT}, 0)
+        record = (line(UNIT) + "\n").encode()
+        progress.update(record[:12], 1, "out")
+        progress.update(record[12:], 2, "err")
+        self.assertFalse(progress.results)
+        progress.update(record[12:], 3, "out")
+        self.assertEqual(progress.results, {UNIT: "passed"})
 
     def test_one_device_runs_the_exact_selection(self):
         cases = gate.inventory()

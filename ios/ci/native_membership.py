@@ -1,5 +1,4 @@
-"""Read explicit Xcode Sources ownership, not Swift's compiler dependency graph."""
-from pathlib import PurePosixPath
+"""Read explicit and synchronized Xcode source ownership, not Swift's compiler dependency graph."""
 import plistlib
 import re
 import subprocess
@@ -17,7 +16,10 @@ def require(ok):
         raise ValueError("unreviewed Xcode source membership")
 
 
-def source_owners(project):
+SYNC_TARGETS = {"MilesWrite", "MilesWriteTests", "MilesWriteUITests"}
+
+
+def source_owners(project, files=(), *, guides=()):
     objects = project["objects"]
 
     def node(key, kind):
@@ -53,7 +55,7 @@ def source_owners(project):
     require(len(targets) == len(DEPENDENCIES)
             and set(t["name"] for t in targets.values()) == set(DEPENDENCIES))
 
-    paths, visited = {}, set()
+    paths, visited, folders = {}, set(), {}
 
     def walk(key, parent):
         require(key not in visited)
@@ -64,6 +66,13 @@ def source_owners(project):
             path = parent + (path_parts(item["path"]) if "path" in item else ())
             for child in refs(item["children"]):
                 walk(child, path)
+        elif item["isa"] == "PBXFileSystemSynchronizedRootGroup":
+            # Interpret only the reviewed direct, single-target folders. In
+            # particular no type overrides or nested synchronized roots.
+            require(parent == ("ios",) and item["sourceTree"] == "<group>"
+                    and set(item) == {"isa", "path", "sourceTree", "exceptions"}
+                    and item["path"] in SYNC_TARGETS)
+            folders[key] = item
         elif item["isa"] == "PBXFileReference":
             # Non-Swift references can point at shared/generated resources
             # outside ios. A non-Swift entry in Sources cannot resolve below.
@@ -72,20 +81,63 @@ def source_owners(project):
             require(item["sourceTree"] == "<group>")
             paths[key] = "/".join(parent + path_parts(item["path"]))
         else:
-            require(False)  # Including auto-discovered/synchronized folder membership.
+            require(False)
 
     walk(project["mainGroup"], ("ios",))
     owners = {}
-    for target in targets.values():
+    if folders or guides:
+        require(len(folders) == len(SYNC_TARGETS))
+    unused_guides = set(guides)
+    for target_id, target in targets.items():
         name = target["name"]
         configs(target)
-        require(not target.get("buildRules") and not target.get("fileSystemSynchronizedGroups"))
+        require(not target.get("buildRules"))
         deps = [targets[node(key, "PBXTargetDependency")["target"]]["name"]
                 for key in refs(target["dependencies"])]
         require(set(deps) == DEPENDENCIES[name] and len(set(deps)) == len(deps))
         phases = [objects[key] for key in refs(target["buildPhases"], False)]
         require(all(phase["isa"] in PHASES for phase in phases))
+        if guides:
+            # A synchronized exception alone cannot rule out an explicit copy
+            # (including a reference to an entire directory) in another phase.
+            for phase in phases:
+                if phase["isa"] in {"PBXResourcesBuildPhase", "PBXCopyFilesBuildPhase"}:
+                    for key in refs(phase["files"]):
+                        ref = node(node(key, "PBXBuildFile")["fileRef"], "PBXFileReference")
+                        require(ref["path"] in {"../shared/tutor-prompts.json", "Localizable.xcstrings",
+                                                "StudyWidget.appex"})
         sources, = [phase for phase in phases if phase["isa"] == "PBXSourcesBuildPhase"]
+        synced = refs(target.get("fileSystemSynchronizedGroups", []))
+        if folders and name in SYNC_TARGETS:
+            require(len(synced) == 1 and synced[0] in folders and sources["files"] == [])
+            folder = folders[synced[0]]
+            require(folder["path"] == name)
+            exception_id, = refs(folder["exceptions"], False)
+            exception = node(exception_id, "PBXFileSystemSynchronizedBuildFileExceptionSet")
+            require(set(exception) == {"isa", "target", "membershipExceptions"}
+                    and exception["target"] == target_id)
+            excluded = set(refs(exception["membershipExceptions"]))
+            required = {"Info.plist", "MilesWrite.entitlements"} if name == "MilesWrite" else set()
+            require(required <= excluded)
+            for entry in excluded - required:
+                require(path_parts(entry)[-1] == "AGENTS.md")
+            prefix = f"ios/{name}/"
+            for path in files:
+                if not path.startswith(prefix):
+                    continue
+                relative = path[len(prefix):]
+                if relative.endswith(".md"):
+                    require(relative in excluded)
+                    unused_guides.discard(path)
+                if path.endswith(".swift"):
+                    parts = path_parts(relative)
+                    require(all(re.fullmatch(r"[A-Za-z0-9_ -]+", part)
+                                for part in parts[:-1]) and not parts[-1].startswith("."))
+                    require(path not in owners)
+                    owners[path] = {name}
+            require(any(path.startswith(prefix) for path in owners))
+            continue
+        require(not synced)
         for key in refs(sources["files"], False):
             item = node(key, "PBXBuildFile")
             require(set(item) == {"isa", "fileRef"})  # No per-platform filters/settings.
@@ -95,29 +147,30 @@ def source_owners(project):
             require(name not in owner_set)
             owner_set.add(name)
     require(len({path.casefold() for path in owners}) == len(owners))
+    require(not unused_guides)
     return owners
 
 
-def owns(root, git, revision, expected):
+def owns(root, git, revision, expected, *, guides=()):
     """Check exact revision blobs, independent of uncommitted/untracked disk files."""
-    paths = [PROJECT, *sorted(expected)]
+    paths = [PROJECT, *(f"ios/{target}" for target in sorted(DEPENDENCIES))]
     try:
         require(re.fullmatch(r"[a-f0-9]{40}", revision))
-        rows = git(root, "ls-tree", "-z", revision, "--", *paths).split(b"\0")
+        rows = git(root, "ls-tree", "-rz", revision, "--", *paths).split(b"\0")
         valid = set()
         for row in rows:
             if row:
                 info, path = row.split(b"\t", 1)
-                if re.fullmatch(rb"100644 blob [a-f0-9]{40}", info):
-                    valid.add(path.decode("utf-8"))
-        require(valid == set(paths))
+                require(re.fullmatch(rb"100644 blob [a-f0-9]{40}", info))
+                valid.add(path.decode("utf-8"))
+        require(PROJECT in valid and set(expected) <= valid)
         raw = git(root, "show", f"{revision}:{PROJECT}")
         require(len(raw) <= 1024 * 1024)
         # The system plist parser already understands the Xcode OpenStep format.
         # No scheme loading, package resolution, SDK access or compiler invocation.
         xml = subprocess.check_output(["plutil", "-convert", "xml1", "-o", "-", "-"],
                                       input=raw, stderr=subprocess.DEVNULL, timeout=5)
-        owners = source_owners(plistlib.loads(xml))
+        owners = source_owners(plistlib.loads(xml), valid, guides=guides)
         return all(owners.get(path) == {target} for path, target in expected.items())
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError, OSError,
             plistlib.InvalidFileException, ExpatError, subprocess.SubprocessError):

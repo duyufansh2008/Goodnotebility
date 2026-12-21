@@ -6,6 +6,10 @@ on:
         description: 主线第一父链上的旧提交，填写完整 SHA
         required: true
         type: string
+      compare_jobs:
+        description: 可选，空格分隔的原生作业编号，用于区分作业和界面测试并行
+        type: string
+        required: false
       timings:
         description: 附加当前样本的独立模拟器排队时间和构建统计
         type: boolean
@@ -51,6 +55,7 @@ jobs:
       - name: 固定样本并分别记录实测与历史估算
         env:
           BASE: ${{ inputs.baseline }}
+          JOBS: ${{ inputs.compare_jobs }}
           TIMINGS: ${{ inputs.timings }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -63,6 +68,11 @@ jobs:
           mode=--github
           if [[ "$TIMINGS" == true ]]; then mode=--jobs; fi
           python3 -B tools/agents/health.py "$mode" --base "$GITHUB_SHA" --json > "$out/current.json"
+          if [[ -n "$JOBS" ]]; then
+            [[ "$JOBS" =~ ^[1-9][0-9]*(\ [1-9][0-9]*)*$ ]]
+            read -r -a list <<< "$JOBS"
+            python3 -B tools/agents/health.py --compare-jobs "${list[@]}" --json > "$out/jobs.json"
+          fi
           python3 - "$out" >> "$GITHUB_STEP_SUMMARY" <<'PY'
           import json, sys
           from pathlib import Path
