@@ -1,6 +1,9 @@
 name: iPad focused diagnostics
-run-name: iPad recheck ${{ inputs.suite || 'dependencies' }}
+run-name: iPad recheck ${{ inputs.suite || github.event.label.name == 'ios-recheck-home' && 'home' || github.event.label.name == 'ios-recheck-settings' && 'settings' || github.event_name == 'push' && 'dependencies' || 'ignored' }}
 on:
+  pull_request:
+    branches: [main]
+    types: [labeled]
   push:
     branches: [main]
     paths:
@@ -25,16 +28,31 @@ env:
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '45'
   PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
-  RECHECK_SUITE: ${{ inputs.suite || 'dependencies' }}
+  RECHECK_SUITE: ${{ inputs.suite || github.event.label.name == 'ios-recheck-home' && 'home' || github.event.label.name == 'ios-recheck-settings' && 'settings' || 'dependencies' }}
+  RECHECK_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   plan:
-    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.suite, 'dependencies') == false && github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      ((github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && !startsWith(inputs.suite, 'dependencies')) ||
+       (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+        (github.event.label.name == 'ios-recheck-home' || github.event.label.name == 'ios-recheck-settings') &&
+        github.event.pull_request.state == 'open' && github.event.pull_request.draft == true &&
+        github.event.pull_request.user.login == github.repository_owner &&
+        github.event.pull_request.head.repo.id == github.event.repository.id &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       execute: ${{ steps.queue.outputs.execute }}
     steps:
+      # The merge ref includes the current queue helper even on older branches.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         env: &checkout-auth
           GIT_CONFIG_COUNT: '2'
@@ -81,14 +99,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         env: *checkout-auth
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.RECHECK_SHA }}
           persist-credentials: false
+      - name: 核对专项对应的分支提交
+        run: test "$(git rev-parse HEAD)" = "$RECHECK_SHA"
       - run: bash tools/ci/mac-cache.sh simulator
       - name: 在本次临时 iPad 上执行专项检查
         id: tests
-        run: |
-          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || exit 1
-          ios/ci/test.sh focused
+        run: ios/ci/test.sh focused
       - name: 保留失败证据
         if: failure() && steps.tests.outputs.dir != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

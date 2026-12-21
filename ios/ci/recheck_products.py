@@ -1,4 +1,4 @@
-"""One local simulator product index, consumed only by manual diagnostics."""
+"""One local simulator product index, consumed only by focused diagnostics."""
 import hashlib
 import json
 import os
@@ -63,9 +63,14 @@ def fail_walk(error):
     raise error
 
 
+def target_sha():
+    # For a labeled PR, GITHUB_SHA identifies the merge preview, not the tested head.
+    return os.environ.get("RECHECK_SHA", os.environ.get("GITHUB_SHA", ""))
+
+
 def snapshot(derived, products=None):
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    if sha != os.environ.get("GITHUB_SHA"):
+    if sha != target_sha():
         raise ValueError("not the workflow checkout")
     subprocess.run(["git", "diff", "--quiet", "HEAD", "--", ".", "../shared/tutor-prompts.json"], check=True)
     root = products or derived / "Build/Products"
@@ -114,7 +119,7 @@ def remember(derived):
 
 
 def lookup(derived):
-    sha = os.environ.get("GITHUB_SHA", "")
+    sha = target_sha()
     if not re.fullmatch("[a-f0-9]{40}", sha):
         return None
     archived = history(derived) / sha
