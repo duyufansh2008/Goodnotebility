@@ -203,6 +203,23 @@ class Advisory(unittest.TestCase):
         self.assertEqual(health.log_metrics(data), dict(scope="full", warm_build_seconds=11.25,
                                                          total=19, passed=18, skipped=1))
 
+    def test_xctest_clock_waits_are_paired_per_case_without_retaining_screen_text(self):
+        start = "1Z Test Case '-[MilesWriteUITests.HomeTests testNote]' started.\n"
+        idle = "2Z     t =  23.27s   Wait for bar.miles.MilesWrite to idle\n"
+        stalled = "2Z    t =  83.48s App animations complete notification not received, will attempt to continue.\n"
+        end = "2Z Test Case '-[MilesWriteUITests.HomeTests testNote]' passed (90.396 seconds).\n"
+        data = start + idle + stalled + "2Z t = 84.0s Tap secret document\n" + end
+        result = health.log_metrics(data + "iPad 核对 587 项，通过 586 项，跳过 1 项\n")
+        self.assertEqual(result, dict(total=587, passed=586, skipped=1,
+                                     animation_waits=[dict(case="HomeTests/testNote", case_seconds=90.396,
+                                                           intervals=1, seconds=60.21)]))
+        for other in (idle + start + stalled + end, start + idle + stalled,
+                      start + idle + "2Z t = 24.5s Tap key\n" + stalled + end,
+                      start + idle + stalled + end.replace("testNote", "testNew")):
+            self.assertEqual(health.log_metrics(other), {})
+        combined = "iPad 核对 3 项，通过 3 项，跳过 0 项\n合计核对 7 项，实际通过 6 项，跳过 1 项"
+        self.assertEqual(health.log_metrics(combined), dict(total=7, passed=6, skipped=1))
+
     def test_github_rejects_mismatched_history_and_ignores_forks(self):
         row = {"merge": "new", "number": 5}
         with patch.object(health, "github", return_value={"p0": {"mergeCommit": {"oid": "old"}}}):

@@ -162,6 +162,36 @@ def replay(base, rows):
             "notes_only": sum(all(category(p) == "日志" for p in c["files"]) for c in conflicts)}
 
 
+UI_CASE = re.compile(
+    r"Test Case '-\[MilesWriteUITests\.(\w+) (test\w+)\]' "
+    r"(?:started\.|passed \((\d+(?:\.\d+)?) seconds\)\.)"
+)
+ELAPSED = re.compile(r"t =\s*(\d+(?:\.\d+)?)s\s+(.*)")
+
+
+def animation_waits(text):
+    """Keep only paired XCTest clock readings inside one complete UI case."""
+    active = idle = None
+    delays = []
+    waits = []
+    for line in text.splitlines():
+        if "Test Case '" in line:
+            case = UI_CASE.search(line)
+            name = f"{case[1]}/{case[2]}" if case else None
+            if case and case[3] and active == name and delays:
+                waits.append({"case": name, "case_seconds": float(case[3]),
+                              "intervals": len(delays), "seconds": round(sum(delays), 3)})
+            active = name if case and not case[3] else None
+            idle, delays = None, []
+        elif active and (event := ELAPSED.search(line)):
+            stamp, detail = float(event[1]), event[2]
+            if (idle is not None and stamp > idle
+                    and detail.startswith("App animations complete notification not received")):
+                delays.append(stamp - idle)
+            idle = stamp if detail.strip() == "Wait for bar.miles.MilesWrite to idle" else None
+    return waits
+
+
 def log_metrics(text):
     """Extract only aggregate fields. Never write or print raw job logs."""
     fields = {}
@@ -172,10 +202,14 @@ def log_metrics(text):
     if "Reusing simulator DerivedData" in text:
         if match := re.search(r"native-phase 模拟器编译 start=([\d.]+) end=([\d.]+) status=0", text):
             fields["warm_build_seconds"] = round(float(match[2]) - float(match[1]), 3)
-    if match := re.search(r"合计核对 (\d+) 项，实际通过 (\d+) 项，跳过 (\d+) 项", text):
-        fields.update(total=int(match[1]), passed=int(match[2]), skipped=int(match[3]))
+    counts = re.findall(r"(?:合计|iPad )核对 (\d+) 项，(?:实际)?通过 (\d+) 项，跳过 (\d+) 项", text)
+    if counts:
+        total, passed, skipped = map(int, counts[-1])
+        fields.update(total=total, passed=passed, skipped=skipped)
     if match := re.search(r"界面 XCTest 实际重叠 ([\d.]+) 秒", text):
         fields["ui_overlap_seconds"] = float(match[1])
+    if waits := animation_waits(text):
+        fields["animation_waits"] = waits
     return fields
 
 
@@ -185,6 +219,7 @@ def simulator_job(number, job_id):
     try:
         job = json.loads(subprocess.check_output(["gh", "api", path]))
         row["wait_seconds"] = seconds(job["created_at"], job["started_at"])
+        row["run_seconds"] = seconds(job["started_at"], job["completed_at"])
         text = subprocess.check_output(["gh", "api", path + "/logs"]).decode(errors="replace")
         row.update(log_metrics(text))
     except subprocess.CalledProcessError:
@@ -218,6 +253,8 @@ def delivery(rows, jobs):
             "check_to_merge_seconds": distribution(acceptance),
             "batches": len(batches), "mean_members": sum(batches.values()) / len(batches) if batches else None,
             "simulator_wait_seconds": distribution([s["wait_seconds"] for s in simulations if "wait_seconds" in s]),
+            "simulator_run_seconds": distribution([s["run_seconds"] for s in simulations if "run_seconds" in s]),
+            "animation_wait_seconds": distribution([w["seconds"] for s in simulations for w in s.get("animation_waits", [])]),
             "warm_build_seconds": distribution([s["warm_build_seconds"] for s in simulations if "warm_build_seconds" in s]),
             "scope_counts": dict(scopes), "full_ratio": scopes["full"] / sum(scopes.values()) if scopes else None,
             "identified_full_jobs": len(full),
