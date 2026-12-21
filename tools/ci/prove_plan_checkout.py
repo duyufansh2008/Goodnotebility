@@ -15,7 +15,7 @@ import sys
 HELPERS = {
     "check-test-plans.py": "3fc1962f69e5595d223f2f84462f9ac3a61acb62",
     # Imported by pr_tests; full matrix planning never calls its project reader.
-    "native_membership.py": "8b62c1072638942736b45804ce98211d03a29da5",
+    "native_membership.py": "61e5f79f8416f334d76e59055b6b99de452d945e",
     "pr_impact.py": "00db06c0ff8ea7f97b2f0c76f01ade788e8d9b36",
     # Existing namesake of a standard module; do not silently trust changed code.
     "profile.py": "13854000cc10ef17101fad3c1f817eb7836d2327",

@@ -133,7 +133,9 @@ jobs:
     # Never check out a fork PR on the repository's Xcode runner.
     needs: plan
     if: needs.plan.outputs.simulator == 'true'
-    runs-on: [self-hosted, macOS, ARM64, "${{ github.event_name == 'pull_request' && needs.plan.outputs.device != 'true' && vars.MILES_SIM_POOL == 'true' && vars.MILES_PIN_SIM != 'true' && 'miles-simulator' || vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    # A split needs the other iPad for its peer. Unsplit paired checks
+    # can use either runner, even when they also require a device build.
+    runs-on: [self-hosted, macOS, ARM64, "${{ ((github.event_name == 'pull_request' && needs.plan.outputs.device != 'true') || (needs.plan.outputs.paired == 'true' && needs.plan.outputs.split != 'true')) && vars.MILES_SIM_POOL == 'true' && vars.MILES_PIN_SIM != 'true' && 'miles-simulator' || vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 45
     outputs:
       device_verified: ${{ steps.tests.outputs.device_verified }}
