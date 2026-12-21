@@ -70,7 +70,10 @@ class History(unittest.TestCase):
         self.assertIsNone(output["projection"]["concurrent"])
 
     def test_project_moves_only_identifiable_members_on_both_sides(self):
+        log = Path("ios/CHANGELOG.md")
+        log.write_text("draw\n")
         first = self.save(self.original.replace("begin()", "start()"), self.initial, subject="draw (#1)")
+        log.write_text("draw\nerase\n")
         second = self.save(self.original.replace("begin()", "start()").replace("erase()", "erase(_ n: Int)"),
                            first, subject="erase (#2)")
         rows = health.sample(second, 2)
@@ -80,10 +83,10 @@ class History(unittest.TestCase):
         moved.write_text("extension Ink {\n    func erase(_ n: Int) {}\n}\n")
         target = self.save(self.original.replace("    func erase() {}\n", ""), second)
         result = health.project(second, target, rows)
-        self.assertEqual(result["overlap"]["shared"], 0)
-        self.assertEqual(result["concurrent"]["shared"], 0)
+        self.assertEqual(result["overlap"]["shared"], 1)  # both PRs touched the release log
+        self.assertEqual(result["concurrent"]["replay_independent_notes"], 0)
         self.assertEqual(result["evidence"][0]["estimated"], [str(moved)])
-        self.assertEqual(health.overlap(rows)["shared"], 1)  # observed sample unchanged
+        self.assertEqual(health.overlap(rows)["replay_independent_notes"], 1)
         # A second implementation creates ambiguity. Removing it entirely is also unresolved.
         duplicate = self.source.with_name("Another.swift")
         duplicate.write_text("extension Ink {\n    func erase(_ s: String) {}\n}\n")
@@ -93,7 +96,7 @@ class History(unittest.TestCase):
         missing = self.save(self.source.read_text(), ambiguous)
         for ref in (ambiguous, missing):
             fallback = health.project(second, ref, rows)
-            self.assertEqual(fallback["overlap"]["shared"], 1)
+            self.assertEqual(fallback["overlap"]["replay_independent_notes"], 1)
             self.assertEqual(fallback["evidence"][0]["unresolved"], 1)
 
     def test_projection_keeps_unknown_scopes_and_keys_in_the_original_target(self):
@@ -134,6 +137,20 @@ class History(unittest.TestCase):
 
 
 class Advisory(unittest.TestCase):
+    def test_report_uses_only_main_history_and_bounded_read_only_permissions(self):
+        workflow = (TOOLS.parents[1] / ".github/workflows/engineering-health.yml").read_text()
+        for required in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'",
+                         "github.actor == github.repository_owner", "github.triggering_actor == github.repository_owner",
+                         "vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web'",
+                         "persist-credentials: false", "contents: read", "checks: read", "statuses: read",
+                         "actions: read", "pull-requests: read", '[[ "$BASE" =~ ^[a-f0-9]{40}$ ]]',
+                         'git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$BASE"',
+                         '--base "$BASE" --replay-to "$GITHUB_SHA"', 'count[\'replay_independent_notes\']',
+                         "baseline.json", "current.json", "retention-days: 7"):
+            self.assertIn(required, workflow)
+        for excluded in (": write", "secrets.", "ios/ci/test.sh", "xcodebuild", "pull_request:", "schedule:"):
+            self.assertNotIn(excluded, workflow)
+
     def test_unknown_overlaps_cycles_and_duplicates(self):
         def task(name, **fields):
             return parallel.proposal({"id": name, **fields})

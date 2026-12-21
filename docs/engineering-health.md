@@ -59,6 +59,16 @@ python3 -B tools/agents/health.py --base 5cbb1ed --limit 50 --replay-to origin/m
 3. `projection.evidence` 给出每个参与重算的原始文件及推测去向。歧义、重命名、未识别声明和无法归类的行会保留原路径，`unresolved` 记录未归属的不同成员、键和未知作用域数量。映射与未归属可以同时存在。嵌套类型、条件编译和同名重载仍可能误判。
 4. 将 `projection.overlap.shared` 与原始配对比较。另看 `replay_independent_notes` 估算同时移除公共日志后的交叉。时间可用时在 `projection.concurrent` 对照。该结果只估算同一批工作按新目录组织后可能同时触碰的文件，不能当作实际冲突、合并速度或选测证据。
 
+### 专用 Mac 上的按需报告
+
+仓库所有者可从 `main` 手动运行[工程健康与历史交叉回放](../.github/workflows/engineering-health.yml)，输入主线第一父链上的完整基线提交。需要读取当前样本中独立模拟器作业的计时和通过数时再勾选 `timings`。例如，以下调度会使用本文的旧样本。
+
+```sh
+gh workflow run engineering-health.yml --ref main -f baseline=5cbb1ede7c37341674f82e3569f512d0548c9aec -f timings=true
+```
+
+轻量作业固定本次调度的主线提交。摘要区分旧样本实测、按新源码和词表路径估算、再采用独立日志的估算和当前样本实测。下载七天内保留的 `engineering-health-<提交>` 产物，查看 `baseline.json` 中的逐项归属与 `current.json` 中的当前记录。两次各选最近 50 个符合条件的 PR，样本可能重叠。缺少记录或样本构成变化都可能影响对照，不能据此推算吞吐量增幅。报告只读，不发起测试或变更集成队列。
+
 ## 改造前基线
 
 固定 [5cbb1ed](https://github.com/duyufansh2008/Goodnotebility/commit/5cbb1ede7c37341674f82e3569f512d0548c9aec)，取主线最近 50 个符合条件的 PR。最早合并于 2026-12-18 07:45 UTC，最晚合并于 12-21 12:02 UTC。下列数据在改造前从 Git 和 GitHub 取得，日志过期后部分数据可能无法复查。
