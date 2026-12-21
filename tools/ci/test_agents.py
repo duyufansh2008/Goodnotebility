@@ -1,0 +1,141 @@
+"""Offline-only fixtures. No remote, SDK, credentials or project configuration."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+TOOLS = Path(__file__).resolve().parents[1] / "agents"
+sys.path.insert(0, str(TOOLS))
+import health
+import parallel
+import sources
+
+
+class History(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmp.name)
+        self.run_git("init", "-q")
+        self.run_git("config", "user.name", "Fixture")
+        self.run_git("config", "user.email", "fixture@example.invalid")
+        self.run_git("config", "commit.gpgSign", "false")
+        self.source = Path("ios/MilesWrite/Canvas/Ink.swift")
+        self.source.parent.mkdir(parents=True)
+        self.original = "struct Ink {\n    func draw() {\n        begin()\n        finish()\n    }\n    func erase() {}\n}\n"
+        self.initial = self.save(self.original)
+
+    def run_git(self, *args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    def save(self, content, *parents, subject="change"):
+        self.source.write_text(content)
+        self.run_git("add", ".")
+        args = [flag for p in parents for flag in ("-p", p)]
+        return self.run_git("commit-tree", self.run_git("write-tree"), *args, "-m", subject)
+
+    def test_intervals_functions_renames_and_dependencies(self):
+        a = self.save(self.original.replace("begin()", "start()"), self.initial)
+        b = self.save(self.original.replace("finish()", "end()"), self.initial)
+        c = self.save(self.original.replace("erase", "clear"), self.initial)
+        d = self.save(self.original.replace("begin()", "self.tool = pen"), a)
+        def task(oid):
+            return {"id": oid, "source": "git", **sources.diff(self.initial, oid)}
+        first, second, third, fourth = map(task, (a, b, c, d))
+        self.assertEqual(parallel.compare(first, second)["hints"]["symbols"], ["Ink.draw"])
+        self.assertEqual(parallel.compare(first, second)["risk"], "高")
+        self.assertEqual(parallel.compare(first, third)["risk"], "中")
+        self.assertEqual(parallel.compare(first, fourth)["common_lines"], [[str(self.source), 3, 3]])
+        self.assertIn("Ink.tool", fourth["state"])
+        self.assertEqual(parallel.suggest([fourth, first], [])["merge_order"], [a, d])
+        self.assertEqual(dict(sources.read_tree(a))[str(self.source)], self.original.replace("begin()", "start()"))
+
+    def test_cli_with_git_and_local_plan(self):
+        a = self.save(self.original.replace("begin()", "start()"), self.initial, subject="修复 (#18)")
+        Path("plan.json").write_text('[{"id":"copy","files":["server/other.mjs"]}]')
+        def report(script, *args):
+            return json.loads(subprocess.check_output([sys.executable, "-B", TOOLS / script, "--json", *args]))
+        output = report("parallel.py", "--base", self.initial, "--plan", "plan.json", a)
+        self.assertEqual(output["overlap"][0]["risk"], "低")
+        self.assertEqual(len(output["parallel_groups"]), 1)
+        output = report("health.py", "--base", a, "--conflicts")
+        self.assertEqual(output["sample"], [18])
+        self.assertEqual(output["replay"]["unavailable"], [18])
+
+    def test_first_parent_conflict_replay(self):
+        main = self.save("struct Other {}", self.initial, subject="合并 #1：之前")
+        feature = self.save("struct Tool {}", self.initial)
+        synced = self.save("struct Combined {}", feature, main)
+        merged = self.save("struct Combined {}", main, synced, subject="Merge pull request #2 from feature")
+        rows = health.sample(merged, 2)
+        result = health.replay(merged, rows)
+        self.assertEqual(result["syncs"], 1)
+        self.assertEqual(result["conflicts"], [{"number": 2, "sha": synced, "files": [str(self.source)]}])
+        self.assertEqual(result["unavailable"], [1])
+
+
+class Advisory(unittest.TestCase):
+    def test_unknown_overlaps_cycles_and_duplicates(self):
+        def task(name, **fields):
+            return parallel.proposal({"id": name, **fields})
+        a = task("a", files=["A.swift"], transactions=["write"], after=["b"])
+        b = task("b", files=["B.swift"], transactions=["write"], after=["a"])
+        self.assertEqual(parallel.compare(a, b)["risk"], "高")
+        self.assertEqual(parallel.compare(a, b)["evidence"], "预计范围")
+        self.assertEqual(parallel.compare(a, task("x"))["risk"], "中")
+        self.assertEqual(parallel.suggest([a, b], [])["blocked"], {"a": ["b"], "b": ["a"]})
+        with self.assertRaises(ValueError):
+            parallel.report([a, a], {})
+
+    def test_index_tracks_references_without_loading_code(self):
+        index = sources.inventory({"ios/MilesWrite/App/View.swift": "struct Shelf { var store: Store }",
+                                   "ios/MilesWrite/Storage/Store.swift": "struct Store { var shelf: Shelf }",
+                                   "src/app/view.ts": "import {draw} from '../ink/draw'",
+                                   "src/ink/draw.ts": "export function draw() {}"})
+        self.assertEqual(sum(e["mutual"] for e in index["dependencies"]), 2)
+        self.assertIn("src/app", [e["from"] for e in index["dependencies"]])
+        self.assertEqual(index["implementations"]["draw"], {"src/ink/draw.ts"})
+
+    def test_review_state_never_approves_or_conflates_issues(self):
+        issue = {"number": 9, "title": "录音", "repository": {"nameWithOwner": "r"},
+                 "comments": {"nodes": []}, "labels": {"nodes": []}, "assignees": {"totalCount": 0},
+                 "timelineItems": {"nodes": [{"source": {"number": 7, "state": "MERGED",
+                                                          "repository": {"nameWithOwner": "r"}}}]}}
+        self.assertIn("核对", parallel.issue_status(issue)["status"])
+        issue["comments"]["nodes"].append({"authorAssociation": "OWNER", "body": "等待真机验证"})
+        self.assertEqual(parallel.issue_status(issue)["status"], "等待真机验证")
+        pr = {"isDraft": False, "mergeable": "MERGEABLE", "reviewDecision": None,
+              "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}}
+        self.assertEqual(parallel.review_status(pr), "等待测试")
+        pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "SUCCESS"
+        self.assertEqual(parallel.review_status(pr), "等待审查")
+
+    def test_timings_batch_dedup_and_log_extraction(self):
+        start, end = "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"
+        checks = [{"context": "iOS 批量回归", "state": "SUCCESS", "createdAt": end,
+                   "targetUrl": "run", "description": "通过 [1, 2]"}]
+        row = {"created": start, "merged": end, "checks": checks, "files": ["ios/CHANGELOG.md"]}
+        result = health.delivery([row, row], False)
+        self.assertEqual((result["batches"], result["mean_members"]), (1, 2))
+        self.assertEqual(result["concurrent"]["shared"], 1)
+        self.assertEqual(result["concurrent"]["replay_independent_notes"], 0)
+        self.assertEqual(result["lifetime_seconds"]["median"], 3600)
+        self.assertIsNone(result["full_ratio"])
+        data = ("0Z XCTest full: build\nReusing simulator DerivedData\n"
+                "native-phase 模拟器编译 start=10.0 end=21.25 status=0\n"
+                "合计核对 19 项，实际通过 18 项，跳过 1 项")
+        self.assertEqual(health.log_metrics(data), dict(scope="full", warm_build_seconds=11.25,
+                                                         total=19, passed=18, skipped=1))
+
+    def test_github_rejects_mismatched_history_and_ignores_forks(self):
+        row = {"merge": "new", "number": 5}
+        with patch.object(health, "github", return_value={"p0": {"mergeCommit": {"oid": "old"}}}):
+            health.enrich([row])
+        self.assertNotIn("created", row)
+        with patch.object(parallel, "connection", return_value=[{"isCrossRepository": True}]):
+            self.assertEqual(list(parallel.open_prs("base")), [])
