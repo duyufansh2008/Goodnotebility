@@ -1,0 +1,65 @@
+name: 逐例核对历史结果包的记录格式
+on:
+  push:
+    branches: [engineering/xctest-archive-review]
+    paths: [.github/workflows/inspect-results.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.event_name == 'push' && github.ref == 'refs/heads/engineering/xctest-archive-review'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 5
+    env:
+      PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50848782462
+          artifact-ids: 17459102581
+          merge-multiple: true
+          path: ${{ runner.temp }}/desk
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50838835776
+          artifact-ids: 17456357826
+          merge-multiple: true
+          path: ${{ runner.temp }}/search
+      - name: 仅查看记录格式，不生成测试回执
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 -IB - <<'PY'
+          from collections import Counter
+          import json, subprocess
+          from pathlib import Path
+          for area in ["desk", "search"]:
+              print(area)
+              result, = Path(area).rglob("Test.xcresult")
+              cmd = ["xcrun","xcresulttool","get","test-results"]
+              summary = json.loads(subprocess.check_output([*cmd,"summary","--path",str(result)]))
+              print({k:summary[k] for k in ("passedTests","failedTests","skippedTests","totalTestCount","result")})
+              counts = Counter()
+              def walk(node):
+                  kind = node.get("nodeType")
+                  key = kind, node.get("result"), tuple(sorted(node))
+                  counts[key] += 1
+                  if kind=="Test Case" and (node.get("result")=="Skipped" or counts[key]==1):
+                      print({k:node.get(k) for k in ("nodeIdentifierURL","nodeIdentifier","name","result")})
+                      for child in node.get("children",[]):
+                          print(child.get("nodeType"), sorted(child))
+                  for child in node.get("children",[]):
+                      walk(child)
+              tree = json.loads(subprocess.check_output([*cmd,"tests","--path",str(result)]))
+              for root in tree["testNodes"]:
+                  walk(root)
+              for key,count in counts.items():
+                  print(count, key)
+          PY
