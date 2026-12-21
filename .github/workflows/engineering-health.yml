@@ -70,10 +70,15 @@ jobs:
           old = json.loads((root / "baseline.json").read_text())
           new = json.loads((root / "current.json").read_text())
           print("## 生命周期重叠的 PR 中，修改相同文件的配对")
-          for label, group in [("原样本实测", old["delivery"]), ("原样本按现有路径估算", old["projection"]),
+          for label, group in [("原样本实测", old["delivery"]), ("原样本只映射源码和词表", old["projection"]),
                                ("当前样本实测", new["delivery"])]:
               count = group["concurrent"]
-              print(f"- {label} {count['shared']} / {count['pairs']}")
+              if count:
+                  print(f"- {label} {count['shared']} / {count['pairs']}")
+                  if group is old["projection"]:
+                      print(f"- 原样本同时改用独立日志的估算 {count['replay_independent_notes']} / {count['pairs']}")
+              else:
+                  print(f"- {label} 缺少生命周期记录")
           print("当前与原始样本可能交叠。路径交叉不能推断实际合并冲突或开发耗时。")
           PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
