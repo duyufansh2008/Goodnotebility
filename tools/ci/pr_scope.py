@@ -16,7 +16,10 @@ DEVICE_FILES = {"ios/Podfile", "ios/Podfile.lock", "ios/ci/device-mode.sh", "ios
 STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios/ci/check-ink-model.ts",
               "ios/ci/check-test-plans.py"}
 CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
+NATIVE_NOTE = re.compile(r"changes/(ios|development)/[a-f0-9]{32}\.md")
 MAINTENANCE = {
+    "tools/agents/parallel.py", "tools/agents/health.py", "tools/agents/sources.py",
+    "tools/ci/changelog.py", ".github/workflows/changelog.yml",
     ".github/workflows/ios-backlog.yml", "tools/ci/backlog.py",
     "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py", "ios/ci/native_slot.py",
     ".github/workflows/ios-batch.yml", ".github/workflows/ios-main-simulator.yml",
@@ -41,7 +44,8 @@ def maintenance_only(diff):
     for status, path in diff or []:
         if status not in ("A", "M") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
             return False
-        if path in {"CHANGELOG.md", "AGENTS.md", "README.md"} or (path.startswith("docs/") and path.endswith(".md")):
+        if (path in {"CHANGELOG.md", "AGENTS.md", "README.md", "ios/AGENTS.md", ".github/PULL_REQUEST_TEMPLATE.md"}
+                or (path.startswith("docs/") and path.endswith(".md")) or NATIVE_NOTE.fullmatch(path)):
             continue
         if path not in MAINTENANCE and not re.fullmatch(r"(tools|ios)/ci/test_[a-z_]+\.py", path):
             return False
@@ -83,7 +87,7 @@ def scope(diff):
     for status, p in diff:
         if not p or any(ord(c) < 32 for c in p) or status not in ("A", "M", "D"):
             return ALL
-        if p.startswith(("docs/", ".agents/")) or re.fullmatch(r"(?:ios/|server/|src/|ios/ci/)?[^/]+\.md", p):
+        if p.startswith(("docs/", ".agents/", "changes/")) or re.fullmatch(r"(?:ios/|server/|src/|ios/ci/)?[^/]+\.md", p):
             continue
         if p in DEVICE_FILES:
             lanes |= {"device", "ci"}
@@ -109,7 +113,7 @@ def scope(diff):
             lanes |= NATIVE | {"ci"}
         elif p == ".github/workflows/checks.yml":
             lanes |= WEB_CHECKS | {"ci"}
-        elif p.startswith(("tools/ci/", ".github/")):
+        elif p.startswith(("tools/ci/", "tools/agents/", ".github/")):
             lanes.add("ci")
         elif p == "shared/tutor-prompts.json":
             lanes |= NATIVE | WEB_CHECKS
