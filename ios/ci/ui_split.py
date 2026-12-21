@@ -244,7 +244,9 @@ def wait_for_offer():
     # Do not boot an iPad while the primary is still building or testing priority cases.
     deadline = time.monotonic() + 25 * 60
     poll = 0
-    while time.monotonic() < deadline:
+    queued_since = None
+    started = False
+    while (now := time.monotonic()) < deadline:
         if path.resolve() == path and (path / "offer.json").is_file():
             if expired(path):
                 report("剩余时间不足以启动分片，由二号补齐。")
@@ -252,17 +254,31 @@ def wait_for_offer():
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 print("available=true", file=output)
             return
-        if time.monotonic() >= poll:
-            poll = time.monotonic() + 20
+        if now >= poll:
+            poll = now + 20
             try:
                 job = subprocess.check_output([
                     "gh", "api", f"repos/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}/attempts/"
                     f"{os.environ['GITHUB_RUN_ATTEMPT']}/jobs", "--jq",
                     '.jobs[]|select(.name=="simulator")|.status'], text=True, timeout=8).strip()
-                if job == "completed":
-                    break
             except (OSError, subprocess.SubprocessError):
+                job = None
                 report("无法查询模拟器作业，仍以本次分片文件为准。")
+            if job == "completed":
+                break
+            # Release the only listener after a minute of confirmed queueing.
+            # A missing response breaks the streak. Never give up on a running build.
+            if job == "in_progress":
+                started = True
+            if started or job not in ("queued", "pending", "waiting"):
+                queued_since = None
+            elif queued_since is None:
+                queued_since = now
+            elif now - queued_since >= 60:
+                if path.resolve() == path and (path / "offer.json").is_file():
+                    continue  # The offer arrived during the API request.
+                report("本轮模拟器已连续排队一分钟，释放监听名额。二号将执行全部选定用例。")
+                return
         time.sleep(2)
     report("没有可接手的分片，测试范围由模拟器作业负责。")
 

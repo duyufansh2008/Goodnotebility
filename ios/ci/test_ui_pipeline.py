@@ -152,6 +152,61 @@ class UIPipeline(unittest.TestCase):
         self.assertIsNone(split.collect((self.root, {}), {SETTINGS}, self.log, print))
         self.assertFalse(split.take(self.root, "peer"))
 
+    def listen(self, statuses, publish_at=None):
+        elapsed = 0
+        replies = Mock(side_effect=statuses)
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def query(args, **kwargs):
+            self.assertEqual(args[2], f"repos/{gate.REPO}/actions/runs/21/attempts/2/jobs")
+            if elapsed == publish_at:
+                split.atomic(self.root / "offer.json", {"claim_until": elapsed + 10})
+            return replies()
+
+        env = dict(GITHUB_RUN_ID="21", GITHUB_RUN_ATTEMPT="2", GITHUB_OUTPUT=str(self.log))
+        with patch.dict(os.environ, env), patch.object(split, "exchange", return_value=self.root), \
+                patch.object(split, "report"), patch.object(split, "time") as clock, \
+                patch.object(split.subprocess, "check_output", query):
+            clock.monotonic.side_effect = lambda: elapsed
+            clock.sleep.side_effect = advance
+            split.wait_for_offer()
+        return elapsed
+
+    def test_queued_primary_yields_listener_and_keeps_unclaimed_methods(self):
+        self.assertEqual(self.listen(["queued", "pending", "waiting", "queued"]), 60)
+        self.assertFalse(self.log.exists())
+        split.atomic(self.root / "offer.json", {})
+        self.assertIsNone(split.collect((self.root, {}), {SETTINGS}, self.log, print))
+        self.assertFalse(split.take(self.root, "peer"))
+
+    def test_missing_or_ambiguous_status_resets_queue_timer(self):
+        for unknown in ("", "queued\npending", OSError()):
+            with self.subTest(unknown=unknown):
+                self.assertEqual(self.listen(["queued"] * 3 + [unknown] + ["queued"] * 4), 140)
+                self.assertFalse(self.log.exists())
+
+    def test_running_primary_keeps_listener_until_completion_or_timeout(self):
+        self.assertEqual(self.listen(["queued"] * 3 + ["in_progress"] + ["pending"] * 4 + ["completed"]), 160)
+        self.assertEqual(self.listen(["in_progress"] * 75), 25 * 60)
+        self.assertFalse(self.log.exists())
+
+    def test_running_primary_publishes_offer_after_queue_grace(self):
+        self.assertEqual(self.listen(["queued"] * 2 + ["in_progress"] * 3, publish_at=80), 82)
+        self.assertEqual(self.log.read_text(), "available=true\n")
+
+    def test_local_offer_takes_precedence_over_delayed_queue_status(self):
+        self.assertEqual(self.listen(["queued"] * 4, publish_at=60), 60)
+        self.assertEqual(self.log.read_text(), "available=true\n")
+        self.assertTrue((self.root / "offer.json").is_file())
+
+    def test_expired_offer_cannot_start_peer(self):
+        split.atomic(self.root / "offer.json", {"claim_until": 0})
+        self.assertEqual(self.listen([]), 0)
+        self.assertFalse(self.log.exists())
+
     def test_peer_is_bound_to_exact_attempt_selection_and_recorded_xctest(self):
         manifest = dict(identity="same", methods=[SETTINGS])
         ticket = (self.root, manifest)
