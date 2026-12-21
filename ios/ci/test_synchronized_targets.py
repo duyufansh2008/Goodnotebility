@@ -32,6 +32,23 @@ class SynchronizedTargets(unittest.TestCase):
         with self.assertRaises(ValueError):
             membership.source_owners(self.project, self.paths | {"ios/MilesWrite/Extra/AGENTS.md"})
 
+    def test_excluded_guides_must_be_present_and_belong_to_synchronized_roots(self):
+        guides = {"ios/MilesWrite/Canvas/AGENTS.md", "ios/MilesWriteTests/AGENTS.md"}
+        membership.source_owners(self.project, self.paths | guides, guides=guides)
+        for path in ("ios/MilesWrite/Ink/AGENTS.md", "ios/StudyWidget/AGENTS.md"):
+            with self.assertRaises(ValueError):
+                membership.source_owners(self.project, self.paths - {path}, guides=[path])
+
+    def test_explicit_copy_can_reintroduce_an_excluded_guide(self):
+        guide = "ios/MilesWrite/Canvas/AGENTS.md"
+        for path in ("MilesWrite/Canvas/AGENTS.md", "MilesWrite/Canvas"):
+            obj = deepcopy(self.project)
+            ref = next(entry for entry in obj["objects"].values()
+                       if entry.get("path") == "../shared/tutor-prompts.json")
+            ref["path"] = path
+            with self.assertRaises(ValueError):
+                membership.source_owners(obj, self.paths | {guide}, guides=[guide])
+
     def test_ambiguous_membership_rejected(self):
         for kind, field, replacement in (
             ("PBXFileSystemSynchronizedRootGroup", "explicitFileTypes", {"Bad.swift": "text"}),

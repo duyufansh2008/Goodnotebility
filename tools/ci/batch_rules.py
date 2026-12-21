@@ -13,7 +13,9 @@ SWIFT = re.compile(r"ios/(?:MilesWrite|MilesWriteTests|MilesWriteUITests)/(?:[A-
 STRINGS = re.compile(r"ios/MilesWrite/[A-Za-z0-9_]+\.xcstrings")
 RISK = re.compile(r"storage|sync/|account|auth|backup|migrat|archive|recover|restore|persist|"
                   r"save|store|vault|privacy|keychain|serializ|codec|cloud|drive|format|isolation|"
-                  r"documents/|inkmodel|boardmodel|workspace|session|database", re.I)
+                  r"documents/|inkmodel|boardmodel|workspace|session|database|"
+                  r"/(?:CanvasSaving|CanvasReader|EditorScenes|DeskLifecycle|StudyAccess|"
+                  r"DeskSystemActions|SystemPreferences)\.swift$", re.I)
 
 
 def policy(paths):
