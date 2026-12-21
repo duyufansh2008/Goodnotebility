@@ -205,6 +205,53 @@ extension PencilTests {
 
 extension PencilTests {
     @MainActor
+    func testNativeSameCountEditPromotesReserveBeforePDFOrPageReorder() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try BoardStore(url: url).save(.notebook())
+        let c = makeBoard(url)
+        let ink = PKInk(.pen, color: .black)
+        c.replaceInk(PKDrawing(strokes: [mark(CGPoint(x: 60, y: 90), ink)]))
+        XCTAssertEqual(c.pages?.sheets.count, 1)
+        c.canvas.drawing = c.canvas.drawing.transformed(using: CGAffineTransform(translationX: 0, y: NotePages.pitch))
+        c.canvasViewDrawingDidChange(c.canvas)
+        let pages = try XCTUnwrap(c.pages)
+        XCTAssertEqual(pages.sheets.count, 2)
+        XCTAssertEqual(try Documents.document(NoteRenderer(c.scene, pages: pages).pdf()).pageCount, 2)
+        let moved = pages.reordered(c.scene, into: Array(pages.sheets.reversed()))
+        XCTAssertEqual(moved.drawing.strokes.count, 1)
+        XCTAssertEqual(moved.drawing.bounds.midY, 90, accuracy: 1)
+    }
+
+    @MainActor
+    func testDarkPaperDoesNotOverwriteEqualDateAndSeedColors() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        c.paper = .dark
+        let date = Date()
+        let black = mark(CGPoint(x: 30, y: 60), PKInk(.pen, color: .black), date: date)
+        let red = mark(CGPoint(x: 80, y: 60), PKInk(.pen, color: .red), date: date)
+        let white = mark(CGPoint(x: 30, y: 60), PKInk(.pen, color: .white), date: date)
+        let secondBlack = mark(CGPoint(x: 140, y: 60), PKInk(.pen, color: .black), date: date)
+        c.replaceInk(PKDrawing(strokes: [black, red, white, secondBlack]))
+        var live = c.canvas.drawing.strokes
+        XCTAssertEqual(live.map { $0.ink.color.inkHex }, ["#000000", "#FF0000", "#FFFFFF", "#FFFFFF"])
+        live[3].mask = UIBezierPath(rect: CGRect(x: 137, y: 57, width: 7, height: 6))
+        c.canvas.drawing = PKDrawing(strokes: live)
+        c.canvasViewDrawingDidChange(c.canvas)
+        let expected = ["#000000", "#FF0000", "#FFFFFF", "#000000"]
+        XCTAssertEqual(c.drawing.strokes.map { $0.ink.color.inkHex }, expected)
+        c.paper = .plain
+        c.save()
+        let reopened = try BoardStore(url: url).load()
+        XCTAssertEqual(reopened.drawing.strokes.map { $0.ink.color.inkHex }, expected)
+        XCTAssertNotNil(reopened.drawing.strokes.last?.mask)
+    }
+}
+
+extension PencilTests {
+    @MainActor
     func testAssistMovementRetimesOriginalHoldAndPressureCanShortenIt() {
         let assist = InkAssist()
         let start = ProcessInfo.processInfo.systemUptime

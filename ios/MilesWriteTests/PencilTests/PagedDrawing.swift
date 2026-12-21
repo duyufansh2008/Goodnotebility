@@ -268,23 +268,4 @@ extension PencilTests {
             XCTAssertEqual(strip.hit(CGPoint(x: row.minX + 5, y: row.midY)), 0)
         }
     }
-
-    @MainActor
-    func testNativeSameCountEditPromotesReserveBeforePDFOrPageReorder() throws {
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
-        try BoardStore(url: url).save(.notebook())
-        let c = makeBoard(url)
-        let ink = PKInk(.pen, color: .black)
-        c.replaceInk(PKDrawing(strokes: [mark(CGPoint(x: 60, y: 90), ink)]))
-        XCTAssertEqual(c.pages?.sheets.count, 1)
-        c.canvas.drawing = c.canvas.drawing.transformed(using: CGAffineTransform(translationX: 0, y: NotePages.pitch))
-        c.canvasViewDrawingDidChange(c.canvas)
-        let pages = try XCTUnwrap(c.pages)
-        XCTAssertEqual(pages.sheets.count, 2)
-        XCTAssertEqual(try Documents.document(NoteRenderer(c.scene, pages: pages).pdf()).pageCount, 2)
-        let moved = pages.reordered(c.scene, into: Array(pages.sheets.reversed()))
-        XCTAssertEqual(moved.drawing.strokes.count, 1)
-        XCTAssertEqual(moved.drawing.bounds.midY, 90, accuracy: 1)
-    }
 }

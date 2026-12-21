@@ -206,30 +206,4 @@ extension PencilTests {
         c.paper = .plain
         XCTAssertEqual(c.canvas.drawing.strokes.map { $0.ink.color.inkHex }, source)
     }
-
-    @MainActor
-    func testDarkPaperDoesNotOverwriteEqualDateAndSeedColors() throws {
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let c = makeBoard(url)
-        c.paper = .dark
-        let date = Date()
-        let black = mark(CGPoint(x: 30, y: 60), PKInk(.pen, color: .black), date: date)
-        let red = mark(CGPoint(x: 80, y: 60), PKInk(.pen, color: .red), date: date)
-        let white = mark(CGPoint(x: 30, y: 60), PKInk(.pen, color: .white), date: date)
-        let secondBlack = mark(CGPoint(x: 140, y: 60), PKInk(.pen, color: .black), date: date)
-        c.replaceInk(PKDrawing(strokes: [black, red, white, secondBlack]))
-        var live = c.canvas.drawing.strokes
-        XCTAssertEqual(live.map { $0.ink.color.inkHex }, ["#000000", "#FF0000", "#FFFFFF", "#FFFFFF"])
-        live[3].mask = UIBezierPath(rect: CGRect(x: 137, y: 57, width: 7, height: 6))
-        c.canvas.drawing = PKDrawing(strokes: live)
-        c.canvasViewDrawingDidChange(c.canvas)
-        let expected = ["#000000", "#FF0000", "#FFFFFF", "#000000"]
-        XCTAssertEqual(c.drawing.strokes.map { $0.ink.color.inkHex }, expected)
-        c.paper = .plain
-        c.save()
-        let reopened = try BoardStore(url: url).load()
-        XCTAssertEqual(reopened.drawing.strokes.map { $0.ink.color.inkHex }, expected)
-        XCTAssertNotNil(reopened.drawing.strokes.last?.mask)
-    }
 }
