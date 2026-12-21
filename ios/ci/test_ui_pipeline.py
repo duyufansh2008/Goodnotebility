@@ -1,0 +1,149 @@
+"""Deterministic routing, exact coverage, transfer races and early failure."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import offline_gate as gate
+import parallel_gate as runner
+import ui_priority as priority
+import ui_split as split
+from test_shards import digest
+
+
+UNIT = "MilesWriteTests/BoardTests/testSave"
+UI = "MilesWriteUITests/WritingTests/testShare"
+SETTINGS = split.SETTINGS + "testOpen"
+SKIP = "-skip-testing:" + gate.LIVE
+
+
+def passed(n):
+    return dict(result="Passed", passedTests=n, failedTests=0, skippedTests=0,
+                totalTestCount=n, expectedFailures=0)
+
+
+class UIPipeline(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.log = self.root / "test.log"
+
+    def test_diff_and_failure_hints_can_only_reorder_known_selected_ui(self):
+        source = """extension WritingTests {
+    @MainActor
+    func testShare() throws {
+        tap()
+    }
+    func testOther() {
+        tap()
+    }
+}"""
+        for diff in ["@@ -0,0 +3,3 @@", "@@ -4 +4 @@", "@@ -5 +4,0 @@"]:
+            self.assertEqual(priority.affected("WritingTests", source, diff), {UI})
+        self.assertFalse(priority.affected("WritingTests", source, "@@ -1 +1 @@"))
+        self.log.write_text("Test Case '-[MilesWriteUITests.WritingTests testShare]' failed (1.2 seconds).\n")
+        paths = [self.root / "previous"]
+        priority.remember(paths, [self.log])
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(priority.select({UNIT, UI}, paths, print), {UI})
+            self.assertFalse(priority.select({UNIT, SETTINGS}, paths, print))
+        paths[0].write_text(json.dumps([UNIT, "unknown"]))
+        self.assertFalse(priority.select({UNIT, UI}, paths, print))
+
+    def test_prioritized_failure_stops_and_success_executes_complement_once(self):
+        def run(status):
+            env = dict(GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/12/merge", MILES_GATE_HELD="1")
+            with patch.dict(os.environ, env, clear=True), patch.object(priority, "ROOT", self.root), \
+                    patch.object(priority, "select", return_value={UI}), \
+                    patch.object(runner, "inventory", return_value={UNIT, UI, SETTINGS}), \
+                    patch.object(runner, "stage", side_effect=[(status, passed(1)), (0, passed(2))]) as stage:
+                result = runner.run(self.root, self.root / "Test.xcresult", [SKIP], ["-destination", "one"],
+                                    Mock(), Mock())
+                self.assertEqual(result, status)
+                calls = [call.args for call in stage.call_args_list]
+                self.assertEqual(calls[0][4], runner.only({UI}))
+                return calls
+        self.assertEqual(len(run(65)), 1)
+        self.assertFalse((self.root / "summary.json").exists())
+        first, rest = run(0)
+        self.assertEqual(first[2], rest[2])
+        self.assertNotEqual(first[1], rest[1])
+        self.assertIn("-skip-testing:" + UI, rest[4])
+        self.assertEqual(rest[5], {UNIT, SETTINGS})
+        self.assertEqual(json.loads((self.root / "summary.json").read_text()), passed(3))
+
+    def test_missing_duplicate_or_bad_part_cannot_pass(self):
+        for part in [({UI}, passed(1)), (set(), passed(0)), ({UNIT}, passed(2)),
+                     ({UNIT}, dict(passed(1), failedTests=1))]:
+            with self.assertRaises(ValueError):
+                runner.combine([({UI}, passed(1)), part], {UI, UNIT})
+
+    def test_paper_tap_does_not_start_an_isolated_cold_shard(self):
+        cases = gate.inventory()
+        peer = split.peer_cases(cases)
+        self.assertIn(priority.PAPER_TEXT, cases - peer)
+        self.assertIn(priority.SHELF, cases - peer)
+        self.assertTrue(peer and all(c.startswith(split.SETTINGS) for c in peer))
+        with patch.dict(os.environ, {}, clear=True), patch.object(priority, "previous", return_value={priority.PAPER_TEXT}):
+            first = priority.select(cases, [], print)
+            self.assertEqual(first, {priority.SHELF, priority.PAPER_TEXT})
+            self.assertFalse(first & split.peer_cases(cases - first))
+            self.assertEqual(priority.select({priority.PAPER_TEXT}, [], print), {priority.PAPER_TEXT})
+
+    def test_only_one_side_can_own_settings(self):
+        split.atomic(self.root / "offer.json", {})
+        self.assertIsNone(split.collect((self.root, {}), {SETTINGS}, self.log, print))
+        self.assertFalse(split.take(self.root, "peer"))
+
+    def test_peer_is_bound_to_exact_attempt_selection_and_recorded_xctest(self):
+        manifest = dict(identity="same", methods=[SETTINGS])
+        ticket = (self.root, manifest)
+        split.atomic(self.root / "offer.json", manifest)
+        self.assertTrue(split.take(self.root, "peer"))
+        self.assertFalse(split.take(self.root, "local"))
+        self.log.write_text("Test Suite 'MilesWriteUITests.xctest' started at 2026-12-20 01:00:00.000.\n"
+                            "Test Suite 'MilesWriteUITests.xctest' passed at 2026-12-20 01:02:00.000.\n")
+        case = "Test Case '-[MilesWriteUITests.SettingsNavigationTests testOpen]' passed (30.0 seconds)."
+        record = dict(source=digest(manifest), status=0, summary=passed(1), cases=[case],
+                      interval=["2026-12-20T01:01:30", "2026-12-20T01:02:30"])
+        report = Mock()
+        split.check_peer(ticket)
+        split.atomic(self.root / "done.json", dict(record, status=1))
+        with self.assertRaises(ValueError):
+            split.check_peer(ticket)
+        for bad in [dict(status=65), dict(source="another"), dict(cases=[]), dict(cases=[case, case]),
+                    dict(cases=[case.replace("testOpen", "testOld")]), dict(summary=passed(0))]:
+            split.atomic(self.root / "done.json", dict(record, **bad))
+            with self.assertRaises(ValueError):
+                split.collect(ticket, {SETTINGS}, self.log, report)
+        split.atomic(self.root / "done.json", record)
+        self.assertEqual(split.collect(ticket, {SETTINGS}, self.log, report), passed(1))
+        self.assertIn("30.00", report.call_args.args[0])
+
+    def test_runner_temp_alias_is_canonicalized_without_allowing_escape(self):
+        scratch = self.root / "real"
+        scratch.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(scratch, target_is_directory=True)
+        (scratch / "job").mkdir()
+        (scratch / "escape").symlink_to(self.root, target_is_directory=True)
+        with patch.object(split, "ROOT", self.root / "Slots"), patch.dict(os.environ, RUNNER_TEMP=str(alias)):
+            self.assertEqual(split.scratch_products(alias / "job"), scratch / "job/Products")
+            with self.assertRaises(ValueError):
+                split.scratch_products(alias / "escape")
+
+    def test_attempt_and_repository_separation(self):
+        env = dict(GITHUB_REPOSITORY=gate.REPO, GITHUB_REPOSITORY_ID=str(gate.REPO_ID),
+                   GITHUB_WORKFLOW_REF=gate.REPO + "/.github/workflows/ios.yml@refs/pull/12/merge",
+                   GITHUB_EVENT_NAME="pull_request", GITHUB_RUN_ID="21", GITHUB_RUN_ATTEMPT="1",
+                   MILES_UI_SPLIT="true", MILES_SIM_POOL="true", GITHUB_SHA="1" * 40)
+        with patch.dict(os.environ, env):
+            original = split.exchange()
+            with patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2"):
+                self.assertNotEqual(original, split.exchange())
+            for k in ("GITHUB_REPOSITORY_ID", "GITHUB_WORKFLOW_REF", "GITHUB_EVENT_NAME", "GITHUB_SHA"):
+                with patch.dict(os.environ, {k: "other"}), self.assertRaises(ValueError):
+                    split.exchange()

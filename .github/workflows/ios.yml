@@ -56,6 +56,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       mode: ${{ steps.batch.outputs.mode }}
+      split: ${{ github.event_name == 'pull_request' && steps.batch.outputs.mode == 'full' && vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && vars.MILES_SERIAL_DEVICE != 'true' && (vars.MILES_UI_SPLIT == 'true' || contains(github.event.pull_request.title, '【双机验证】')) }}
       paired: ${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SERIAL_DEVICE != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'draft' && steps.batch.outputs.mode != 'batch' && steps.route.outputs.simulator == 'true' && steps.route.outputs.device == 'true')) }}
       simulator: ${{ steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'batch' && steps.batch.outputs.mode != 'draft' && steps.route.outputs.simulator == 'true') }}
       device: ${{ steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'batch' && steps.batch.outputs.mode != 'draft' && steps.route.outputs.device == 'true') }}
@@ -131,7 +132,7 @@ jobs:
     # Never check out a fork PR on the repository's Xcode runner.
     needs: plan
     if: needs.plan.outputs.simulator == 'true'
-    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    runs-on: [self-hosted, macOS, ARM64, "${{ github.event_name == 'pull_request' && needs.plan.outputs.device != 'true' && vars.MILES_SIM_POOL == 'true' && vars.MILES_PIN_SIM != 'true' && 'miles-simulator' || vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 45
     outputs:
       device_verified: ${{ steps.tests.outputs.device_verified }}
@@ -187,6 +188,8 @@ jobs:
         id: tests
         if: steps.prior.outputs.run == ''
         env:
+          MILES_UI_SPLIT: ${{ needs.plan.outputs.split }}
+          MILES_UI_PROBE: ${{ needs.plan.outputs.split == 'true' && contains(github.event.pull_request.title, '【双机验证】') }}
           MILES_ADAPTIVE: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
           MILES_CAS: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && vars.MILES_DISABLE_CAS != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         run: ios/ci/test.sh "$IOS_SUITE"
@@ -231,6 +234,68 @@ jobs:
           retention-days: 7
       - name: Release this job's generated files after collecting evidence
         if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
+
+  ui-ready:
+    # A single lightweight listener waits for products. Never reserve a native
+    # listener while another PR is still using the primary simulator.
+    needs: [plan, verify-device]
+    if: needs.plan.outputs.split == 'true' && needs.verify-device.result == 'success'
+    concurrency:
+      group: ios-ui-ready
+      queue: max
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      available: ${{ steps.offer.outputs.available }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: *checkout-auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 等待本次构建的可用分片
+        id: offer
+        env:
+          MILES_SIM_POOL: 'true'
+          MILES_UI_SPLIT: 'true'
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ios/ci/ui_split.py wait
+
+  ui-peer:
+    needs: [plan, verify-device, ui-ready]
+    if: needs.plan.outputs.split == 'true' && needs.ui-ready.outputs.available == 'true'
+    runs-on: [self-hosted, macOS, ARM64, miles-sim-1]
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      MILES_SIM_POOL: 'true'
+      MILES_UI_SPLIT: 'true'
+      RECHECK_PART: '1'
+    steps:
+      - *require-current
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: *checkout-auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: bash tools/ci/mac-cache.sh simulator
+      - name: 在一号 iPad 上执行设置界面分片
+        id: tests
+        run: ios/ci/test.sh ui-peer
+      - name: 保存一号 iPad 失败证据
+        if: failure() && steps.tests.outputs.dir != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: iPad-peer-failure-${{ github.run_attempt }}
+          path: ${{ steps.tests.outputs.dir }}/
+          retention-days: 7
+      - if: always() && env.MILES_OUTPUT_LEDGER != ''
         run: bash tools/ci/mac-cache.sh cleanup
 
   verify-device:
