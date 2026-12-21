@@ -93,6 +93,60 @@ class UIPipeline(unittest.TestCase):
             self.assertFalse(first & split.peer_cases(cases - first))
             self.assertEqual(priority.select({priority.PAPER_TEXT}, [], print), {priority.PAPER_TEXT})
 
+    def test_timing_hints_balance_only_eligible_cases_and_expire_before_claim(self):
+        times = self.root / "review/Xcode-27C47"
+        times.mkdir(parents=True)
+        path = times / "ui-seconds.json"
+        slow = split.SETTINGS + "testSlow"
+        cases = {UI, SETTINGS, slow, priority.PAPER_TEXT}
+        with patch.dict(os.environ, MILES_PACKAGE_CACHE_PATH=str(times / "packages")):
+            for raw in ("{", "[]", '{"unknown": [2]}', '{"unknown": [1e200]}'):
+                path.write_text(raw)
+                self.assertEqual(split.schedule(cases, print), ({SETTINGS, slow}, None))
+            path.write_text(json.dumps({UI: [50], SETTINGS: [50], slow: [98, 100, 500],
+                                        priority.PAPER_TEXT: [50]}))
+            selected, window = split.schedule(cases, print)
+            self.assertEqual(selected, {slow})
+            self.assertEqual(window, 90)
+            self.assertEqual(split.schedule({slow}, print), (set(), None))
+            split.atomic(self.root / "offer.json", {"claim_until": 100})
+            with patch.object(split.time, "monotonic", return_value=101):
+                self.assertTrue(split.expired(self.root))
+            self.assertTrue(split.take(self.root, "local"))
+
+    def test_time_samples_are_bounded_and_only_from_selected_passes(self):
+        times = self.root / "review/Xcode-27C47"
+        times.mkdir(parents=True)
+        path = times / "ui-seconds.json"
+        self.log.write_text("Test Case '-[MilesWriteUITests.WritingTests testShare]' passed (2.51 seconds).\n"
+                            "Test Case '-[MilesWriteUITests.WritingTests testOther]' passed (3.0 seconds).\n")
+        remote = ["Test Case '-[MilesWriteUITests.SettingsNavigationTests testOpen]' passed (11.5 seconds)."]
+        with patch.dict(os.environ, MILES_PACKAGE_CACHE_PATH=str(times / "packages")):
+            for _ in range(6):
+                split.record_times([self.log], remote, {UI, SETTINGS}, print)
+        self.assertEqual(json.loads(path.read_text()), {UI: [2.51] * 5, SETTINGS: [11.5] * 5})
+
+    def test_handoff_survives_either_owner_finishing_first(self):
+        path = self.root / "attempt"
+        with patch.object(split, "exchange", return_value=path), patch.object(split, "clone"), \
+                patch.object(split, "identity", return_value={}), patch.object(split, "product_digest", return_value="ok"):
+            with split.offer(self.root, {SETTINGS}, print):
+                self.assertTrue(split.take(path, "peer"))
+            # Primary failed. The peer must still be able to publish its result.
+            split.atomic(path / "done.json", {"status": 0})
+            split.leave_exchange(path)
+            self.assertFalse(path.exists())
+            with split.offer(self.root, {SETTINGS}, print) as ticket:
+                self.assertTrue(split.take(path, "peer"))
+                split.atomic(path / "done.json", {"source": digest(ticket[1]), "status": 1})
+                split.leave_exchange(path)
+                with self.assertRaisesRegex(ValueError, "peer failed"):
+                    split.check_peer(ticket)
+            self.assertFalse(path.exists())
+            with split.offer(self.root, {SETTINGS}, print):
+                pass
+            self.assertFalse(path.exists())
+
     def test_only_one_side_can_own_settings(self):
         split.atomic(self.root / "offer.json", {})
         self.assertIsNone(split.collect((self.root, {}), {SETTINGS}, self.log, print))

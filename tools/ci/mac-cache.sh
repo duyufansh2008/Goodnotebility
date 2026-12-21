@@ -13,7 +13,20 @@ done
 cd "$GITHUB_WORKSPACE"
 ledger="$RUNNER_TEMP/goodnotebility-outputs"
 outputs=(ios/build node_modules dist dist-server public/search-v1 public/voice-xasr-v1)
+web_sample() {
+  # Correlate timestamps with the native runners. No load-based scheduling.
+  python3 -B - "$1" <<'PY' || echo 'Web 资源采样不可用'
+import json, sys, time
+sys.path.insert(0, "ios/ci")
+import recheck_pair
+available, out = recheck_pair.memory_sample()
+print("web-sample", json.dumps(dict(at=time.time(), phase=sys.argv[1],
+      available_mib=available // 2**20, pressure=recheck_pair.pressure_level(),
+      swapout_total_mib=None if out is None else out // 2**20)))
+PY
+}
 if [[ $1 == cleanup ]]; then
+  if [[ -n ${WRITE_MODEL_CACHE:-} ]]; then web_sample finish; fi
   [[ -f "$ledger" && ! -L "$ledger" ]] || exit 0
   for path in "${outputs[@]}"; do
     grep -Fqx "$path" "$ledger" || continue
@@ -26,6 +39,7 @@ if [[ $1 == cleanup ]]; then
   exit 0
 fi
 # Keep room for system updates and the per-job CoreSimulator device. Never prune user data.
+space_report=false
 check_space() {
   local free attempt
   for attempt in {0..18}; do
@@ -35,6 +49,10 @@ check_space() {
     sleep 10
   done
   echo "$2 has $free GiB free"
+  if [[ "$1" == "$volume" && "$free" =~ ^[0-9]+$ && "$free" -lt 90 ]]; then
+    space_report=true
+    echo "::warning::CI 卷剩余 $free GiB，暂停自动预热、新分支缓存和历史测试包扩张。"
+  fi
   if [[ ! $free =~ ^[0-9]+$ || $free -lt $3 ]]; then
     echo "::error::$2 needs at least $3 GiB free to start this job."
     exit 1
@@ -65,6 +83,18 @@ mkdir -p "$root"
 [[ "$(cd "$root" && pwd -P)" == "$volume/"* ]] || exit 1
 echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
+# At most once per runner and scope per day under disk pressure. Limit the
+# scan to known physical project paths, never follow links or delete entries.
+if [[ $space_report == true && ! -L "$root/.last-space-report" ]] &&
+   [[ ! -e "$root/.last-space-report" || -n $(find "$root/.last-space-report" -type f -mtime +0 -print) ]]; then
+  for item in Xcode-27C47/{simulator,slot-{0..3},device,packages,modules} pod-downloads web/{dependencies,playwright,ocr,voice,packages}; do
+    path="$root/$item"
+    [[ -d "$path" && ! -L "$path" && "$(cd "$path" && pwd -P)" == "$path" ]] || continue
+    du -skx "$path" 2>/dev/null | awk -v name="$item" '{printf "项目缓存 %s 约 %.1f MiB（含共享块）\n", name, $1/1024}' || true
+  done
+  touch "$root/.last-space-report" || true
+fi
+
 case "$1" in
   simulator|device|inventory|split)
     python3 tools/ci/mac_host_preflight.py --work-volume "$root" --host-job-slots "$slots" --simulators-per-runner 1 \
@@ -91,14 +121,19 @@ case "$1" in
     web="$root/web"
     mkdir -p "$web"
     bun="$web/bun-1.4.5"
+    web_sample start
+    setup_start=$SECONDS
     if [[ ! -x "$bun/bun" ]]; then
       archive="$RUNNER_TEMP/bun.tgz"
       curl -fsSL --retry 3 --max-time 180 --proto '=https' \
         https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.5.tgz -o "$archive"
       [[ $(openssl dgst -sha512 -binary "$archive" | openssl base64 -A) == '4MIFXHmctH2EhAxLXm2/qxNtv17dFtLJylvaOCsrgq6KSqHTs6eW5YSrJjRbJxYUJaR901fsN8JfZOa+CsWpWQ==' ]] || exit 1
+      echo "Bun 1.4.5 下载包大小 $(stat -f %z "$archive") 字节"
       mkdir -p "$bun"
       tar -xzf "$archive" -C "$RUNNER_TEMP" package/bin/bun
       mv "$RUNNER_TEMP/package/bin/bun" "$bun/bun"
+    else
+      echo "复用本机 Bun 1.4.5"
     fi
     export PATH="$bun:$PATH" BUN_INSTALL_CACHE_DIR="$web/packages"
     [[ $(bun --version) == 1.4.5 ]] || exit 1
@@ -116,12 +151,15 @@ case "$1" in
       echo "Reusing locked Web dependencies ($scope)"
       cp -cR "$deps/node_modules" node_modules
     else
+      echo "Web 依赖树缺失或锁定输入变化，使用本地包缓存安装"
       bun install --frozen-lockfile
       rm -rf "$deps"
       mkdir "$deps"
       cp -cR node_modules "$deps/node_modules"
       echo "$key" > "$deps/key"
     fi
+    echo "Web 依赖准备耗时 $((SECONDS - setup_start)) 秒"
+    web_sample ready
     ;;
   *) echo 'Unknown CI job' >&2; exit 2 ;;
 esac

@@ -1,4 +1,4 @@
-"""Bound review builds to four stable slots on the single native runner."""
+"""Bound review builds to four stable slots per native runner."""
 from pathlib import Path
 import hashlib
 import os
@@ -16,11 +16,14 @@ def select(root, env):
         return root
     if ref.startswith("refs/heads/") and not env.get("GITHUB_HEAD_REF"):
         ref = ref.removeprefix("refs/heads/")
-    if root.parent.name != "review" or shutil.disk_usage(root).free < 80 * 1024**3:
+    free = shutil.disk_usage(root).free // 1024**3
+    if root.parent.name != "review" or free < 80:
         return root
     path = root / ("slot-" + str(slot(ref)))
     if path.is_symlink():
         raise ValueError("indirect cache slot")
+    if free < 90 and not (path / "simulator/DerivedData/Build").is_dir():
+        return root
     path.mkdir(exist_ok=True)
     return path
 

@@ -17,8 +17,8 @@ def locations(root):
     yield "共用目录", root / "simulator/DerivedData"
     if root.parent.name == "review":
         for i in range(4):
-            if free_space(root)[1] < 80:
-                report("CI 卷不足 80 GiB，按分支缓存规则只保留当前可用目录")
+            if free_space(root)[1] < 90:
+                report("CI 卷不足 90 GiB，略过可选的分支预热")
                 break
             yield f"分支目录 {i}", root / f"slot-{i}/simulator/DerivedData"
 
@@ -113,7 +113,8 @@ def pods():
 
 def main():
     env = os.environ
-    require(env["GITHUB_EVENT_NAME"] == "workflow_dispatch" and env["RECHECK_SUITE"] in {
+    automatic = env["GITHUB_EVENT_NAME"] == "push" and env["GITHUB_REF"] == "refs/heads/main"
+    require((automatic or env["GITHUB_EVENT_NAME"] == "workflow_dispatch") and env["RECHECK_SUITE"] in {
                 "dependencies", "dependencies-1", "dependencies-2"}
             and env["GITHUB_SHA"] == subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
             "unexpected dependency job")
@@ -125,9 +126,23 @@ def main():
                       ("CP_HOME_DIR", base / "cocoapods"), ("CP_CACHE_DIR", base / "pod-downloads")]:
         require(Path(env[key]).resolve() == dest, "unexpected cache location")
     report(f"只准备 {scope} 依赖，不构建、不启动模拟器、不产生测试结论")
-    warm(root)
-    report("开始准备 CocoaPods 下载缓存")
-    pods()
+    if automatic and free_space(root)[1] < 90:
+        report("CI 卷不足 90 GiB，跳过自动预热，正常构建按需解析")
+        return
+    derived = root / "simulator/DerivedData"
+    stamp = derived / "verified-package-inputs"
+    if (automatic and stamp.is_file() and not stamp.is_symlink() and stamp.read_text() == package_key()
+            and (derived / "SourcePackages/workspace-state.json").is_file()):
+        report("本运行器已构建当前 SwiftPM 输入，跳过额外预热")
+    else:
+        warm(root)
+    manifest = root / "device/device/Pods/Manifest.lock"
+    if (automatic and manifest.is_file() and Path("Podfile.lock").is_file()
+            and manifest.read_bytes() == Path("Podfile.lock").read_bytes()):
+        report("当前设备工作区已安装锁定的 CocoaPods 版本")
+    else:
+        report("开始准备 CocoaPods 下载缓存")
+        pods()
 
 
 if __name__ == "__main__":

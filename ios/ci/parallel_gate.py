@@ -207,9 +207,8 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
     paths = [] if focused or prior else ui_priority.indexes()
     first = ui_priority.select(cases, paths, report) if paths else set()
     split = full and not prior and os.environ.get("MILES_UI_SPLIT") == "true"
-    peer = ui_split.peer_cases(cases - first) if split else set()
-    if not any(c.startswith(UI) for c in cases - first - peer):
-        peer.clear()  # Keep a measurable UI interval on both runners.
+    peer, window = ui_split.schedule(cases - first, report) if split else (set(), None)
+    local_logs, peer_lines = [], []
     overlap = (not focused and not prior and os.environ.get("MILES_DEVICE_CACHE")
                and os.environ.get("MILES_OVERLAP") == "true" and device_capacity(free(derived))
                and os.environ.get("GITHUB_EVENT_NAME") in ("pull_request", "push")
@@ -226,6 +225,7 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
             ui_priority.remember(paths, [log])
         else:
             records.append((group, summary))
+            local_logs.append(log)
         return status
 
     if first and first != cases:
@@ -236,7 +236,7 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
     else:
         first.clear()
     log = out / "lane-0.log"
-    with ui_split.offer(derived, peer, report) as ticket:
+    with ui_split.offer(derived, peer, report, window) as ticket:
         if ticket is None:
             peer.clear()
         remaining = cases - first - peer
@@ -247,7 +247,7 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
         if status:
             return status
         if ticket:
-            remote = ui_split.collect(ticket, peer, log, report)
+            remote = ui_split.collect(ticket, peer, log, report, peer_lines)
             if remote is None:
                 status = local(peer, out / "Settings.xcresult", out / "settings.log", only(peer))
                 if status:
@@ -255,6 +255,8 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
             else:
                 records.append((peer, remote))
     summary = combine(records, cases)
+    if full and not prior and paths:
+        ui_split.record_times(local_logs, peer_lines, cases, report)
     if len(records) > 1:
         report(f"合计核对 {len(cases)} 项，实际通过 {summary['passedTests']} 项，跳过 {summary['skippedTests']} 项。")
     (out / "lane-0.json").write_text(json.dumps(summary))

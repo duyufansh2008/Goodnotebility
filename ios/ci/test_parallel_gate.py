@@ -122,7 +122,12 @@ class Gates(unittest.TestCase):
                 p = mac_slots.select(root, dict(GITHUB_HEAD_REF="topic/test"))
                 self.assertEqual(p.parent, root)
                 self.assertEqual(p, mac_slots.select(root, dict(GITHUB_REF="refs/heads/topic/test")))
-                usage.return_value.free = 30 * parallel.GIB
+                usage.return_value.free = 89 * parallel.GIB
+                self.assertEqual(mac_slots.select(root, dict(GITHUB_HEAD_REF="topic/test")), root)
+                (p / "simulator/DerivedData/Build").mkdir(parents=True)
+                usage.return_value.free = 80 * parallel.GIB
+                self.assertEqual(mac_slots.select(root, dict(GITHUB_HEAD_REF="topic/test")), p)
+                usage.return_value.free = 79 * parallel.GIB
                 self.assertEqual(mac_slots.select(root, dict(GITHUB_HEAD_REF="topic/test")), root)
 
     def test_receipt_non_transitive_and_bound_to_pr_merge(self):
