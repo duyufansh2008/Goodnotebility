@@ -12,7 +12,7 @@ from statistics import median
 import subprocess
 import tempfile
 
-from sources import PRODUCTS, category, commit, git, github, inventory, read_tree
+from sources import PRODUCTS, category, commit, git, github, inventory, locations, project_path, read_tree
 
 PR_NUMBER = re.compile(r"(?:[(（]#(\d+)[)）]|^(?:Merge pull request|合并) #(\d+))")
 
@@ -91,6 +91,27 @@ def overlap(rows, concurrent=False):
             "replay_independent_notes": independent_notes, "common_paths": dict(shared.most_common(20))}
 
 
+def project(base, target, rows):
+    """Estimate path overlap on the same sample, never modify the recorded PR results."""
+    paths = set(git("diff", "--no-renames", "--name-only", "-z", base, target, "--", "ios").split("\0"))
+    old, new = locations(base), locations(target)
+    estimates, evidence = [], []
+    for row in rows:
+        files = set()
+        for path in row["files"]:
+            if path not in paths or not path.endswith((".swift", ".xcstrings")):
+                files.add(path)
+                continue
+            mapped, unknown = project_path(row["parent"], row["merge"], path, old, new)
+            files.update(mapped)
+            evidence.append({"pr": row["number"], "original": path, "estimated": mapped,
+                             "unresolved": unknown})
+        estimates.append(dict(row, files=sorted(files)))
+    timed = [r for r in estimates if r.get("created") and r.get("merged")]
+    return {"target": target, "overlap": overlap(estimates),
+            "concurrent": overlap(timed, True) if timed else None, "evidence": evidence}
+
+
 def replay(base, rows):
     """First-parent synchronizations only. Keep all generated trees outside the checkout."""
     main = set(git("rev-list", "--first-parent", base).splitlines())
@@ -141,6 +162,36 @@ def replay(base, rows):
             "notes_only": sum(all(category(p) == "日志" for p in c["files"]) for c in conflicts)}
 
 
+UI_CASE = re.compile(
+    r"Test Case '-\[MilesWriteUITests\.(\w+) (test\w+)\]' "
+    r"(?:started\.|passed \((\d+(?:\.\d+)?) seconds\)\.)"
+)
+ELAPSED = re.compile(r"t =\s*(\d+(?:\.\d+)?)s\s+(.*)")
+
+
+def animation_waits(text):
+    """Keep only paired XCTest clock readings inside one complete UI case."""
+    active = idle = None
+    delays = []
+    waits = []
+    for line in text.splitlines():
+        if "Test Case '" in line:
+            case = UI_CASE.search(line)
+            name = f"{case[1]}/{case[2]}" if case else None
+            if case and case[3] and active == name and delays:
+                waits.append({"case": name, "case_seconds": float(case[3]),
+                              "intervals": len(delays), "seconds": round(sum(delays), 3)})
+            active = name if case and not case[3] else None
+            idle, delays = None, []
+        elif active and (event := ELAPSED.search(line)):
+            stamp, detail = float(event[1]), event[2]
+            if (idle is not None and stamp > idle
+                    and detail.startswith("App animations complete notification not received")):
+                delays.append(stamp - idle)
+            idle = stamp if detail.strip() == "Wait for bar.miles.MilesWrite to idle" else None
+    return waits
+
+
 def log_metrics(text):
     """Extract only aggregate fields. Never write or print raw job logs."""
     fields = {}
@@ -151,11 +202,95 @@ def log_metrics(text):
     if "Reusing simulator DerivedData" in text:
         if match := re.search(r"native-phase 模拟器编译 start=([\d.]+) end=([\d.]+) status=0", text):
             fields["warm_build_seconds"] = round(float(match[2]) - float(match[1]), 3)
-    if match := re.search(r"合计核对 (\d+) 项，实际通过 (\d+) 项，跳过 (\d+) 项", text):
-        fields.update(total=int(match[1]), passed=int(match[2]), skipped=int(match[3]))
+    counts = re.findall(r"(?:合计|iPad )核对 (\d+) 项，(?:实际)?通过 (\d+) 项，跳过 (\d+) 项", text)
+    if counts:
+        total, passed, skipped = map(int, counts[-1])
+        fields.update(total=total, passed=passed, skipped=skipped)
     if match := re.search(r"界面 XCTest 实际重叠 ([\d.]+) 秒", text):
         fields["ui_overlap_seconds"] = float(match[1])
+    if waits := animation_waits(text):
+        fields["animation_waits"] = waits
     return fields
+
+
+def job_text(path):
+    # Xcode and Actions emit ANSI sequences. Capture bytes in the pipe only:
+    # no raw job text, including errors, may be forwarded to the CI terminal.
+    command = ["gh", "api", path + "/logs"]
+    flag = "--allow-escape-sequences"
+    try:
+        raw = subprocess.check_output([*command, flag], stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        if b"unknown flag: --allow-escape-sequences" not in (error.stderr or b""):
+            raise
+        raw = subprocess.check_output(command, stderr=subprocess.PIPE)
+    return re.sub(r"\x1b\[[0-9;]*m", "", raw.decode(errors="replace"))
+
+
+def ui_intervals(text):
+    # Actions may flush a whole suite at once. Use the suite's local clock,
+    # never log delivery times, and keep gaps between separate invocations.
+    pattern = re.compile(r"Test Suite 'MilesWriteUITests\.xctest' (started|passed|failed) at (.+?)\.$")
+    windows = []
+    start = None
+    for line in text.splitlines():
+        marker = pattern.search(line.strip())
+        if not marker:
+            continue
+        try:
+            stamp = datetime.fromisoformat(marker[2])
+        except ValueError:
+            return None
+        if stamp.tzinfo is not None:
+            return None
+        if marker[1] == "started" and start is None and (not windows or stamp >= windows[-1][1]):
+            start = stamp
+        elif marker[1] == "passed" and start is not None and stamp > start:
+            windows.append((start, stamp))
+            start = None
+        else:
+            return None
+    return windows if windows and start is None else None
+
+
+def compare_jobs(ids):
+    if not all(re.fullmatch("[1-9][0-9]*", item) for item in ids):
+        raise ValueError("需要数字作业编号")
+    jobs, intervals, pairs = {}, {}, []
+    for item in dict.fromkeys(ids):
+        path = "repos/{owner}/{repo}/actions/jobs/" + item
+        job = json.loads(subprocess.check_output(["gh", "api", path]))
+        if job["name"] not in {"simulator", "ui-peer", "verify-device", "ui-ready"}:
+            raise ValueError("只支持原生验证作业")
+        row = jobs[item] = dict(run=job["run_id"], attempt=job["run_attempt"], name=job["name"],
+                                status=job["conclusion"] or job["status"])
+        if job["status"] not in ("in_progress", "completed") or not job["runner_id"] or not job["started_at"]:
+            continue  # GitHub may prefill started_at even on queued jobs.
+        row.update(runner=job["runner_id"], start=job["started_at"], end=job["completed_at"],
+                   wait_seconds=seconds(job["created_at"], job["started_at"]))
+        if not row["end"]:
+            continue
+        row["run_seconds"] = seconds(row["start"], row["end"])
+        if row["status"] == "success" and row["name"] in {"simulator", "ui-peer"}:
+            try:
+                log = job_text(path)
+                row.update(log_metrics(log))
+                if windows := ui_intervals(log):
+                    intervals[item] = windows
+                    row["ui_seconds"] = round(sum((b - a).total_seconds() for a, b in windows), 3)
+            except subprocess.CalledProcessError:
+                row["unavailable"] = True
+    for a, b in combinations((item for item, row in jobs.items() if row.get("end")), 2):
+        x, y = jobs[a], jobs[b]
+        active = max(0, seconds(max(x["start"], y["start"]), min(x["end"], y["end"])))
+        ui = None
+        if a in intervals and b in intervals:
+            ui = round(sum(max(0, (min(j, end) - max(i, k)).total_seconds())
+                           for i, j in intervals[a] for k, end in intervals[b]), 3)
+            if ui > active + 1 or (ui and x["runner"] == y["runner"]):
+                ui = None  # Clock inconsistency or replayed output.
+        pairs.append(dict(jobs=[a, b], job_seconds=active, ui_seconds=ui))
+    return dict(jobs=jobs, pairs=pairs)
 
 
 def simulator_job(number, job_id):
@@ -164,8 +299,8 @@ def simulator_job(number, job_id):
     try:
         job = json.loads(subprocess.check_output(["gh", "api", path]))
         row["wait_seconds"] = seconds(job["created_at"], job["started_at"])
-        text = subprocess.check_output(["gh", "api", path + "/logs"]).decode(errors="replace")
-        row.update(log_metrics(text))
+        row["run_seconds"] = seconds(job["started_at"], job["completed_at"])
+        row.update(log_metrics(job_text(path)))
     except subprocess.CalledProcessError:
         row["unavailable"] = True
     return row
@@ -197,6 +332,8 @@ def delivery(rows, jobs):
             "check_to_merge_seconds": distribution(acceptance),
             "batches": len(batches), "mean_members": sum(batches.values()) / len(batches) if batches else None,
             "simulator_wait_seconds": distribution([s["wait_seconds"] for s in simulations if "wait_seconds" in s]),
+            "simulator_run_seconds": distribution([s["run_seconds"] for s in simulations if "run_seconds" in s]),
+            "animation_wait_seconds": distribution([w["seconds"] for s in simulations for w in s.get("animation_waits", [])]),
             "warm_build_seconds": distribution([s["warm_build_seconds"] for s in simulations if "warm_build_seconds" in s]),
             "scope_counts": dict(scopes), "full_ratio": scopes["full"] / sum(scopes.values()) if scopes else None,
             "identified_full_jobs": len(full),
@@ -211,6 +348,14 @@ def display(result):
             print(" ", count, path)
     print("Swift 测试声明", result["swift_test_declarations"])
     print("推测模块依赖", len(result["dependencies"]), "条")
+    if estimate := result.get("projection"):
+        print("历史路径估算，仅供分析", estimate["target"])
+        for label in ("overlap", "concurrent"):
+            if counts := estimate[label]:
+                print(label, "配对", counts["pairs"], "推测同文件", counts["shared"],
+                      "同时采用独立日志", counts["replay_independent_notes"])
+        for row in estimate["evidence"]:
+            print("#" + str(row["pr"]), row["original"], "→", *row["estimated"], "未归属", row["unresolved"])
     for group in ("overlap", "delivery", "replay"):
         if group in result:
             print(group)
@@ -224,9 +369,22 @@ def main():
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--github", action="store_true", help="read merged PR metadata using gh")
     parser.add_argument("--jobs", action="store_true", help="include online simulator job timings and logs")
+    parser.add_argument("--compare-jobs", nargs="+", metavar="ID", help="compare native Actions jobs instead of history")
     parser.add_argument("--conflicts", action="store_true", help="replay historical main syncs in a temporary Git object store")
+    parser.add_argument("--replay-to", metavar="REF", help="estimate historical overlap after changing Swift and catalog paths")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.compare_jobs:
+        report = compare_jobs(args.compare_jobs)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+        else:
+            for job, row in report["jobs"].items():
+                print(job, row["name"], row["status"], "排队秒数", row.get("wait_seconds", "未知"))
+            for pair in report["pairs"]:
+                print(*pair["jobs"], "作业交集秒数", pair["job_seconds"], "界面测试交集秒数",
+                      pair["ui_seconds"] if pair["ui_seconds"] is not None else "未知")
+        return
     if args.limit < 1:
         parser.error("limit 必须大于零")
     base = commit(args.base)
@@ -241,6 +399,8 @@ def main():
         result["delivery"] = delivery(rows, args.jobs)
     if args.conflicts:
         result["replay"] = replay(base, rows)
+    if args.replay_to:
+        result["projection"] = project(base, commit(args.replay_to), rows)
     if args.json:
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     else:

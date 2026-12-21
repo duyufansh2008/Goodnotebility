@@ -178,6 +178,17 @@ class BatchReceipts(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gate.product_delta(BASE, HEAD)
 
+    def test_note_is_data_only_and_does_not_replace_product_evidence(self):
+        product = b":100644 100644 old new M\0ios/MilesWrite/App/HomeView.swift\0"
+        for scope in (b"ios", b"development"):
+            note = b":000000 100644 old new A\0changes/" + scope + b"/" + b"b" * 32 + b".md\0"
+            with patch.object(gate.subprocess, "check_output", return_value=product + note):
+                gate.product_delta(BASE, HEAD)
+            for invalid in (note, product + note.replace(b".md", b".py"),
+                            product + note.replace(b"100644", b"120000")):
+                with patch.object(gate.subprocess, "check_output", return_value=invalid), self.assertRaises(ValueError):
+                    gate.product_delta(BASE, HEAD)
+
     def test_producer_needs_real_original_full_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

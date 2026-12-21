@@ -11,6 +11,32 @@ import pr_scope as route
 
 
 class Scope(unittest.TestCase):
+    def test_docs_cannot_hide_resources_or_product_changes(self):
+        head = route.git("rev-parse", "HEAD").decode().strip()
+        guide = ("M", "ios/MilesWrite/Canvas/AGENTS.md")
+        for other in [("M", "ios/MilesWrite/Canvas/DeskActions.swift"),
+                      ("A", "ios/MilesWrite/Canvas/README.md"), ("A", "ios/StudyWidget/AGENTS.md"),
+                      ("M", "docs/not-markdown.json"), ("A", "tools/ci/test_shards.py"),
+                      ("T", guide[1]), ("M", "ios/ci/package.sh")]:
+            self.assertFalse(route.excluded_guides([guide, other], head))
+        self.assertFalse(route.excluded_guides([("A", "ios/MilesWrite/Other/AGENTS.md")], head))
+        self.assertFalse(route.excluded_guides([guide], "HEAD"))
+        with patch.object(route, "git", return_value=b""):
+            self.assertFalse(route.excluded_guides([guide], head))
+
+    def test_excluded_guide_may_link_its_index(self):
+        import sys
+        with patch.dict(sys.modules, {"native_membership": unittest.mock.Mock()}):
+            owns = sys.modules["native_membership"].owns
+            owns.return_value = True
+            guide = "ios/MilesWrite/Canvas/AGENTS.md"
+            combined = [("M", guide), ("M", "docs/module-boundaries.md"),
+                        ("M", "tools/ci/test_module_docs.py")]
+            self.assertTrue(route.excluded_guides(combined, "a" * 40))
+            self.assertEqual(owns.call_args.kwargs["guides"], [guide])
+            owns.return_value = False
+            self.assertFalse(route.excluded_guides(combined, "a" * 40))
+
     def test_lane_union(self):
         for path, expected in [
             ("ios/README.md", set()), ("docs/plan.md", set()),
