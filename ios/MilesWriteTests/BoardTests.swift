@@ -3082,8 +3082,8 @@ extension BoardTests {
         let originalInk = try store.load().drawing
         let stroke = try XCTUnwrap(originalInk.strokes.first)
         let key = stroke.groupKey
-        let original = BoardBlock(kind: .recording, frame: CGRect(x: 200, y: 300, width: 260, height: 100),
-                                  title: "Same synthetic title",
+        let original = BoardBlock(kind: .recording, title: "Same synthetic title",
+                                  frame: CGRect(x: 200, y: 300, width: 260, height: 100),
                                   recording: Recording(clips: [clip], marks: [1, 5], ink: [key: 4.25]))
         try store.save(Board(drawing: originalInk, blocks: [original]), sharePDF: false)
         let opening = openBoard(), voice = opening.voice
@@ -3189,12 +3189,13 @@ extension BoardTests {
         XCTAssertEqual(opening.status, .saved)
         let archived = try store.load()
         XCTAssertEqual(archived.drawing.strokes.map(\.groupKey), [key])
-        let originals = [original, outside, copy, excerpt]
-        XCTAssertEqual(Set(archived.blocks.map(\.id)), Set(originals.map(\.id)))
+        let originals: [BoardBlock] = [original, outside, copy, excerpt]
+        XCTAssertEqual(Set(archived.blocks.map { $0.id }), Set(originals.map { $0.id }))
         for item in originals {
+            let expected = try XCTUnwrap(item.recording)
             let saved = try XCTUnwrap(archived.blocks.first(where: { $0.id == item.id })?.recording)
-            XCTAssertEqual(saved, item.recording)
-            XCTAssertEqual(saved.clips.map(\.audio), item.recording?.clips.map(\.audio))
+            XCTAssertEqual(saved, expected)
+            XCTAssertEqual(saved.clips.map { $0.audio }, expected.clips.map { $0.audio })
         }
         let reopened = openBoard()
         if !reopened.ready { reopened.restore() }
