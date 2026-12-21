@@ -2,6 +2,7 @@ import type {MessageTable} from './language.ts';
 
 // Response text shared by the tutor gateway and the client. Prompts stay in tutor-prompts.json.
 export default {
+  "数学作图":["數學作圖","Graph"],
   "预览修改":["預覽修改","Proposed change"],
   "解释这张画布":["解釋這張畫布","Explain this canvas"],
   "正在读取…":["正在讀取…","Loading…"],
