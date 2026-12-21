@@ -1,0 +1,138 @@
+import XCTest
+
+extension SettingsNavigationTests {
+    @MainActor
+    func testFilesTutorialAndJournalReturnToBoard() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.appears(within: 15))
+        create.tap()
+
+        func button(_ id: String) -> XCUIElement {
+            let control = app.buttons[id].firstMatch
+            XCTAssertTrue(control.appears(within: 10), "Missing button: \(id)")
+            return control
+        }
+        func capture(_ name: String) {
+            attachPreview(app, name)
+        }
+
+        button("tool-file").tap()
+        XCTAssertTrue(button("file-import").isHittable)
+        XCTAssertTrue(button("photo-import").isHittable)
+        XCTAssertTrue(button("file-export-board").isHittable)
+        capture("File panel")
+        button("tool-file").tap()
+        button("tool-settings").tap()
+        let close = button("settings-close")
+        capture("Paper settings")
+        let about = app.buttons["settings-page-info.circle"].firstMatch
+        let strip = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
+        for _ in 0..<4 where !about.isHittable && strip.exists { strip.swipeLeft() }
+        button("settings-page-info.circle").tap()
+        let tutorial = button("settings-tutorial")
+        if !tutorial.isHittable { app.swipeUp() }
+        tutorial.tap()
+        let previous = button("tutorial-previous")
+        // A different test or a previous run may have left a lesson open.
+        for _ in 0..<4 where previous.isEnabled { previous.tap() }
+        XCTAssertTrue(app.staticTexts["把第一笔写在纸上"].firstMatch.becomesHittable(within: 8))
+        button("tutorial-next").tap()
+        let markupTitle = app.staticTexts["直接写在讲义上"].firstMatch
+        XCTAssertTrue(markupTitle.becomesHittable(within: 8))
+        capture("Tutorial")
+        button("tutorial-close").tap()
+        XCTAssertTrue(tutorial.becomesHittable(within: 8))
+        tutorial.tap()
+        XCTAssertTrue(markupTitle.becomesHittable(within: 8))
+        button("tutorial-previous").tap()
+        button("tutorial-close").tap()
+        let journal = button("settings-journal")
+        if !journal.isHittable { app.swipeUp() }
+        journal.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["journal-status"].firstMatch.appears(within: 10))
+        capture("Journal")
+        button("返回主页").tap()
+        XCTAssertTrue(close.appears(within: 10))
+        close.tap()
+        XCTAssertTrue(button("tool-pencil").isHittable)
+    }
+
+    @MainActor
+    func testFirstVisitCanSkipOrFinishWithoutAnotherPrompt() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let base = ["-AppleLanguages", "(zh-Hans)"]
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        func writeStroke(y: CGFloat, count: Int) {
+            let pencil = app.buttons["tool-pencil"].firstMatch
+            XCTAssertTrue(pencil.becomesHittable(within: 8))
+            if !pencil.isSelected { pencil.tap() }
+            pencil.tap()
+            let finger = app.switches["finger-input"].firstMatch
+            XCTAssertTrue(finger.appears(within: 6))
+            if finger.value as? String == "1" { pencil.tap() }
+            else { finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap() }
+            XCTAssertTrue(finger.waitForNonExistence(timeout: 6))
+            app.coordinate(withNormalizedOffset: .init(dx: 0.38, dy: y)).press(forDuration: 0.10,
+                thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.55, dy: y + 0.07)))
+            XCTAssertTrue(paper.hasValue(String(count), within: 8))
+        }
+        // Direct writing, deliberately skipping an opened guide, and finishing all
+        // five lessons are independent first-visit paths.
+        for path in ["write", "close", "finish"] {
+            // Simulate a fresh, still-pending offer without deleting anybody's boards.
+            app.launchArguments = base + ["--reset-tutorial-offer"]
+            var writtenID: UUID?
+            app.launch()
+            let close = app.buttons["tutorial-close"].firstMatch
+            let create = app.buttons["library-create"].firstMatch
+            let offer = app.buttons["tutorial-shelf-open"].firstMatch
+            XCTAssertTrue(create.becomesHittable(within: 12))
+            XCTAssertTrue(offer.becomesHittable(within: 8))
+            XCTAssertFalse(close.exists, "A new student should not need to skip a modal before writing.")
+            XCTAssertTrue(app.descendants(matching: .any)["tutorial-privacy"].firstMatch.appears(within: 8))
+            XCTAssertFalse(app.alerts["本机笔记与隐私"].exists)
+            if path == "write" {
+                create.tap()
+                XCTAssertTrue(app.buttons["tool-pencil"].firstMatch.becomesHittable(within: 8))
+                XCTAssertFalse(close.exists)
+                let id = app.buttons["go-home"].firstMatch.value as? String
+                writtenID = try XCTUnwrap(UUID(uuidString: id ?? ""))
+                XCTAssertTrue(paper.hasValue("0", within: 6))
+                writeStroke(y: 0.39, count: 1)
+                XCUIDevice.shared.press(.home)
+            } else {
+                offer.tap()
+                XCTAssertTrue(close.becomesHittable(within: 8))
+                if path == "close" {
+                    close.tap()
+                } else {
+                    let next = app.buttons["tutorial-next"].firstMatch
+                    for title in ["把第一笔写在纸上", "直接写在讲义上", "把这道题留给下次复习", "用一个词找回那页笔记", "留一份还能接着写的副本"] {
+                        XCTAssertTrue(app.staticTexts[title].firstMatch.becomesHittable(within: 8))
+                        next.tap()
+                    }
+                }
+                XCTAssertTrue(create.becomesHittable(within: 8))
+            }
+            app.terminate()
+            app.launchArguments = base
+            app.launch()
+            XCTAssertTrue(create.becomesHittable(within: 8))
+            XCTAssertFalse(close.exists)
+            XCTAssertFalse(offer.exists, "Returning students can replay from Settings; do not prompt again.")
+            if let writtenID {
+                let saved = app.buttons["library-board-\(writtenID)"].firstMatch
+                XCTAssertTrue(saved.becomesHittable(within: 8))
+                saved.tap()
+                XCTAssertTrue(paper.hasValue("1", within: 8))
+                writeStroke(y: 0.51, count: 2)
+            }
+            app.terminate()
+        }
+    }
+}
