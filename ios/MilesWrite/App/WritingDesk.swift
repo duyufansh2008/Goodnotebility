@@ -164,8 +164,11 @@ struct WritingDesk: View {
                 await refreshSavedNotebookIndex()
             }
             .onDisappear {
-                board.onSavedBlocks = nil
-                cancelTransientWork()
+                // A full-screen cover temporarily hides this same editor. Saved
+                // deltas have already left the canvas and won't be delivered again.
+                let covered = (showQuestions || showSettings || reading) && openingOwner() != nil
+                if !covered { board.onSavedBlocks = nil }
+                cancelTransientWork(preservingSavedScans: covered)
             }
             .onChange(of: book.name) { _, _ in bindSync() }
             .onChange(of: staged?.id) { _, _ in imports.point = nil }

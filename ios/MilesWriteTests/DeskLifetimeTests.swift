@@ -36,6 +36,36 @@ final class DeskLifetimeTests: XCTestCase {
     }
 
     @MainActor
+    func testCoverPreservesEachSavedQuestionScanUntilOwnerChanges() {
+        let questions = DeskQuestionState()
+        let interaction = Task { @MainActor in }
+        let first = Task { @MainActor in }
+        let second = Task { @MainActor in }
+        questions.collection = interaction
+        questions.scans[UUID()] = first
+        questions.cancelPending(preservingSavedScans: true)
+        questions.scans[UUID()] = second
+        questions.cancelPending(preservingSavedScans: true)
+        XCTAssertTrue(interaction.isCancelled)
+        XCTAssertFalse(first.isCancelled)
+        XCTAssertFalse(second.isCancelled)
+        questions.cancelPending()
+        XCTAssertTrue(first.isCancelled)
+        XCTAssertTrue(second.isCancelled)
+    }
+
+    @MainActor
+    func testClosingCoveredEditorCancelsSavedQuestionScans() {
+        let scan = Task { @MainActor in }
+        var questions: DeskQuestionState? = DeskQuestionState()
+        questions?.scans[UUID()] = scan
+        questions?.cancelPending(preservingSavedScans: true)
+        XCTAssertFalse(scan.isCancelled)
+        questions = nil
+        XCTAssertTrue(scan.isCancelled)
+    }
+
+    @MainActor
     func testPageProgressOnlyNotifiesOverlayUntilExportEnds() {
         let desk = DeskExportState()
         let surface = NotebookPDFExportSurface(tutorVisible: false, tutorCollapsed: false, staged: nil,

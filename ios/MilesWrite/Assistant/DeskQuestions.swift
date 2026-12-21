@@ -11,8 +11,14 @@ final class DeskQuestionState {
     @ObservationIgnored var collection: Task<Void, Never>?
     @ObservationIgnored var scans = [UUID: Task<Void, Never>]()
 
-    func cancelPending() {
+    func cancelPending(preservingSavedScans: Bool = false) {
         collection?.cancel()
+        guard !preservingSavedScans else { return }
+        for task in scans.values { task.cancel() }
+    }
+
+    deinit {
+        // The window can close while its editor is still covered.
         for task in scans.values { task.cancel() }
     }
 }

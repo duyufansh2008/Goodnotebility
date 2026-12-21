@@ -60,10 +60,16 @@ extension WritingDesk {
                 cancelNotebookPDFExport()
             }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
-            .onChange(of: library.workspace) { _, _ in closeUnownedReader() }
+            .onChange(of: library.workspace) { _, _ in
+                questionUI.cancelPending()
+                closeUnownedReader()
+            }
             .onChange(of: library.workspaceIsReadable) { _, readable in
                 closeUnownedReader()
-                if !readable { cancelNotebookPDFExport() }
+                if !readable {
+                    questionUI.cancelPending()
+                    cancelNotebookPDFExport()
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
                             .receive(on: RunLoop.main)) { _ in
