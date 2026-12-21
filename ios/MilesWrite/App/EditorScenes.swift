@@ -31,6 +31,7 @@ extension MilesWriteApp {
         WritingDesk(library: library, account: account, book: library.current, destination: $target,
                     showLibrary: $showLibrary, studyReturn: $studyReturn, openingSession: $deskOpening)
             .id(NotebookDeskIdentity(canvas: library.canvasID, opening: deskOpening.id))
+            .modifier(SavedQuestionScope(scope: .current(library, account)))
             .onReceive(NotificationCenter.default.publisher(for: ASAuthorizationAppleIDProvider.credentialRevokedNotification)) { _ in
                 Task { await account.validateAppleCredential() }
             }

@@ -133,10 +133,10 @@ extension WritingDesk {
         !Task.isCancelled && openingOwner() == generation
     }
 
-    func cancelTransientWork(preservingSavedScans: Bool = false) {
+    func cancelTransientWork() {
         tutorUI.namingTask?.cancel()
         exportUI.lessonTask?.cancel()
-        questionUI.cancelPending(preservingSavedScans: preservingSavedScans)
+        questionUI.cancelPending()
         imports.cancelTransient()
     }
 

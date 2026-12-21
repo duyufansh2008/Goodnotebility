@@ -8,6 +8,7 @@ struct WritingDesk: View {
     @ObservedObject var access = StudyAccess.shared
     @AppStorage("studyHandoff") var useHandoff = false
     @State var tutorUI = DeskTutorState()
+    @EnvironmentObject var savedScans: SavedQuestionScans
     @State var questionUI = DeskQuestionState()
     @State var imports = DeskImportState()
     @State var backupUI = DeskBackupState()
@@ -164,11 +165,10 @@ struct WritingDesk: View {
                 await refreshSavedNotebookIndex()
             }
             .onDisappear {
-                // A full-screen cover temporarily hides this same editor. Saved
-                // deltas have already left the canvas and won't be delivered again.
-                let covered = (showQuestions || showSettings || reading) && openingOwner() != nil
-                if !covered { board.onSavedBlocks = nil }
-                cancelTransientWork(preservingSavedScans: covered)
+                // Sheets may temporarily cover the editor. A real switch
+                // retires the callback, but committed deltas belong to the window.
+                if openingOwner() == nil { board.onSavedBlocks = nil }
+                cancelTransientWork()
             }
             .onChange(of: book.name) { _, _ in bindSync() }
             .onChange(of: staged?.id) { _, _ in imports.point = nil }

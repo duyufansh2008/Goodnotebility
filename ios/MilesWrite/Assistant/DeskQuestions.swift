@@ -9,17 +9,71 @@ final class DeskQuestionState {
     var collected: TutorMistake?
     var collecting = false
     @ObservationIgnored var collection: Task<Void, Never>?
-    @ObservationIgnored var scans = [UUID: Task<Void, Never>]()
 
-    func cancelPending(preservingSavedScans: Bool = false) {
-        collection?.cancel()
-        guard !preservingSavedScans else { return }
-        for task in scans.values { task.cancel() }
+    func cancelPending() { collection?.cancel() }
+}
+
+/// The canvas hands off a committed delta exactly once. Its destination is
+/// the source notebook, even when the next action opens another notebook.
+@MainActor
+final class SavedQuestionScans: ObservableObject {
+    struct Source {
+        let workspace: String
+        let generation: UInt64
+        let book: Notebook
+
+        func isAvailable(in scope: Scope) -> Bool {
+            scope.available && generation == scope.generation && workspace == scope.workspace &&
+            scope.books.contains { !$0.archived && $0.id == book.id && $0.directory == book.directory &&
+                                   $0.filename == book.filename }
+        }
+    }
+
+    struct Scope: Equatable {
+        let workspace: String
+        let generation: UInt64
+        let available: Bool
+        let books: [Notebook]
+
+        @MainActor
+        static func current(_ library: Library, _ account: CloudAccount) -> Self {
+            Self(workspace: library.workspace, generation: account.generation,
+                 available: !account.workspaceLocked && library.workspaceIsReadable, books: library.books)
+        }
+    }
+
+    private var pending = [UUID: (source: Source, task: Task<Void, Never>)]()
+
+    @discardableResult
+    func submit(_ source: Source, operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let key = UUID()
+        let task = Task(priority: .utility) { @MainActor [weak self] in
+            defer { self?.pending[key] = nil }
+            guard !Task.isCancelled else { return }
+            await operation()
+        }
+        pending[key] = (source, task)
+        return task
+    }
+
+    func reconcile(_ scope: Scope) {
+        for job in pending.values where !job.source.isAvailable(in: scope) {
+            job.task.cancel()
+        }
     }
 
     deinit {
-        // The window can close while its editor is still covered.
-        for task in scans.values { task.cancel() }
+        for job in pending.values { job.task.cancel() }
+    }
+}
+
+struct SavedQuestionScope: ViewModifier {
+    let scope: SavedQuestionScans.Scope
+    @StateObject private var scans = SavedQuestionScans()
+
+    func body(content: Content) -> some View {
+        content.environmentObject(scans)
+            .onChange(of: scope) { _, value in scans.reconcile(value) }
     }
 }
 
@@ -96,17 +150,18 @@ extension WritingDesk {
 
     func observeLocalEdits() {
         let scope = library.workspace
-        let id = book.id
+        let note = book
         let owner = openingOwner
-        // Preserve every saved delta. Later edits do not supersede earlier scans.
-        board.onSavedBlocks = { [weak board, weak questionUI] changed in
-            guard let generation = owner(), let questionUI, QuestionIntake.enabled(scope) else { return }
+        // No reference to the editor or current selection is needed for intake.
+        board.onSavedBlocks = { [weak board, weak savedScans, weak library, weak account] changed in
+            guard let generation = owner(), let savedScans, QuestionIntake.enabled(scope) else { return }
             let recognize = InkOptions.images && !UserDefaults.standard.bool(forKey: "lowPower")
-            let key = UUID()
-            questionUI.scans[key] = Task(priority: .utility) { [weak board, weak questionUI] in
-                defer { questionUI?.scans[key] = nil }
-                guard !Task.isCancelled, owner() == generation else { return }
-                do { try await TutorMistakeStore.shared.scanBlocks(changed, book: id, scope: scope, recognize: recognize) }
+            let source = SavedQuestionScans.Source(workspace: scope, generation: generation, book: note)
+            savedScans.submit(source) { [weak board, weak library, weak account] in
+                guard let library, let account,
+                      source.isAvailable(in: .current(library, account)),
+                      QuestionIntake.enabled(scope) else { return }
+                do { try await TutorMistakeStore.shared.scanBlocks(changed, book: note.id, scope: scope, recognize: recognize) }
                 catch is CancellationError {}
                 catch {
                     if !Task.isCancelled, owner() == generation { board?.issue = error.localizedDescription }

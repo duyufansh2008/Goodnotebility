@@ -17,8 +17,10 @@ final class DeskLifetimeTests: XCTestCase {
         files.mediaTask = media
         files.externalTask = external
         questions.collection = collection
-        questions.scans[UUID()] = Task { @MainActor in }
-        questions.scans[UUID()] = Task { @MainActor in }
+        let saved = SavedQuestionScans()
+        let note = Notebook(id: UUID(), name: "A", filename: "a.mwpk")
+        let source = SavedQuestionScans.Source(workspace: "", generation: 0, book: note)
+        let jobs = [saved.submit(source) {}, saved.submit(source) {}]
         other.collection = unrelated
 
         files.cancelTransient()
@@ -27,8 +29,10 @@ final class DeskLifetimeTests: XCTestCase {
         XCTAssertTrue(media.isCancelled)
         XCTAssertTrue(external.isCancelled)
         XCTAssertTrue(collection.isCancelled)
-        XCTAssertEqual(questions.scans.count, 2)
-        XCTAssertTrue(questions.scans.values.allSatisfy { $0.isCancelled })
+        XCTAssertEqual(jobs.count, 2)
+        XCTAssertFalse(jobs.contains { $0.isCancelled })
+        saved.reconcile(.init(workspace: "", generation: 0, available: false, books: [note]))
+        XCTAssertTrue(jobs.allSatisfy { $0.isCancelled })
         XCTAssertFalse(unrelated.isCancelled)
         // The worker owns cleanup and clears the slot when it has finished.
         XCTAssertNotNil(files.externalTask)
@@ -39,30 +43,64 @@ final class DeskLifetimeTests: XCTestCase {
     func testCoverPreservesEachSavedQuestionScanUntilOwnerChanges() {
         let questions = DeskQuestionState()
         let interaction = Task { @MainActor in }
-        let first = Task { @MainActor in }
-        let second = Task { @MainActor in }
         questions.collection = interaction
-        questions.scans[UUID()] = first
-        questions.cancelPending(preservingSavedScans: true)
-        questions.scans[UUID()] = second
-        questions.cancelPending(preservingSavedScans: true)
+        let saved = SavedQuestionScans()
+        let a = Notebook(id: UUID(), name: "A", filename: "a.mwpk")
+        let b = Notebook(id: UUID(), name: "B", filename: "b.mwpk")
+        let source = SavedQuestionScans.Source(workspace: "x", generation: 1, book: a)
+        let first = saved.submit(source) {}
+        questions.cancelPending()
+        let second = saved.submit(source) {}
+        questions.cancelPending()
+        saved.reconcile(.init(workspace: "x", generation: 1, available: true, books: [b, a]))
         XCTAssertTrue(interaction.isCancelled)
         XCTAssertFalse(first.isCancelled)
         XCTAssertFalse(second.isCancelled)
-        questions.cancelPending()
+        saved.reconcile(.init(workspace: "x", generation: 2, available: true, books: [b, a]))
         XCTAssertTrue(first.isCancelled)
         XCTAssertTrue(second.isCancelled)
     }
 
     @MainActor
-    func testClosingCoveredEditorCancelsSavedQuestionScans() {
-        let scan = Task { @MainActor in }
-        var questions: DeskQuestionState? = DeskQuestionState()
-        questions?.scans[UUID()] = scan
-        questions?.cancelPending(preservingSavedScans: true)
+    func testClosingCoveredEditorCancelsSavedQuestionScans() throws {
+        var saved: SavedQuestionScans? = SavedQuestionScans()
+        let book = Notebook(id: UUID(), name: "A", filename: "a.mwpk")
+        let scan = try XCTUnwrap(saved).submit(.init(workspace: "", generation: 1, book: book)) {}
         XCTAssertFalse(scan.isCancelled)
-        questions = nil
+        saved = nil
         XCTAssertTrue(scan.isCancelled)
+    }
+
+    @MainActor
+    func testSavedQuestionSourceRejectsMissingMovedArchivedOrForeignNotebook() {
+        var book = Notebook(id: UUID(), name: "A", filename: "a.mwpk")
+        let source = SavedQuestionScans.Source(workspace: "x", generation: 1, book: book)
+        XCTAssertFalse(source.isAvailable(in: .init(workspace: "y", generation: 1, available: true, books: [book])))
+        XCTAssertFalse(source.isAvailable(in: .init(workspace: "x", generation: 1, available: true, books: [])))
+        book.archived = true
+        XCTAssertFalse(source.isAvailable(in: .init(workspace: "x", generation: 1, available: true, books: [book])))
+        book.archived = false
+        book.directory = book.directory.appending(path: "other")
+        XCTAssertFalse(source.isAvailable(in: .init(workspace: "x", generation: 1, available: true, books: [book])))
+    }
+
+    @MainActor
+    func testSwitchingNotebooksDeliversBothDeltasOnlyToTheirOriginalSource() async {
+        let saved = SavedQuestionScans()
+        let a = Notebook(id: UUID(), name: "A", filename: "a.mwpk")
+        var b = Notebook(id: UUID(), name: "B", filename: "b.mwpk")
+        let source = SavedQuestionScans.Source(workspace: "", generation: 1, book: a)
+        var delivered: [UUID] = []
+        let first = saved.submit(source) { delivered.append(a.id) }
+        let second = saved.submit(source) { delivered.append(a.id) }
+        let stale = saved.submit(.init(workspace: "", generation: 1, book: b)) { XCTFail("Archived") }
+        b.archived = true
+        saved.reconcile(.init(workspace: "", generation: 1, available: true, books: [b, a]))
+        await first.value
+        await second.value
+        await stale.value
+        XCTAssertEqual(delivered, [a.id, a.id])
+        XCTAssertTrue(stale.isCancelled)
     }
 
     @MainActor
