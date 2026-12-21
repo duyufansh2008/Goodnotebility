@@ -213,6 +213,30 @@ class Advisory(unittest.TestCase):
         pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "SUCCESS"
         self.assertEqual(parallel.review_status(pr), "等待审查")
 
+    def test_reference_is_a_hint_and_keeps_the_real_device_gate_separate(self):
+        repo = {"nameWithOwner": "team/app"}
+        raw = {"number": 9, "title": "录音", "repository": repo,
+               "comments": {"nodes": [{"authorAssociation": "OWNER", "body": "  等待真机验证  "}]},
+               "labels": {"nodes": []}, "assignees": {"totalCount": 0},
+               "timelineItems": {"nodes": [None, {"source": None}, {"source": {}},
+                   {"source": {"number": 7, "state": "OPEN", "repository": repo}},
+                   {"source": {"number": 8, "state": "OPEN", "repository": {"nameWithOwner": "other/r"}}}]}}
+        record = parallel.issue_status(raw)
+        pr = dict(id="#7", target="main", source="github", files=["A.swift"], status="测试或检查失败")
+        plan = parallel.proposal(dict(id="fix", files=["B.swift"], issues=["team/app#9"]))
+        parallel.link_issues([pr, plan], [record])
+        self.assertEqual(record["related_open"], [7])
+        self.assertEqual(record["related_checks"], {"#7": "测试或检查失败"})
+        self.assertEqual(record["status"], "等待真机验证")
+        self.assertEqual(parallel.compare(pr, plan)["hints"], {"possible_issues": ["team/app#9"]})
+        self.assertEqual(parallel.compare(pr, plan)["risk"], "中")
+        pr["issues"] = ["team/app#9"]
+        self.assertEqual(parallel.compare(pr, plan)["risk"], "高")
+        self.assertEqual(parallel.compare(pr, plan)["hints"], {"issues": ["team/app#9"]})
+        raw["timelineItems"] = {"pageInfo": {"hasPreviousPage": True}, "nodes": []}
+        raw["comments"]["nodes"][0]["authorAssociation"] = "NONE"
+        self.assertIn("记录不全", parallel.issue_status(raw)["status"])
+
     def test_timings_batch_dedup_and_log_extraction(self):
         start, end = "2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"
         checks = [{"context": "iOS 批量回归", "state": "SUCCESS", "createdAt": end,
