@@ -55,6 +55,71 @@ def fixture(edit=None, *, job_steps=STEPS, artifact=True, mode=stat.S_IFREG, mem
     return get, proof
 
 
+class CancelledNotifications(unittest.TestCase):
+    wake = dict(RUN, id=31, run_attempt=1, event="workflow_run", conclusion="cancelled")
+
+    def lookup(self, wakes, *, jobs=None, refreshed=None, tree=TREE):
+        get, proof = fixture()
+        initial = [RUN, *wakes]
+        lists = iter([initial, initial if refreshed is None else refreshed])
+        self.probes = []
+
+        def read(path, binary=False):
+            if path == gate.BATCH_RUNS:
+                return {"workflow_runs": next(lists)}
+            if path.startswith("actions/artifacts?"):
+                return dict(artifacts=[dict(name="offline-auto-batch-2", workflow_run=dict(id=30))])
+            if path.endswith("/attempts/1/jobs?per_page=100"):
+                self.probes.append(path)
+                if isinstance(jobs, Exception):
+                    raise jobs
+                return {"total_count": 0, "jobs": []} if jobs is None else jobs
+            return get(path, binary)
+
+        result = gate.find_batch([HEAD, MID, BASE], tree, read, lambda *_: None)
+        self.assertEqual(result, proof)
+
+    def test_only_recheck_wakes_newer_than_an_exact_receipt_on_its_base(self):
+        wakes = [dict(self.wake, id=n) for n in range(31, 43)]
+        self.lookup([*wakes, dict(self.wake, id=29), dict(self.wake, id=43, head_sha=MID)])
+        self.assertCountEqual(self.probes, [
+            f"actions/runs/{w['id']}/attempts/1/jobs?per_page=100" for w in wakes])
+        with self.assertRaises(ValueError):
+            self.lookup(wakes, tree=MID)
+        self.assertEqual(self.probes, [])
+
+    def test_started_or_uncertain_cancellations_still_block_the_receipt(self):
+        for jobs in [dict(total_count=1, jobs=[dict(name="select")]), dict(total_count=1, jobs=[]),
+                     dict(total_count=0, jobs=[dict(name="native")]), dict(total_count=False, jobs=[]),
+                     dict(total_count=0), dict(jobs=[]), {}]:
+            with self.subTest(jobs=jobs), self.assertRaises(ValueError):
+                self.lookup([self.wake], jobs=jobs)
+        with self.assertRaises(TimeoutError):
+            self.lookup([self.wake], jobs=TimeoutError())
+
+    def test_never_exempt_reruns_manual_untrusted_or_failed_workflows(self):
+        for change in [dict(run_attempt=2), dict(status="in_progress"), dict(conclusion="failure"),
+                       dict(event="workflow_dispatch"), dict(event="schedule"), dict(head_branch="other"),
+                       dict(path="another.yml"), dict(head_repository=None), dict(actor=dict(login="other"))]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.lookup([dict(self.wake, **change)])
+            self.assertEqual(self.probes, [])
+
+    def test_recheck_attempts_provenance_and_new_failures_after_job_lookups(self):
+        for latest in [[RUN], [self.wake], [RUN, dict(self.wake, run_attempt=2)],
+                       [RUN, dict(self.wake, triggering_actor=dict(login="outside"))],
+                       [dict(RUN, run_attempt=3), self.wake], [RUN, self.wake, dict(RUN, id=32, conclusion="failure")]]:
+            with self.subTest(latest=latest), self.assertRaises(ValueError):
+                self.lookup([self.wake], refreshed=latest)
+
+    def test_notification_lookup_is_bounded(self):
+        with self.assertRaises(ValueError):
+            self.lookup([dict(self.wake, id=n) for n in range(31, 48)])
+        self.assertEqual(self.probes, [])
+        with patch.object(gate.time, "monotonic", side_effect=[0, 31]), self.assertRaises(ValueError):
+            self.lookup([self.wake])
+
+
 class BatchReceipts(unittest.TestCase):
     def test_only_exact_ordered_final_composition_is_promoted(self):
         get, proof = fixture()
