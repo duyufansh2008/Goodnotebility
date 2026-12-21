@@ -126,6 +126,27 @@ class UIPipeline(unittest.TestCase):
                 split.record_times([self.log], remote, {UI, SETTINGS}, print)
         self.assertEqual(json.loads(path.read_text()), {UI: [2.51] * 5, SETTINGS: [11.5] * 5})
 
+    def test_handoff_survives_either_owner_finishing_first(self):
+        path = self.root / "attempt"
+        with patch.object(split, "exchange", return_value=path), patch.object(split, "clone"), \
+                patch.object(split, "identity", return_value={}), patch.object(split, "product_digest", return_value="ok"):
+            with split.offer(self.root, {SETTINGS}, print):
+                self.assertTrue(split.take(path, "peer"))
+            # Primary failed. The peer must still be able to publish its result.
+            split.atomic(path / "done.json", {"status": 0})
+            split.leave_exchange(path)
+            self.assertFalse(path.exists())
+            with split.offer(self.root, {SETTINGS}, print) as ticket:
+                self.assertTrue(split.take(path, "peer"))
+                split.atomic(path / "done.json", {"source": digest(ticket[1]), "status": 1})
+                split.leave_exchange(path)
+                with self.assertRaisesRegex(ValueError, "peer failed"):
+                    split.check_peer(ticket)
+            self.assertFalse(path.exists())
+            with split.offer(self.root, {SETTINGS}, print):
+                pass
+            self.assertFalse(path.exists())
+
     def test_only_one_side_can_own_settings(self):
         split.atomic(self.root / "offer.json", {})
         self.assertIsNone(split.collect((self.root, {}), {SETTINGS}, self.log, print))

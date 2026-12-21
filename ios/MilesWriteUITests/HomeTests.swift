@@ -177,6 +177,13 @@ final class HomeTests: XCTestCase {
         entry.tap()
         let add = app.buttons["questions-add"].firstMatch
         XCTAssertTrue(add.becomesHittable(within: 10))
+        // A previous review may have left the persisted question board in grid mode.
+        let handwriting = app.buttons["手写画板"].firstMatch
+        if handwriting.exists {
+            XCTAssertTrue(handwriting.becomesHittable(within: 5))
+            handwriting.tap()
+            XCTAssertTrue(app.buttons["紧凑网格"].firstMatch.becomesHittable(within: 5))
+        }
         attachPreview(app, "Question board start")
         add.tap()
         let field = app.descendants(matching: .any)["questions-prompt"].firstMatch

@@ -145,7 +145,7 @@ def clone(source, dest):
 
 @contextmanager
 def offer(derived, selected, report, claim_window=None):
-    # Only the producer creates and finally removes this attempt's directory.
+    # Only the producer creates this attempt's directory.
     if not selected:
         yield None
         return
@@ -169,7 +169,21 @@ def offer(derived, selected, report, claim_window=None):
         yield path, manifest
     finally:
         if owned is not None:
-            shutil.rmtree(owned)
+            # Withdraw atomically before checking ownership. A claimed peer may
+            # still be cloning products or writing its result after a local failure.
+            take(owned, "local")
+            if (owned / "peer.json").is_file():
+                leave_exchange(owned)
+            else:
+                shutil.rmtree(owned)
+
+
+def leave_exchange(path):
+    # Exactly two owners after a claim. The last one out removes the exchange.
+    try:
+        (path / "one-finished").mkdir()
+    except FileExistsError:
+        shutil.rmtree(path)
 
 
 def take(path, owner):
@@ -270,9 +284,10 @@ def peer(device, out):
     if expired(path) or not take(path, "peer"):
         report("分片已过接手时间或已由二号收回，不重复执行。")
         return 0
-    manifest = read_json(path / "peer.json")
-    record = dict(source=digest(manifest), status=1)
+    record = dict(source=None, status=1)
     try:
+        manifest = read_json(path / "peer.json")
+        record["source"] = digest(manifest)
         require(identity() == manifest["identity"], "peer checkout mismatch")
         cases = set(manifest["methods"])
         require(cases and cases <= inventory() and peer_cases(cases) == cases
@@ -297,7 +312,10 @@ def peer(device, out):
             record["status"] = 0
             return 0
     finally:
-        atomic(path / "done.json", record)
+        try:
+            atomic(path / "done.json", record)
+        finally:
+            leave_exchange(path)
 
 
 if __name__ == "__main__":
