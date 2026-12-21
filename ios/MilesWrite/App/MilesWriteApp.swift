@@ -526,19 +526,46 @@ enum DeskPanel: String, Identifiable {
 // A Files picker may complete while its sheet is still animating away.
 // Remember a single result for the exact editor that opened that picker.
 struct DeskFileImportSelection {
+    enum Origin {
+        case ordinary
+        case pageToolbar(UUID?)
+    }
+
+    enum ToolbarPDFPlacement: Equatable {
+        case useExistingPlacement, inserted, retry
+    }
+
     let id = UUID()
     let context: NotebookBackupTicket
     let canvas: String
+    let origin: Origin
     private(set) var url: URL?
     private var completed = false
 
-    init(context: NotebookBackupTicket, canvas: String) {
+    init(context: NotebookBackupTicket, canvas: String, origin: Origin = .ordinary) {
         self.context = context
         self.canvas = canvas
+        self.origin = origin
     }
 
     func ownsDestination(_ current: NotebookBackupTicket, canvas: String) -> Bool {
         self.canvas == canvas && context.workspace == current.workspace && context.book == current.book
+    }
+
+    @MainActor
+    func insertToolbarSinglePDF(_ candidate: Documents.ImportCandidate, into board: CanvasController,
+                                current: NotebookBackupTicket, canvas: String,
+                                writerGeneration: UInt64?) throws -> ToolbarPDFPlacement {
+        guard case .pageToolbar(let capturedPage) = origin, candidate.block.kind == .pdf,
+              Documents.pageCount(candidate.block) == 1
+        else { return .useExistingPlacement }
+        // insertPages settles inline text before planning. A retired destination
+        // must be declined first, without settling an unrelated draft on another page.
+        guard url?.isFileURL == true, context == current, ownsDestination(current, canvas: canvas),
+              writerGeneration == current.generation, let capturedPage,
+              board.containsPDFInsertionPage(capturedPage), board.canEditPages else { return .retry }
+        let inserted = try board.insertPages([NotePages.singleImportPage(candidate.block)], after: capturedPage)
+        return inserted ? .inserted : .retry
     }
 
     mutating func receive(_ url: URL?, id: UUID) -> Bool {
