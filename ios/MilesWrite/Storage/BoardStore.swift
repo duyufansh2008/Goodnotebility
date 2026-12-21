@@ -46,6 +46,9 @@ struct BoardStore {
     enum WritePoint: Sendable { case checkpoint, journal }
     var beforeWrite: (@Sendable (WritePoint) throws -> Void)?
     #endif
+    #if DEBUG && targetEnvironment(simulator)
+    var verifiedLocalAudioReadProbe: Recording.Clip.VerifiedLocalReadProbe?
+    #endif
     var blockLimit: Int { practiceLayout ? 250_000 : 10_000 }
 
     fileprivate struct File: Codable, Sendable {
@@ -359,6 +362,11 @@ struct BoardStore {
     fileprivate func decodeLocal(_ data: Data) throws -> Board {
         let decoder = PropertyListDecoder()
         decoder.userInfo[Recording.Clip.folderKey] = audioFolder
+        #if DEBUG && targetEnvironment(simulator)
+        if let verifiedLocalAudioReadProbe {
+            decoder.userInfo[Recording.Clip.verifiedLocalReadProbeKey] = verifiedLocalAudioReadProbe
+        }
+        #endif
         return try Self.decode(data, decoder: decoder, blockLimit: blockLimit, assetRoot: assetFolder)
     }
 
