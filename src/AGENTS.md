@@ -8,3 +8,4 @@
 - 保持已有 Liquid Glass、低功耗回退和按需加载。界面文案同时检查简中、繁中和英文。动画回归检查首个可见帧和结束帧。
 - 搜索仅在本机处理，首次启用才为用户下载模型。普通离线包不应包含搜索模型。变更离线资源时一并查看 `worker.js` 和根目录的 `vite.config.mjs`。
 - 渲染 API 修改先看[兼容源码](../compat/README.md)。从根目录运行 `bun run check`、`bun run check:previous` 和 `bun run build` 验证两套构建，按[测试指南](../docs/testing.md)选分组。
+- 网页文案在 `locales/messages/`，按录音、文档、搜索、助教等功能选表。简体中文键对应繁体中文和英文，保留占位符、标点及首尾空格。仅跨功能操作放入 `common.ts`。新增功能表在 `locales/messages.ts` 导入一次，`tests/server/language-catalog.mjs` 自动发现各表并检查遗漏、重名和参数。
