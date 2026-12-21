@@ -14,7 +14,7 @@ import tempfile
 import time
 
 from cached_xcodebuild import free_space, report, watched
-from native_slot import ROOT
+from native_slot import ROOT, admission_busy
 from offline_gate import CASE, REPO, REPO_ID, inventory, number, oid, require, validate
 from recheck_pair import interval
 from recheck_products import product_digest
@@ -245,14 +245,27 @@ def wait_for_offer():
     deadline = time.monotonic() + 25 * 60
     poll = 0
     queued_since = None
+    waiting_for_slot = False
     started = False
     while (now := time.monotonic()) < deadline:
         if path.resolve() == path and (path / "offer.json").is_file():
             if expired(path):
                 report("剩余时间不足以启动分片，由二号补齐。")
                 return
+            if admission_busy(ROOT):
+                if not waiting_for_slot:
+                    report("原生启动锁正忙，等待可用时段，暂不排入分片作业。")
+                    waiting_for_slot = True
+                time.sleep(2)
+                continue
+            if not (path / "offer.json").is_file() or expired(path):
+                report("交接已结束，由二号负责原范围。")
+                return
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 print("available=true", file=output)
+            return
+        if waiting_for_slot:
+            report("二号已收回分片，无需排入接手作业。")
             return
         if now >= poll:
             poll = now + 20

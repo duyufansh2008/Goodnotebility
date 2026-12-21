@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import native_slot as slot
 import offline_gate as gate
 import parallel_gate as runner
 import ui_priority as priority
@@ -172,7 +173,8 @@ class UIPipeline(unittest.TestCase):
                 patch.object(split.subprocess, "check_output", query):
             clock.monotonic.side_effect = lambda: elapsed
             clock.sleep.side_effect = advance
-            split.wait_for_offer()
+            with patch.object(split, "ROOT", self.root):
+                split.wait_for_offer()
         return elapsed
 
     def test_queued_primary_yields_listener_and_keeps_unclaimed_methods(self):
@@ -201,6 +203,44 @@ class UIPipeline(unittest.TestCase):
         self.assertEqual(self.listen(["queued"] * 4, publish_at=60), 60)
         self.assertEqual(self.log.read_text(), "available=true\n")
         self.assertTrue((self.root / "offer.json").is_file())
+
+    def test_busy_offer_expires_without_scheduling_an_empty_peer(self):
+        split.atomic(self.root / "offer.json", {"claim_until": 4})
+        with slot.lock_file(self.root, "admission") as held:
+            self.assertTrue(slot.take(held))
+            self.assertEqual(self.listen([]), 4)
+            self.assertFalse(self.log.exists())
+            self.assertTrue(slot.admission_busy(self.root))
+        self.assertFalse(slot.admission_busy(self.root))
+        self.assertTrue(split.take(self.root, "local"))
+
+    def test_slot_clears_while_offer_is_still_open(self):
+        split.atomic(self.root / "offer.json", {"claim_until": 10})
+        with patch.object(split, "admission_busy", side_effect=[True, True, False]):
+            self.assertEqual(self.listen([]), 4)
+        self.assertEqual(self.log.read_text(), "available=true\n")
+        self.assertTrue(split.take(self.root, "peer"))
+
+    def test_withdrawal_during_slot_probe_does_not_schedule_a_peer(self):
+        offer = self.root / "offer.json"
+        split.atomic(offer, {})
+        for busy in (False, True):
+            def withdraw(_root):
+                offer.rename(self.root / "local.json")
+                return busy
+            with patch.object(split, "admission_busy", side_effect=withdraw):
+                self.assertEqual(self.listen([]), 2 if busy else 0)
+            self.assertFalse(self.log.exists())
+            (self.root / "local.json").rename(offer)
+
+    def test_probe_never_creates_or_follows_an_admission_file(self):
+        link = self.root / "admission"
+        self.assertFalse(slot.admission_busy(self.root))
+        self.assertFalse(link.exists())
+        with slot.lock_file(self.root, "other") as held:
+            self.assertTrue(slot.take(held))
+            link.symlink_to(self.root / "other")
+            self.assertFalse(slot.admission_busy(self.root))
 
     def test_expired_offer_cannot_start_peer(self):
         split.atomic(self.root / "offer.json", {"claim_until": 0})
