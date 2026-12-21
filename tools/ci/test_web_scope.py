@@ -14,10 +14,12 @@ class WebScope(unittest.TestCase):
             "server/access.mjs": ("src/ink/ink.ts", "shared/journal-layout.ts"),
             "shared/journal-layout.ts": ("src/ink/lasso.ts", "src/ink/ink.ts", "shared/releases.ts"),
             "src/ink/ink.ts": ("src/assistant/intelligent-answer.ts", "src/documents/documents.ts",
-                               "src/text/text.ts", "src/render/raster.ts", "src/locales/i18n.ts"),
+                               "shared/board-text.ts", "src/render/raster.ts", "src/locales/i18n.ts"),
             "src/documents/documents.ts": ("src/voice/recording.ts", "src/canvas/rotation.ts",
                                            "shared/assistant-artifacts.ts"),
-            "src/text/text.ts": ("src/text/canvas-math.ts", "src/text/rich-text.ts"),
+            "shared/releases.ts": ("shared/board-text.ts",),
+            "src/storage/board-file.ts": ("shared/board-text.ts",),
+            "src/text/text.ts": ("shared/board-text.ts", "src/text/canvas-math.ts", "src/text/rich-text.ts"),
             "src/text/rich-text.ts": ("src/text/math-syntax.ts",),
             "src/text/canvas-math.ts": ("src/text/canvas-math-renderer.ts",),
         }
@@ -33,6 +35,12 @@ class WebScope(unittest.TestCase):
                     self.assertTrue((pr_scope.ROOT / path).is_file())
                     for status in ("A", "M", "D"):
                         self.assertEqual(pr_scope.scope([(status, path)]), pr_scope.WEB_CHECKS)
+
+    def test_validation_has_no_import_of_the_text_renderer(self):
+        for name in ("src/ink/ink.ts", "src/storage/board-file.ts", "shared/releases.ts"):
+            self.assertNotIn("/text/text", (pr_scope.ROOT / name).read_text())
+        contract = (pr_scope.ROOT / "shared/board-text.ts").read_text()
+        self.assertNotRegex(contract, r"(?m)^\s*(?:import\b|export\b.*\bfrom\b)")
 
     def test_other_browser_features_and_native_prompts_keep_their_own_routes(self):
         for path in ("src/text/MathText.svelte", "src/render/brush.ts", "src/canvas/navigation.ts",
