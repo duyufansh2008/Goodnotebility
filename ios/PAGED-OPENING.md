@@ -18,6 +18,6 @@
 
 ## 验证与限制
 
-`python3 -B ios/ci/test_paged_opening_retry.py` 检查重试状态和源码约束。Apple 测试见 `MilesWriteTests/BoardTests.swift` 中的 `testOpening*`、`testLargeOpening*`、`testNewRevisionBetweenOpening*` 和 `testSharedV5AndColdPDF*`。真机还需核对分屏、锁定、首笔、内存峰值和耗时。
+`python3 -B ios/ci/test_paged_opening_retry.py` 检查重试状态和源码约束。Apple 测试见 `MilesWriteTests/BoardTests/PagedOpening.swift` 中的 `testOpening*`、`testLargeOpening*`、`testNewRevisionBetweenOpening*` 和 `testSharedV5AndColdPDF*`。真机还需核对分屏、锁定、首笔、内存峰值和耗时。
 
 原草稿 [9cf97f3](https://github.com/duyufansh2008/Goodnotebility/commit/9cf97f341ff12952866d1b6eec6f304c529efd5e) 的分片写入实验在 Apple 运行时无法保证拆页重组后的原生笔迹字节一致。[当时的两项测试](https://github.com/duyufansh2008/Goodnotebility/actions/runs/50252183700) 走了只读回退。这次不引入该实验数据库或第二套写入、撤销和恢复流程。若要实现按页写入，还需证明整本笔序和未知字段无损，并验证跨页橡皮、套索、撤销、迟到笔迹与强制退出恢复。
