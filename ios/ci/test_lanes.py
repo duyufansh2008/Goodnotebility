@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from xctest_sources import source_map
+
 CI = Path(__file__).resolve().parent
 
 
@@ -73,10 +75,11 @@ exit "${BUILD_EXIT:-0}"''')
         self.assertIn("platform=iOS Simulator,id=preferred", args)
         selectors = [arg for arg in args if arg.startswith("-only-testing:")]
         self.assertEqual(len(set(selectors)), 8)
+        sources = source_map(CI.parent / "MilesWriteTests")
         for selector in selectors:
             target, suite, method = selector.removeprefix("-only-testing:").split("/")
             self.assertEqual(target, "MilesWriteTests")
-            self.assertIn(f"func {method}(", (CI.parent / target / f"{suite}.swift").read_text())
+            self.assertIn(f"func {method}(", sources[f"{suite}/{method}()"].read_text())
 
     def test_missing_tests_and_build_failure_cannot_turn_green(self):
         for count in ["0", "7"]:
@@ -150,7 +153,7 @@ sys.exit(int(os.environ["BUILD_EXIT"]))
 
     def test_live_ocr_not_part_of_the_release_gate(self):
         test = "testLivePaddleModelsAndVerifiedCacheReuse"
-        self.assertIn(f"func {test}(", (CI.parent / "MilesWriteTests/SearchTests.swift").read_text())
+        self.assertIn(f"func {test}(", source_map(CI.parent / "MilesWriteTests")[f"SearchTests/{test}()"].read_text())
         selector = f"MilesWriteTests/SearchTests/{test}"
         self.assertEqual(self.lane("full", PASSES="2").returncode, 0)
         full = self.trace.read_text()

@@ -6,10 +6,55 @@ import UniformTypeIdentifiers
 import WidgetKit
 import VisionKit
 
+/// The default index is used only to remove this app's legacy Spotlight items.
+@MainActor
+final class StudySpotlightProtection {
+    static let indexName = "bar.miles.MilesWrite.recent.protected"
+    static let protectedDomain = "bar.miles.MilesWrite.recent.protected"
+    private static let legacyDomain = "bar.miles.MilesWrite.recent"
+
+    private var journaledLegacyCleanup = false
+
+    static func owns(workspace: String, generation: UInt64, currentWorkspace: String,
+                     intendedWorkspace: String, currentGeneration: UInt64) -> Bool {
+        workspace == currentWorkspace && workspace == intendedWorkspace && generation == currentGeneration
+    }
+
+    static func titles(in notebooks: [Notebook]) -> [StudyAccess.Item] {
+        notebooks.filter { !$0.archived }.map { StudyAccess.Item(id: $0.id, title: $0.name) }
+    }
+
+    static func incrementalTitles(changed id: UUID, in notebooks: [Notebook],
+                                  allowed: Set<String>) -> [StudyAccess.Item]? {
+        guard let book = notebooks.first(where: { $0.id == id && !$0.archived }),
+              allowed.contains(StudyAccess.contentKey(book)) else { return nil }
+        return titles(in: notebooks)
+    }
+
+    static func generationOnly(previous: UInt64, current: UInt64, inputsChanged: Bool) -> Bool {
+        previous != current && !inputsChanged
+    }
+
+    func index<Index>(_ make: (String, FileProtectionType) -> Index) -> Index {
+        make(Self.indexName, .complete)
+    }
+
+    // Calls are serialized by StudyAccess. Repeat on each process launch so an
+    // older installed version cannot leave unprotected entries after an upgrade.
+    func prepareWrite(removingLegacy remove: @MainActor ([String]) async throws -> Void) async throws {
+        try Task.checkCancellation()
+        if !journaledLegacyCleanup {
+            // CoreSpotlight acknowledges the deletion request, not physical removal.
+            try await remove([Self.legacyDomain])
+            journaledLegacyCleanup = true
+        }
+        try Task.checkCancellation()
+    }
+}
+
 @MainActor
 final class StudyAccess: ObservableObject {
     static let shared = StudyAccess()
-    static let domain = "bar.miles.MilesWrite.recent"
     static let handoff = "bar.miles.MilesWrite.continue"
     static let group = "group.bar.miles.MilesWrite"
     enum Action {
@@ -96,6 +141,7 @@ final class StudyAccess: ObservableObject {
     private var requestWorkspace: String?
     @Published private var waitingForSave: UUID?
     private var indexing: Task<Void, Never>?
+    private let spotlightProtection = StudySpotlightProtection()
 
     var request: Request? { requests.first }
 
@@ -221,8 +267,9 @@ final class StudyAccess: ObservableObject {
     private var exposedHandwriting = false
 
     func update(_ books: [Item], spotlight: Bool, widget: Bool, workspace: String,
-                notebooks: [Notebook], changed: UUID? = nil, allowWidgetReuse: Bool = false) {
-        if changed == nil {
+                notebooks: [Notebook], spotlightAuthority: @escaping @MainActor ([Item]?) -> Bool,
+                changed: UUID? = nil, allowWidgetReuse: Bool = false, spotlightOnly: Bool = false) {
+        if changed == nil && !spotlightOnly {
             let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.group)
             publishRecent(books, enabled: widget, workspace: workspace, file: root?.appending(path: "Recent.json"),
                           allowReuse: allowWidgetReuse) { WidgetCenter.shared.reloadTimelines(ofKind: "StudyWidget") }
@@ -253,34 +300,58 @@ final class StudyAccess: ObservableObject {
             await previous?.value
             defer { if self.generation == token { self.indexing = nil } }
             guard !Task.isCancelled, authorization == self.permissionRevision else { return }
-            let index = CSSearchableIndex.default()
+            @MainActor func makeProtectedIndex() -> CSSearchableIndex {
+                spotlightProtection.index { name, protection in
+                    CSSearchableIndex(name: name, protectionClass: protection)
+                }
+            }
+            var activeIndex: CSSearchableIndex?
+            let domain = StudySpotlightProtection.protectedDomain
+            @MainActor func checkPublication(_ titles: [Item]? = nil) throws {
+                try Task.checkCancellation()
+                guard authorization == self.permissionRevision,
+                      self.contentKeys == selected, InkOptions.enabled == includeHandwriting,
+                      spotlightAuthority(titles) else { throw CancellationError() }
+            }
             do {
-                let reset = lastWorkspace != workspace || !spotlight || books.isEmpty ||
+                try await spotlightProtection.prepareWrite { domains in
+                    try await CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: domains)
+                }
+                guard authorization == self.permissionRevision else { return }
+                let index = makeProtectedIndex()
+                activeIndex = index
+                let requestedPublication = spotlight && !books.isEmpty && spotlightAuthority(nil)
+                let reset = lastWorkspace != workspace || !requestedPublication ||
                     !exposedKeys.isSubset(of: selected) || (exposedHandwriting && !includeHandwriting)
                 if reset {
-                    try await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain])
+                    try await index.deleteSearchableItems(withDomainIdentifiers: [domain])
+                    try Task.checkCancellation()
+                    guard authorization == self.permissionRevision else { return }
                     published.removeAll()
                     lastWorkspace = workspace
                     exposedKeys.removeAll()
                     exposedHandwriting = false
                 }
-                guard spotlight, !books.isEmpty else { return }
+                guard requestedPublication else { return }
+                try checkPublication()
                 let ids = Set(books.map(\.id))
                 let stale = published.keys.filter { !ids.contains($0) }
                 if !stale.isEmpty {
                     try await index.deleteSearchableItems(withIdentifiers: stale.map { SpotlightLink(owner: owner, bookID: $0).identifier })
+                    try Task.checkCancellation()
+                    guard authorization == self.permissionRevision else { return }
                     for id in stale { published[id] = nil }
                 }
                 let byID = Dictionary(uniqueKeysWithValues: notebooks.map { ($0.id, $0) })
                 var records = [CSSearchableItem]()
                 var updates = [UUID: String]()
                 for book in books {
-                    try Task.checkCancellation()
-                    guard authorization == self.permissionRevision else { return }
+                    try checkPublication()
                     guard changed == nil || reset || changed == book.id else { continue }
                     var text = ""
                     if let notebook = byID[book.id], selected.contains(Self.contentKey(notebook)) {
                         text = await BoardSearchIndex.shared.spotlightText(notebook, includeHandwriting: includeHandwriting)
+                        try checkPublication()
                     }
                     let digest = SearchStore.hash(Data((book.title + "\0" + text).utf8))
                     guard published[book.id] != digest else { continue }
@@ -294,19 +365,25 @@ final class StudyAccess: ObservableObject {
                     attributes.keywords = book.title.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
                         .prefix(12).map(String.init)
                     let link = SpotlightLink(owner: owner, bookID: book.id)
-                    records.append(CSSearchableItem(uniqueIdentifier: link.identifier, domainIdentifier: Self.domain,
+                    records.append(CSSearchableItem(uniqueIdentifier: link.identifier, domainIdentifier: domain,
                                                     attributeSet: attributes))
                 }
-                try Task.checkCancellation()
-                guard authorization == self.permissionRevision else { return }
+                // A title can be renamed or archived while an excerpt is loading,
+                // before SwiftUI starts the next serialized update.
+                try checkPublication(books)
                 if !records.isEmpty { try await index.indexSearchableItems(records) }
+                try checkPublication(books)
                 exposedKeys = selected
                 exposedHandwriting = includeHandwriting
                 published.merge(updates) { _, value in value }
             } catch {
                 lastWorkspace = nil
                 published.removeAll()
-                if !Task.isCancelled { try? await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain]) }
+                // Attempt protected-domain revocation even when the legacy request failed.
+                // No failure path indexes data on either service.
+                if !Task.isCancelled {
+                    try? await (activeIndex ?? makeProtectedIndex()).deleteSearchableItems(withDomainIdentifiers: [domain])
+                }
             }
         }
     }
@@ -408,7 +485,7 @@ struct StudyIndexing: ViewModifier {
     @AppStorage("studyRecent") private var recent = false
     @AppStorage("localOCR") private var ink = false
     @AppStorage("imageOCR") private var images = false
-    private struct StateKey: Equatable {
+    private struct IndexInputs: Equatable {
         let workspace: String
         let content: Set<String>
         let ink, images: Bool
@@ -416,23 +493,64 @@ struct StudyIndexing: ViewModifier {
         let spotlight: Bool
         let widget: Bool
     }
+
+    private struct StateKey: Equatable {
+        let inputs: IndexInputs
+        let generation: UInt64
+    }
+
+    private func spotlightAuthority(workspace: String, generation: UInt64) -> @MainActor ([StudyAccess.Item]?) -> Bool {
+        { [weak access, weak account, weak library] expectedTitles in
+            guard let access, let account, let library, access.ready, !account.workspaceLocked,
+                  library.workspaceIsReadable, UIApplication.shared.isProtectedDataAvailable,
+                  UserDefaults.standard.bool(forKey: "studySpotlight"),
+                  StudySpotlightProtection.owns(workspace: workspace, generation: generation,
+                                               currentWorkspace: library.workspace,
+                                               intendedWorkspace: account.intendedWorkspaceKey,
+                                               currentGeneration: account.generation) else { return false }
+            guard let expectedTitles else { return true }
+            return StudySpotlightProtection.titles(in: library.books) == expectedTitles
+        }
+    }
+
+    @MainActor private func refresh(spotlightOnly: Bool, allowWidgetReuse: Bool = false) {
+        let workspace = library.workspace, generation = account.generation, notebooks = library.books
+        let optedIntoSpotlight = spotlight, optedIntoWidget = recent
+        let enabled = access.ready && !account.workspaceLocked &&
+            (optedIntoSpotlight || (!spotlightOnly && optedIntoWidget))
+        let titles = enabled ? StudySpotlightProtection.titles(in: notebooks) : []
+        access.update(titles, spotlight: optedIntoSpotlight, widget: optedIntoWidget,
+                      workspace: workspace, notebooks: notebooks,
+                      spotlightAuthority: spotlightAuthority(workspace: workspace, generation: generation),
+                      allowWidgetReuse: allowWidgetReuse, spotlightOnly: spotlightOnly)
+    }
+
     func body(content: Content) -> some View {
         let enabled = access.ready && !account.workspaceLocked && (spotlight || recent)
-        let books = enabled ? library.books.filter { !$0.archived }.map {
-            StudyAccess.Item(id: $0.id, title: $0.name)
-        } : []
-        let key = StateKey(workspace: library.workspace, content: access.contentKeys, ink: ink, images: images, titles: books, spotlight: spotlight, widget: recent)
+        let titles = enabled ? StudySpotlightProtection.titles(in: library.books) : []
+        let inputs = IndexInputs(workspace: library.workspace, content: access.contentKeys,
+                                 ink: ink, images: images, titles: titles, spotlight: spotlight, widget: recent)
+        let key = StateKey(inputs: inputs, generation: account.generation)
         content.onChange(of: key, initial: true) { old, value in
-            // SwiftUI supplies the same pair on initial delivery; first appearance
-            // always republishes even if an earlier scene used this workspace.
-            access.update(value.titles, spotlight: value.spotlight, widget: value.widget,
-                          workspace: value.workspace, notebooks: library.books, allowWidgetReuse: old != value)
+            // Initial delivery supplies the same pair. As before, republish then;
+            // changes only to Spotlight's owner generation leave the widget alone.
+            let spotlightOnly = StudySpotlightProtection.generationOnly(previous: old.generation,
+                current: value.generation, inputsChanged: old.inputs != value.inputs)
+            refresh(spotlightOnly: spotlightOnly, allowWidgetReuse: old != value)
         }.onReceive(NotificationCenter.default.publisher(for: .studyContentChanged).receive(on: RunLoop.main)) { event in
-            guard spotlight, enabled, let id = event.object as? UUID,
-                  let book = library.books.first(where: { $0.id == id && !$0.archived }),
-                  access.contentKeys.contains(StudyAccess.contentKey(book)) else { return }
-            access.update(books, spotlight: spotlight, widget: recent, workspace: library.workspace,
-                          notebooks: library.books, changed: id)
+            // The notification has only a UUID and can arrive from an older render.
+            // Derive both titles and source documents from one live workspace.
+            let workspace = library.workspace, generation = account.generation, notebooks = library.books
+            let authorize = spotlightAuthority(workspace: workspace, generation: generation)
+            guard let id = event.object as? UUID, authorize(nil),
+                  let titles = StudySpotlightProtection.incrementalTitles(changed: id, in: notebooks,
+                                                                         allowed: access.contentKeys) else { return }
+            access.update(titles, spotlight: true, widget: recent, workspace: workspace,
+                          notebooks: notebooks, spotlightAuthority: authorize, changed: id, spotlightOnly: true)
+        }.onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
+                        .receive(on: RunLoop.main)) { _ in
+            // Retry after device unlock even if permissions and notebook titles did not change.
+            refresh(spotlightOnly: true)
         }
     }
 }
@@ -531,6 +649,7 @@ extension WritingDesk {
         guard access.ready, !busy, board.issue == nil, library.problem == nil, !board.voice.locked,
               canLeaveDesk, library.current.id == book.id, let request = access.request,
               access.canDispatchRequest(id: request.id, workspace: workspace, boardSaved: saved) else { return nil }
+        if case .questions = request.action, !canBeginQuestionPlaybackCover { return nil }
         return SystemRequestKey(id: request.id, workspace: workspace, canvas: library.canvasID, saved: saved)
     }
 
@@ -584,6 +703,7 @@ extension WritingDesk {
             panel = .scanner
         case .library: showLibrary = true
         case .questions:
+            guard beginQuestionPlaybackCover() else { return }
             showLibrary = false
             questionSeed = nil
             showQuestions = true

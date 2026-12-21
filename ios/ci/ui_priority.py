@@ -9,6 +9,7 @@ import time
 
 from native_slot import ROOT
 from offline_gate import oid
+from xctest_sources import suite_name
 
 UI = "MilesWriteUITests/"
 PAPER_TEXT = UI + "SettingsNavigationTests/testCanvasTextCommitsAndUndoesFromPaper"
@@ -20,7 +21,7 @@ FAILED = re.compile(r"Test Case '-\[(MilesWriteUITests)\.(\w+) (test\w+)\]' fail
 
 def affected(suite, source, diff):
     # Use the current side of zero-context hunks, including zero-width deletions.
-    # The repository inventory already requires one XCTestCase per file.
+    # Each file with tests has exactly one owning suite in the inventory.
     spans = []
     for line in diff.splitlines():
         if match := HUNK.match(line):
@@ -42,12 +43,22 @@ def affected(suite, source, diff):
 def changed(base):
     root = Path(__file__).resolve().parents[1]
     result = set()
+    compare = ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames"]
+    revisions = [oid(base), "HEAD", "--"]
+    # A feature split should cost a hunk lookup only for changed sources.
+    names = subprocess.check_output(
+        [*compare, "--relative", "--name-only", "--diff-filter=AM", "-z", *revisions, UI],
+        cwd=root, timeout=10)
+    changed_paths = set(os.fsdecode(names).split("\0"))
     for path in (root / UI).rglob("*.swift"):
+        if path.relative_to(root).as_posix() not in changed_paths:
+            continue
+        suite = suite_name(path.relative_to(root / UI))
+        if not suite:
+            continue
         diff = subprocess.check_output(
-            ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0",
-             oid(base), "HEAD", "--", str(path)], cwd=root, text=True, timeout=10)
-        if diff:
-            result.update(affected(path.stem, path.read_text(), diff))
+            [*compare, "-U0", *revisions, str(path)], cwd=root, text=True, timeout=10)
+        result.update(affected(suite, path.read_text(), diff))
     return result
 
 

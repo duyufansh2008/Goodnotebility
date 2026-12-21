@@ -206,41 +206,44 @@ extension WritingDesk {
                 LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
             }
             contextualControls(layout)
-            if collectedQuestion == nil, let studyReturn, !editorBusy {
-                HStack(spacing: 4) {
-                    switch studyReturn {
-                    case .question(let id):
-                        Button("返回刚才的题卡", systemImage: "arrow.uturn.backward") {
-                            openFullQuestions { questionResume = id; showQuestions = true; self.studyReturn = nil }
+            QuestionPlaybackChoices(voice: board.voice, pages: board.pages, visible: acceptsQuestionPlayback,
+                                    work: layout.work, choose: chooseQuestionPlayback) {
+                if collectedQuestion == nil, let studyReturn, !editorBusy {
+                    HStack(spacing: 4) {
+                        switch studyReturn {
+                        case .question(let id):
+                            Button("返回刚才的题卡", systemImage: "arrow.uturn.backward") {
+                                openFullQuestions { questionResume = id; showQuestions = true; self.studyReturn = nil }
+                            }
+                        case .search(let resume):
+                            Button("返回搜索结果", systemImage: "magnifyingglass") {
+                                searchResume = resume
+                                panel = .search
+                                self.studyReturn = nil
+                            }
                         }
-                    case .search(let resume):
-                        Button("返回搜索结果", systemImage: "magnifyingglass") {
-                            searchResume = resume
-                            panel = .search
-                            self.studyReturn = nil
-                        }
-                    }
-                    Button("关闭返回提示", systemImage: "xmark") { self.studyReturn = nil }
-                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                }.buttonStyle(.bordered).padding(5).deskMaterial()
-                 .frame(maxWidth: max(1, layout.workWidth - 12))
-                 .position(x: layout.workCenter, y: layout.work.minY + 76)
-            } else if collectedQuestion != nil, !editorBusy {
-                HStack(spacing: 6) {
-                    Label("已收录", systemImage: "checkmark.circle").font(.footnote)
-                    Button("查看") {
-                        openFullQuestions {
-                            questionResume = collectedQuestion?.id
-                            collectedQuestion = nil
-                            showQuestions = true
-                        }
-                    }.frame(minHeight: 44)
-                    Button("撤销") { undoSelectionCollection() }.frame(minHeight: 44).disabled(collectingQuestion)
-                    Button { collectedQuestion = nil } label: {
-                        Image(systemName: "xmark").frame(width: 44, height: 44)
-                    }.accessibilityLabel("关闭收录提示")
-                }.buttonStyle(.bordered).padding(4).deskMaterial()
-                 .position(x: layout.work.midX, y: layout.work.minY + 76)
+                        Button("关闭返回提示", systemImage: "xmark") { self.studyReturn = nil }
+                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                    }.buttonStyle(.bordered).padding(5).deskMaterial()
+                     .frame(maxWidth: max(1, layout.workWidth - 12))
+                     .position(x: layout.workCenter, y: layout.work.minY + 76)
+                } else if collectedQuestion != nil, !editorBusy {
+                    HStack(spacing: 6) {
+                        Label("已收录", systemImage: "checkmark.circle").font(.footnote)
+                        Button("查看") {
+                            openFullQuestions {
+                                questionResume = collectedQuestion?.id
+                                collectedQuestion = nil
+                                showQuestions = true
+                            }
+                        }.frame(minHeight: 44)
+                        Button("撤销") { undoSelectionCollection() }.frame(minHeight: 44).disabled(collectingQuestion)
+                        Button { collectedQuestion = nil } label: {
+                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                        }.accessibilityLabel("关闭收录提示")
+                    }.buttonStyle(.bordered).padding(4).deskMaterial()
+                     .position(x: layout.work.midX, y: layout.work.minY + 76)
+                }
             }
             if meter && !filesOpen && !board.palette {
                 CanvasFrameBadge(meter: board.meter, zoom: board.zoomPercent)
@@ -272,8 +275,7 @@ extension WritingDesk {
     @ViewBuilder private func navigationControls(_ layout: DeskLayout) -> some View {
         HStack(spacing: 8) {
             Button {
-                closePopups()
-                if saveCurrent() { showLibrary = true }
+                if saveCurrentBeforeNotebookDeparture(closeMenus: closePopups) { showLibrary = true }
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
             }.accessibilityLabel("返回书架").accessibilityIdentifier("go-home")
@@ -457,7 +459,9 @@ extension WritingDesk {
         Menu {
             ForEach(library.books.filter { !$0.archived }) { other in
                 Button {
-                    if saveCurrent() { perform { try library.open(other) } }
+                    let leavesNotebook = other.id != book.id || other.directory != book.directory
+                    let saved = leavesNotebook ? saveCurrentBeforeNotebookDeparture(to: other) : saveCurrent()
+                    if saved { perform { try library.open(other) } }
                 } label: {
                     if other.id == book.id { Label(other.name, systemImage: "checkmark") }
                     else { Text(verbatim: other.name) }
@@ -1293,5 +1297,83 @@ private struct FailedNotebookSaveActions: View {
         .alert("恢复副本", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好") { failure = nil }
         } message: { Text(verbatim: failure ?? "") }
+    }
+}
+
+private struct QuestionPlaybackChoices<Fallback: View>: View {
+    @ObservedObject var voice: RecordingSession
+    let pages: NotePages?
+    let visible: Bool
+    let work: CGRect
+    let choose: (QuestionPlaybackOffer, QuestionPlaybackOffer.Candidate) -> Void
+    let fallback: () -> Fallback
+
+    init(voice: RecordingSession, pages: NotePages?, visible: Bool, work: CGRect,
+         choose: @escaping (QuestionPlaybackOffer, QuestionPlaybackOffer.Candidate) -> Void,
+         @ViewBuilder fallback: @escaping () -> Fallback) {
+        self.voice = voice
+        self.pages = pages
+        self.visible = visible
+        self.work = work
+        self.choose = choose
+        self.fallback = fallback
+    }
+
+    var body: some View {
+        if visible, !voice.locked, !voice.expanded, !voice.settings, voice.error.isEmpty,
+           let offer = voice.questionPlaybackOffer {
+            let width = min(340, max(1, work.width - 12))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { title; Spacer(minLength: 0); cancel(offer.id) }
+                        VStack(alignment: .leading, spacing: 2) { title; cancel(offer.id) }
+                    }
+                    ForEach(offer.options) { option in
+                        Button { choose(offer, option) } label: {
+                            rowLabel(option)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(option.title.isEmpty ? Text("录音") : Text(verbatim: option.title))
+                        .accessibilityValue(accessiblePosition(option))
+                        .accessibilityIdentifier("question-playback-" + option.id)
+                    }
+                }
+                .padding(10)
+            }
+            .frame(width: width, height: min(244, max(44, work.height - 64)))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .offset(x: work.midX - width / 2, y: work.minY + 48)
+            .accessibilityIdentifier("question-playback-choices")
+        } else { fallback() }
+    }
+
+    private var title: some View {
+        Text("选择这道题的录音").font(.headline).accessibilityAddTraits(.isHeader)
+    }
+
+    private func cancel(_ nonce: UUID) -> some View {
+        Button("取消") { voice.cancelQuestionPlayback(nonce: nonce) }.frame(minWidth: 44, minHeight: 44)
+    }
+
+    private func accessiblePosition(_ option: QuestionPlaybackOffer.Candidate) -> Text {
+        let ordinal = Text("画板第 \(option.ordinal) 段 · \(Recording.clock(option.anchorTime))")
+        if let page = pages?.ownedSheetIndex(for: option.frame) {
+            return ordinal + Text(verbatim: ", ") + Text("第 \(page + 1) 页")
+        }
+        return ordinal
+    }
+
+    @ViewBuilder private func rowLabel(_ option: QuestionPlaybackOffer.Candidate) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if option.title.isEmpty { Text("录音") }
+            else { Text(verbatim: option.title) }
+            Text("画板第 \(option.ordinal) 段 · \(Recording.clock(option.anchorTime))")
+                .font(.caption).foregroundStyle(.secondary)
+            if let page = pages?.ownedSheetIndex(for: option.frame) {
+                Text("第 \(page + 1) 页").font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }

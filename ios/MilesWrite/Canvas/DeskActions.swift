@@ -237,14 +237,78 @@ struct DeskPDFPageInsertion {
     }
 }
 
+struct RecordingNotebookLeaveIntent: Equatable {
+    let book: UUID
+    let directory: URL
+    let workspace: String
+    let generation: UInt64
+    let canvas: String
+    let take: String
+
+    enum Decision: Equatable { case proceed, stale, capacity }
+
+    func decision(current: Self?, count: Int, limit: Int, hasVisibleAppendTarget: Bool) -> Decision {
+        guard let current, self == current else { return .stale }
+        return count >= limit && !hasVisibleAppendTarget ? .capacity : .proceed
+    }
+}
+
 extension WritingDesk {
     func perform(_ action: () throws -> Void) {
         do { try action() } catch { board.issue = error.localizedDescription }
     }
 
+    func saveCurrentBeforeNotebookDeparture(to destination: Notebook? = nil, closeMenus: () -> Void = {}) -> Bool {
+        let ordinary = !book.store.practiceLayout
+        let take = ordinary ? board.voice.activeTakeForControls : nil
+        let intent = take.flatMap { recordingLeaveIntent(for: $0, to: destination) }
+        guard !ordinary || !board.voice.capturing || intent != nil else { return false }
+        closeMenus()
+        return saveCurrent(beforeFinishingRecording: {
+            guard ordinary else { return true }
+            guard let take else { return !board.voice.capturing }
+            guard let intent, let current = recordingLeaveIntent(for: take, to: destination) else { return false }
+            // Finalization appends only to a block in the live view, not one hidden by Focus.
+            let hasVisibleAppendTarget = !board.voice.isCapturing(take) && board.blocks.contains {
+                $0.kind == .recording && $0.recording != nil && board.voice.isCapturing($0.id)
+            }
+            switch intent.decision(current: current, count: board.allBlocks.count, limit: book.store.blockLimit,
+                                   hasVisibleAppendTarget: hasVisibleAppendTarget) {
+            case .proceed: return true
+            case .stale: return false
+            case .capacity:
+                // Leave the take as it is. An existing checkpoint failure still takes precedence.
+                board.issue = board.status == .failed ? board.saveFailure.guidance :
+                    String(localized: "画板对象已满，录音尚未结束。请先腾出一个对象位置，或在工具栏点「结束录音」，再决定是否离开。")
+                return false
+            }
+        })
+    }
+
+    private func recordingLeaveIntent(for take: String, to destination: Notebook?) -> RecordingNotebookLeaveIntent? {
+        guard !take.isEmpty, board.voice.activeTakeForControls == take, activeRecordingScene,
+              let generation = inlineSheetOwnerGeneration, generation == account.generation,
+              library.workspaceIsReadable, library.current.id == book.id,
+              library.current.directory == book.directory, !library.current.archived else { return nil }
+        if let destination {
+            guard !destination.archived, destination.directory == book.directory,
+                  library.books.contains(where: {
+                      $0.id == destination.id && $0.directory == destination.directory &&
+                          $0.filename == destination.filename && !$0.archived
+                  }) else { return nil }
+        }
+        return .init(book: book.id, directory: book.directory, workspace: library.workspace,
+                     generation: generation, canvas: library.canvasID, take: take)
+    }
+
     func saveCurrent() -> Bool {
+        saveCurrent(beforeFinishingRecording: { true })
+    }
+
+    private func saveCurrent(beforeFinishingRecording: () -> Bool) -> Bool {
         guard !board.committingNotebookEdit else { return false }
         board.finishCanvasText()
+        guard beforeFinishingRecording() else { return false }
         board.voice.cancelPendingStart()
         board.voice.finish()
         guard board.ready else { return canLeaveDesk }
@@ -346,9 +410,31 @@ extension WritingDesk {
         try library.create(scene, title: name)
     }
 
-    func navigate(_ target: Destination) {
+    func chooseQuestionPlayback(_ offer: QuestionPlaybackOffer, _ option: QuestionPlaybackOffer.Candidate) {
+        guard board.voice.questionPlaybackOffer?.id == offer.id else { return }
+        guard acceptsQuestionPlayback, let scope = questionPlaybackScope, scope == offer.scope else {
+            board.voice.cancelQuestionPlayback(nonce: offer.id)
+            return
+        }
+        if !board.voice.chooseQuestionPlayback(nonce: offer.id, option: option, scope: scope) {
+            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+        }
+    }
+
+    func navigate(_ target: Destination, questionPlayback scope: QuestionPlaybackScope? = nil) {
+        board.voice.cancelQuestionPlayback()
+        if target.reviewInk {
+            guard let scope, questionPlaybackScope == scope, acceptsQuestionPlayback else { return }
+            let source = target.block.flatMap { id in board.allBlocks.first(where: { $0.id == id }) }
+            if target.block != source?.id || target.bounds == nil ||
+                (target.pageCoordinates && (source?.kind != .pdf || source?.data == nil || target.page == nil)) {
+                board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                return
+            }
+        }
         if board.isFocused && (target.reviewInk || !board.blocks.contains(where: { $0.id == target.block })) {
             board.exitFocus()
+            if target.reviewInk && board.isFocused { return }
         }
         if let formula = target.graphFormula {
             guard !account.workspaceLocked, library.current.id == book.id, library.current.directory == book.directory,
@@ -388,8 +474,13 @@ extension WritingDesk {
             } else { world = bounds }
             board.go(to: CGPoint(x: world.midX, y: world.midY), animated: false)
             board.highlightSearch(world)
-            if target.reviewInk && !board.voice.reviewInk(in: world) {
-                board.issue = String(localized: "无法确定对应录音，已定位到原题。")
+            if target.reviewInk {
+                guard let scope, questionPlaybackScope == scope, acceptsQuestionPlayback,
+                      let anchor = QuestionPlaybackAnchor(target: target, source: source), anchor.world == world,
+                      board.voice.reviewInk(at: anchor, scope: scope) else {
+                    board.issue = String(localized: "无法确定对应录音，已定位到原题。")
+                    return
+                }
             }
             return
         }
@@ -630,10 +721,18 @@ extension WritingDesk {
         }
     }
 
-    func stageDocument(_ candidate: Documents.ImportCandidate) throws {
+    func stageDocument(_ candidate: Documents.ImportCandidate, picker: DeskFileImportSelection? = nil) throws {
         discardPendingPDFPages()
         let item = candidate.block
         guard item.kind == .pdf else { staged = item; return }
+        if let picker {
+            switch try picker.insertToolbarSinglePDF(candidate, into: board, current: backupContext,
+                                                     canvas: library.canvasID, writerGeneration: openingOwner()) {
+            case .useExistingPlacement: break
+            case .inserted: return
+            case .retry: showFileImportRetry(); return
+            }
+        }
         if board.pages != nil && Documents.pageCount(item) <= 1 {
             guard try board.insertPages([NotePages.singleImportPage(item)]) else {
                 showFileImportRetry()
@@ -783,11 +882,16 @@ extension WritingDesk {
     }
 
     func beginDeskFileImport() {
+        beginDeskFileImport(fromPageToolbar: false)
+    }
+
+    func beginDeskFileImport(fromPageToolbar: Bool) {
         guard panel == nil, fileImportSelection == nil, fileImportJob == nil, !busy, !showLibrary,
               library.current.id == book.id, library.current.directory == book.directory,
               !account.workspaceLocked else { return }
+        let origin: DeskFileImportSelection.Origin = fromPageToolbar ? .pageToolbar(board.pdfInsertionPage) : .ordinary
         filesOpen = false
-        fileImportSelection = DeskFileImportSelection(context: backupContext, canvas: library.canvasID)
+        fileImportSelection = DeskFileImportSelection(context: backupContext, canvas: library.canvasID, origin: origin)
         panel = .importFile
     }
 
@@ -923,7 +1027,7 @@ extension WritingDesk {
                         let insertsPage = file.kind == .pdf && board.pages != nil && Documents.pageCount(file) == 1
                         guard board.ready, !insertsPage || board.canEditPages else { showFileImportRetry(); return }
                     }
-                    try stageDocument(candidate)
+                    try stageDocument(candidate, picker: picker)
                 }
             } catch {
                 if canFinishFileImport(picker, context: context) {

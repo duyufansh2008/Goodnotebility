@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Check the native test-plan partition from source, without an SDK or simulator."""
+import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 from xml.etree import ElementTree as ET
+
+from xctest_sources import first_splits, source_map, suite_files
 
 IOS = Path(__file__).resolve().parents[1]
 PROJECT = IOS / "MilesWrite.xcodeproj"
@@ -19,21 +24,7 @@ def require(condition, message):
 
 
 def inventory(bundle):
-    # Repository convention: one XCTestCase per source file, optionally with
-    # extensions. Fail visibly if the source shape changes rather than guessing.
-    methods = set()
-    for source in sorted((IOS / bundle).rglob("*.swift")):
-        body = source.read_text()
-        cases = re.findall(r"(?m)^\s*(?:final\s+)?class\s+(\w+)\s*:\s*XCTestCase\b", body)
-        tests = re.findall(r"(?m)^\s*(?:@\w+\s+)*func\s+(test\w+)\s*\(\s*\)", body)
-        if not tests:
-            continue
-        require(cases == [source.stem], f"Inventory needs an explicit suite mapping: {source}")
-        selectors = {f"{cases[0]}/{test}()" for test in tests}
-        require(len(tests) == len(selectors) and not methods & selectors, f"Duplicate case: {source}")
-        methods.update(selectors)
-    require(methods, f"No tests found in {bundle}")
-    return methods
+    return set(source_map(IOS / bundle))
 
 
 def expand(selectors, inventory):
@@ -88,7 +79,7 @@ def partitions():
                 require(all(re.fullmatch(r"\w+/test\w+\(\)", s) for s in selectors),
                         "Parallel Core requires explicit audited methods, never whole/new suites")
                 for suite in {s.split("/")[0] for s in selectors}:
-                    text = (IOS / bundle / f"{suite}.swift").read_text()
+                    text = "\n".join(path.read_text() for path in suite_files(IOS / bundle, suite))
                     require(not re.search(r"\bfunc\s+(?:setUp|tearDown)(?:WithError)?\s*\(", text),
                             f"Recheck parallel safety: {suite} now has a shared fixture lifecycle")
             expected_skips.update(selectors)
@@ -112,8 +103,36 @@ def partitions():
     return parts
 
 
+def check_migrations(base):
+    # The PR's native plan runs in a depth-two checkout. Inspect blobs only.
+    require(re.fullmatch(r"[0-9a-f]{40}", base), "Invalid test migration base")
+    bundles = ("MilesWriteTests", "MilesWriteUITests")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=IOS.parent, timeout=15).decode()
+
+    raw = git("ls-tree", "--name-only", "-rz", base, "--", *(f"ios/{bundle}" for bundle in bundles))
+    previous = {IOS.parent / path for path in raw.split("\0") if path.endswith(".swift")}
+    for bundle in bundles:
+        rows = first_splits(IOS / bundle, previous, lambda path: git("show", f"{base}:{path.relative_to(IOS.parent)}"))
+        for suite, total, moved, assertions in rows:
+            print(f"{bundle}/{suite}.swift -> {suite}/: moved {moved}/{total} methods, "
+                  f"retained all selectors and {assertions} assertion lines")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sources", action="store_true", help="Print the current XCTest selector to source map")
+    args = parser.parse_args()
     parts = partitions()
+    if args.sources:
+        paths = {f"{bundle}/{selector.removesuffix('()')}": str(path.relative_to(IOS.parent))
+                 for bundle in ("MilesWriteTests", "MilesWriteUITests")
+                 for selector, path in source_map(IOS / bundle).items()}
+        print(json.dumps(paths, indent=2, sort_keys=True))
+        return
+    if os.getenv("GITHUB_EVENT_NAME") == "pull_request" and os.getenv("PR_BASE_SHA"):
+        check_migrations(os.environ["PR_BASE_SHA"])
     amounts = {name: len(parts[name.lower()]["expected"]) for name in PLANS}
     print("Static focused plan selection: " + ", ".join(f"{k}={v}" for k, v in amounts.items()))
     print(f"{sum(amounts.values())} unique offline cases, 1 opt-in live OCR case excluded (not executed).")

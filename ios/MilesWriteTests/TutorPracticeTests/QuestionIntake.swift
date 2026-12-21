@@ -1,0 +1,356 @@
+import PencilKit
+import SQLite3
+import UIKit
+import XCTest
+@testable import MilesWrite
+
+extension TutorPracticeTests {
+    @MainActor
+    func testQuestionCropUsesViewportCoordinates() throws {
+        let viewport = CGRect(x: 220, y: 330, width: 400, height: 300)
+        let ink = CGRect(x: 300, y: 450, width: 100, height: 40)
+        let crop = try XCTUnwrap(TutorFocus.region(ink, in: viewport, above: 0.5, sides: 0, below: 0))
+        XCTAssertEqual(crop, CGRect(x: 300, y: 390, width: 100, height: 100))
+        XCTAssertNil(TutorFocus.region(ink, in: viewport, above: 2, sides: 0, below: 0))
+        XCTAssertNil(TutorFocus.region(ink, in: viewport.offsetBy(dx: 200, dy: 0), above: 0, sides: 0, below: 0))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let raw = UIGraphicsImageRenderer(size: viewport.size, format: format).image { _ in }
+        let image = try XCTUnwrap(TutorFocus.cropped(raw, viewport: viewport, region: crop))
+        XCTAssertEqual(image.size, CGSize(width: 200, height: 200))
+    }
+
+    func testQuestionSignalsAndConsent() throws {
+        let book = UUID()
+        let prompt = "1. 计算 -2 + 4\n2. 计算 2 + 4"
+        let answer = "原题：计算 -2 + 4\n知识点：负号\n错因：丢了负号\n订正：2"
+        var turn = TutorTurn(question: prompt, answer: answer, sources: [], output: nil)
+        let questions = QuestionIntake.events(turn, book: book)
+        XCTAssertEqual(questions.count, 2)
+        XCTAssertNotEqual(questions[0].card.fingerprint, questions[1].card.fingerprint)
+        XCTAssertTrue(questions.allSatisfy { $0.card.state == .studying })
+        turn.excludeFromPractice = true
+        XCTAssertTrue(QuestionIntake.events(turn, book: book).isEmpty)
+        let checked = TutorTurn(question: "我的答案是 6，帮我批改", answer: answer, sources: [], output: nil)
+        XCTAssertEqual(QuestionIntake.events(checked, book: book).first?.card.state, .wrong)
+        let privateTurn = TutorTurn(question: "如何联系 user@example.org？", answer: "", sources: [], output: nil)
+        XCTAssertTrue(QuestionIntake.events(privateTurn, book: book).isEmpty)
+        let ref = TutorReference(blockID: "file", page: 5, label: "PDF")
+        let cited = TutorTurn(question: "求导数", answer: "原题：求导数", sources: [], output: nil, references: [ref])
+        XCTAssertEqual(QuestionIntake.events(cited, book: book).first?.card.origin.page, 5)
+        let unchanged = BoardBlock(kind: .text, text: "求导数")
+        var moved = unchanged
+        moved.frame.origin.x += 120
+        XCTAssertFalse(QuestionIntake.changed(from: unchanged, to: moved))
+        XCTAssertTrue(QuestionIntake.changed(from: nil, to: moved))
+        moved.text += "？"
+        XCTAssertTrue(QuestionIntake.changed(from: unchanged, to: moved))
+    }
+
+    func testSameProblemReconcilesDraftPhotosAndStudentWork() async throws {
+        let base = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = TutorMistakeStore(root: base)
+        let scope = UUID().uuidString, book = UUID()
+        let original = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "计算 -2 + 4？",
+                                    reason: "", solution: "", outcome: .unanswered)
+        try await store.change(scope, previous: nil, new: original)
+        let page = QuestionPicture(data: Data([1, 2]), kind: .pdf, page: 6)
+        let work = QuestionPicture(data: Data([3, 4]), kind: .capture)
+        var turns = [TutorTurn]()
+        for value in [5, 6] {
+            let draft = TutorTurn(question: "我做的对吗？", answer: "", sources: [], output: nil)
+            try await store.pending(draft, in: scope, book: book, prior: nil)
+            let response = "**原题：** 计算 −2+4\n手写提取：\n-2+4\n=\(value)\n错因：丢了负号\n订正：2"
+            let turn = TutorTurn(id: draft.id, question: draft.question, answer: response, sources: [], output: nil)
+            turns.append(turn)
+            for _ in 0..<2 {
+                try await store.intake(turn, in: scope, book: book, prior: nil, useMemory: false, pictures: [page, work])
+            }
+        }
+        let saved = try await store.read(scope)
+        XCTAssertEqual(saved.map(\.id), [original.id])
+        let result = try XCTUnwrap(saved.first)
+        XCTAssertEqual(result.attempts?.map(\.response), ["-2+4\n=5", "-2+4\n=6"])
+        XCTAssertEqual(result.reason, "丢了负号")
+        XCTAssertEqual(result.state, .wrong)
+        let pictures = try await store.pictures(scope, id: result.id)
+        XCTAssertEqual(pictures, [page, work])
+        let preview = try await store.picture(scope, id: result.id)
+        XCTAssertEqual(preview, page.data)
+        let faces = try await store.previews(scope)
+        XCTAssertNil(faces.first?.extractedWork)
+        let positive = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "计算 2+4", reason: "", solution: "6")
+        try await store.change(scope, previous: nil, new: positive, photo: page)
+        try await store.change(scope, previous: result, new: nil)
+        try await store.importThread(TutorThread(turns: turns), book: book, scope: scope)
+        let kept = try await store.read(scope)
+        XCTAssertEqual(kept.map(\.id), [positive.id])
+        let shared = try await store.pictures(scope, id: positive.id)
+        XCTAssertEqual(shared, [page])
+        let deleted = try await store.pictures(scope, id: result.id)
+        XCTAssertTrue(deleted.isEmpty)
+        let deletedPreview = try await store.picture(scope, id: result.id)
+        XCTAssertNil(deletedPreview)
+    }
+
+    func testMultiProblemFeedbackAndTypedAnswersStaySeparate() {
+        let book = UUID()
+        let reply = "原题：计算 2+3\n手写提取：4\n错因：少加了 1\n订正：5\n原题：计算 8+10\n手写提取：18"
+        let turn = TutorTurn(question: "我的答案对吗？", answer: reply, sources: ["PDF"], output: nil)
+        let cards = QuestionIntake.events(turn, book: book).map(\.card)
+        XCTAssertEqual(cards.map(\.reason), ["少加了 1", ""])
+        XCTAssertEqual(cards.map(\.attempt), ["4", "18"])
+        XCTAssertEqual(cards.map(\.solution), ["5", ""])
+        let check = TutorTurn(question: "我的答案对吗？", answer: "原题：计算 1+3", sources: [], output: nil)
+        XCTAssertEqual(QuestionIntake.events(check, book: book).first?.card.attempt, "")
+        let typed = TutorTurn(question: "我的答案是 -6，帮我批改", answer: "原题：计算 1+3", sources: [], output: nil)
+        XCTAssertEqual(QuestionIntake.events(typed, book: book).first?.card.attempt, "-6")
+    }
+
+    func testIndependentSolutionsWithoutStudentErrors() {
+        let reply = "Original problem: 2 + 2\n**Solution:** 4\nOriginal problem: 3 + 4\nSolution:\n7"
+        let turn = TutorTurn(question: "解答这两道题", answer: reply, sources: ["PDF"], output: nil)
+        let cards = QuestionIntake.events(turn, book: UUID()).map(\.card)
+        XCTAssertEqual(cards.map(\.solution), ["4", "7"])
+        XCTAssertTrue(cards.allSatisfy { $0.reason.isEmpty && $0.attempt.isEmpty })
+    }
+
+    func testStudentWorkStopsBeforeTutorSolution() {
+        for title in ["Solution:", "**Solution:**", "解析：", "答案："] {
+            let result = QuestionExtraction.parse("Student work: x = 1\n" + title + "\nx = 2")
+            XCTAssertEqual(result.first?.work, "x = 1")
+        }
+        for prompt in ["这题 x=2 对吗？", "请帮我解答这道题？"] {
+            let turn = TutorTurn(question: prompt, answer: "请补充题干", sources: ["PDF"], output: nil)
+            XCTAssertTrue(QuestionIntake.events(turn, book: UUID()).first?.card.needsEvidence == true)
+        }
+    }
+
+    func testAmbiguousQuestionNeedsMatchingImage() async throws {
+        let base = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = TutorMistakeStore(root: base)
+        let scope = UUID().uuidString, book = UUID()
+        for byte: UInt8 in [1, 2, 2] {
+            let turn = TutorTurn(question: "我做的对吗？", answer: "请补充题干", sources: [], output: nil)
+            try await store.intake(turn, in: scope, book: book, prior: nil, useMemory: false,
+                                   pictures: [QuestionPicture(data: Data([byte]), kind: .photo)])
+        }
+        let cards = try await store.read(scope)
+        XCTAssertEqual(cards.count, 2)
+        XCTAssertTrue(cards.allSatisfy { $0.attempt.isEmpty && $0.reason.isEmpty })
+    }
+
+    @MainActor
+    func testCenterFirstStrokeUsesTimeAndTransform() {
+        func stroke(_ seconds: Double, _ x: CGFloat) -> PKStroke {
+            let samples = [x, x + 1].map {
+                PKStrokePoint(location: CGPoint(x: $0, y: 42), timeOffset: 0,
+                              size: CGSize(width: 2, height: 2), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+            }
+            let path = PKStrokePath(controlPoints: samples, creationDate: Date(timeIntervalSinceReferenceDate: seconds))
+            return PKStroke(ink: PKInk(.pen, color: .black), path: path,
+                            transform: CGAffineTransform(translationX: 10, y: 20))
+        }
+        XCTAssertNil(CanvasController.firstInkPoint([]))
+        var erased = stroke(0, 10)
+        erased.mask = UIBezierPath(rect: CGRect(x: 200, y: 200, width: 10, height: 10))
+        XCTAssertEqual(CanvasController.firstInkPoint([erased, stroke(5, 100)]), CGPoint(x: 110, y: 62))
+        let point = CanvasController.firstInkPoint([stroke(5, 100), stroke(1, 25)])
+        XCTAssertEqual(point, CGPoint(x: 35, y: 62))
+    }
+
+    func testPracticeReadImagesOnlyCarryTheSelectedImageAndPDFReadsInOrder() {
+        let items = [BoardBlock(kind: .image), BoardBlock(kind: .text), BoardBlock(kind: .pdf)]
+        let reads: [TutorJSON] = [
+            ["ref": 3, "image": "pdf-page", "page": 4, "text": "unneeded"],
+            ["ref": 2, "image": "unselected"],
+            ["ref": Int.min, "image": "invalid"],
+            ["ref": 4, "image": "out-of-range"],
+            ["ref": 3, "text": "text only"],
+            ["ref": 1, "image": "photo", "page": 99],
+            ["ref": 3, "image": "pdf-without-page"],
+            ["ref": 1, "image": "photo"]
+        ]
+        let projected = QuestionIntake.readImages(reads, items: items)
+        XCTAssertEqual(projected.map(\.url), ["pdf-page", "photo", "pdf-without-page", "photo"])
+        XCTAssertEqual(projected.map(\.pdfPage), [4, nil, nil, nil])
+    }
+
+    func testQuestionTaskBadgesMatchTheVisibleFilterAtOneInstant() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let book = UUID()
+        var unanswered = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "求 2+3", reason: "",
+                                     solution: "5", outcome: .unanswered)
+        unanswered.due = now
+        var due = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "求 4−7", reason: "Sign error",
+                               solution: "−3", outcome: .wrong)
+        due.due = now.addingTimeInterval(-60)
+        var future = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "求 3×4", reason: "",
+                                  solution: "12", outcome: .correct)
+        future.due = now.addingTimeInterval(60)
+        future.starred = true
+        var studying = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "求 10÷2", reason: "",
+                                    solution: "5", outcome: .studying)
+        studying.due = now.addingTimeInterval(60)
+        var corrected = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "求 5+2", reason: "",
+                                     solution: "7", outcome: .corrected)
+        corrected.previouslyWrong = true
+        corrected.due = now.addingTimeInterval(60)
+        var mastered = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "求 7−6", reason: "",
+                                    solution: "1", outcome: .mastered)
+        mastered.due = now.addingTimeInterval(60)
+        var check = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "求 9−2", reason: "",
+                                 solution: "", outcome: .check)
+        check.due = now
+        var screened = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "x²+1", reason: "",
+                                    solution: "", outcome: .check, source: QuestionSource(book: book))
+        screened.due = now.addingTimeInterval(-60)
+        let cards = [unanswered, screened, due, future, check, studying, corrected, mastered]
+        let expected: [QuestionFilter: [UUID]] = [
+            .all: [unanswered.id, due.id, future.id, check.id, studying.id, corrected.id, mastered.id],
+            .wrong: [due.id], .check: [check.id], .unanswered: [unanswered.id], .learning: [studying.id],
+            .corrected: [corrected.id], .correct: [future.id], .mastered: [mastered.id], .starred: [future.id],
+            .due: [unanswered.id, due.id], .past: [due.id, corrected.id], .screened: [screened.id]
+        ]
+
+        let primary: [QuestionFilter] = [.all, .unanswered, .due, .screened]
+        XCTAssertEqual(QuestionFilter.primaryFilters, primary)
+        XCTAssertEqual(QuestionFilter.otherFilters,
+                       QuestionFilter.allCases.filter { !primary.contains($0) })
+        XCTAssertTrue(Set(QuestionFilter.primaryFilters).isDisjoint(with: Set(QuestionFilter.otherFilters)))
+        XCTAssertEqual(QuestionFilter.otherFilters.count, 8)
+        XCTAssertEqual(Set(QuestionFilter.primaryFilters + QuestionFilter.otherFilters), Set(QuestionFilter.allCases))
+        let first = QuestionFilter.snapshot(cards, selected: .all, at: now)
+        XCTAssertEqual(first.taskCounts, [.unanswered: 1, .due: 2, .screened: 1])
+        for filter in QuestionFilter.allCases {
+            let expectedIDs = try XCTUnwrap(expected[filter])
+            let shown = QuestionFilter.snapshot(cards, selected: filter, at: now)
+            XCTAssertEqual(shown.matches.map(\.id), expectedIDs)
+            XCTAssertEqual(cards.filter { filter.includes($0, at: now) }.map(\.id), expectedIDs)
+            XCTAssertEqual(shown.taskCounts, first.taskCounts)
+            if let count = first.taskCounts[filter] { XCTAssertEqual(count, shown.matches.count) }
+        }
+        XCTAssertEqual(QuestionFilter.snapshot(cards, selected: .due, at: now).matches.map(\.id),
+                       [unanswered.id, due.id]) // A card may be both unanswered and due.
+        let earlier = QuestionFilter.snapshot(cards, selected: .due, at: now.addingTimeInterval(-1))
+        XCTAssertEqual(earlier.matches.map(\.id), [due.id])
+        XCTAssertEqual(earlier.taskCounts[.due], 1)
+        XCTAssertEqual(QuestionFilter.snapshot(cards, selected: .screened, at: now).matches.map(\.id), [screened.id])
+        XCTAssertEqual(QuestionFilter.snapshot([], selected: .all, at: now).taskCounts,
+                       [.unanswered: 0, .due: 0, .screened: 0])
+    }
+
+    func testQuestionSaveReceiptLeavesNewerNavigationAlone() {
+        let pending = QuestionSaveNavigation(revision: 1, sheetID: nil, selectedID: "A", filter: .screened, compactGrid: true)
+        let unchanged = pending.afterSave(current: pending, adding: false, keepsCard: true)
+        XCTAssertFalse(unchanged.closeSheet)
+        XCTAssertEqual(unchanged.filter, .all)
+        XCTAssertTrue(unchanged.canFocus)
+
+        let newSearch = QuestionSaveNavigation(revision: 2, sheetID: "index", selectedID: "A", filter: .screened, compactGrid: true)
+        let focusedOtherCard = QuestionSaveNavigation(revision: 1, sheetID: nil, selectedID: "B", filter: .screened, compactGrid: true)
+        let newerFilter = QuestionSaveNavigation(revision: 2, sheetID: nil, selectedID: "A", filter: .due, compactGrid: true)
+        let dismissedNewSearch = QuestionSaveNavigation(revision: 3, sheetID: nil, selectedID: "A", filter: .screened, compactGrid: true)
+        for current in [newSearch, focusedOtherCard, newerFilter, dismissedNewSearch] {
+            let result = pending.afterSave(current: current, adding: false, keepsCard: true)
+            XCTAssertFalse(result.closeSheet)
+            XCTAssertEqual(result.filter, current.filter)
+            XCTAssertFalse(result.canFocus)
+        }
+
+        let originalEditor = QuestionSaveNavigation(revision: 3, sheetID: "edit-A", selectedID: "A", filter: .due, compactGrid: true)
+        let reopenedEditor = QuestionSaveNavigation(revision: 5, sheetID: "edit-A", selectedID: "A", filter: .due, compactGrid: true)
+        XCTAssertTrue(originalEditor.afterSave(current: originalEditor, adding: false, keepsCard: true).closeSheet)
+        XCTAssertFalse(originalEditor.afterSave(current: reopenedEditor, adding: false, keepsCard: true).closeSheet)
+    }
+
+    func testKeepingScreenedQuestionRequiresThePreviewTheStudentChose() {
+        let book = UUID()
+        let source = QuestionSource(book: book, bounds: CGRect(x: 100, y: 950, width: 40, height: 25))
+        let preview = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "x²+1", reason: "",
+                                   solution: "", outcome: .check, source: source)
+        XCTAssertTrue(QuestionFilter.canKeepScreenedQuestion(preview, current: preview))
+        var changed = preview
+        changed.prompt = "x²+2"
+        XCTAssertFalse(QuestionFilter.canKeepScreenedQuestion(preview, current: changed))
+        changed = preview
+        changed.source?.bounds = CGRect(x: 100, y: 100, width: 40, height: 25)
+        XCTAssertFalse(QuestionFilter.canKeepScreenedQuestion(preview, current: changed))
+        changed = preview
+        changed.confirmedQuestion = true
+        XCTAssertFalse(QuestionFilter.canKeepScreenedQuestion(preview, current: changed))
+    }
+
+    func testScreeningSnapshotKeepsPendingOnRejectedConfirmationUntilCommit() async throws {
+        let base = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = TutorMistakeStore(root: base)
+        let scope = UUID().uuidString, book = UUID()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let source = QuestionSource(book: book, bounds: CGRect(x: 100, y: 950, width: 40, height: 25))
+        var pending = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "x²+1", reason: "",
+                                   solution: "", outcome: .check, source: source)
+        pending.due = now
+        let initial = try await store.change(scope, previous: nil, new: pending, previews: true)
+        let originalDetail = try await store.detail(scope, id: pending.id)
+        let original = try XCTUnwrap(originalDetail)
+        let waiting = QuestionFilter.snapshot(initial, selected: .screened, at: now)
+        XCTAssertEqual(waiting.matches.map(\.id), [pending.id])
+        XCTAssertEqual(waiting.taskCounts[.screened], 1)
+
+        // Represent a legitimate concurrent edit after the UI read the old card.
+        var revised = original
+        revised.tag = "Updated locally"
+        try await store.change(scope, previous: original, new: revised)
+        var staleConfirmation = original
+        staleConfirmation.confirmedQuestion = true
+        do {
+            try await store.change(scope, previous: original, new: staleConfirmation, previews: true)
+            XCTFail("The stale confirmation must not commit")
+        } catch is TutorError {}
+        let unchanged = try await store.previews(scope)
+        let stillWaiting = QuestionFilter.snapshot(unchanged, selected: .screened, at: now)
+        XCTAssertEqual(stillWaiting.matches.map(\.id), [pending.id])
+        XCTAssertEqual(stillWaiting.taskCounts[.screened], 1)
+        XCTAssertTrue(QuestionFilter.snapshot(unchanged, selected: .all, at: now).matches.isEmpty)
+
+        let freshDetail = try await store.detail(scope, id: pending.id)
+        let fresh = try XCTUnwrap(freshDetail)
+        var kept = fresh
+        kept.confirmedQuestion = true
+        let committed = try await store.change(scope, previous: fresh, new: kept, previews: true)
+        let accepted = QuestionFilter.snapshot(committed, selected: .all, at: now)
+        XCTAssertEqual(accepted.matches.map(\.id), [pending.id])
+        XCTAssertEqual(accepted.taskCounts[.screened], 0)
+
+        let reopened = TutorMistakeStore(root: base)
+        let reopenedDetail = try await reopened.detail(scope, id: pending.id)
+        let reopenedCard = try XCTUnwrap(reopenedDetail)
+        XCTAssertEqual(reopenedCard.confirmedQuestion, true)
+        XCTAssertEqual(reopenedCard.origin, source)
+        XCTAssertEqual(reopenedCard.tag, revised.tag)
+        let other = try await reopened.previews("other-" + scope)
+        XCTAssertTrue(other.isEmpty)
+    }
+
+    func testQuestionIntakeRequiresAnExerciseAndPreservesOldCards() {
+        let book = UUID()
+        let source = QuestionSource(book: book)
+        for text in ["f(x)=3x²+2x+1", "下面的你猜一猜给我 function",
+                     "**知识点：** 这条曲线不能用单个 $y=f(x)$ 表示", "(0.6+0.9*cos(t)-0.4*sin(t))"] {
+            XCTAssertTrue(QuestionIntake.fromText(text, source: source, uncertain: true).isEmpty)
+            let reply = TutorTurn(question: text, answer: "知识点：二次函数", sources: ["PDF"], output: nil)
+            XCTAssertTrue(QuestionIntake.events(reply, book: book).isEmpty)
+        }
+        XCTAssertEqual(QuestionIntake.fromText("1. 求函数 f(x)=3x² 的导数", source: source, uncertain: true).count, 1)
+        XCTAssertEqual(QuestionIntake.display("**$x^2+x^20$**"), "x²+x^20")
+        var old = TutorMistake(id: UUID(), book: book, bounds: nil, prompt: "x²+1", reason: "", solution: "",
+                               outcome: .check, source: source)
+        XCTAssertTrue(QuestionFilter.screened.includes(old, at: .now))
+        XCTAssertFalse(QuestionFilter.all.includes(old, at: .now))
+        old.confirmedQuestion = true
+        XCTAssertTrue(QuestionFilter.all.includes(old, at: .now))
+    }
+}
