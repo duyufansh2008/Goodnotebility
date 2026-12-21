@@ -12,6 +12,7 @@ import zipfile
 import auto_batch
 import batch_queue as queue
 from batch_rules import NOTES, policy, urgent
+from pr_scope import NATIVE_NOTE
 from batch_queue import REPO, RUNS, BaselineChanged, summary
 from merge_batch import MergeConflict, hydrate_batch_blobs, need, oid
 
@@ -371,7 +372,7 @@ def extend(record, selected, rows, base):
         return []
     group = []
     for m in prefix + selected:
-        if (any(not path.startswith("ios/MilesWrite/") for path in m["paths"])
+        if (any(not path.startswith("ios/MilesWrite/") and not NATIVE_NOTE.fullmatch(path) for path in m["paths"])
                 or any(m["head"] == old["head"] or set(m["paths"]).intersection(old["paths"]) for old in group)):
             if m in prefix:
                 return []

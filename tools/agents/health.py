@@ -12,7 +12,7 @@ from statistics import median
 import subprocess
 import tempfile
 
-from sources import PRODUCTS, category, commit, git, github, inventory, read_tree
+from sources import PRODUCTS, category, commit, git, github, inventory, locations, project_path, read_tree
 
 PR_NUMBER = re.compile(r"(?:[(（]#(\d+)[)）]|^(?:Merge pull request|合并) #(\d+))")
 
@@ -89,6 +89,27 @@ def overlap(rows, concurrent=False):
         independent_notes += any(category(p) != "日志" for p in paths)
     return {"pairs": total, "shared": intersect, "ratio": intersect / total if total else None,
             "replay_independent_notes": independent_notes, "common_paths": dict(shared.most_common(20))}
+
+
+def project(base, target, rows):
+    """Estimate path overlap on the same sample, never modify the recorded PR results."""
+    paths = set(git("diff", "--no-renames", "--name-only", "-z", base, target, "--", "ios").split("\0"))
+    old, new = locations(base), locations(target)
+    estimates, evidence = [], []
+    for row in rows:
+        files = set()
+        for path in row["files"]:
+            if path not in paths or not path.endswith((".swift", ".xcstrings")):
+                files.add(path)
+                continue
+            mapped, unknown = project_path(row["parent"], row["merge"], path, old, new)
+            files.update(mapped)
+            evidence.append({"pr": row["number"], "original": path, "estimated": mapped,
+                             "unresolved": unknown})
+        estimates.append(dict(row, files=sorted(files)))
+    timed = [r for r in estimates if r.get("created") and r.get("merged")]
+    return {"target": target, "overlap": overlap(estimates),
+            "concurrent": overlap(timed, True) if timed else None, "evidence": evidence}
 
 
 def replay(base, rows):
@@ -211,6 +232,14 @@ def display(result):
             print(" ", count, path)
     print("Swift 测试声明", result["swift_test_declarations"])
     print("推测模块依赖", len(result["dependencies"]), "条")
+    if estimate := result.get("projection"):
+        print("历史路径估算，仅供分析", estimate["target"])
+        for label in ("overlap", "concurrent"):
+            if counts := estimate[label]:
+                print(label, "配对", counts["pairs"], "推测同文件", counts["shared"],
+                      "同时采用独立日志", counts["replay_independent_notes"])
+        for row in estimate["evidence"]:
+            print("#" + str(row["pr"]), row["original"], "→", *row["estimated"], "未归属", row["unresolved"])
     for group in ("overlap", "delivery", "replay"):
         if group in result:
             print(group)
@@ -225,6 +254,7 @@ def main():
     parser.add_argument("--github", action="store_true", help="read merged PR metadata using gh")
     parser.add_argument("--jobs", action="store_true", help="include online simulator job timings and logs")
     parser.add_argument("--conflicts", action="store_true", help="replay historical main syncs in a temporary Git object store")
+    parser.add_argument("--replay-to", metavar="REF", help="estimate historical overlap after changing Swift and catalog paths")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     if args.limit < 1:
@@ -241,6 +271,8 @@ def main():
         result["delivery"] = delivery(rows, args.jobs)
     if args.conflicts:
         result["replay"] = replay(base, rows)
+    if args.replay_to:
+        result["projection"] = project(base, commit(args.replay_to), rows)
     if args.json:
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     else:
