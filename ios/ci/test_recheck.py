@@ -24,7 +24,7 @@ class Recheck(unittest.TestCase):
             self.assertEqual(products.compilation_cache(derived, 40, 80), flags)
 
     def test_only_known_offline_cases_and_no_overlaps(self):
-        choices = ["smoke", "editor", "home", "settings", "writing", "ink", "assistant", "sync", "documents", "pair"]
+        choices = ["smoke", "editor", "shelf", "home", "settings", "writing", "ink", "assistant", "sync", "documents", "pair"]
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ios-recheck.yml").read_text()
         self.assertIn("options: [" + ", ".join(choices + ["dependencies", "dependencies-1", "dependencies-2"]) + "]", workflow)
         self.assertIn("needs.plan.outputs.execute == 'true'", workflow)
@@ -36,6 +36,7 @@ class Recheck(unittest.TestCase):
             self.assertTrue(filters and expected)
             self.assertFalse(any("testLivePaddle" in case for case in expected))
         self.assertEqual(recheck.selection("editor")[1], {recheck.EDITOR, recheck.TEXT_EDITOR})
+        self.assertEqual(len(recheck.selection("shelf")[1]), 3)
         self.assertEqual(recheck.selection("pair")[1], set(recheck.PAIR))
         self.assertEqual(len(recheck.selection("smoke")[1]), 8)
         self.assertEqual(recheck.selection("writing")[0], ["MilesWriteUITests/WritingTests"])

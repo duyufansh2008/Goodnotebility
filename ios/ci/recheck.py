@@ -10,6 +10,9 @@ from test_shards import partition
 
 EDITOR = f"{UI}/SettingsNavigationTests/testFilesTutorialAndJournalReturnToBoard"
 TEXT_EDITOR = f"{UI}/SettingsNavigationTests/testCanvasTextCommitsAndUndoesFromPaper"
+SHELF = [f"{UI}/HomeTests/testShelfRestoresTheSameNotebookFromRecentlyRemovedAfterRelaunch",
+         f"{UI}/HomeTests/testUnratedReviewCardRestoresNativeTextAndInkAfterCloseAndColdLaunch",
+         f"{UI}/SettingsNavigationTests/testWideShelfDistinguishesSameNameCategoriesAcrossColdLaunch"]
 PAIR = [f"{UI}/HomeTests/testNativeDemoAndOpenLocalBoard",
         f"{UI}/WritingTests/testFingerDrawUndoAndReopen"]
 UI_GROUPS = {"writing": "WritingTests", "settings": "SettingsNavigationTests", "home": "HomeTests"}
@@ -22,6 +25,8 @@ def selection(suite, part="0"):
         filters = [f"{UNIT}/{method}" for method in SMOKE.read_text().splitlines()]
     elif suite == "editor":
         filters = [EDITOR, TEXT_EDITOR]
+    elif suite == "shelf":
+        filters = SHELF
     elif suite == "pair":
         if part not in ("0", "1", "2"):
             raise ValueError("Unknown diagnostic part")

@@ -7,7 +7,7 @@ on:
         description: dependencies 只准备依赖，其他选项执行专项测试
         type: choice
         required: true
-        options: [smoke, editor, home, settings, writing, ink, assistant, sync, documents, pair, dependencies, dependencies-1, dependencies-2]
+        options: [smoke, editor, shelf, home, settings, writing, ink, assistant, sync, documents, pair, dependencies, dependencies-1, dependencies-2]
         default: smoke
 
 permissions:

@@ -68,8 +68,15 @@ def run(args):
     derived = Path(args[args.index("-derivedDataPath") + 1]).resolve()
     stamp = derived / "verified-package-inputs"
     key = package_key()
-    if (derived / "SourcePackages/workspace-state.json").is_file() and stamp.is_file() and stamp.read_text() == key:
-        print("Reusing verified SwiftPM inputs", flush=True)
+    if "-project" in args and args[args.index("-project") + 1] == "MilesWrite.xcodeproj":
+        # The device workspace uses CocoaPods for GoogleSignIn and has a different graph.
+        args = [*args, "-onlyUsePackageVersionsFromResolvedFile"]
+    if not (derived / "SourcePackages/workspace-state.json").is_file():
+        report("SwiftPM 缺少解析状态，按锁定版本准备依赖")
+    elif not stamp.is_file() or stamp.read_text() != key:
+        report("SwiftPM 缺少成功记录或输入已变化，重新核对依赖")
+    else:
+        report("Reusing verified SwiftPM inputs")
         args = [*args, "-skipPackageUpdates"]
     # A failed or interrupted resolution must never qualify the next build as warm.
     stamp.unlink(missing_ok=True)
@@ -130,7 +137,7 @@ def simulator(device, derived_path, result, *selectors, focused=False):
         return status
     # The normal gate always uses this job's build. Diagnostics still require
     # a fresh device, test invocation and result bundle even on a cache hit.
-    paired = focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings"}
+    paired = focused and os.environ.get("RECHECK_SUITE") in {"pair", "writing", "settings", "shelf"}
     if paired or (not focused and os.environ.get("MILES_ADAPTIVE") == "true"):
         import signal
         import parallel_gate
