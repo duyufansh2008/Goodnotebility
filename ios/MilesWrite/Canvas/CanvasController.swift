@@ -3374,11 +3374,10 @@ extension CanvasController {
 
     func setPattern(_ pattern: Paper.Pattern) {
         guard var next = pages else { paper = Paper(pattern: pattern, tone: paper.tone); return }
-        guard !inkBusy, !isFocused else { return }
-        let old = next
+        guard !inkBusy, !isFocused, (0..<next.count).contains(currentPage),
+              next.pattern(currentPage) != pattern else { return }
         if currentPage == next.sheets.count { next.sheets.append(.init(pattern: pattern)) }
         else { next.sheets[currentPage].pattern = pattern }
-        guard old != next else { return }
         setSheets(next)
     }
 
