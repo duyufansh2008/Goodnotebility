@@ -564,6 +564,13 @@ extension WritingTests {
         XCTAssertTrue(cell.hasValue("42", within: 6))
         tap(app.navigationBars["表格"].buttons["完成"].firstMatch)
         XCTAssertTrue(cell.waitForNonExistence(timeout: 8))
+        // Inserting a table selects it and hides the page controls until writing resumes.
+        let selection = app.buttons["tool-select"].firstMatch
+        XCTAssertTrue(selection.becomesHittable(within: 8))
+        XCTAssertTrue(selection.isSelected)
+        XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+        tap(pen)
+        XCTAssertTrue(pen.isSelected)
         checkNotebook(1)
 
         showFiles()
@@ -581,6 +588,7 @@ extension WritingTests {
         tap(app.buttons["file-export-board"].firstMatch)
         dismissRealShare()
         checkNotebook(1)
+        XCTAssertTrue(pen.isSelected)
         stroke(y: 0.58)
         checkNotebook(2)
     }
