@@ -66,6 +66,118 @@ final class TutorContextTests: XCTestCase {
         XCTAssertThrowsError(try available([text], duplicate + [["ref": 3]], adaptive: false))
     }
 
+    @MainActor
+    func testCustomTutorDistinguishesACompletedEmptyReplyWithoutResending() async throws {
+        let profile = try TutorProfile(endpoint: "https://provider.invalid/v1", key: "synthetic-reply-key",
+                                       assistant: "fixture", naming: "fixture")
+        let body: TutorJSON = ["question": "Synthetic response fixture", "language": "en",
+                               "nativeTutor": 2, "intent": "plan"]
+        var requests = 0
+        var updates = [String]()
+
+        @MainActor
+        func receive(_ bytes: Data, verify: @escaping @MainActor () throws -> Void = {}) async throws -> TutorStream {
+            try await TutorProvider.respond(profile, naming: false, body: body, verify: verify,
+                                            transport: { request in
+                requests += 1
+                XCTAssertEqual(request.url?.host, "provider.invalid")
+                return bytes
+            }, update: { updates.append($0) })
+        }
+
+        func json(_ message: TutorJSON, finish: String = "stop") throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": finish, "message": message]]])
+        }
+
+        do {
+            _ = try await receive(Data()) { throw CancellationError() }
+            XCTFail("A refused pre-send check cannot be an empty provider reply.")
+        } catch is CancellationError {}
+        XCTAssertEqual(requests, 0)
+
+        let emptyExamples = [
+            try json([:]),
+            try json(["content": NSNull()]),
+            try json(["content": "  \n ", "tool_calls": [TutorJSON]()])
+        ]
+        for bytes in emptyExamples {
+            let before = requests
+            do {
+                _ = try await receive(bytes)
+                XCTFail("A completed empty reply must remain a failure.")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, TutorError("回答为空，请重试", table: "Assistant").localizedDescription)
+            }
+            XCTAssertEqual(requests, before + 1, "Do not dispatch a second request after a completed response.")
+        }
+        XCTAssertTrue(updates.isEmpty)
+
+        let beforeText = requests
+        let plain = try await receive(json(["content": "  A normal scripted answer.  "]))
+        XCTAssertEqual(plain.answer, "  A normal scripted answer.  ")
+        XCTAssertNil(plain.proposal)
+        XCTAssertEqual(updates, [plain.answer])
+        XCTAssertEqual(requests, beforeText + 1)
+
+        let args = #"{"answer":"Check this preview.","operations":[{"action":"text","target":"new","brush":"auto","color":"auto","width":0,"box":[],"value":"fixture"}]}"#
+        let beforeProposal = requests
+        let planned = try await receive(json([
+            "content": NSNull(),
+            "tool_calls": [["function": ["name": "canvas_plan", "arguments": args]]]
+        ], finish: "tool_calls"))
+        XCTAssertEqual(planned.proposal?["kind"] as? String, "canvas_plan")
+        XCTAssertEqual(planned.proposal?["place"] as? Bool, false)
+        XCTAssertEqual(requests, beforeProposal + 1)
+
+        let beforeInvalid = requests
+        do {
+            _ = try await receive(json(["content": NSNull(), "tool_calls": [["function": ["name": "canvas_plan", "arguments": "{"]]]],
+                                       finish: "tool_calls"))
+            XCTFail("Do not treat an invalid tool request as an empty model reply.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, TutorError("助教返回的工具请求不完整或不兼容，请重试。", table: "Assistant").localizedDescription)
+        }
+        XCTAssertEqual(requests, beforeInvalid + 1)
+
+        let unsupported: [TutorJSON] = [
+            ["content": ["not": "plain text"]],
+            ["content": NSNull(), "refusal": "not a response"],
+            ["content": NSNull(), "function_call": ["name": "canvas_plan"]]
+        ]
+        for message in unsupported {
+            let before = requests
+            do {
+                _ = try await receive(json(message))
+                XCTFail("Do not classify an unsupported provider response as an empty reply.")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, TutorError().localizedDescription)
+            }
+            XCTAssertEqual(requests, before + 1)
+        }
+        // The streaming accumulator cannot currently distinguish these unsupported
+        // fields from silence after normalization. None opts into the direct JSON diagnosis.
+        let normalizedControls: [String?] = [
+            nil,
+            #"data: {"choices":[{"delta":{"refusal":"example"},"finish_reason":"stop"}]}"#,
+            #"data: {"choices":[{"delta":{"function_call":{"name":"canvas_plan","arguments":"{}"}},"finish_reason":"stop"}]}"#,
+            #"data: {"choices":[{"delta":{"content":[{"type":"text","text":"example"}]},"finish_reason":"stop"}]}"#
+        ]
+        for frame in normalizedControls {
+            var stream = TutorCompletion()
+            if let frame { _ = try stream.feed(Data(frame.utf8)) }
+            _ = try stream.feed(Data("data: [DONE]".utf8))
+            let before = requests
+            do {
+                _ = try await receive(stream.finish())
+                XCTFail("Do not diagnose normalized SSE as an explicit blank JSON reply.")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, TutorError().localizedDescription)
+            }
+            XCTAssertEqual(requests, before + 1)
+        }
+        XCTAssertEqual(updates, [plain.answer], "Neither a rejected tool nor a preview becomes display text.")
+    }
+
     func testPersonalMemoryAndLongThreadsAreSeparated() throws {
         let key = UUID().uuidString
         let memory = TutorMemory(background: "Physics", preferences: "Hints first")
