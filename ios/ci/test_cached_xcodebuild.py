@@ -81,6 +81,12 @@ class CachedBuild(unittest.TestCase):
         self.assertEqual(run[run.index("-parallel-testing-enabled") + 1], "NO")
         self.assertEqual(run[-len(selectors):], selectors)
 
+    def test_only_project_builds_use_the_simulator_lock(self):
+        driver.run([*self.args, "-project", "MilesWrite.xcodeproj"])
+        self.assertIn("-onlyUsePackageVersionsFromResolvedFile", self.Popen.call_args.args[0])
+        driver.run([*self.args, "-workspace", "MilesWrite.xcworkspace"])
+        self.assertNotIn("-onlyUsePackageVersionsFromResolvedFile", self.Popen.call_args.args[0])
+
     def test_no_retries_or_testing_after_a_failed_phase(self):
         for index in range(4):
             self.Popen.reset_mock()

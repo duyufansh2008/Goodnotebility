@@ -1,6 +1,12 @@
 name: iPad focused diagnostics
-run-name: iPad recheck ${{ inputs.suite }}
+run-name: iPad recheck ${{ inputs.suite || 'dependencies' }}
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/Podfile.lock'
+      - 'ios/MilesWrite.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
+      - 'ios/NoteOCR/Package.swift'
   workflow_dispatch:
     inputs:
       suite:
@@ -19,11 +25,11 @@ env:
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '45'
   PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
-  RECHECK_SUITE: ${{ inputs.suite }}
+  RECHECK_SUITE: ${{ inputs.suite || 'dependencies' }}
 
 jobs:
   plan:
-    if: startsWith(inputs.suite, 'dependencies') == false && github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.suite, 'dependencies') == false && github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 5
     outputs:
@@ -118,7 +124,8 @@ jobs:
 
   dependencies:
     if: >-
-      (inputs.suite == 'dependencies' || inputs.suite == 'dependencies-1' ||
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      inputs.suite == 'dependencies' || inputs.suite == 'dependencies-1' ||
       (inputs.suite == 'dependencies-2' && vars.MILES_SIM_POOL == 'true')) &&
       github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref_type == 'branch'
     runs-on: [self-hosted, macOS, ARM64, "${{ matrix.part == 0 && 'miles-ci' || format('miles-sim-{0}', matrix.part) }}"]

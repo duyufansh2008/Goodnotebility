@@ -4,7 +4,9 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+from statistics import median
 import signal
 import subprocess
 import sys
@@ -26,6 +28,88 @@ SETTINGS = "MilesWriteUITests/SettingsNavigationTests/"
 def peer_cases(cases):
     # Coordinate-based paper and shelf interactions stay on the build runner.
     return {c for c in cases if c.startswith(SETTINGS) and c != PAPER_TEXT}
+
+
+# These timings affect only distribution. Never use them to skip a method.
+UI = "MilesWriteUITests/"
+DURATION = re.compile(r"\(([0-9]+(?:\.[0-9]+)?) seconds?\)\.$")
+STARTUP = 60  # peer checkout, temporary iPad boot and test runner startup
+
+
+def history_path():
+    # Each runner owns its package root, shared across its four review slots.
+    packages = os.environ.get("MILES_PACKAGE_CACHE_PATH")
+    if not packages:
+        return None
+    root = Path(packages).parent
+    if (root.parent.name != "review" or root.name != "Xcode-27C47"
+            or root.resolve() != root or not root.is_dir()):
+        return None
+    return root / "ui-seconds.json"
+
+
+def read_times(path, cases):
+    if not path or path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+        return {}
+    data = read_json(path)
+    if not isinstance(data, dict):
+        return {}
+    return {case: values for case, values in data.items() if case in cases and case.startswith(UI)
+            and isinstance(values, list) and 0 < len(values) <= 5
+            and all(type(v) in (float, int) and 0 < v <= 600 for v in values)}
+
+
+def record_times(logs, peer_lines, cases, report):
+    try:
+        path = history_path()
+        if not path:
+            return
+        times = read_times(path, cases)
+        lines = list(peer_lines)
+        for log in logs:
+            with log.open(errors="replace") as stream:
+                lines.extend(line.rstrip() for line in stream if line.startswith("Test Case '-[MilesWriteUITests."))
+        for line in lines:
+            result = CASE.fullmatch(line)
+            duration = DURATION.search(line)
+            if result and result[4] == "passed" and duration:
+                case = "/".join(result.group(1, 2, 3))
+                seconds = float(duration[1])
+                if case in cases and case.startswith(UI) and 0 < seconds <= 600:
+                    times[case] = (times.get(case, []) + [seconds])[-5:]
+        if times:
+            with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
+                json.dump(times, tmp)
+            os.replace(tmp.name, path)
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        report("无法保存界面耗时，不影响本轮核验。")
+
+
+def schedule(cases, report):
+    allowed = peer_cases(cases)
+    ui = {case for case in cases if case.startswith(UI)}
+    if not allowed or not ui - allowed:
+        return set(), None
+    try:
+        history = read_times(history_path(), ui)
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        history = {}
+    if len(history) < 0.8 * len(ui):
+        report("界面耗时样本不足，沿用固定设置分片。")
+        return allowed, None
+    costs = {case: median(history.get(case, [30])) for case in ui}
+    # Only move eligible settings tests. Minimize the slower lane, counting
+    # the second iPad startup once. Keep paper, shelf and writing on the primary.
+    local, other = sum(costs[c] for c in sorted(ui)), STARTUP
+    selected = set()
+    for case in sorted(allowed, key=lambda c: (-costs[c], c)):
+        seconds = costs[case]
+        if max(local - seconds, other + seconds) < max(local, other):
+            selected.add(case)
+            local -= seconds
+            other += seconds
+    report(f"按近期界面耗时分配，二号约 {local:.0f} 秒，一号含启动约 {other:.0f} 秒。")
+    return selected, max(0, local - STARTUP)
 
 
 def exchange():
@@ -60,7 +144,7 @@ def clone(source, dest):
 
 
 @contextmanager
-def offer(derived, selected, report):
+def offer(derived, selected, report, claim_window=None):
     # Only the producer creates and finally removes this attempt's directory.
     if not selected:
         yield None
@@ -74,6 +158,8 @@ def offer(derived, selected, report):
             products = path / "Products"
             clone(derived / "Build/Products", products)
             manifest = dict(identity=identity(), methods=sorted(selected), products=product_digest(products))
+            if claim_window is not None:
+                manifest["claim_until"] = time.monotonic() + claim_window
             atomic(path / "offer.json", manifest)
             report(f"同次编译已就绪，一号可接手 {len(selected)} 项界面测试。")
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -103,7 +189,7 @@ def check_peer(ticket):
         require(result["source"] == digest(manifest) and result["status"] == 0, "peer failed or changed")
 
 
-def collect(ticket, selected, local_log, report):
+def collect(ticket, selected, local_log, report, peer_lines=None):
     path, manifest = ticket
     if take(path, "local"):
         report("一号未接单，二号在原 iPad 上执行剩余用例。")
@@ -123,10 +209,20 @@ def collect(ticket, selected, local_log, report):
     require(a < b and c < d, "invalid XCTest timestamps")
     overlap = max(0, (min(b, d) - max(a, c)).total_seconds())
     report(f"两台 iPad 的界面 XCTest 实际重叠 {overlap:.2f} 秒，一号通过 {len(selected)} 项。")
+    if peer_lines is not None:
+        peer_lines.extend(lines)
     # Feed only the original verified case records to the full-suite gate.
     for line in lines:
         print(line)
     return result["summary"]
+
+
+def expired(path):
+    try:
+        until = read_json(path / "offer.json").get("claim_until")
+        return type(until) in (float, int) and time.monotonic() >= until
+    except (OSError, ValueError, AttributeError):
+        return True  # Leave an unreadable or withdrawn offer with the producer.
 
 
 def wait_for_offer():
@@ -136,6 +232,9 @@ def wait_for_offer():
     poll = 0
     while time.monotonic() < deadline:
         if path.resolve() == path and (path / "offer.json").is_file():
+            if expired(path):
+                report("剩余时间不足以启动分片，由二号补齐。")
+                return
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 print("available=true", file=output)
             return
@@ -168,8 +267,8 @@ def peer(device, out):
     import ui_priority
     path = exchange()
     require(os.environ["MILES_GATE_HELD"] == "1" and path.resolve() == path, "outside slot")
-    if not take(path, "peer"):
-        report("二号已收回分片，不重复执行。")
+    if expired(path) or not take(path, "peer"):
+        report("分片已过接手时间或已由二号收回，不重复执行。")
         return 0
     manifest = read_json(path / "peer.json")
     record = dict(source=digest(manifest), status=1)

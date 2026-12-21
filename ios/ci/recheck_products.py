@@ -18,7 +18,16 @@ def compilation_cache(derived, free_system, free_storage):
     # work volume. Keep the diagnostic CAS scoped to that Xcode and trust tier.
     if free_system < 24 or free_storage < 60:
         return []
-    cache = derived.parent / "FocusedCompilationCache.noindex"
+    base = derived.parent
+    # One listener runs one build at a time. Reuse only content-addressed
+    # compiler entries between review slots, never DerivedData or test products.
+    slot = base.parent
+    if (base.name == "simulator" and re.fullmatch(r"slot-[0-3]", slot.name)
+            and slot.parent.name == "Xcode-27C47" and slot.parent.parent.name == "review"):
+        base = slot.parent / "simulator"
+        if base.resolve() != base:
+            return []
+    cache = base / "FocusedCompilationCache.noindex"
     if cache.is_symlink():
         return []
     cache.mkdir(exist_ok=True, mode=0o700)
@@ -82,7 +91,7 @@ def remember(derived):
     with (derived / INDEX).open("x") as out:
         json.dump(data, out)
     if (not os.environ.get("MILES_SIMULATOR_CACHE") or not re.fullmatch("[a-f0-9]{40}", data["sha"])
-            or shutil.disk_usage(derived).free < 80 * 1024**3):
+            or shutil.disk_usage(derived).free < 90 * 1024**3):
         return
     directory = history(derived)
     directory.mkdir(mode=0o700, exist_ok=True)

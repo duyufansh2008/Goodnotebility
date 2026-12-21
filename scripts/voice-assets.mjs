@@ -10,6 +10,8 @@ const upstream='https://huggingface.co/lorneluo/sherpa-onnx-x-asr-480ms-streamin
 const cache=process.env.WRITE_VOICE_CACHE;
 mkdirSync(dir,{recursive:true});
 if(cache)mkdirSync(cache,{recursive:true});
+const started=Date.now();
+let hits=0,downloaded=0;
 for(const [name,size,hash] of weights){
   const path=dir+name;
   function verified(file){
@@ -17,13 +19,15 @@ for(const [name,size,hash] of weights){
     const data=readFileSync(file);
     return data.length===size && createHash('sha256').update(data).digest('hex')===hash;
   }
-  if(verified(path))continue;
+  if(verified(path)){hits++;continue;}
   const source=cache ? cache+'/'+name : path;
-  if(cache && verified(source)){copyFileSync(source,path);continue;}
+  if(cache && verified(source)){copyFileSync(source,path);hits++;continue;}
   const tmp=source+'.'+process.pid;
   execFileSync('curl',['-fsSL','--proto','=https','--retry','2','--max-time','300',upstream+name,'-o',tmp]);
   if(!verified(tmp))throw Error('X-ASR model digest mismatch: '+name);
   renameSync(tmp,source);
+  downloaded+=size;
   if(cache)copyFileSync(source,path);
 }
+if(process.env.GITHUB_ACTIONS)console.log('语音资源准备', {hits,downloadedBytes:downloaded,ms:Date.now()-started});
 copyFileSync('node_modules/@sherpaw/asr/LICENSE',dir+'LICENSE.txt');

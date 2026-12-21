@@ -8,6 +8,8 @@ const dir='public/search-v1/',cache=process.env.WRITE_MODEL_CACHE || 'node_modul
 mkdirSync(dir,{recursive:true});
 mkdirSync(cache,{recursive:true});
 const manifest={};
+const started=Date.now();
+let hits=0,downloaded=0;
 const hash=data=>createHash('sha256').update(data).digest('hex');
 function save(name,data){
   writeFileSync(dir+name,data);
@@ -16,13 +18,17 @@ function save(name,data){
 function model(file,repo,expected,revision='main'){
   const path=cache+'/'+file;
   const url='https://huggingface.co/PaddlePaddle/'+repo+'/resolve/'+revision+'/'+(file.endsWith('yml')?'inference.yml':'inference.onnx');
-  if(!existsSync(path) || hash(readFileSync(path))!==expected){
-    const tmp=path+'.'+process.pid;
-    execFileSync('curl',['-fsSL','--proto','=https','--retry','2','--max-time','240',url,'-o',tmp]);
-    if(hash(readFileSync(tmp))!==expected)throw Error('Model digest changed: '+repo);
-    renameSync(tmp,path);
+  if(existsSync(path)){
+    const data=readFileSync(path);
+    if(hash(data)===expected){hits++;return data;}
   }
-  return readFileSync(path);
+  const tmp=path+'.'+process.pid;
+  execFileSync('curl',['-fsSL','--proto','=https','--retry','2','--max-time','240',url,'-o',tmp]);
+  const data=readFileSync(tmp);
+  if(hash(data)!==expected)throw Error('Model digest changed: '+repo);
+  renameSync(tmp,path);
+  downloaded+=data.length;
+  return data;
 }
 for(const [name,onnx,yml] of [
   ['small','5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634','ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1'],
@@ -37,6 +43,7 @@ for(const [name,onnx,yml] of [
 writeFileSync(dir+'medium-det.onnx',model('medium-det.onnx','PP-OCRv6_medium_det_onnx',
   'eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1','61323801669c338b7891481ec7bac61ce31b576a'));
 save('det.onnx',model('det.onnx','PP-OCRv5_mobile_det_onnx','a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d'));
+if(process.env.GITHUB_ACTIONS)console.log('OCR 资源准备', {hits,downloadedBytes:downloaded,ms:Date.now()-started});
 for(const [name,entry,suffix] of [['gpu','ort','.jsep'],['cpu','ort.wasm','']]){
   const dist='node_modules/onnxruntime-web/dist/';
   save(name+'.js',readFileSync(dist+entry+'.bundle.min.mjs'));
