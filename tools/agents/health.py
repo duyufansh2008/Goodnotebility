@@ -213,6 +213,20 @@ def log_metrics(text):
     return fields
 
 
+def job_text(path):
+    # Xcode and Actions emit ANSI sequences. Capture bytes in the pipe only:
+    # no raw job text, including errors, may be forwarded to the CI terminal.
+    command = ["gh", "api", path + "/logs"]
+    flag = "--allow-escape-sequences"
+    try:
+        raw = subprocess.check_output([*command, flag], stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        if b"unknown flag: --allow-escape-sequences" not in (error.stderr or b""):
+            raise
+        raw = subprocess.check_output(command, stderr=subprocess.PIPE)
+    return re.sub(r"\x1b\[[0-9;]*m", "", raw.decode(errors="replace"))
+
+
 def simulator_job(number, job_id):
     path = "repos/{owner}/{repo}/actions/jobs/" + job_id
     row = {"number": number, "job": job_id}
@@ -220,8 +234,7 @@ def simulator_job(number, job_id):
         job = json.loads(subprocess.check_output(["gh", "api", path]))
         row["wait_seconds"] = seconds(job["created_at"], job["started_at"])
         row["run_seconds"] = seconds(job["started_at"], job["completed_at"])
-        text = subprocess.check_output(["gh", "api", path + "/logs"]).decode(errors="replace")
-        row.update(log_metrics(text))
+        row.update(log_metrics(job_text(path)))
     except subprocess.CalledProcessError:
         row["unavailable"] = True
     return row
