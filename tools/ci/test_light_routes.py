@@ -4,6 +4,7 @@ import re
 import unittest
 
 import batch_queue
+import batch_rules
 import pr_scope
 
 
@@ -111,6 +112,29 @@ class LightRouting(unittest.TestCase):
                       "vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}", label)
         self.assertIn("if: needs.plan.outputs.paired == 'true'", tasks["verify-device"])
         self.assertIn("needs.plan.outputs.paired != 'true'", tasks["build"])
+
+    def test_shared_full_request_only_changes_simulator_distribution(self):
+        tasks = jobs("ios")
+        marker = "【共享模拟器】"
+        lines = [line.strip() for job in tasks.values() for line in job.splitlines() if marker in line]
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("split: "))
+        self.assertIn("steps.batch.outputs.mode == 'full' && vars.MILES_SIM_POOL == 'true' && "
+                      "vars.MILES_SHARED_SIM != 'true' && vars.MILES_SERIAL_DEVICE != 'true' && "
+                      "(contains(github.event.pull_request.title, '【双机验证】') || "
+                      "(vars.MILES_UI_SPLIT == 'true' && (vars.MILES_PIN_SIM == 'true' || "
+                      "!contains(github.event.pull_request.title, '【共享模拟器】'))))", lines[0])
+        self.assertIn("needs.plan.outputs.mode != 'full' && 'changed'", tasks["simulator"])
+        self.assertIn("MILES_UI_SPLIT: ${{ needs.plan.outputs.split }}", tasks["simulator"])
+        self.assertIn("runs-on: [self-hosted, macOS, ARM64, miles-ci]", tasks["verify-device"])
+        pr = dict(title=marker, head=dict(ref="topic"), base=dict(ref="main"), labels=[], draft=False)
+        diff = [("M", "ios/MilesWrite/App/HomeView.swift")]
+        self.assertEqual(batch_rules.route(pr, diff, True), "batch")
+        self.assertEqual(batch_rules.route(pr, [("M", "ios/MilesWrite/Storage/Library.swift")], True), "full")
+        pr["title"] += "【单独验证】"
+        self.assertEqual(batch_rules.route(pr, diff, True), "full")
+        pr["draft"] = True
+        self.assertEqual(batch_rules.route(pr, diff, True), "draft")
 
     def test_web_build_uses_route_and_same_revision(self):
         tasks = jobs("checks")

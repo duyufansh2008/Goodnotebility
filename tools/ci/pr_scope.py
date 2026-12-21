@@ -11,6 +11,15 @@ NATIVE = {"simulator", "device"}
 BROWSER = {"web", "shared"}
 SERVER = {"server", "shared"}
 WEB_CHECKS = BROWSER | SERVER
+# server/access.mjs validates incoming objects via src/ink/ink.ts and restores
+# the journal via shared/journal-layout.ts. Both load these browser modules.
+# Keep explicit paths for removed inputs too, without running a bundler to plan.
+SERVER_WEB_INPUTS = frozenset({
+    "src/assistant/intelligent-answer.ts", "src/documents/documents.ts", "src/voice/recording.ts",
+    "src/canvas/rotation.ts", "src/render/raster.ts", "src/text/text.ts",
+    "src/text/canvas-math.ts", "src/text/canvas-math-renderer.ts",
+    "src/text/math-syntax.ts", "src/text/rich-text.ts",
+})
 DEVICE_FILES = {"ios/Podfile", "ios/Podfile.lock", "ios/ci/device-mode.sh", "ios/ci/sign.sh",
                 "ios/ci/archive-store.sh", "ios/ci/package.sh"}
 STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios/ci/check-ink-model.ts",
@@ -146,7 +155,7 @@ def scope(diff):
             lanes |= NATIVE | WEB_CHECKS
         elif p.startswith(("server/", "tests/server/")):
             lanes |= SERVER
-        elif p.startswith(("shared/", "src/ink/", "src/locales/", "tests/fixtures/", "scripts/")):
+        elif p in SERVER_WEB_INPUTS or p.startswith(("shared/", "src/ink/", "src/locales/", "tests/fixtures/", "scripts/")):
             lanes |= WEB_CHECKS
         elif p.startswith(("src/", "tests/", "assets/", "compat/", "public/")):
             lanes |= BROWSER

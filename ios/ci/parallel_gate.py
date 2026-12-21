@@ -1,16 +1,24 @@
 """Validate every selected test on the sole device owned by this job."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 from offline_gate import CASE, LIVE, inventory, promotion, require, sample, validate
 
 GIB = 1024**3
 UI = "MilesWriteUITests/"
+REFLOW = re.compile(
+    rb"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}[+-][0-9]{4} "
+    rb"MilesWrite\[[0-9]+:[0-9]+\] \[TextTransform\] Invalid reflowable tokens count: "
+    rb"result tokens:[0-9]+ reflowable tokens:[0-9]+\Z")
 
 
 def device_capacity(free):
@@ -40,9 +48,113 @@ def selected_cases(selectors, available):
     return expected
 
 
-def validate_log(log, summary, cases, report):
-    with log.open(errors="replace") as lines:
-        skipped = validate(summary, lines, cases)
+def separate(first, second):
+    """Undo exactly one write nested in another. Preserve both records and their terminators."""
+    if (len(first) + len(second) > 1024 or b"Test Case " not in first
+            or not first.endswith(b"\n") or not second.endswith(b"\n")):
+        return None
+    a, b = first[:-1].removesuffix(b"\r"), second[:-1].removesuffix(b"\r")
+    if not b or b"[TextTransform]" not in a + b:
+        return None
+    if (match := REFLOW.search(a)) and match.start():
+        # A complete diagnostic interrupted a test record, even inside its method name.
+        case = a[:match.start()] + b
+        left, right = match.group(), case
+    elif (start := a.find(b"Test Case ")) > 0 and REFLOW.fullmatch(a[:start] + b):
+        # A complete test record interrupted the diagnostic.
+        case = a[start:]
+        left, right = case, a[:start] + b
+    else:
+        return None
+    if not case.isascii() or not CASE.fullmatch(case.decode("ascii")):
+        return None
+    return left + first[len(a):] + right + second[len(b):]
+
+
+def interruptions(log):
+    previous = b""
+    with log.open("rb") as stream:
+        for line in stream:
+            pair = separate(previous, line)
+            if pair:
+                yield stream.tell() - len(pair), pair
+                previous = b""
+            else:
+                previous = line
+
+
+def verify_methods(result, cases, skipped):
+    """Cross-check the entire mixed UI/unit stage, including the allowed probe, in the same bundle."""
+    from test_shards import SELECTOR, unique
+    tree = json.loads(subprocess.check_output(
+        ["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(result)]),
+        object_pairs_hook=unique)
+    observed = set()
+
+    def children(node, kind):
+        require(isinstance(node, dict) and node.get("nodeType") == kind and node.get("result") == "Passed",
+                f"missing or non-passing xcresult {kind}")
+        nodes = node.get("children")
+        require(isinstance(nodes, list) and nodes and all(isinstance(child, dict) for child in nodes),
+                f"invalid xcresult {kind} children")
+        return nodes
+
+    def visit(suite, target):
+        for node in children(suite, "Test Suite"):
+            if node.get("nodeType") == "Test Suite":
+                visit(node, target)
+                continue
+            identifier = node.get("nodeIdentifier")
+            method = SELECTOR.fullmatch(identifier) if isinstance(identifier, str) else None
+            require(node.get("nodeType") == "Test Case" and method and method[1] == suite.get("name")
+                    and method[2] + "()" == node.get("name"), "invalid xcresult case")
+            case = f"{target}/{method[1]}/{method[2]}"
+            status = "Skipped" if case in skipped else "Passed"
+            require(node.get("nodeIdentifierURL") == "test://com.apple.xcode/MilesWrite/" + case
+                    and case in cases and case not in observed and node.get("result") == status,
+                    "xcresult method, status or repetition differs from XCTest log")
+            notices = node.get("children", [])
+            kind = "Skip Message" if status == "Skipped" else "Runtime Warning"
+            require(isinstance(notices, list) and all(isinstance(n, dict) and set(n) == {"nodeType", "name"}
+                    and n["nodeType"] == kind and isinstance(n["name"], str) and n["name"] for n in notices)
+                    and (status != "Skipped" or len(notices) == 1), "unexpected xcresult case children")
+            observed.add(case)
+
+    plans = tree.get("testNodes") if isinstance(tree, dict) else None
+    require(isinstance(plans, list) and len(plans) == 1, "expected one xcresult plan")
+    targets = {case.split("/", 1)[0] for case in cases}
+    for bundle in children(plans[0], "Test Plan"):
+        target = bundle.get("name")
+        require(target in targets, "unexpected or duplicate xcresult bundle")
+        targets.remove(target)
+        for suite in children(bundle, "UI test bundle" if target == "MilesWriteUITests" else "Unit test bundle"):
+            visit(suite, target)
+    require(observed == cases and not targets, "missing xcresult methods")
+
+
+def validate_log(log, summary, cases, report, result=None):
+    edits = list(interruptions(log)) if result else []
+    if edits:
+        # Only permute bytes within the matched pairs. Publish the derived log
+        # for the peer, timing and final receipt readers after BOTH gates pass.
+        original = log.with_suffix(".raw.log")
+        with tempfile.TemporaryDirectory(dir=log.parent) as scratch:
+            candidate = Path(scratch) / log.name
+            shutil.copyfile(log, candidate)
+            with candidate.open("r+b") as out:
+                for offset, pair in edits:
+                    out.seek(offset)
+                    out.write(pair)
+            with candidate.open(errors="replace") as lines:
+                skipped = validate(summary, lines, cases)
+            verify_methods(result, cases, skipped)
+            os.link(log, original)
+            candidate.replace(log)
+        report(f"已对照 {Path(result).name} 逐项核对，从 {original.name} 分离了 {len(edits)} 条穿插的 "
+               f"TextTransform 诊断。{log.name} 和下方输出使用分离后的记录。")
+    else:
+        with log.open(errors="replace") as lines:
+            skipped = validate(summary, lines, cases)
     report(f"iPad 核对 {len(cases)} 项，通过 {summary['passedTests']} 项，跳过 {len(skipped)} 项")
     for case in skipped:
         report(f"独立文件保护探测未通过，跳过 {case}")
@@ -66,15 +178,15 @@ class TestProgress:
         self.cases = cases
         self.ui = {case for case in cases if case.startswith(UI)}
         self.results = {}
-        self.partial = b""
+        self.partial = {}
         self.start = self.last_print = start
         self.last_output = None
 
-    def update(self, data, now):
+    def update(self, data, now, channel=None):
         if data:
             self.last_output = now
-            *lines, tail = (self.partial + data).split(b"\n")
-            self.partial = tail[:1024]
+            *lines, tail = (self.partial.get(channel, b"") + data).split(b"\n")
+            self.partial[channel] = tail[:1024]
             for raw in lines:
                 if not raw.startswith(b"Test Case "):
                     continue
@@ -102,10 +214,13 @@ def execute(commands, derived, free, report, *, cases, monitor=None):
     start = time.monotonic()
     try:
         for label, command, log, env in commands:
-            with log.open("xb") as out:
-                child = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT,
+            # A diagnostic can span writes. Sharing one file descriptor lets
+            # such a write swallow a whole XCTest record in the other stream.
+            errors = None if children else log.with_suffix(".stderr.log")
+            with log.open("xb") as out, (errors.open("xb") if errors else nullcontext(subprocess.STDOUT)) as err:
+                child = subprocess.Popen(command, stdout=out, stderr=err,
                                          env=env, start_new_session=True)
-            children.append((label, child, log))
+            children.append((label, child, [log, errors] if errors else [log]))
         pending = {p.pid for _, p, _ in children}
         # The first command runs XCTest. A concurrent device build has its own log.
         test_pid = children[0][1].pid
@@ -114,21 +229,25 @@ def execute(commands, derived, free, report, *, cases, monitor=None):
         while pending:
             if monitor:
                 monitor()
-            for label, child, log in children:
-                if child.pid in pending and (child.pid == test_pid or child.pid not in alerted):
-                    offset = offsets.get(child.pid, 0)
+            for label, child, logs in children:
+                if child.pid not in pending:
+                    continue
+                for log in logs:
+                    if child.pid != test_pid and child.pid in alerted:
+                        break
+                    offset = offsets.get(log, 0)
                     # Retain the error detector's overlap, feed only new bytes to progress.
                     resume = max(0, offset - 256)
                     with log.open("rb") as messages:
                         messages.seek(resume)
                         data = messages.read()
-                        offsets[child.pid] = messages.tell()
+                        offsets[log] = messages.tell()
                     if child.pid == test_pid:
-                        progress.update(data[offset - resume:], time.monotonic())
+                        progress.update(data[offset - resume:], time.monotonic(), log)
                     if child.pid not in alerted and (b": error:" in data or b"** TEST FAILED **" in data):
                         alerted.add(child.pid)
                         print(f"::error::{label} 报错，其他测试继续收集证据", flush=True)
-                if child.pid in pending and child.poll() is not None:
+                if child.poll() is not None:
                     pending.remove(child.pid)
                     report(f"{label} 耗时 {time.monotonic()-start:.1f} 秒，退出码 {child.returncode}")
                     if child.returncode:
@@ -149,11 +268,21 @@ def execute(commands, derived, free, report, *, cases, monitor=None):
                     child.wait()
                 except ProcessLookupError:
                     pass
-        for label, _, path in children:
-            with path.open(errors="replace") as log:
-                for line in log:
-                    if label != "设备编译" or "error:" in line or "Verified unsigned" in line:
-                        print(line, end="")
+        for label, _, logs in children:
+            path = logs[0]
+            # Preserve both streams in the original evidence file and in the
+            # console. Validate the entire file, including duplicates in stderr.
+            for diagnostic in logs[1:]:
+                if diagnostic.stat().st_size:
+                    with path.open("ab") as out, diagnostic.open("rb") as err:
+                        out.write(b"\n--- xcodebuild stderr ---\n")
+                        shutil.copyfileobj(err, out)
+                diagnostic.unlink()
+            if label == "设备编译":
+                with path.open(errors="replace") as log:
+                    for line in log:
+                        if "error:" in line or "Verified unsigned" in line:
+                            print(line, end="")
 
 
 def only(cases):
@@ -165,13 +294,21 @@ def stage(derived, result, common, log, selectors, cases, free, report, extra=()
     cmd = ["xcodebuild", "test-without-building", *common, "-parallel-testing-enabled", "NO",
            "-resultBundlePath", str(result), *selectors]
     commands = [(f"iPad（{len(cases)} 项）", cmd, log, None), *extra]
-    status = execute(commands, derived, free, report, cases=cases, monitor=monitor)
-    if status:
-        return status, None
-    summary = json.loads(subprocess.check_output(
-        ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
-    validate_log(log, summary, cases, report)
-    return 0, summary
+    try:
+        status = execute(commands, derived, free, report, cases=cases, monitor=monitor)
+        if status:
+            return status, None
+        summary = json.loads(subprocess.check_output(
+            ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
+        validate_log(log, summary, cases, report, result)
+        return 0, summary
+    finally:
+        # test.sh tees this into xcodebuild.log. Emit each line exactly once,
+        # including the untouched evidence if the command or either gate fails.
+        if log.is_file():
+            with log.open(errors="replace") as lines:
+                for line in lines:
+                    print(line, end="")
 
 
 def combine(records, cases):
@@ -279,4 +416,5 @@ if __name__ == "__main__":
     # identical inventory gate to their xcresult before writing any evidence.
     out = Path(sys.argv[1])
     expected = selected_cases(sys.argv[2:], inventory())
-    validate_log(out / "xcodebuild.log", json.loads((out / "summary.json").read_text()), expected, print)
+    validate_log(out / "xcodebuild.log", json.loads((out / "summary.json").read_text()),
+                 expected, print, out / "Test.xcresult")

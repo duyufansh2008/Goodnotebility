@@ -16,11 +16,16 @@ IDENT = re.compile(r"\b[A-Za-z_]\w*")
 IMPORT = re.compile(r"""\b(?:from\s*|import\s*\(?\s*)["'](\.[^"']+)["']""")
 # Shared boundaries worth reviewing even when edits land in different files.
 BOUNDARIES = {
-    "笔记提交与恢复": {"withWriter", "publishFreshRecovery", "recoverySlot", "saveRevision", "saveInkSuffix", "archiveAutosave"},
+    "笔记提交与恢复": {"withWriter", "publishFreshRecovery", "recoverySlot", "saveRevision", "saveInkSuffix",
+                     "archiveAutosave", "commitJournal", "publishRecoveryCopy", "installSync",
+                     "prepareSynchronousCheckpoint", "writeCheckpoint", "acceptSynchronousCheckpoint"},
     "工作区切换": {"workspaceLocked", "switchWorkspace", "accountGeneration", "validateAppleCredential"},
-    "打开与退出笔记": {"NotebookOpeningSession", "openingSession", "deskOpening", "retireOpening"},
-    "画布笔迹提交": {"canvasViewDrawingDidChange", "canvasViewDidEndUsingTool", "commitInk", "publishNative"},
-    "同步基线": {"CloudCheckpoint", "CloudMerge", "DriveSync"},
+    "打开与退出笔记": {"NotebookOpeningSession", "NotebookDeskIdentity", "openingSession", "deskOpening",
+                     "retireOpening", "ownsDeskWork"},
+    "画布笔迹提交": {"canvasViewDrawingDidChange", "canvasViewDidEndUsingTool", "commitInk", "publishNative",
+                   "publishNotebookEdit"},
+    "同步基线": {"CloudCheckpoint", "CloudMerge", "DriveSync", "DriveChangeFeed", "DriveSyncScope",
+               "DriveSyncRecords", "installSync"},
 }
 
 
@@ -178,6 +183,8 @@ def diff(base, head):
                     for prop in re.findall(r"\bself\.(\w+)\s*=(?!=)", code):
                         hints["state"].add(owner + "." + prop)
                 names = set(IDENT.findall(code))
+                # A body-only edit keeps the declaration outside the diff hunk.
+                names.update(name.rsplit(".", 1)[-1] for _, _, name in stack)
                 hints["transactions"].update(key for key, tokens in BOUNDARIES.items() if tokens & names)
     return {"base": common, "head": head, "files": paths, "regions": changed,
             **{k: sorted(v) for k, v in hints.items()}}
