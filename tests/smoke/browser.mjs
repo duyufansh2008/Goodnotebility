@@ -90,8 +90,17 @@ async function test(name) {
     await page.waitForFunction(()=>parseFloat(document.querySelector('main').style.getPropertyValue('--grid'))>36,null,{timeout:1500});
     await touch('pointerup',201,340,440);await touch('pointerup',202,570,420);
     assert.equal((await rows()).length,before);
-    await btn('文档').click();const downloaded=page.waitForEvent('download');await page.getByRole('menuitem',{name:'导出整个画布'}).click();
-    const backup=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));assert.equal(backup.strokes.length,before);
+    await btn('文档').click();
+    // The menu item can have a stable box while the opening spring still clips it.
+    const panel=page.locator('#file-panel:not([inert]):is([data-landed="true"],[data-fallback])');
+    await panel.waitFor();
+    const exportBoard=panel.getByRole('menuitem',{name:'导出整个画布',exact:true});
+    const [downloaded]=await Promise.all([
+      page.waitForEvent('download'),
+      exportBoard.click().then(()=>console.log(name,'board export clicked'))
+    ]);
+    assert.equal(await downloaded.failure(),null);
+    const backup=JSON.parse(await readFile(await downloaded.path(),'utf8'));assert.equal(backup.strokes.length,before);
     const unique={...backup.strokes[0],id:'999999999999999-import-test'};
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'copy.mileswrite',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({...backup,strokes:[...backup.strokes,unique]}))});
     await page.getByRole('status').filter({hasText:'已导入 1 个对象'}).waitFor();await waitSaved();assert.equal((await rows()).length,before+1);

@@ -204,6 +204,7 @@ def run(base, selected, *, backlog=None):
         sha, tree = plan["combined_commit"], plan["combined_tree"]
         checkout(sha)
         summary(f"验证 {group}，临时提交 {sha}，源码树 {tree}。")
+        subprocess.run(["python3", "-B", "tools/ci/changelog.py", "check"], check=True)
         subprocess.run(["python3", "-B", "ios/ci/check-test-plans.py"], check=True)
         # A move and a new lookup can pass alone but disagree in the combined tree.
         subprocess.run(["python3", "-B", "ios/ci/catalogs.py"], check=True, env=dict(os.environ, PR_BASE_SHA=base))

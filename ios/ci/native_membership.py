@@ -19,7 +19,7 @@ def require(ok):
 SYNC_TARGETS = {"MilesWrite", "MilesWriteTests", "MilesWriteUITests"}
 
 
-def source_owners(project, files=()):
+def source_owners(project, files=(), *, guides=()):
     objects = project["objects"]
 
     def node(key, kind):
@@ -85,8 +85,9 @@ def source_owners(project, files=()):
 
     walk(project["mainGroup"], ("ios",))
     owners = {}
-    if folders:
+    if folders or guides:
         require(len(folders) == len(SYNC_TARGETS))
+    unused_guides = set(guides)
     for target_id, target in targets.items():
         name = target["name"]
         configs(target)
@@ -96,6 +97,15 @@ def source_owners(project, files=()):
         require(set(deps) == DEPENDENCIES[name] and len(set(deps)) == len(deps))
         phases = [objects[key] for key in refs(target["buildPhases"], False)]
         require(all(phase["isa"] in PHASES for phase in phases))
+        if guides:
+            # A synchronized exception alone cannot rule out an explicit copy
+            # (including a reference to an entire directory) in another phase.
+            for phase in phases:
+                if phase["isa"] in {"PBXResourcesBuildPhase", "PBXCopyFilesBuildPhase"}:
+                    for key in refs(phase["files"]):
+                        ref = node(node(key, "PBXBuildFile")["fileRef"], "PBXFileReference")
+                        require(ref["path"] in {"../shared/tutor-prompts.json", "Localizable.xcstrings",
+                                                "StudyWidget.appex"})
         sources, = [phase for phase in phases if phase["isa"] == "PBXSourcesBuildPhase"]
         synced = refs(target.get("fileSystemSynchronizedGroups", []))
         if folders and name in SYNC_TARGETS:
@@ -118,6 +128,7 @@ def source_owners(project, files=()):
                 relative = path[len(prefix):]
                 if relative.endswith(".md"):
                     require(relative in excluded)
+                    unused_guides.discard(path)
                 if path.endswith(".swift"):
                     parts = path_parts(relative)
                     require(all(re.fullmatch(r"[A-Za-z0-9_ -]+", part)
@@ -136,10 +147,11 @@ def source_owners(project, files=()):
             require(name not in owner_set)
             owner_set.add(name)
     require(len({path.casefold() for path in owners}) == len(owners))
+    require(not unused_guides)
     return owners
 
 
-def owns(root, git, revision, expected):
+def owns(root, git, revision, expected, *, guides=()):
     """Check exact revision blobs, independent of uncommitted/untracked disk files."""
     paths = [PROJECT, *(f"ios/{target}" for target in sorted(DEPENDENCIES))]
     try:
@@ -158,7 +170,7 @@ def owns(root, git, revision, expected):
         # No scheme loading, package resolution, SDK access or compiler invocation.
         xml = subprocess.check_output(["plutil", "-convert", "xml1", "-o", "-", "-"],
                                       input=raw, stderr=subprocess.DEVNULL, timeout=5)
-        owners = source_owners(plistlib.loads(xml), valid)
+        owners = source_owners(plistlib.loads(xml), valid, guides=guides)
         return all(owners.get(path) == {target} for path, target in expected.items())
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError, OSError,
             plistlib.InvalidFileException, ExpatError, subprocess.SubprocessError):
