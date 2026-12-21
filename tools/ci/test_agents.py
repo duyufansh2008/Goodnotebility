@@ -146,7 +146,8 @@ class Advisory(unittest.TestCase):
                          "actions: read", "pull-requests: read", '[[ "$BASE" =~ ^[a-f0-9]{40}$ ]]',
                          'git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$BASE"',
                          '--base "$BASE" --replay-to "$GITHUB_SHA"', 'count[\'replay_independent_notes\']',
-                         "baseline.json", "current.json", "retention-days: 7"):
+                         "baseline.json", "current.json", "retention-days: 7", "jobs.json",
+                         'JOBS: ${{ inputs.compare_jobs }}', '--compare-jobs "${list[@]}"'):
             self.assertIn(required, workflow)
         for excluded in (": write", "secrets.", "ios/ci/test.sh", "xcodebuild", "pull_request:", "schedule:"):
             self.assertNotIn(excluded, workflow)
@@ -219,6 +220,37 @@ class Advisory(unittest.TestCase):
             self.assertEqual(health.log_metrics(other), {})
         combined = "iPad 核对 3 项，通过 3 项，跳过 0 项\n合计核对 7 项，实际通过 6 项，跳过 1 项"
         self.assertEqual(health.log_metrics(combined), dict(total=7, passed=6, skipped=1))
+
+    def test_job_and_xctest_intersections_respect_gaps_and_missing_evidence(self):
+        def job(runner, status="completed"):
+            return json.dumps(dict(run_id=77, run_attempt=2, name="simulator", status=status,
+                                   conclusion="success" if status == "completed" else None,
+                                   runner_id=runner, created_at="2026-01-01T00:00:00Z",
+                                   started_at="2026-01-01T00:00:10Z", completed_at="2026-01-01T00:03:10Z")).encode()
+
+        def suite(left, right):
+            name = "99Z Test Suite 'MilesWriteUITests.xctest' "
+            return (f"{name}started at 2026-01-01 08:00:{left}.\n"
+                    f"{name}passed at 2026-01-01 08:00:{right}.\n")
+
+        shared = suite("30.100", "50.000").encode()
+        first = (suite("15", "35") + suite("45", "55")).encode()
+        results = [job(1), first, job(2), shared, job(3), b"no timestamps", job(0, "queued")]
+        with patch.object(subprocess, "check_output", side_effect=results):
+            data = health.compare_jobs(["1", "2", "1", "3", "4"])
+        self.assertEqual(data["jobs"]["1"]["ui_seconds"], 30)
+        self.assertNotIn("wait_seconds", data["jobs"]["4"])
+        self.assertEqual([p["ui_seconds"] for p in data["pairs"]], [9.9, None, None])
+        self.assertEqual(data["pairs"][0]["job_seconds"], 180)
+        self.assertNotIn("no timestamps", json.dumps(data))
+        with patch.object(subprocess, "check_output", side_effect=[job(1), first, job(1), shared]):
+            self.assertIsNone(health.compare_jobs(["1", "2"])["pairs"][0]["ui_seconds"])
+        full = suite("15", "35")
+        for log in ("", full.splitlines()[0], full * 2, full.replace("passed", "failed"),
+                    suite("55", "15"), suite("invalid", "15")):
+            self.assertIsNone(health.ui_intervals(log))
+        with self.assertRaises(ValueError):
+            health.compare_jobs(["1", "../logs"])
 
     def test_job_logs_stay_in_a_pipe_across_cli_versions(self):
         times = json.dumps(dict(created_at="2026-01-01T00:00:00Z", started_at="2026-01-01T00:01:00Z",
