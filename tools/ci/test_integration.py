@@ -339,15 +339,43 @@ class Integration(unittest.TestCase):
     def test_status_reports_device_wait_and_active_simulator_without_host_names(self):
         run = dict(id=42, path=".github/workflows/ios.yml", run_attempt=1, head_repository=dict(full_name=q.REPO))
         jobs = [dict(id=1, name="simulator", status="in_progress", runner_id=25, runner_name="do not publish",
-                     labels=["miles-sim-2"], created_at="now", started_at="now"),
-                dict(id=2, name="verify-device", status="queued", labels=["miles-ci"], created_at="now", started_at=None)]
-        with patch.object(ci, "read", side_effect=[dict(total_count=1, workflow_runs=[run]),
-                dict(total_count=2, jobs=jobs), dict(total_count=0, workflow_runs=[])]):
+                     labels=["miles-sim-2"], created_at="now", started_at="now",
+                     steps=[dict(number=7, name="do not publish", status="in_progress", started_at="later")]),
+                dict(id=2, name="verify-device", status="queued", runner_id=0,
+                     labels=["miles-ci"], created_at="now", started_at="now")]
+        def read(path):
+            if "status=pending&" in path or "status=in_progress&" in path:
+                return dict(total_count=1, workflow_runs=[run])
+            if "status=" in path:
+                return dict(total_count=0, workflow_runs=[])
+            return dict(total_count=2, jobs=jobs)
+        with patch.object(ci, "read", side_effect=read):
             resources = ci.resources()
         self.assertEqual([j["status"] for j in resources], ["in_progress", "queued"])
         self.assertNotIn("do not publish", str(resources))
+        self.assertEqual((resources[0]["step"], resources[0]["step_started_at"]), (7, "later"))
+        self.assertIsNone(resources[1]["started_at"])
+        self.assertIsNone(resources[1]["runner_id"])
         self.assertEqual(ci.next_step(ci.evaluate(BASE, self.green, self.prior), self.green)["pr"], 328)
         self.assertIsNone(ci.next_step(dict(state="testing"), self.green))
+
+    def test_queued_listener_cannot_hide_a_primary_in_a_pending_run(self):
+        run = dict(id=43, path=".github/workflows/ios.yml", run_attempt=2, head_repository=dict(full_name=q.REPO))
+        ignored = dict(run, id=9, head_repository=None)
+        def read(path):
+            if "status=pending&" in path:
+                if path.endswith("page=1"):
+                    return dict(total_count=101, workflow_runs=[ignored] * 100)
+                return dict(total_count=101, workflow_runs=[run])
+            if "status=" in path:
+                return dict(total_count=0, workflow_runs=[])
+            self.assertEqual(path, "actions/runs/43/attempts/2/jobs?per_page=100")
+            return dict(total_count=2, jobs=[
+                dict(id=3, name="simulator", labels=["miles-sim-2"], status="in_progress",
+                     runner_id=25, created_at="now", started_at="later"),
+                dict(id=4, name="ui-ready", labels=["miles-light"], status="pending")])
+        with patch.object(ci, "read", side_effect=read):
+            self.assertEqual([j["job"] for j in ci.resources()], [3])
 
     def test_only_legacy_pass_on_another_base_is_reenrolled(self):
         rows = {n: row(n, published=True) for n in [328, 330]}

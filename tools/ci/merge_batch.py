@@ -250,7 +250,9 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
             elif materialize:
                 # The workflow coordinator must remain byte-for-byte the trusted
                 # main copy. Only reviewed native sources and notes enter a batch.
-                need(all(re.fullmatch(rb"ios/(?:MilesWrite|MilesWriteTests|MilesWriteUITests)/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.swift", p)
+                from pr_scope import NATIVE_NOTE
+                need(all(NATIVE_NOTE.fullmatch(os.fsdecode(p))
+                         or re.fullmatch(rb"ios/(?:MilesWrite|MilesWriteTests|MilesWriteUITests)/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.swift", p)
                          for p in paths - notes), "non-native or infrastructure change: verify separately")
                 for name in paths:
                     entry = run("ls-tree", "-z", single, "--", os.fsdecode(name))
