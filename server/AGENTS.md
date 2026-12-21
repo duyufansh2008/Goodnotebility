@@ -7,3 +7,4 @@
 - 调整工具参数时检查网页校验与 iOS 工具清单。性能统计同时核对请求字段、分桶和聚合。先用测试中的本地服务及临时数据库验证，禁止用生产凭据跑测试。
 - 从仓库根目录运行 `bun run build:server`。它构建 Node 入口，Python ChatKit 依赖另见 `chatkit/requirements.txt`。部署边界见[云服务说明](../docs/ios-cloud.md)。
 - 工具输入与助教产物定义在 `shared/assistant-*.ts`。性能字段和分桶在 `shared/report-shape.mjs`。修改后运行 `bun run test:server` 和 `bun run check:shared`。
+- 助教的客户端可见回复与网页共用 `shared/assistant-messages.ts`，按本次请求的语言调用 `translateFrom`。发给模型的指令仍由 `tutor-prompts.mjs` 读取 `shared/tutor-prompts.json`。三语回归见 `tests/server/language-catalog.mjs` 和 `tests/server/native-admin-ai.mjs`。

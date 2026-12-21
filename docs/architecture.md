@@ -2,7 +2,7 @@
 
 网页从 `src/main.ts` 挂载，iOS 从 `ios/MilesWrite/App/MilesWriteApp.swift` 进入。两端各自维护 UI 和本地数据，通过文件、同步协议与工具定义互通。浏览器在本机完成书写、文档解析和搜索。
 
-下表网页路径相对 `src/`，原生路径相对 `ios/MilesWrite/`。按任务读对应行，再查[验证指南](testing.md)。
+下表网页路径相对 `src/`，原生路径相对 `ios/MilesWrite/`。按任务读对应行，再查[数据所有权与测试索引](module-boundaries.md)和[验证指南](testing.md)。
 
 | 任务 | 网页入口与数据 | 原生入口与数据 |
 | --- | --- | --- |

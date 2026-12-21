@@ -668,3 +668,97 @@ extension HomeTests {
         XCTAssertFalse(late.exists, "Explicitly reopening A does not rearm the temporary fixture.")
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+extension HomeTests {
+    @MainActor
+    func testFailedLastNotebookRemovalKeepsTheSameNoteWithoutOfferingUndo() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let a = UUID().uuidString, b = UUID().uuidString
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["MW_UI_LAST_REMOVAL_ARCHIVED"] = a
+        app.launchEnvironment["MW_UI_LAST_REMOVAL_CURRENT"] = b
+        app.launchEnvironment["MW_UI_LAST_REMOVAL_MODE"] = "fresh"
+        app.launch()
+
+        let shelf = app.buttons["library-create"].firstMatch
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+        let current = app.buttons["library-board-\(b)"].firstMatch
+        let home = app.buttons["go-home"].firstMatch
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        let undos = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-undo-removal-"))
+        let confirmation = app.alerts.containing(.button, identifier: "移除").firstMatch
+        let failure = app.alerts["Goodnotebility"].firstMatch
+        let sentinel = "Last notebook fixture: index write failed."
+
+        func sameShelf() {
+            XCTAssertTrue(shelf.becomesHittable(within: 12))
+            XCTAssertTrue(current.becomesHittable(within: 8))
+            XCTAssertEqual(cards.allElementsBoundByIndex.map(\.identifier), ["library-board-\(b)"])
+            XCTAssertEqual(current.label, "Removal fixture B")
+            XCTAssertTrue(current.isSelected, "The original must still be current before tapping it.")
+            XCTAssertEqual(undos.count, 0, "A failed or cancelled removal must not offer Undo.")
+        }
+
+        func openOriginal() {
+            current.tap()
+            XCTAssertTrue(home.becomesHittable(within: 10))
+            XCTAssertTrue(home.hasValue(b, within: 8))
+            XCTAssertTrue(paper.hasValue("1", within: 8))
+        }
+
+        func askToRemoveOriginal() {
+            let more = app.buttons["library-category-\(b)"].firstMatch
+            XCTAssertTrue(more.becomesHittable(within: 5))
+            more.tap()
+            let remove = app.buttons["library-delete-\(b)"].firstMatch
+            XCTAssertTrue(remove.becomesHittable(within: 5))
+            remove.tap()
+            XCTAssertTrue(confirmation.buttons["移除"].firstMatch.becomesHittable(within: 5))
+        }
+
+        sameShelf()
+        openOriginal()
+        home.tap()
+        sameShelf()
+
+        askToRemoveOriginal()
+        let cancel = confirmation.buttons["取消"].firstMatch
+        XCTAssertTrue(cancel.becomesHittable(within: 5))
+        cancel.tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        sameShelf()
+        XCTAssertFalse(failure.exists)
+
+        askToRemoveOriginal()
+        confirmation.buttons["移除"].firstMatch.tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(failure.staticTexts[sentinel].firstMatch.appears(within: 8),
+                      "Only the real archive path reaching the final index write can report this error.")
+        let okay = failure.buttons["好"].firstMatch
+        XCTAssertTrue(okay.becomesHittable(within: 5))
+        okay.tap()
+        XCTAssertTrue(failure.waitForNonExistence(timeout: 5))
+        sameShelf()
+
+        let recent = app.buttons["library-recently-removed"].firstMatch
+        XCTAssertTrue(recent.becomesHittable(within: 5))
+        recent.tap()
+        let archived = app.buttons["library-restore-\(a)"].firstMatch
+        XCTAssertTrue(archived.becomesHittable(within: 8))
+        XCTAssertFalse(app.buttons["library-restore-\(b)"].firstMatch.exists)
+        let close = app.buttons["library-recovery-close"].firstMatch
+        XCTAssertTrue(close.becomesHittable(within: 5))
+        close.tap()
+        sameShelf()
+
+        app.terminate()
+        app.launchEnvironment["MW_UI_LAST_REMOVAL_MODE"] = "reopen"
+        app.launch()
+        sameShelf()
+        XCTAssertFalse(failure.exists)
+        openOriginal()
+    }
+}
+#endif

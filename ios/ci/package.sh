@@ -132,6 +132,18 @@ app_version=$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")
 expect_plist "$widget/Info.plist" CFBundleShortVersionString "$app_version"
 [[ -d "$app/MLKitDigitalInkRecognition_resource.bundle" ]] || exit 1
 cmp ../shared/tutor-prompts.json "$app/tutor-prompts.json"
+# Also check final products after Xcode's synchronized resource discovery.
+for asset in Assets.car Classroom.html JournalReleases.json PrivacyInfo.xcprivacy ThirdPartyNotices.txt TutorTools.json; do
+  [[ -s "$app/$asset" ]] || { echo "Missing resource: $asset" >&2; exit 1; }
+done
+for catalog in MilesWrite/*.xcstrings StudyWidget/*.xcstrings; do
+  product="$app"
+  if [[ $catalog == StudyWidget/* ]]; then product="$widget"; fi
+  table=$(basename "$catalog" .xcstrings)
+  [[ -n $(find "$product" -maxdepth 2 -type f -name "$table.strings" -print -quit) ]] ||
+    { echo "Missing compiled catalog: $catalog" >&2; exit 1; }
+done
+[[ -z $(find "$app" -name AGENTS.md -print -quit) ]] || { echo 'Unexpected developer notes in product' >&2; exit 1; }
 math="$app/SwiftMath_SwiftMath.bundle/mathFonts.bundle/latinmodern-math"
 [[ -s "$math.otf" && $(plutil -extract version raw "$math.plist") == 1.3 ]] || exit 1
 [[ -n "$(plutil -extract NSMicrophoneUsageDescription raw "$app/Info.plist")" ]] || exit 1
