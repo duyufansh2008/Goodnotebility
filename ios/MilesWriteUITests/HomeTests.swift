@@ -630,11 +630,19 @@ extension HomeTests {
         XCTAssertTrue(pen.isSelected)
         pen.tap()
         let finger = app.switches["finger-input"].firstMatch
-        XCTAssertTrue(finger.waitForExistence(timeout: 6))
+        XCTAssertTrue(finger.becomesHittable(within: 6))
         if finger.value as? String == "1" { pen.tap() }
         else {
             XCTAssertEqual(finger.value as? String, "0")
-            finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap()
+            // The accessibility frame includes the label. Target the switch at its trailing edge.
+            let toggle = finger.coordinate(withNormalizedOffset: .init(dx: 1, dy: 0.5))
+                .withOffset(.init(dx: -25, dy: 0))
+            toggle.tap()
+            // Only repeat a missed setup tap while the same palette is still visibly off.
+            if !finger.waitForNonExistence(timeout: 1.5), finger.exists, finger.isHittable,
+               finger.value as? String == "0", pen.isSelected {
+                toggle.tap()
+            }
         }
         XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
         draw(0.42)
