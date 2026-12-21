@@ -86,6 +86,7 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request || ( "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ) ]]; then
+            python3 -B tools/ci/changelog.py check
             python3 -B tools/ci/pr_scope.py native
             python3 -B ios/ci/check-test-plans.py
           else
@@ -404,6 +405,8 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: MilesWrite-unsigned
+      - name: 核对标签对应的正式更新日志
+        run: python3 -B tools/ci/changelog.py released ios
       - name: Publish unsigned preview in this repository
         env:
           GH_TOKEN: ${{ github.token }}

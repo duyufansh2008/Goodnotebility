@@ -204,6 +204,7 @@ def run(base, selected, *, backlog=None):
         sha, tree = plan["combined_commit"], plan["combined_tree"]
         checkout(sha)
         summary(f"验证 {group}，临时提交 {sha}，源码树 {tree}。")
+        subprocess.run(["python3", "-B", "tools/ci/changelog.py", "check"], check=True)
         subprocess.run(["python3", "-B", "ios/ci/check-test-plans.py"], check=True)
         if backlog:
             sources = [p for m in selected for p in m["paths"] if p.endswith(".swift")]

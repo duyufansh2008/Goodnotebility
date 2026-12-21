@@ -133,6 +133,7 @@ class ReceiptIneligible(ValueError):
 
 
 def product_delta(base, tested):
+    from pr_tests import NATIVE_NOTE
     # Match NUL-terminated paths and Git modes, not merely the resulting app binary.
     raw = subprocess.check_output(["git", "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff",
                                    oid(base), oid(tested), "--"])
@@ -144,7 +145,8 @@ def product_delta(base, tested):
     for header, path in zip(fields[::2], fields[1::2]):
         mode0, mode1, _, _, change = header.split()
         require((mode0, mode1, change) in {(b":100644", b"100644", b"M"), (b":000000", b"100644", b"A")}
-                and (path in NOTES or PRODUCT.fullmatch(path) or TEST_SOURCE.fullmatch(path)),
+                and (path in NOTES or NATIVE_NOTE.fullmatch(os.fsdecode(path))
+                     or PRODUCT.fullmatch(path) or TEST_SOURCE.fullmatch(path)),
                 "batch changes workflow, test infrastructure, dependencies or file type")
 
 

@@ -34,7 +34,7 @@ class LightRouting(unittest.TestCase):
                         self.assertNotIn("github.event.repository.private", guard)
 
     def test_only_owner_local_prs_reach_the_mac(self):
-        for workflow, name in [("ios", "plan"), ("ios-recheck", "plan"), ("checks", "static"), ("pr-description", "check")]:
+        for workflow, name in [("changelog", "notes"), ("ios", "plan"), ("ios-recheck", "plan"), ("checks", "static"), ("pr-description", "check")]:
             guard = jobs(workflow)[name].split("    runs-on:", 1)[0]
             self.assertIn("github.event.pull_request.user.login == github.repository_owner", guard)
             self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", guard)
@@ -49,7 +49,8 @@ class LightRouting(unittest.TestCase):
         self.assertIn("mode == 'adhoc' && github.event.repository.private == true && inputs.sign", jobs("ios")["build"])
 
     def test_routes_are_bounded(self):
-        for workflow, light in {"ios": {"plan", "enqueue", "ui-ready"}, "ios-auto-batch": {"select", "publish", "replay"},
+        for workflow, light in {"changelog": {"notes"},
+                                "ios": {"plan", "enqueue", "ui-ready"}, "ios-auto-batch": {"select", "publish", "replay"},
                                 "ios-backlog": {"plan", "publish"}, "ios-recheck": {"plan", "overlap"},
                                 "ios-batch": set(), "ios-main-simulator": set(), "ios-merge-preview": set(),
                                 "ios-split-pilot": {"authorize", "plan", "static", "verdict"},
