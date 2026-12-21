@@ -57,8 +57,9 @@ class Notes(unittest.TestCase):
 
     def test_malformed_or_duplicate_data(self):
         self.note("ios", "a", "有效\n")
+        # Keep the uppercase case distinct from the existing "a" on case-insensitive APFS.
         for platform, key, text in [("server", "a", "重复 ID\n"), ("ios", "b", "有效\n"),
-                                    ("ios", "A", "无效名称\n"), ("ios", "d", "- 标记\n"),
+                                    ("ios", "C", "无效名称\n"), ("ios", "d", "- 标记\n"),
                                     ("ios", "e", "首行\n次行\n"), ("ios", "f", "\n")]:
             path = self.note(platform, key, text)
             with self.subTest(path=path), self.assertRaises(ValueError):
