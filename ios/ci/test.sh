@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 # No implicit branch-dependent test selection when reproducing a run locally.
 suite=${1:-full}
-case "$suite" in changed|smoke|full|preview|ocr|focused) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr|focused]" >&2; exit 2;; esac
+case "$suite" in changed|smoke|full|preview|ocr|focused|ui-peer) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr|focused]" >&2; exit 2;; esac
 if [[ ${MILES_SIM_POOL:-} == true && -n ${MILES_SIMULATOR_CACHE:-} && ${MILES_GATE_HELD:-} != 1 ]]; then
   exec python3 -B ci/native_slot.py "$suite"
 fi
@@ -48,6 +48,12 @@ else
       | .key as $runtime | .value[] | select(.name | startswith("iPad"))
       | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
     | sort_by(.runtime, .udid) | last | .udid // error("no available iPad simulator")')
+fi
+
+if [[ "$suite" == ui-peer ]]; then
+  [[ ${MILES_GATE_HELD:-} == 1 && ${MILES_UI_SPLIT:-} == true ]] || exit 1
+  python3 -B ci/ui_split.py "$device" "$out"
+  exit 0
 fi
 
 checks=()

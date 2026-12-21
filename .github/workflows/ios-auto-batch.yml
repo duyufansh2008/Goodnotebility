@@ -178,6 +178,14 @@ jobs:
           path: ${{ runner.temp }}/batch-evidence/*.json
           if-no-files-found: warn
           retention-days: 3
+      - name: 保留批次失败的界面测试和结果包
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: iPad-batch-failures-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/batch-failures/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload exact full auto-batch receipt
         if: steps.tests.outcome == 'success' && steps.tests.outputs.offline_batch == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

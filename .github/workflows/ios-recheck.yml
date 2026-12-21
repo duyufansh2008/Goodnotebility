@@ -55,7 +55,7 @@ jobs:
   simulator:
     needs: plan
     if: needs.plan.outputs.execute == 'true'
-    runs-on: [self-hosted, macOS, ARM64, "${{ inputs.suite == 'pair' && format('miles-sim-{0}', matrix.part) || vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    runs-on: [self-hosted, macOS, ARM64, "${{ inputs.suite == 'pair' && format('miles-sim-{0}', matrix.part) || vars.MILES_SIM_POOL == 'true' && vars.MILES_PIN_SIM == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     strategy:
       fail-fast: false
       matrix:

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -211,11 +212,17 @@ def run(base, selected, *, backlog=None):
         outputs.write_text("")
         device_attestation_observation("pre_xctest", sha, tree)
         check_candidate(sha, tree, simulator=True)
-        test = subprocess.run(["ios/ci/test.sh", "full"], env=dict(os.environ, GITHUB_OUTPUT=str(outputs)))
+        test = subprocess.run(["ios/ci/test.sh", "full"], env=dict(
+            os.environ, GITHUB_OUTPUT=str(outputs), MILES_UI_BASE=base,
+            MILES_UI_MEMBERS=",".join(map(str, group))))
         directories = re.findall(r"^dir=(ios/build/Tests\.[a-zA-Z0-9]+)$", outputs.read_text(), re.M)
         need(len(directories) == 1, "missing test output")
         out = Path(directories[0])
         if test.returncode:
+            if not backlog:
+                failure = evidence.parent / "batch-failures" / sha
+                failure.parent.mkdir(exist_ok=True)
+                shutil.copytree(out, failure, symlinks=True)
             log = (out / "xcodebuild.log").read_text(errors="replace")
             if backlog:
                 raise RuntimeError("积压批次失败，保留证据，不重复启动模拟器")
