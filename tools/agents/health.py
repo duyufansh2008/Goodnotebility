@@ -1,0 +1,251 @@
+"""Compare mainline history, optional GitHub timings and isolated merge replays."""
+import argparse
+from collections import Counter
+from datetime import datetime
+from itertools import combinations
+import json
+from math import ceil
+import os
+from pathlib import Path
+import re
+from statistics import median
+import subprocess
+import tempfile
+
+from sources import PRODUCTS, category, commit, git, github, inventory, read_tree
+
+PR_NUMBER = re.compile(r"(?:[(（]#(\d+)[)）]|^(?:Merge pull request|合并) #(\d+))")
+
+
+def sample(base, limit):
+    rows = []
+    for line in git("log", "--first-parent", "--format=%H %P%x09%s", base).splitlines():
+        revisions, title = line.split("\t", 1)
+        sha, *parents = revisions.split()
+        matches = PR_NUMBER.findall(title)
+        if not parents or not matches:
+            continue
+        files = git("diff", "--no-renames", "--name-only", "-z", parents[0], sha, "--").split("\0")[:-1]
+        if not any(p.startswith(PRODUCTS) and not p.endswith(".md") for p in files):
+            continue
+        rows.append({"number": int("".join(matches[-1])), "merge": sha, "parent": parents[0],
+                     "head": parents[1] if len(parents) == 2 else None, "files": files})
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def enrich(rows):
+    """Match the exact merged object. Never follow an untrusted fork or arbitrary URL."""
+    for start in range(0, len(rows), 20):
+        group = rows[start:start + 20]
+        fields = "".join("""
+            p%d: pullRequest(number:%d) {
+              headRefOid createdAt mergedAt mergeCommit {oid} author {login}
+              isCrossRepository headRepository {nameWithOwner}
+              commits(last:1) {nodes {commit {statusCheckRollup {contexts(first:100) {
+                totalCount nodes {
+                  ... on CheckRun {name conclusion completedAt detailsUrl}
+                  ... on StatusContext {context state createdAt targetUrl description}
+                }
+              }}}}}
+            }""" % (i, r["number"]) for i, r in enumerate(group))
+        repo = github("""query($owner:String!, $repo:String!) {
+            repository(owner:$owner, name:$repo) {nameWithOwner owner {login} %s}
+        }""" % fields)
+        for i, row in enumerate(group):
+            pr = repo["p" + str(i)]
+            if not pr or (pr["mergeCommit"] or {}).get("oid") != row["merge"]:
+                continue
+            row.update(created=pr["createdAt"], merged=pr["mergedAt"])
+            if (not pr["isCrossRepository"] and (pr["author"] or {}).get("login") == repo["owner"]["login"]
+                    and (pr["headRepository"] or {}).get("nameWithOwner") == repo["nameWithOwner"]):
+                row.update(head=pr["headRefOid"], repository=repo["nameWithOwner"])
+            checks = pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]
+            if checks and checks["contexts"]["totalCount"] <= len(checks["contexts"]["nodes"]):
+                row["checks"] = checks["contexts"]["nodes"]
+
+
+def distribution(values):
+    return {"samples": len(values), "median": median(values) if values else None,
+            "p90": sorted(values)[ceil(.9 * len(values)) - 1] if values else None}
+
+
+def seconds(start, end):
+    return int((datetime.fromisoformat(end.replace("Z", "+00:00"))
+                - datetime.fromisoformat(start.replace("Z", "+00:00"))).total_seconds())
+
+
+def overlap(rows, concurrent=False):
+    total, intersect, independent_notes = 0, 0, 0
+    shared = Counter()
+    for a, b in combinations(rows, 2):
+        if concurrent and max(a["created"], b["created"]) >= min(a["merged"], b["merged"]):
+            continue
+        total += 1
+        paths = set(a["files"]) & set(b["files"])
+        intersect += bool(paths)
+        shared.update(paths)
+        independent_notes += any(category(p) != "日志" for p in paths)
+    return {"pairs": total, "shared": intersect, "ratio": intersect / total if total else None,
+            "replay_independent_notes": independent_notes, "common_paths": dict(shared.most_common(20))}
+
+
+def replay(base, rows):
+    """First-parent synchronizations only. Keep all generated trees outside the checkout."""
+    main = set(git("rev-list", "--first-parent", base).splitlines())
+    objects = str(Path(git("rev-parse", "--git-path", "objects").strip()).resolve())
+    counts, conflicts, missing = {}, [], []
+    with tempfile.TemporaryDirectory() as directory:
+        subprocess.run(["git", "init", "--quiet", "--bare", directory], check=True)
+        env = dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects, GIT_TERMINAL_PROMPT="0")
+
+        def run(*args):
+            return subprocess.run(["git", *args], cwd=directory, env=env, text=True, capture_output=True)
+
+        absent = {r["head"] for r in rows if r.get("repository") and run("cat-file", "-e", r["head"]).returncode}
+        if absent:
+            repo = next(r["repository"] for r in rows if r.get("repository"))
+            if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or not all(re.fullmatch("[a-f0-9]{40}", h) for h in absent):
+                raise ValueError("无效的历史来源")
+            run("fetch", "--no-write-fetch-head", "--no-tags", "--no-recurse-submodules",
+                "https://github.com/" + repo + ".git", *sorted(absent))
+        for row in rows:
+            head, number = row["head"], row["number"]
+            if not head:
+                missing.append(number)
+                continue
+            history = run("rev-list", "--parents", "--first-parent", head, "--not", row["parent"])
+            if history.returncode:
+                missing.append(number)
+                continue
+            counts[number] = 0
+            for line in history.stdout.splitlines():
+                parts = line.split()
+                if len(parts) != 3 or parts[2] not in main:
+                    continue
+                sha, first, second = parts
+                counts[number] += 1
+                result = run("merge-tree", "--write-tree", "--name-only", "-z", first, second)
+                if result.returncode == 0:
+                    continue
+                paths = result.stdout.split("\0\0", 1)[0].split("\0")[1:]
+                if result.returncode != 1 or not paths:
+                    raise RuntimeError("无法回放 " + sha + "，检查 Git 版本和历史完整性")
+                conflicts.append({"number": number, "sha": sha, "files": paths})
+    total = sum(counts.values())
+    return {"inspected": len(counts), "unavailable": missing, "syncs": total,
+            "multiple_sync_prs": sum(n > 1 for n in counts.values()),
+            "synced_prs": sum(n > 0 for n in counts.values()), "conflicts": conflicts,
+            "conflict_ratio": len(conflicts) / total if total else None,
+            "notes_only": sum(all(category(p) == "日志" for p in c["files"]) for c in conflicts)}
+
+
+def log_metrics(text):
+    """Extract only aggregate fields. Never write or print raw job logs."""
+    fields = {}
+    if match := re.search(r"(?m)^\S+Z XCTest (full|changed): ", text):
+        fields["scope"] = match[1]
+    if match := re.search(r"git log -1 --format=%H\s+\S+Z ([a-f0-9]{40})\b", text):
+        fields["checkout"] = match[1]
+    if "Reusing simulator DerivedData" in text:
+        if match := re.search(r"native-phase 模拟器编译 start=([\d.]+) end=([\d.]+) status=0", text):
+            fields["warm_build_seconds"] = round(float(match[2]) - float(match[1]), 3)
+    if match := re.search(r"合计核对 (\d+) 项，实际通过 (\d+) 项，跳过 (\d+) 项", text):
+        fields.update(total=int(match[1]), passed=int(match[2]), skipped=int(match[3]))
+    if match := re.search(r"界面 XCTest 实际重叠 ([\d.]+) 秒", text):
+        fields["ui_overlap_seconds"] = float(match[1])
+    return fields
+
+
+def simulator_job(number, job_id):
+    path = "repos/{owner}/{repo}/actions/jobs/" + job_id
+    row = {"number": number, "job": job_id}
+    try:
+        job = json.loads(subprocess.check_output(["gh", "api", path]))
+        row["wait_seconds"] = seconds(job["created_at"], job["started_at"])
+        text = subprocess.check_output(["gh", "api", path + "/logs"]).decode(errors="replace")
+        row.update(log_metrics(text))
+    except subprocess.CalledProcessError:
+        row["unavailable"] = True
+    return row
+
+
+def delivery(rows, jobs):
+    valid = [r for r in rows if r.get("created") and r.get("merged")]
+    durations = [seconds(r["created"], r["merged"]) for r in valid]
+    acceptance, batches, simulations = [], {}, []
+    for row in valid:
+        finished = []
+        for check in row.get("checks", []):
+            if check.get("context") == "iOS 批量回归" and check["state"] == "SUCCESS":
+                finished.append(check["createdAt"])
+                if match := re.search(r"\[([\d, ]+)\]", check["description"] or ""):
+                    batches[check["targetUrl"], match[1]] = len(match[1].split(","))
+            if check.get("name") in ("simulator", "ui-peer", "verify-device", "build", "verify") and check["conclusion"] == "SUCCESS":
+                finished.append(check["completedAt"])
+                if jobs and check["name"] == "simulator":
+                    if match := re.search(r"/job/(\d+)$", check["detailsUrl"] or ""):
+                        simulations.append(simulator_job(row["number"], match[1]))
+        if finished and max(finished) <= row["merged"]:
+            acceptance.append(seconds(max(finished), row["merged"]))
+    span = seconds(min(r["merged"] for r in valid), max(r["merged"] for r in valid)) if valid else 0
+    scopes = Counter(s["scope"] for s in simulations if "scope" in s)
+    full = [s["checkout"] for s in simulations if s.get("scope") == "full" and "checkout" in s]
+    return {"concurrent": overlap(valid, True), "lifetime_seconds": distribution(durations),
+            "merge_intervals_per_day": (len(valid) - 1) * 86400 / span if span else None,
+            "check_to_merge_seconds": distribution(acceptance),
+            "batches": len(batches), "mean_members": sum(batches.values()) / len(batches) if batches else None,
+            "simulator_wait_seconds": distribution([s["wait_seconds"] for s in simulations if "wait_seconds" in s]),
+            "warm_build_seconds": distribution([s["warm_build_seconds"] for s in simulations if "warm_build_seconds" in s]),
+            "scope_counts": dict(scopes), "full_ratio": scopes["full"] / sum(scopes.values()) if scopes else None,
+            "identified_full_jobs": len(full),
+            "repeated_full_ratio": 1 - len(set(full)) / len(full) if full else None, "jobs": simulations}
+
+
+def display(result):
+    print("基线", result["base"], "产品与测试 PR", len(result["sample"]))
+    for key in ("hot_files", "large_files"):
+        print(key)
+        for path, count in result[key].items():
+            print(" ", count, path)
+    print("Swift 测试声明", result["swift_test_declarations"])
+    print("推测模块依赖", len(result["dependencies"]), "条")
+    for group in ("overlap", "delivery", "replay"):
+        if group in result:
+            print(group)
+            for label, value in result[group].items():
+                print(" ", label, len(value) if label in ("conflicts", "jobs") else value)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", default="HEAD")
+    parser.add_argument("--limit", type=int, default=50)
+    parser.add_argument("--github", action="store_true", help="read merged PR metadata using gh")
+    parser.add_argument("--jobs", action="store_true", help="include online simulator job timings and logs")
+    parser.add_argument("--conflicts", action="store_true", help="replay historical main syncs in a temporary Git object store")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    if args.limit < 1:
+        parser.error("limit 必须大于零")
+    base = commit(args.base)
+    rows = sample(base, args.limit)
+    result = inventory(dict(read_tree(base)))
+    del result["implementations"]
+    paths = Counter(p for r in rows for p in r["files"])
+    result.update(base=base, sample=[r["number"] for r in rows],
+                  hot_files=dict(paths.most_common(25)), overlap=overlap(rows))
+    if args.github or args.jobs:
+        enrich(rows)
+        result["delivery"] = delivery(rows, args.jobs)
+    if args.conflicts:
+        result["replay"] = replay(base, rows)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+    else:
+        display(result)
+
+
+if __name__ == "__main__":
+    main()
