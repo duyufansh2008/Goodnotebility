@@ -46,7 +46,9 @@ GitHub Actions 接收事件、调度、保存日志和必要产物。所有任�
 
 获得授权后运行 `gh workflow run ios-auto-batch.yml --ref main -f inspect=true`，读取该运行的 `ios-queue-v1/queue.json`。只读查看独立于写入调度，不启动原生验证。等待、选中、测试中、通过待回写、等待合并、集成中、完成、失效和失败分别为 `waiting/selected/testing/verified/awaiting_merge/integrating/completed/invalidated/failed`。未到 `awaiting_merge` 或 `integrating` 时不能据此集成。只取 `batch.next_pr`，逐项重新检查审阅、必要检查、头提交和本步整库树与 `expected_tree`。合入后重新查询，按第一父提交、合入 PR 及实际树逐步核对。不可把最终组合证明当作中间提交的独立测试。外部人工操作不能由队列拦截，发现意外变更会标出 `baseline_changed` 并重新规划。独立紧急验证和手动审批仍各走原路径。
 
-池开启时，自动批次和同时需要设备编译的正式验证默认使用二号模拟器。独立的纯模拟器 PR 和专项复测使用公共标签，空闲的一号也可处理。设置 `MILES_PIN_SIM=true` 可恢复二号专用。双机专项仍按编号分配。独立 PR 或 main 同时需要模拟器和设备时，二号执行模拟器，一号同步排入 `verify-device`，只验证未签名版本，最多三个编译作业。两项都必须通过。关闭池后沿用原串行路径。二号离线时设 `MILES_SHARED_SIM=true` 恢复共享标签，设 `MILES_SERIAL_DEVICE=true` 恢复先模拟器后设备。开关只影响新运行。已排队作业保留，设备签名和发布始终限一号。
+池开启时，独立的纯模拟器 PR、专项复测以及无需分片的配对验证（包括 main 推送）使用公共模拟器标签。任一空闲运行器都可接单。自动批次和需要交接界面用例的 PR 仍默认由二号负责。双机专项仍按编号分配。配对验证同步把未签名设备编译排入一号的 `verify-device`，最多三个编译作业。两项都必须通过。共享标签不保证调度顺序，一号接到模拟器任务也可能延后设备编译或分片。对照两类作业的排队时长和界面 XCTest 交集评估效果。
+
+设置 `MILES_PIN_SIM=true` 可恢复二号专用。二号离线时可设 `MILES_SHARED_SIM=true` 强制共享（优先于固定开关），设 `MILES_SERIAL_DEVICE=true` 恢复先模拟器后设备。关闭池后沿用原串行路径。开关只影响新运行，保留已排队作业。设备签名和发布始终限一号。
 
 队列读取提交、状态与回执时，如出现连接重置、握手超时或网关临时错误，最多再试两次。状态写入不自动重发。
 

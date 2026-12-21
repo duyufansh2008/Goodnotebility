@@ -97,6 +97,21 @@ class LightRouting(unittest.TestCase):
                 else:
                     self.assertIn("miles-web]" if workflow == "checks" else "miles-ci]", label)
 
+    def test_shared_simulators_only_expand_to_unsplit_pairs(self):
+        tasks = jobs("ios")
+        plan = tasks["plan"].split("    steps:", 1)[0]
+        self.assertIn("split: ${{ github.event_name == 'pull_request' && steps.batch.outputs.mode == 'full'", plan)
+        self.assertIn("paired: ${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SERIAL_DEVICE != 'true' && "
+                      "(github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&", plan)
+        label = next(line for line in tasks["simulator"].splitlines() if "runs-on:" in line)
+        self.assertIn("${{ ((github.event_name == 'pull_request' && needs.plan.outputs.device != 'true') || "
+                      "(needs.plan.outputs.paired == 'true' && needs.plan.outputs.split != 'true')) && "
+                      "vars.MILES_SIM_POOL == 'true' && vars.MILES_PIN_SIM != 'true' && 'miles-simulator' || "
+                      "vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || "
+                      "vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}", label)
+        self.assertIn("if: needs.plan.outputs.paired == 'true'", tasks["verify-device"])
+        self.assertIn("needs.plan.outputs.paired != 'true'", tasks["build"])
+
     def test_web_build_uses_route_and_same_revision(self):
         tasks = jobs("checks")
         self.assertIn("pr_scope.py web", tasks["static"])
