@@ -13,8 +13,26 @@ artifact="MilesWrite-$mode.ipa"
 # Only the ordinary unsigned verification lane reuses the generated workspace.
 # All IPA exports, signing material and local builds stay in disposable directories.
 if [[ $mode == verify && -n ${MILES_DEVICE_CACHE:-} ]]; then
-  work="$MILES_DEVICE_CACHE"
-  [[ "$work" == "${RUNNER_TOOL_CACHE:?}/Goodnotebility/v1/"*/Xcode-27C47/device && -n "$source_revision" ]] || exit 1
+  [[ -n "$source_revision" ]] || exit 1
+  project_cache="${RUNNER_TOOL_CACHE:?}/Goodnotebility/v1"
+  case "$MILES_DEVICE_CACHE" in
+    "$project_cache/main/Xcode-27C47/device") scope=main ;;
+    "$project_cache/review/Xcode-27C47/device") scope=review ;;
+    *) echo 'Unexpected device cache path' >&2; exit 1 ;;
+  esac
+  # An alias for the runner's tool root is normal. Xcode can remove a
+  # freshly processed XCFramework as stale if a warm build uses both names.
+  # Use the same physical root for CocoaPods, the workspace and DerivedData.
+  work=$(cd -- "$RUNNER_TOOL_CACHE" && pwd -P)
+  [[ "$work" == "/Volumes/CI-Storage/"* ]] || exit 1
+  for part in Goodnotebility v1 "$scope" Xcode-27C47 device; do
+    work="$work/$part"
+    [[ ! -L "$work" ]] || { echo 'Linked device cache directory' >&2; exit 1; }
+  done
+  for item in device DerivedData shared pods.key device/MilesWrite.xcworkspace device/MilesWrite.xcodeproj \
+              device/Pods device/MilesWrite device/MilesWriteTests device/MilesWriteUITests device/StudyWidget device/NoteOCR; do
+    [[ ! -L "$work/$item" ]] || { echo 'Linked device workspace input' >&2; exit 1; }
+  done
   mkdir -p "$work"
   key=$( { git ls-tree -r HEAD -- Podfile Podfile.lock MilesWrite.xcodeproj ci/package.sh; pod --version; } |
     shasum -a 256 | cut -d' ' -f1)
