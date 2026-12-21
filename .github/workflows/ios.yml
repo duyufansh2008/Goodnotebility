@@ -56,7 +56,9 @@ jobs:
     timeout-minutes: 10
     outputs:
       mode: ${{ steps.batch.outputs.mode }}
-      split: ${{ github.event_name == 'pull_request' && steps.batch.outputs.mode == 'full' && vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && vars.MILES_SERIAL_DEVICE != 'true' && (vars.MILES_UI_SPLIT == 'true' || contains(github.event.pull_request.title, '【双机验证】')) }}
+      # Only the physical distribution of an already independent full run
+      # may change. The pool pin and explicit split pilot take precedence.
+      split: ${{ github.event_name == 'pull_request' && steps.batch.outputs.mode == 'full' && vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && vars.MILES_SERIAL_DEVICE != 'true' && (contains(github.event.pull_request.title, '【双机验证】') || (vars.MILES_UI_SPLIT == 'true' && (vars.MILES_PIN_SIM == 'true' || !contains(github.event.pull_request.title, '【共享模拟器】')))) }}
       paired: ${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SERIAL_DEVICE != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'draft' && steps.batch.outputs.mode != 'batch' && steps.route.outputs.simulator == 'true' && steps.route.outputs.device == 'true')) }}
       simulator: ${{ steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'batch' && steps.batch.outputs.mode != 'draft' && steps.route.outputs.simulator == 'true') }}
       device: ${{ steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'batch' && steps.batch.outputs.mode != 'draft' && steps.route.outputs.device == 'true') }}
