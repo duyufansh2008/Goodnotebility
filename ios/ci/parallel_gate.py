@@ -1,7 +1,9 @@
 """Validate every selected test on the sole device owned by this job."""
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -66,15 +68,15 @@ class TestProgress:
         self.cases = cases
         self.ui = {case for case in cases if case.startswith(UI)}
         self.results = {}
-        self.partial = b""
+        self.partial = {}
         self.start = self.last_print = start
         self.last_output = None
 
-    def update(self, data, now):
+    def update(self, data, now, channel=None):
         if data:
             self.last_output = now
-            *lines, tail = (self.partial + data).split(b"\n")
-            self.partial = tail[:1024]
+            *lines, tail = (self.partial.get(channel, b"") + data).split(b"\n")
+            self.partial[channel] = tail[:1024]
             for raw in lines:
                 if not raw.startswith(b"Test Case "):
                     continue
@@ -102,10 +104,13 @@ def execute(commands, derived, free, report, *, cases, monitor=None):
     start = time.monotonic()
     try:
         for label, command, log, env in commands:
-            with log.open("xb") as out:
-                child = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT,
+            # A diagnostic can span writes. Sharing one file descriptor lets
+            # such a write swallow a whole XCTest record in the other stream.
+            errors = None if children else log.with_suffix(".stderr.log")
+            with log.open("xb") as out, (errors.open("xb") if errors else nullcontext(subprocess.STDOUT)) as err:
+                child = subprocess.Popen(command, stdout=out, stderr=err,
                                          env=env, start_new_session=True)
-            children.append((label, child, log))
+            children.append((label, child, [log, errors] if errors else [log]))
         pending = {p.pid for _, p, _ in children}
         # The first command runs XCTest. A concurrent device build has its own log.
         test_pid = children[0][1].pid
@@ -114,21 +119,25 @@ def execute(commands, derived, free, report, *, cases, monitor=None):
         while pending:
             if monitor:
                 monitor()
-            for label, child, log in children:
-                if child.pid in pending and (child.pid == test_pid or child.pid not in alerted):
-                    offset = offsets.get(child.pid, 0)
+            for label, child, logs in children:
+                if child.pid not in pending:
+                    continue
+                for log in logs:
+                    if child.pid != test_pid and child.pid in alerted:
+                        break
+                    offset = offsets.get(log, 0)
                     # Retain the error detector's overlap, feed only new bytes to progress.
                     resume = max(0, offset - 256)
                     with log.open("rb") as messages:
                         messages.seek(resume)
                         data = messages.read()
-                        offsets[child.pid] = messages.tell()
+                        offsets[log] = messages.tell()
                     if child.pid == test_pid:
-                        progress.update(data[offset - resume:], time.monotonic())
+                        progress.update(data[offset - resume:], time.monotonic(), log)
                     if child.pid not in alerted and (b": error:" in data or b"** TEST FAILED **" in data):
                         alerted.add(child.pid)
                         print(f"::error::{label} 报错，其他测试继续收集证据", flush=True)
-                if child.pid in pending and child.poll() is not None:
+                if child.poll() is not None:
                     pending.remove(child.pid)
                     report(f"{label} 耗时 {time.monotonic()-start:.1f} 秒，退出码 {child.returncode}")
                     if child.returncode:
@@ -149,7 +158,16 @@ def execute(commands, derived, free, report, *, cases, monitor=None):
                     child.wait()
                 except ProcessLookupError:
                     pass
-        for label, _, path in children:
+        for label, _, logs in children:
+            path = logs[0]
+            # Preserve both streams in the original evidence file and in the
+            # console. Validate the entire file, including duplicates in stderr.
+            for diagnostic in logs[1:]:
+                if diagnostic.stat().st_size:
+                    with path.open("ab") as out, diagnostic.open("rb") as err:
+                        out.write(b"\n--- xcodebuild stderr ---\n")
+                        shutil.copyfileobj(err, out)
+                diagnostic.unlink()
             with path.open(errors="replace") as log:
                 for line in log:
                     if label != "设备编译" or "error:" in line or "Verified unsigned" in line:
