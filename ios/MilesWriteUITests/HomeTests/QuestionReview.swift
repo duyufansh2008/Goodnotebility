@@ -45,7 +45,7 @@ extension HomeTests {
         func choose(_ tool: XCUIElement) {
             XCTAssertTrue(tool.becomesHittable(within: 6))
             if !tool.isSelected { tool.tap() }
-            XCTAssertTrue(tool.wait(for: \.isSelected, toEqual: true, timeout: 5))
+            XCTAssertTrue(tool.isSelected || tool.wait(for: \.isSelected, toEqual: true, timeout: 5))
             XCTAssertTrue(tools.allSatisfy(\.exists))
             XCTAssertEqual(tools.filter(\.isSelected).map(\.identifier), [tool.identifier])
         }
@@ -172,12 +172,14 @@ extension HomeTests {
             let keyboard = app.keyboards.firstMatch
             XCTAssertTrue(keyboard.appears(within: 5))
             let key = keyboard.keys[digit].firstMatch
+            // UIKit exposes the keyboard before its slide-in transition finishes.
+            // Let XCTest synchronize with the first real key before changing layouts.
             if !key.isHittable {
                 let numbers = keyboard.keys["more"].firstMatch
-                XCTAssertTrue(numbers.becomesHittable(within: 4))
+                XCTAssertTrue(numbers.wait(for: \.isHittable, toEqual: true, timeout: 4))
                 numbers.tap()
             }
-            XCTAssertTrue(key.becomesHittable(within: 5))
+            XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 5))
             key.tap()
             XCTAssertTrue(reviewText.hasValue(value, within: 5), "The actual card answer must receive the key")
         }

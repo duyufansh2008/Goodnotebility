@@ -12,8 +12,7 @@ extension XCTestCase {
 }
 
 // XCTest's first polling interval can cost a second even for a visible control.
-// Probe positive states immediately, then let XCTest synchronize transitions.
-// Keep disappearance checks and gesture completion waits independent.
+// Probe the expected state immediately, then let XCTest synchronize transitions.
 extension XCUIElement {
     @MainActor
     func hasValue(_ expected: String, within timeout: TimeInterval) -> Bool {
@@ -25,6 +24,13 @@ extension XCUIElement {
     @MainActor
     func appears(within timeout: TimeInterval) -> Bool {
         exists || waitForExistence(timeout: timeout)
+    }
+
+    // Only for a previously visible control after an explicit dismissal.
+    // Keep separate waits for gestures, system sheets and absence assertions.
+    @MainActor
+    func disappearsAfterInteraction(within timeout: TimeInterval) -> Bool {
+        !exists || waitForNonExistence(timeout: timeout)
     }
 
     @MainActor

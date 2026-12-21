@@ -101,47 +101,47 @@ extension HomeTests {
         let prefix = "library-board-"
         let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
         func makeNotebook() throws -> String {
-            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 12))
+            XCTAssertTrue(create.becomesHittable(within: 12))
             let old = cards.allElementsBoundByIndex.map(\.identifier)
             create.tap()
             let home = app.buttons["go-home"].firstMatch
-            XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(home.becomesHittable(within: 10))
             home.tap()
             let fresh = cards.matching(NSPredicate(format: "NOT (identifier IN %@)", argumentArray: [old as NSArray])).firstMatch
-            XCTAssertTrue(fresh.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(fresh.becomesHittable(within: 10))
             let id = String(fresh.identifier.dropFirst(prefix.count))
             _ = try XCTUnwrap(UUID(uuidString: id))
             return id
         }
         func remove(_ id: String) {
             let more = app.buttons["library-category-\(id)"].firstMatch
-            XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 8)); more.tap()
+            XCTAssertTrue(more.becomesHittable(within: 8)); more.tap()
             let remove = app.buttons["library-delete-\(id)"].firstMatch
-            XCTAssertTrue(remove.wait(for: \.isHittable, toEqual: true, timeout: 5)); remove.tap()
+            XCTAssertTrue(remove.becomesHittable(within: 5)); remove.tap()
             let confirm = app.alerts.buttons["移除"].firstMatch
-            XCTAssertTrue(confirm.wait(for: \.isHittable, toEqual: true, timeout: 5)); confirm.tap()
+            XCTAssertTrue(confirm.becomesHittable(within: 5)); confirm.tap()
             XCTAssertTrue(app.buttons[prefix + id].firstMatch.waitForNonExistence(timeout: 8))
         }
         let a = try makeNotebook(), b = try makeNotebook()
         XCTAssertNotEqual(a, b)
         remove(a)
         let undoA = app.buttons["library-undo-removal-\(a)"].firstMatch
-        XCTAssertTrue(undoA.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(undoA.becomesHittable(within: 8))
         remove(b) // B is current. Replacing the canvas must not lose the shelf action.
         let undoB = app.buttons["library-undo-removal-\(b)"].firstMatch
-        XCTAssertTrue(undoB.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(undoB.becomesHittable(within: 8))
         XCTAssertFalse(undoA.exists)
         undoB.tap()
-        XCTAssertTrue(app.buttons[prefix + b].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(app.buttons[prefix + b].firstMatch.becomesHittable(within: 8))
         XCTAssertFalse(app.buttons[prefix + a].firstMatch.exists)
         XCTAssertFalse(undoB.exists)
         XCTAssertTrue(create.isHittable, "Undo restores to the shelf, not into the editor.")
         // Persistent recovery remains available for A; restore only our fixture.
         let recent = app.buttons["library-recently-removed"].firstMatch
-        XCTAssertTrue(recent.wait(for: \.isHittable, toEqual: true, timeout: 8)); recent.tap()
+        XCTAssertTrue(recent.becomesHittable(within: 8)); recent.tap()
         let restore = app.buttons["library-restore-\(a)"].firstMatch
-        XCTAssertTrue(restore.wait(for: \.isHittable, toEqual: true, timeout: 8)); restore.tap()
-        XCTAssertTrue(app.buttons[prefix + a].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(restore.becomesHittable(within: 8)); restore.tap()
+        XCTAssertTrue(app.buttons[prefix + a].firstMatch.becomesHittable(within: 8))
     }
 
     @MainActor
@@ -151,7 +151,7 @@ extension HomeTests {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertTrue(create.becomesHittable(within: 15))
         func shelfIDs() -> Set<String> {
             Set(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
                 .allElementsBoundByIndex.map(\.identifier))
@@ -165,7 +165,7 @@ extension HomeTests {
             let atPage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH %@", "第 \(page) 页"), object: location)
             XCTAssertEqual(XCTWaiter.wait(for: [atPage], timeout: 8), .completed)
             let tool = app.buttons["tool-text"].firstMatch
-            XCTAssertTrue(tool.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertTrue(tool.becomesHittable(within: 8))
             tool.tap()
             let canvas = app.descendants(matching: .any)["writing-surface"].firstMatch
             XCTAssertTrue(canvas.wait(for: \.isHittable, toEqual: true, timeout: 6))
@@ -182,11 +182,11 @@ extension HomeTests {
         app.buttons["页面操作"].firstMatch.tap()
         let addPage = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
             "note-add-following-page", "加一页同样的纸")).firstMatch
-        XCTAssertTrue(addPage.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(addPage.becomesHittable(within: 6))
         addPage.tap()
         typeInPage(2, second)
         app.buttons["go-home"].firstMatch.tap()
-        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(create.becomesHittable(within: 10))
         let added = shelfIDs().subtracting(originalIDs)
         XCTAssertEqual(added.count, 1)
         let card = try XCTUnwrap(added.first)
@@ -194,11 +194,11 @@ extension HomeTests {
 
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons[card].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(app.buttons[card].firstMatch.appears(within: 10))
+        XCTAssertTrue(menu.becomesHittable(within: 8))
         menu.tap()
         let open = app.buttons["在新窗口只读对照"].firstMatch
-        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(open.becomesHittable(within: 5))
         XCTAssertTrue(open.isEnabled)
     }
 }

@@ -10,32 +10,49 @@ extension SettingsNavigationTests {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        XCTAssertTrue(create.appears(within: 15))
         create.tap()
         let settings = app.buttons["tool-settings"].firstMatch
-        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(settings.becomesHittable(within: 10))
         settings.tap()
         let board = app.buttons["settings-page-book.closed"].firstMatch
         let strip = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
-        for _ in 0..<4 where !board.isHittable && strip.exists { strip.swipeLeft() }
-        XCTAssertTrue(board.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        for _ in 0..<4 {
+            if board.isHittable { break }
+            if strip.exists { strip.swipeLeft() }
+        }
+        XCTAssertTrue(board.becomesHittable(within: 5))
         board.tap()
         let row = app.buttons["settings-ai-models"].firstMatch
         let unconfigured = NSPredicate(format: "label CONTAINS %@", "尚未设置自定义模型")
-        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertTrue(row.appears(within: 6))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unconfigured, object: row)], timeout: 6), .completed)
         row.tap()
         let address = app.textFields["model-endpoint"].firstMatch, key = app.secureTextFields["model-api-key"].firstMatch
-        XCTAssertTrue(address.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(address.becomesHittable(within: 6))
         address.tap()
         address.typeText("http://setup.invalid/v1")
         key.tap()
         key.typeText("synthetic-key")
+        // Changing the form while UIKit dismisses the keyboard can leave XCTest
+        // waiting for an animation notification on every subsequent interaction.
+        func finishEditing() {
+            let keyboard = app.keyboards.firstMatch
+            guard keyboard.exists else { return }
+            let hide = keyboard.buttons["隐藏键盘"].firstMatch
+            XCTAssertTrue(hide.becomesHittable(within: 5))
+            hide.tap()
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        }
+        finishEditing()
         func reveal(_ element: XCUIElement) {
             // Scroll inside the actual form; do not scroll the keyboard or use screen coordinates.
             let form = app.collectionViews.containing(.textField, identifier: "model-endpoint").firstMatch
-            for _ in 0..<4 where !element.isHittable && form.exists { form.swipeUp() }
-            XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            for _ in 0..<4 {
+                if element.exists && element.isHittable { break }
+                if form.exists { form.swipeUp() }
+            }
+            XCTAssertTrue(element.becomesHittable(within: 6))
         }
         let next = app.buttons["models-discover"].firstMatch
         reveal(next)
@@ -47,11 +64,12 @@ extension SettingsNavigationTests {
         reveal(id)
         id.tap()
         id.typeText("manual-fixture")
+        finishEditing()
         let verify = app.buttons["tutor-text-verify"].firstMatch
         reveal(verify)
         verify.tap()
         let status = app.descendants(matching: .any)["tutor-text-verification"].firstMatch
-        XCTAssertTrue(status.waitForExistence(timeout: 6))
+        XCTAssertTrue(status.appears(within: 6))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "未能验证普通文字回答"), object: status)], timeout: 6), .completed)
         XCTAssertFalse(app.buttons["models-save"].firstMatch.isEnabled)
         XCTAssertFalse(app.switches["tutor-relay-web"].exists)
@@ -60,7 +78,7 @@ extension SettingsNavigationTests {
         let cancel = app.buttons["取消"].firstMatch
         XCTAssertTrue(cancel.isHittable)
         cancel.tap()
-        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(row.becomesHittable(within: 6))
         XCTAssertTrue(unconfigured.evaluate(with: row))
     }
 
@@ -128,7 +146,10 @@ extension SettingsNavigationTests {
                 XCTAssertTrue(button("搜索画板").exists)
                 let transcript = app.scrollViews["chat-transcript"].firstMatch
                 let preferences = app.buttons["chat-preferences"].firstMatch
-                for _ in 0..<5 where !preferences.isHittable && transcript.exists { transcript.swipeUp() }
+                for _ in 0..<5 {
+                    if preferences.isHittable { break }
+                    if transcript.exists { transcript.swipeUp() }
+                }
                 XCTAssertTrue(preferences.isHittable)
                 preferences.tap()
                 let sheet = app.navigationBars["助教偏好"]
@@ -136,7 +157,10 @@ extension SettingsNavigationTests {
                 button("取消").tap()
                 XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
                 let shelf = app.buttons["学习工具与偏好"].firstMatch
-                for _ in 0..<5 where !shelf.isHittable && transcript.exists { transcript.swipeDown() }
+                for _ in 0..<5 {
+                    if shelf.isHittable { break }
+                    if transcript.exists { transcript.swipeDown() }
+                }
                 XCTAssertTrue(shelf.isHittable)
                 shelf.tap()
             }
@@ -175,7 +199,7 @@ extension SettingsNavigationTests {
         app.launch()
         func button(_ id: String) -> XCUIElement {
             let element = app.buttons[id].firstMatch
-            XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertTrue(element.becomesHittable(within: 8))
             return element
         }
         button("library-create").tap()
@@ -213,10 +237,10 @@ extension SettingsNavigationTests {
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
         let newNote = app.buttons["library-create"].firstMatch
-        XCTAssertTrue(newNote.waitForExistence(timeout: 15))
+        XCTAssertTrue(newNote.becomesHittable(within: 15))
         newNote.tap()
         let open = app.buttons["tool-search"].firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        XCTAssertTrue(open.becomesHittable(within: 15))
         open.tap()
         let input = app.descendants(matching: .any)["chat-input"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 15))
@@ -225,7 +249,7 @@ extension SettingsNavigationTests {
         let unavailable = "这次没有发送联网查询。可以直接普通提问；若要搜索，请在设置中开启并验证网页搜索。"
         input.tap()
         input.typeText("Search the web for study tips")
-        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        XCTAssertTrue(preview.appears(within: 8))
         XCTAssertEqual(preview.label, unavailable)
         input.typeText(" for revision")
         XCTAssertEqual(input.value as? String, "Search the web for study tips for revision")
@@ -234,7 +258,7 @@ extension SettingsNavigationTests {
         let send = app.buttons["chat-send"].firstMatch
         XCTAssertTrue(send.isHittable && send.isEnabled)
         send.tap()
-        XCTAssertTrue(feedback.waitForExistence(timeout: 8))
+        XCTAssertTrue(feedback.appears(within: 8))
         XCTAssertEqual(feedback.label, unavailable)
         XCTAssertFalse(app.descendants(matching: .any)["chat-outgoing"].firstMatch.exists)
         XCTAssertEqual(input.value as? String, "Search the web for study tips for revision")
