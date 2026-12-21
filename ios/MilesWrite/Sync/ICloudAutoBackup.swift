@@ -315,7 +315,7 @@ final class ICloudAutoBackup: ObservableObject {
         try check(context, tag)
         guard self.owner == owner, let library else { throw ICloudBackupFailure.accountChanged }
         // The original note is never opened for writing by a cloud restore.
-        let suffix = String(localized: "（iCloud 副本）")
+        let suffix = String(localized: "（iCloud 副本）", table: "Backup")
         try library.appendRemote(restored, title: String(entry.title.prefix(max(0, 100 - suffix.count))) + suffix)
     }
 

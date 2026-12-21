@@ -60,7 +60,7 @@ extension Tutor {
                 let index = (r - 1) * 12 + c - 1
                 if let formula = original.formulaCells?[index] {
                     overwritesFormula = true
-                    summary += String(localized: "将替换公式") + " " + formula + "\n"
+                    summary += String(localized: "将替换公式", table: "Assistant") + " " + formula + "\n"
                 }
                 result.formulaCells?[index] = nil
                 if let number = value["value"] as? NSNumber {
@@ -90,7 +90,7 @@ extension Tutor {
     }
 
     static func textBlock(_ text: String) throws -> BoardBlock {
-        guard !text.tutorTrim.isEmpty, text.utf16.count <= 16_000 else { throw TutorError("文字过长或为空，无法放入画板") }
+        guard !text.tutorTrim.isEmpty, text.utf16.count <= 16_000 else { throw TutorError("文字过长或为空，无法放入画板", table: "Assistant") }
         let bounds = (text as NSString).boundingRect(with: CGSize(width: 460, height: 8100),
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: UIFont.systemFont(ofSize: 20)], context: nil)
         var block = BoardBlock(kind: .text, title: text.tutorTrim.tutorLimit(32))
@@ -103,7 +103,7 @@ extension Tutor {
     static func lessonBlock(_ source: String) throws -> BoardBlock {
         let parts = TutorAnswer.split(source)
         guard let code = parts.code, TutorExercise.parse(code) != nil else { return try textBlock(source) }
-        var block = try textBlock(parts.body.isEmpty ? String(localized: "交互练习") : parts.body)
+        var block = try textBlock(parts.body.isEmpty ? String(localized: "交互练习", table: "Assistant") : parts.body)
         block.frame.size = CGSize(width: 440, height: 360)
         block.exerciseCode = code
         return block
@@ -112,7 +112,7 @@ extension Tutor {
     static func output(_ value: TutorJSON, previous: TutorTurn?) throws -> BoardBlock {
         guard let kind = value["kind"] as? String, value["place"] is Bool else { throw TutorError() }
         if kind == "previous" {
-            guard let turn = previous, turn.isEdit != true else { throw TutorError("还没有上一条回答") }
+            guard let turn = previous, turn.isEdit != true else { throw TutorError("还没有上一条回答", table: "Assistant") }
             if var previous = turn.output { previous.id = UUID().uuidString; return previous }
             return try lessonBlock(turn.answer)
         }
@@ -223,7 +223,7 @@ struct TutorCatalog {
         let bytes = ((value["image"] as? String)?.utf8.count ?? 0) +
                     ((value["text"] as? String)?.utf8.count ?? 0)
         guard attachmentBytes + readBytes + bytes <= 5 * 1024 * 1024 else {
-            throw TutorError("画面和附件超过 5 MB，请减少附件后重试")
+            throw TutorError("画面和附件超过 5 MB，请减少附件后重试", table: "Assistant")
         }
         reads.append(value)
         readBytes += bytes
@@ -409,7 +409,7 @@ struct TutorCatalog {
                   let page = value["page"] as? Int, (1...100_000).contains(page), page <= transcript.count,
                   reads.count < limit,
                   !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else {
-                throw TutorError("请先允许查看这段录音的转写文字。")
+                throw TutorError("请先允许查看这段录音的转写文字。", table: "Assistant")
             }
             let cue = transcript[page - 1]
             guard cue.time.isFinite, (0...86400).contains(cue.time), !cue.display.tutorTrim.isEmpty,
@@ -427,7 +427,7 @@ struct TutorCatalog {
                   !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else { throw TutorError() }
             if item.kind == .image, adaptive {
                 guard try await readPhotos(current: current, inspecting: ref) else {
-                    throw TutorError("资料已读取，请换一个问题或指定其他页。")
+                    throw TutorError("资料已读取，请换一个问题或指定其他页。", table: "Assistant")
                 }
                 return
             }
@@ -439,7 +439,7 @@ struct TutorCatalog {
         guard item.kind == .video else { try inspect(value, current: current); return }
         guard adaptive || item == allowedVideo, reads.count < limit, let page = value["page"] as? Int,
               (1...100_000).contains(page), !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page })
-        else { throw TutorError("请先指定允许截取画面的视频。") }
+        else { throw TutorError("请先指定允许截取画面的视频。", table: "Assistant") }
         let second = page - 1
         let frame = try await Tutor.videoFrame(item, second: second)
         try Task.checkCancellation()
@@ -458,8 +458,8 @@ struct TutorCatalog {
               !reads.contains(where: { $0["ref"] as? Int == ref && $0["page"] as? Int == page }) else { throw TutorError() }
         var read: TutorJSON = ["ref": ref, "page": page]
         switch item.kind {
-        case .recording: throw TutorError("录音仅供本机使用")
-        case .video: throw TutorError("请先指定允许截取画面的视频。")
+        case .recording: throw TutorError("录音仅供本机使用", table: "Assistant")
+        case .video: throw TutorError("请先指定允许截取画面的视频。", table: "Assistant")
         case .text: read["text"] = item.text.tutorLimit(16_000)
         case .epub:
             let sections = item.text.components(separatedBy: "\u{c}")
@@ -517,13 +517,13 @@ struct TutorCatalog {
             try await inspectRequested(["ref": ref, "page": page], current: current, allowedVideo: nil)
             await Task.yield()
         }
-        guard reads.count > before else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
+        guard reads.count > before else { throw TutorError("资料已读取，请换一个问题或指定其他页。", table: "Assistant") }
     }
 
     func edit(_ value: TutorJSON, current: [BoardBlock]) throws -> TutorEdit {
         let (ref, item) = try target(value, current: current)
         guard item.kind != .recording, reads.contains(where: { $0["ref"] as? Int == ref }), let change = value["change"] as? TutorJSON else {
-            throw TutorError("未查看原始资料，无法修改")
+            throw TutorError("未查看原始资料，无法修改", table: "Assistant")
         }
         return try Tutor.edit(item, change: change)
     }
@@ -544,7 +544,7 @@ extension Tutor {
         defer { try? FileManager.default.removeItem(at: file) }
         let asset = AVURLAsset(url: file, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
         let duration = try await asset.load(.duration)
-        guard duration.seconds.isFinite, Double(second) < duration.seconds else { throw TutorError("视频时间超出范围") }
+        guard duration.seconds.isFinite, Double(second) < duration.seconds else { throw TutorError("视频时间超出范围", table: "Assistant") }
         try Task.checkCancellation()
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true

@@ -62,7 +62,7 @@ struct TutorInput: Identifiable, Equatable {
     func checkedLookup(_ current: (String, Bool) -> TutorLookupIntent?) throws -> TutorLookupIntent? {
         guard let intent = publicLookup else { return nil }
         guard !forbidsWebSearch, current(intent.query, intent.forced) == intent else {
-            throw TutorError("原联网请求的账号、模型或授权已变更，未发送。请重新选择联网后提问。")
+            throw TutorError("原联网请求的账号、模型或授权已变更，未发送。请重新选择联网后提问。", table: "Assistant")
         }
         return intent
     }

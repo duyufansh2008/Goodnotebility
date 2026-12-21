@@ -23,7 +23,7 @@ enum InkMath {
         try SearchModel.checkPower()
         let rect = ink.bounds
         guard !rect.isEmpty, rect.width <= 4000, rect.height <= 4000, ink.strokes.count <= 1200 else {
-            throw RecordingError(String(localized: "请缩小圈选范围。"))
+            throw RecordingError(String(localized: "请缩小圈选范围。", table: "Canvas"))
         }
         let reader = BoardSearchIndex.shared
         func read(_ strokes: [PKStroke]) async throws -> String {
@@ -152,7 +152,7 @@ private struct FunctionGraph: View {
             context.stroke(path, with: .color(.blue), lineWidth: 2.5)
             context.draw(Text("0").font(.caption2), at: CGPoint(x: center.x - 7, y: center.y + 9))
             context.draw(Text("1").font(.caption2), at: CGPoint(x: center.x + step, y: center.y + 9))
-        }.clipped().accessibilityLabel("函数图像")
+        }.clipped().accessibilityLabel(Text("函数图像", tableName: "Canvas"))
     }
 }
 
@@ -181,7 +181,7 @@ struct EquationSheet: View {
                     }
                     if busy { ProgressView("正在本机识别") }
                     if !notice.isEmpty { Text(notice).foregroundStyle(.secondary).font(.footnote) }
-                } footer: { Text("请核对符号和上下标。插入公式会保留原始笔迹。") }
+                } footer: { Text("请核对符号和上下标。插入公式会保留原始笔迹。", tableName: "Canvas") }
                 Section("LaTeX") {
                     TextField("LaTeX", text: $text, axis: .vertical)
                         .font(.body.monospaced()).lineLimit(2...8).textInputAutocapitalization(.never)
@@ -219,12 +219,12 @@ struct EquationSheet: View {
                 do {
                     text = try await InkMath.recognize(ink, book: book)
                     if ["\\frac", "\\sqrt", "^{", "_{"].contains(where: { text.contains($0) }) {
-                        notice = String(localized: "请对照原稿确认分式、根号范围和上下标。")
+                        notice = String(localized: "请对照原稿确认分式、根号范围和上下标。", table: "Canvas")
                     }
-                    if text.isEmpty { notice = String(localized: "未识别出公式，可手动输入 LaTeX。") }
+                    if text.isEmpty { notice = String(localized: "未识别出公式，可手动输入 LaTeX。", table: "Canvas") }
                 } catch is CancellationError {
                     notice = searchText("暂时停止识别，退出省电模式或待设备降温后继续。")
-                } catch { notice = String(localized: "未识别出公式，可手动输入 LaTeX。") }
+                } catch { notice = String(localized: "未识别出公式，可手动输入 LaTeX。", table: "Canvas") }
             }
         }
     }

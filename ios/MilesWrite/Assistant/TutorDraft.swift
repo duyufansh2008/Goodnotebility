@@ -48,7 +48,7 @@ struct TutorDraft {
         guard current.blocks == expected.blocks, current.pages == expected.pages,
               current.inkGroups == expected.inkGroups,
               BoardStore.hasPrefix(current.drawing.strokes,expected.drawing) else {
-            throw TutorError("原稿已更改，请重新圈选或生成预览。")
+            throw TutorError("原稿已更改，请重新圈选或生成预览。", table: "Assistant")
         }
         var result = replacing
         let later = current.drawing.strokes.dropFirst(expected.drawing.strokes.count)
@@ -144,12 +144,12 @@ struct TutorPlanner {
 
     private mutating func tick() throws -> Date {
         serial += 1
-        guard serial <= 1800 else { throw TutorError("请减少一次板书的内容。") }
+        guard serial <= 1800 else { throw TutorError("请减少一次板书的内容。", table: "Assistant") }
         return epoch.addingTimeInterval(-Double(2000-serial)/100000)
     }
 
     private mutating func appendSheet() throws {
-        guard var next = pages, next.sheets.count < NotePages.limit else { throw TutorError("请在分页笔记中添加新页。") }
+        guard var next = pages, next.sheets.count < NotePages.limit else { throw TutorError("请在分页笔记中添加新页。", table: "Assistant") }
         illustration = nil
         sheet = next.sheets.count
         next.sheets.append(NotePages.Sheet(pattern:next.pattern(sheet)))
@@ -158,7 +158,7 @@ struct TutorPlanner {
     }
 
     private mutating func free(_ size: CGSize) throws -> CGRect {
-        guard size.height <= 1010, size.width <= 700 else { throw TutorError("请减少一次板书的内容。") }
+        guard size.height <= 1010, size.width <= 700 else { throw TutorError("请减少一次板书的内容。", table: "Assistant") }
         for pass in 0...2 {
             let paper = pages?.frame(sheet).insetBy(dx:24,dy:24)
             var box = CGRect(origin:cursor,size:size)
@@ -180,7 +180,7 @@ struct TutorPlanner {
             if pages == nil { cursor.x += size.width+32 }
             else if pass == 1 { try appendSheet() }
         }
-        throw TutorError("请先留出一块空白区域。")
+        throw TutorError("请先留出一块空白区域。", table: "Assistant")
     }
 
     private func selection(_ target: String) throws -> PKDrawing {
@@ -188,13 +188,13 @@ struct TutorPlanner {
            receipt.parts.indices.contains(index-1), !receipt.parts[index-1].ink.isEmpty {
             return PKDrawing(strokes:receipt.parts[index-1].ink)
         }
-        guard let focus, focus.ink.strokes.count <= 2500 else { throw TutorError("请先用套索圈选要处理的笔迹。") }
+        guard let focus, focus.ink.strokes.count <= 2500 else { throw TutorError("请先用套索圈选要处理的笔迹。", table: "Assistant") }
         if target == "selection" { return focus.ink }
         if target.hasPrefix("row:"), let number = Int(target.dropFirst(4)), focus.rows.indices.contains(number-1) {
             let row = InkArrangement(focus.ink,groups:[:]).rows[number-1]
             return PKDrawing(strokes:row.ids.sorted().map { focus.ink.strokes[$0] })
         }
-        throw TutorError("请先用套索圈选要处理的笔迹。")
+        throw TutorError("请先用套索圈选要处理的笔迹。", table: "Assistant")
     }
 
     private func indices(for ink: PKDrawing) throws -> [Int] {
@@ -203,7 +203,7 @@ struct TutorPlanner {
         let ids = all.indices.filter { keys.contains(all[$0].groupKey) }
         guard ids.count == ink.strokes.count, keys.count == ids.count,
               BoardStore.hasPrefix(ids.map { all[$0] }, ink), !ids.contains(where:erased.contains)
-        else { throw TutorError("原稿已更改，请重新圈选或生成预览。") }
+        else { throw TutorError("原稿已更改，请重新圈选或生成预览。", table: "Assistant") }
         return ids
     }
 
@@ -268,7 +268,7 @@ struct TutorPlanner {
         let item = catalog.items[ref-1]
         guard base.blocks.contains(item), catalog.references.contains(where: {
             $0.blockID == item.id && (numbers.count == 1 || $0.page == numbers[1]-1)
-        }) else { throw TutorError("请先读取目标页，再进行标注。") }
+        }) else { throw TutorError("请先读取目标页，再进行标注。", table: "Assistant") }
         return item
     }
 
@@ -286,7 +286,7 @@ struct TutorPlanner {
         let file = try reference(step)
         guard file.kind == .pdf, let number = Int(step.target.split(separator:":").last ?? ""), number > 0,
               let layout = Documents.tutorPDFLayout(page: number - 1, in: file),
-              let page = layout.document.page(at: number - 1) else { throw TutorError("请先打开要标注的原页。") }
+              let page = layout.document.page(at: number - 1) else { throw TutorError("请先打开要标注的原页。", table: "Assistant") }
         defer { withExtendedLifetime(layout.document) {} }
         let map = layout.toWorld
         let rect = CGRect(origin:.zero,size:Documents.pageSize(page))
@@ -295,15 +295,15 @@ struct TutorPlanner {
         if !step.box.isEmpty && (!quoteActions.contains(step.action) || step.value.tutorTrim.isEmpty) {
             return ([step.rect(in:rect)],map)
         }
-        guard quoteActions.contains(step.action) else { throw TutorError("请先读取目标页，再进行标注。") }
+        guard quoteActions.contains(step.action) else { throw TutorError("请先读取目标页，再进行标注。", table: "Assistant") }
         let quote = step.value.tutorTrim
         if !quote.isEmpty, let matches = scanned[step.target]?[quote], matches.count == 1 {
             return (matches,map)
         }
-        guard !quote.isEmpty, let text = page.string as NSString?, let ref = page.pageRef else { throw TutorError("找不到唯一原文，请圈选原文或指定区域。") }
+        guard !quote.isEmpty, let text = page.string as NSString?, let ref = page.pageRef else { throw TutorError("找不到唯一原文，请圈选原文或指定区域。", table: "Assistant") }
         let match = text.range(of:quote)
         guard match.location != NSNotFound, match == text.range(of:quote,options:.backwards),
-              let selected = page.selection(for:match) else { throw TutorError("找不到唯一原文，请圈选原文或指定区域。") }
+              let selected = page.selection(for:match) else { throw TutorError("找不到唯一原文，请圈选原文或指定区域。", table: "Assistant") }
         let screen = ref.getDrawingTransform(.cropBox,rect:rect,rotate:0,preserveAspectRatio:true)
             .concatenating(CGAffineTransform(a:1,b:0,c:0,d:-1,tx:0,ty:rect.height))
         let boxes = selected.selectionsByLine().map { $0.bounds(for:page).applying(screen).intersection(rect) }
@@ -391,7 +391,7 @@ struct TutorPlanner {
             if step.target.hasPrefix("pdf:") {
                 (boxes,map) = try pdf(step)
                 if scanned[step.target]?[step.value.tutorTrim] != nil {
-                    part.note = String(localized:"扫描页按本机识别结果定位，请核对标注。")
+                    part.note = String(localized:"扫描页按本机识别结果定位，请核对标注。", table: "Assistant")
                 }
             }
             else {
@@ -407,7 +407,7 @@ struct TutorPlanner {
                     var text = try Tutor.textBlock(step.value)
                     text.frame = box
                     part.objects = [text]
-                    part.note = String(localized:"该字符没有书写样本，已保留可编辑文字。")
+                    part.note = String(localized:"该字符没有书写样本，已保留可编辑文字。", table: "Assistant")
                     break
                 }
                 for line in lines {
@@ -427,20 +427,20 @@ struct TutorPlanner {
         var points = 0
         for step in steps {
             if step.action == .graph { graphs += 1 }
-            guard graphs <= 4 else { throw TutorError("请减少一次板书的内容。") }
+            guard graphs <= 4 else { throw TutorError("请减少一次板书的内容。", table: "Assistant") }
             var part = try make(step,seed:seed,revise:revise && steps.count == 1)
             points += part.ink.reduce(0) { $0 + $1.path.count }
-            guard points <= 160000 else { throw TutorError("请减少一次板书的内容。") }
+            guard points <= 160000 else { throw TutorError("请减少一次板书的内容。", table: "Assistant") }
             let box = part.bounds
             guard part.objects.allSatisfy(\.valid), !box.isEmpty,
                   box.minX > -1e8, box.minY > -1e8, box.maxX < 1e8, box.maxY < 1e8 else {
-                throw TutorError("请先留出一块空白区域。")
+                throw TutorError("请先留出一块空白区域。", table: "Assistant")
             }
             if let paper = pages {
-                guard box.minX >= 0, box.minY >= 0 else { throw TutorError("请先留出一块空白区域。") }
+                guard box.minX >= 0, box.minY >= 0 else { throw TutorError("请先留出一块空白区域。", table: "Assistant") }
                 for b in part.objects.map(\.canvasBounds) + part.ink.map(\.renderBounds) {
                     let index = paper.index(b.midY)
-                    guard paper.frame(index).contains(b) else { throw TutorError("请先留出一块空白区域。") }
+                    guard paper.frame(index).contains(b) else { throw TutorError("请先留出一块空白区域。", table: "Assistant") }
                     if index == paper.sheets.count { try appendSheet() }
                 }
             }

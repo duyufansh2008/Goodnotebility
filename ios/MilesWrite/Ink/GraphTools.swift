@@ -96,7 +96,7 @@ struct GraphFormulaSheet: View {
                         if recognized {
                             recognized = false
                             candidates = []
-                            notice = String(localized: "手写内容已修改，请重新识别或直接编辑下方公式。")
+                            notice = String(localized: "手写内容已修改，请重新识别或直接编辑下方公式。", table: "Canvas")
                         }
                     }
                     .frame(height: 138).clipShape(RoundedRectangle(cornerRadius: 10))
@@ -143,10 +143,10 @@ struct GraphFormulaSheet: View {
                         }
                     }
                 } footer: {
-                    Text("请核对负号、分数与上下标。支持参数 a、b、c、k、m、n、h。可在图层中设置分段区间。")
+                    Text("请核对负号、分数与上下标。支持参数 a、b、c、k、m、n、h。可在图层中设置分段区间。", tableName: "Canvas")
                 }
             }
-            .navigationTitle("公式作图").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(Text("公式作图", tableName: "Canvas")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -189,7 +189,7 @@ struct GraphFormulaSheet: View {
                     result.replacingOccurrences(of: #"x2(?![0-9.])"#, with: "x²", options: .regularExpression),
                     result.replacingOccurrences(of: "×", with: "x").replacingOccurrences(of: "\\times", with: "x"),
                 ].filter { $0 != result }
-                notice = String(localized: "请核对公式，识别有误时可以直接修改。")
+                notice = String(localized: "请核对公式，识别有误时可以直接修改。", table: "Canvas")
             } catch { notice = error.localizedDescription }
         }
     }
@@ -287,7 +287,7 @@ struct GraphLayerSheet: View {
                 }
                 if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red) }
             }
-            .navigationTitle("编辑图层").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(Text("编辑图层", tableName: "Canvas")).navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 if let n = item.lower { left = graphNumber(n, precision: 17) }
                 if let n = item.upper { right = graphNumber(n, precision: 17) }
@@ -307,12 +307,12 @@ struct GraphLayerSheet: View {
         copy.lower = GraphParser.scalar(left)
         copy.upper = GraphParser.scalar(right)
         guard (left.isEmpty || copy.lower != nil) && (right.isEmpty || copy.upper != nil) else {
-            error = String(localized: "请检查区间。")
+            error = String(localized: "请检查区间。", table: "Canvas")
             return
         }
         for i in xs.indices {
             guard let x = GraphParser.scalar(xs[i]), let y = GraphParser.scalar(ys[i]) else {
-                error = String(localized: "请输入数字或分数。")
+                error = String(localized: "请输入数字或分数。", table: "Canvas")
                 return
             }
             var p = GraphPoint(x, y)
@@ -381,7 +381,7 @@ struct GraphAxesSheet: View {
                         graph.tickX = GraphParser.scalar(xTick)
                         graph.tickY = GraphParser.scalar(yTick)
                         guard xTick.isEmpty || graph.tickX != nil, yTick.isEmpty || graph.tickY != nil, graph.valid else {
-                            warning = String(localized: "请检查范围、刻度和参数。")
+                            warning = String(localized: "请检查范围、刻度和参数。", table: "Canvas")
                             return
                         }
                         apply(graph)
@@ -428,7 +428,7 @@ struct GraphAnalysisSheet: View {
                                 }
                             }.disabled(first == nil || second == nil || first == second)
                             Button("恢复自动求交") { graph.crossingPair = nil; graph.intersections = true }
-                            Text("自动求交最多取前 8 条、显示 24 点。可在分析中指定两条。")
+                            Text("自动求交最多取前 8 条、显示 24 点。可在分析中指定两条。", tableName: "Canvas")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
@@ -437,7 +437,7 @@ struct GraphAnalysisSheet: View {
                    f.rule.axis == .horizontal, let poly = StudyPolynomial(f.rule.tree,f.values,f.degrees) {
                     calculus(f,poly)
                 } else {
-                    Text("选择关于 x 的三次或以下多项式，查看导数、极值和定积分。")
+                    Text("选择关于 x 的三次或以下多项式，查看导数、极值和定积分。", tableName: "Canvas")
                 }
             }
             .navigationTitle("作图分析").navigationBarTitleDisplayMode(.inline)
@@ -475,7 +475,7 @@ struct GraphAnalysisSheet: View {
                         LabeledContent("税收",value:graphNumber(m.revenue))
                         LabeledContent("无谓损失",value:graphNumber(m.loss))
                     }.monospacedDigit()
-                } else { Text("请检查线性供需关系、交易区间和税额。当前没有有效的正交易量。") }
+                } else { Text("请检查线性供需关系、交易区间和税额。当前没有有效的正交易量。", tableName: "Canvas") }
             }
         }
     }
@@ -488,10 +488,10 @@ struct GraphAnalysisSheet: View {
                 graph.reconcile()
             }.disabled(graph.layers.count >= 64 || graph.layers.filter { $0.kind == .formula }.count >= 16)
             let extrema = poly.extrema.filter { f.layer.includes($0.x.nextDown) && f.layer.includes($0.x.nextUp) }
-            if extrema.isEmpty { Text("区间内没有严格极值点") }
+            if extrema.isEmpty { Text("区间内没有严格极值点", tableName: "Canvas") }
             ForEach(extrema.indices, id:\.self) { i in
                 let extremum = extrema[i]
-                LabeledContent(extremum.minimum ? String(localized: "极小值点") : String(localized: "极大值点")) {
+                LabeledContent(extremum.minimum ? String(localized: "极小值点", table: "Canvas") : String(localized: "极大值点", table: "Canvas")) {
                     Text(verbatim:f.at(extremum.x).label)
                 }
             }
@@ -500,7 +500,7 @@ struct GraphAnalysisSheet: View {
             if let a = GraphParser.scalar(lower), let b = GraphParser.scalar(upper),
                 f.layer.includes(a), f.layer.includes(b), let value = poly.integral(a,b) {
                 Text(verbatim:"∫ f(x) dx " + value).font(.headline.monospacedDigit())
-            } else { Text("积分区间须在定义域内。") }
+            } else { Text("积分区间须在定义域内。", tableName: "Canvas") }
         }
     }
 }

@@ -961,9 +961,9 @@ struct GraphProposal: Decodable {
         }
         guard graph.valid else { throw invalid }
         let checks = (plan.claims ?? []).prefix(8).map { $0.verify(graph) }
-        let report = checks.isEmpty ? NSLocalizedString("未提供可核对的结构化数值", comment: "") : checks.joined(separator: "\n")
+        let report = checks.isEmpty ? NSLocalizedString("未提供可核对的结构化数值", tableName: "Canvas", comment: "") : checks.joined(separator: "\n")
         let explanation = String((plan.explanation ?? "").prefix(800))
-        return (graph, explanation + "\n\n" + NSLocalizedString("本机核对", comment: "") + " · " + report)
+        return (graph, explanation + "\n\n" + NSLocalizedString("本机核对", tableName: "Canvas", comment: "") + " · " + report)
     }
 }
 
@@ -1098,7 +1098,7 @@ extension GraphProposal {
         let x: Double
         let value: Double
         func verify(_ graph: MathGraph) -> String {
-            let unknown = NSLocalizedString("无法核实",comment:"")
+            let unknown = NSLocalizedString("无法核实", tableName: "Canvas",comment:"")
             guard graph.layers.indices.contains(first), let f = GraphFunction(graph.layers[first],graph),
                   f.rule.axis == .horizontal, !f.rule.shaded, abs(x) <= 1e9 else { return unknown }
             let actual: Double
@@ -1113,7 +1113,7 @@ extension GraphProposal {
                 guard actual.isFinite, other.isFinite else { return unknown }
                 if abs(actual-other)>1e-7 {
                     let hits = f.crossings(g,view:GraphViewport(graph,CGSize(width:600,height:400)))
-                    return NSLocalizedString("交点不一致",comment:"") + "  " + hits.prefix(3).map(\.label).joined(separator:", ")
+                    return NSLocalizedString("交点不一致", tableName: "Canvas",comment:"") + "  " + hits.prefix(3).map(\.label).joined(separator:", ")
                 }
             } else { return unknown }
             guard actual.isFinite else { return unknown }

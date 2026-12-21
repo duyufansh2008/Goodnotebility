@@ -222,7 +222,7 @@ struct TutorPlayground: View {
             } label: {
                 VStack(spacing: 10) {
                     TutorRichText(source: flipped.contains(index) ? answer : question, size: 21)
-                    Label(hint.isEmpty ? String(localized: "点按翻面") : hint, systemImage: "arrow.triangle.2.circlepath").font(.caption)
+                    Label(hint.isEmpty ? String(localized: "点按翻面", table: "Assistant") : hint, systemImage: "arrow.triangle.2.circlepath").font(.caption)
                 }.frame(maxWidth: .infinity, minHeight: 105)
             }
         case let .slider(name, range, step, title):

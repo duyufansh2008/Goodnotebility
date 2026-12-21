@@ -63,10 +63,10 @@ extension TutorThread {
 
     mutating func remember(_ text: String, provider: String) throws {
         let value = text.tutorTrim.tutorLimit(360)
-        guard !value.isEmpty, TutorWorkspace.safe(value) else { throw TutorError("请先移除敏感信息") }
+        guard !value.isEmpty, TutorWorkspace.safe(value) else { throw TutorError("请先移除敏感信息", table: "Assistant") }
         var notes = lessonNotes ?? []
         guard !notes.contains(where: { $0.provider == provider && $0.text == value }) else { return }
-        guard notes.count < 40 else { throw TutorError("请先清理旧的学习笔记") }
+        guard notes.count < 40 else { throw TutorError("请先清理旧的学习笔记", table: "Assistant") }
         notes.append(TutorNote(id: UUID(), provider: provider, text: value))
         lessonNotes = notes
     }
@@ -98,7 +98,7 @@ struct TutorNotesView: View {
                     Text("\(draft.utf16.count) / 360").font(.caption).foregroundStyle(.secondary)
                     if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red) }
                 } footer: {
-                    Text("仅用于本画板的当前对话和模型配置。每次提问会附带最多六条相关笔记，左滑即可删除。")
+                    Text("仅用于本画板的当前对话和模型配置。每次提问会附带最多六条相关笔记，左滑即可删除。", tableName: "Assistant")
                 }
                 Section("已记住") {
                     let notes = thread.notes(for: provider)
@@ -267,7 +267,7 @@ extension CanvasController {
     func annotateLesson(_ item: BoardBlock, around anchor: CGRect) throws {
         guard !anchor.isEmpty, anchor.width < 32768, anchor.height < 32768,
               drawing.strokes.contains(where: { $0.renderBounds.intersects(anchor) })
-        else { throw TutorError("圈选内容已移走，请重新圈选") }
+        else { throw TutorError("圈选内容已移走，请重新圈选", table: "Assistant") }
         let frame = anchor.insetBy(dx: -9, dy: -9)
         let points = (0...64).map { index -> PKStrokePoint in
             let angle = CGFloat(index) * .pi / 32

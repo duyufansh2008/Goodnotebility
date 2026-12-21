@@ -297,7 +297,7 @@ struct GraphDrawing {
                 }
                 let centroid = CGPoint(x: pts.map(\.x).reduce(0,+)/3, y: pts.map(\.y).reduce(0,+)/3)
                 if rect.contains(centroid) {
-                    text(tri.flat ? NSLocalizedString("三点共线",comment:"") : "S = " + graphNumber(tri.area,precision:5),
+                    text(tri.flat ? NSLocalizedString("三点共线", tableName: "Canvas",comment:"") : "S = " + graphNumber(tri.area,precision:5),
                          at:centroid, color:color, bold:true, centered:true)
                 }
                 last = pts.last
@@ -339,7 +339,7 @@ struct GraphDrawing {
                 }
             }
             if graph.crossingPair == nil && functions.count > 8 || seen.count == 24 {
-                text(NSLocalizedString("自动求交最多取前 8 条、显示 24 点。可在分析中指定两条。", comment: ""),
+                text(NSLocalizedString("自动求交最多取前 8 条、显示 24 点。可在分析中指定两条。", tableName: "Canvas", comment: ""),
                      at: CGPoint(x: 5, y: size.height - 20), color: ink)
             }
         }

@@ -190,7 +190,7 @@ extension WritingDesk {
                 Button {
                     filesOpen = false
                     confirmLessonExport = true
-                } label: { fileLabelRow(String(localized: "导出离线课堂笔记"), "waveform") }
+                } label: { fileLabelRow(String(localized: "导出离线课堂笔记", table: "Documents"), "waveform") }
                 .buttonStyle(.plain).disabled(busy || board.voice.capturing)
                 .accessibilityIdentifier("export-offline-lesson")
             }

@@ -8,11 +8,11 @@ struct DriveV2Staging {
         case incompatible, invalid, conflict, unavailable, tooLarge
         var errorDescription: String? {
             switch self {
-            case .incompatible: return String(localized: "不支持这个 Google Drive 备份格式。")
-            case .invalid: return String(localized: "无法核验 Google Drive 备份。")
-            case .conflict: return String(localized: "另一台设备更新了此备份。请刷新后重试，原笔记已保留。")
-            case .unavailable: return String(localized: "暂时无法连接 Google Drive，请稍后重试。")
-            case .tooLarge: return String(localized: "此备份超过 16 MB。请改用「文件」保存可编辑备份。")
+            case .incompatible: return String(localized: "不支持这个 Google Drive 备份格式。", table: "Sync")
+            case .invalid: return String(localized: "无法核验 Google Drive 备份。", table: "Sync")
+            case .conflict: return String(localized: "另一台设备更新了此备份。请刷新后重试，原笔记已保留。", table: "Sync")
+            case .unavailable: return String(localized: "暂时无法连接 Google Drive，请稍后重试。", table: "Sync")
+            case .tooLarge: return String(localized: "此备份超过 16 MB。请改用「文件」保存可编辑备份。", table: "Sync")
             }
         }
     }

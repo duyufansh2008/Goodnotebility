@@ -88,6 +88,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request || ( "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ) ]]; then
             python3 -B tools/ci/pr_scope.py native
             python3 -B ios/ci/check-test-plans.py
+            python3 -B ios/ci/catalogs.py
           else
             echo 'simulator=true' >> "$GITHUB_OUTPUT"
             echo 'device=true' >> "$GITHUB_OUTPUT"

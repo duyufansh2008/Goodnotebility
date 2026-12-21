@@ -22,7 +22,7 @@ struct TutorDiagramLayout {
             labels = names
         } else { labels = step.value.split(separator:"\n").map { String($0).tutorTrim } }
         guard (2...12).contains(labels.count), labels.allSatisfy({ !$0.isEmpty && $0.count <= 42 }) else {
-            throw TutorError("示意图请使用 2 至 12 个短标签。")
+            throw TutorError("示意图请使用 2 至 12 个短标签。", table: "Assistant")
         }
         size = CGSize(width:540,height:CGFloat(labels.count)*80)
     }

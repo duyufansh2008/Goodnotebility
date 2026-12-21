@@ -19,7 +19,7 @@ struct ICloudBackupPanel: View {
             }))
             .disabled(!backup.enabled && backup.owner == nil)
             .accessibilityIdentifier("icloud-auto-backup")
-            Text("使用系统已登录的 iCloud，将当前空间的已保存笔记备份到应用专用的私人存储。这不是同步，不会覆盖笔记。")
+            Text("使用系统已登录的 iCloud，将当前空间的已保存笔记备份到应用专用的私人存储。这不是同步，不会覆盖笔记。", tableName: "Backup")
                 .font(.footnote).foregroundStyle(.secondary)
             if let error = backup.accountFailure {
                 Text(error.iCloudMessage).font(.footnote).foregroundStyle(.secondary)
@@ -47,10 +47,10 @@ struct ICloudBackupPanel: View {
                     }.font(.footnote)
                 }
                 if backup.oversized > 0 {
-                    Text("部分笔记超过 128 MB，未自动备份。可在画板菜单手动导出。").font(.footnote)
+                    Text("部分笔记超过 128 MB，未自动备份。可在画板菜单手动导出。", tableName: "Backup").font(.footnote)
                 }
                 if backup.unreadable > 0 {
-                    Text("部分本机笔记暂无法验证，未备份。").font(.footnote)
+                    Text("部分本机笔记暂无法验证，未备份。", tableName: "Backup").font(.footnote)
                 }
             }
             if backup.accountFailure != .unconfigured {
@@ -73,7 +73,7 @@ struct ICloudBackupPanel: View {
             Button("开启 iCloud 自动备份") { backup.turnOn(owner) }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("会把当前空间的笔迹、文字和附件备份到这台设备当前的 iCloud，占用你的 iCloud 存储。关闭后不会删除已有备份。")
+            Text("会把当前空间的笔迹、文字和附件备份到这台设备当前的 iCloud，占用你的 iCloud 存储。关闭后不会删除已有备份。", tableName: "Backup")
         }
         .sheet(item: $history) { scope in
             ICloudBackupHistory(backup: backup, identity: scope.id, owner: scope.owner)
@@ -186,7 +186,7 @@ private struct ICloudBackupHistory: View {
 
                             if let message { Text(message).foregroundStyle(.secondary) }
                             if let error { Text(error).foregroundStyle(.secondary) }
-                            if entries.isEmpty { Text("当前空间还没有 iCloud 备份。") }
+                            if entries.isEmpty { Text("当前空间还没有 iCloud 备份。", tableName: "Backup") }
                             ForEach(entries) { entry in
                                 Button { selection = entry } label: {
                                     VStack(alignment: .leading, spacing: 4) {
@@ -200,7 +200,7 @@ private struct ICloudBackupHistory: View {
                     }
                 }
             }
-            .navigationTitle("iCloud 备份")
+            .navigationTitle(Text("iCloud 备份", tableName: "Backup"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
@@ -213,7 +213,7 @@ private struct ICloudBackupHistory: View {
             ), titleVisibility: .visible, presenting: selection) { entry in
                 Button("恢复为副本") { restore(entry) }
                 Button("取消", role: .cancel) {}
-            } message: { _ in Text("新副本会添加到当前空间，原画板保持不变。") }
+            } message: { _ in Text("新副本会添加到当前空间，原画板保持不变。", tableName: "Backup") }
         }
         .task(id: read.request) { [ticket = read.request] in
             guard identity == backup.identityVersion, backup.owner == nil || backup.owner == owner else { return }

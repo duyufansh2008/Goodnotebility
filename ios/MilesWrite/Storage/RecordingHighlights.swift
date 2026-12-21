@@ -26,7 +26,7 @@ enum RecordingHighlights {
                 if result.count == 6 { break }
             }
             guard !result.isEmpty else {
-                throw RecordingError(String(localized: "没有可定位的要点，请重试或使用本机摘录。"))
+                throw RecordingError(String(localized: "没有可定位的要点，请重试或使用本机摘录。", table: "Recording"))
             }
             return result
         }
@@ -111,7 +111,7 @@ enum RecordingHighlights {
         let distinct = rows.sorted { $0.time < $1.time }.filter { seen.insert($0.display.lowercased().tutorTrim).inserted }
         try Task.checkCancellation()
         guard !distinct.isEmpty, distinct.count <= 100_000 else {
-            throw RecordingError(String(localized: "没有可定位的要点，请重试或使用本机摘录。"))
+            throw RecordingError(String(localized: "没有可定位的要点，请重试或使用本机摘录。", table: "Recording"))
         }
         return distinct
     }

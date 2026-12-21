@@ -91,7 +91,7 @@ struct TutorMistake: Codable, Equatable, Identifiable {
 
     var variant: String {
         let subject = ([topic, prompt].filter { !$0.isEmpty }).joined(separator: "\n")
-        return String(localized: "请根据下面的知识点和原题设计一道难度相近的变式题。先出题，等我作答后再讲解。") + "\n" + subject.tutorLimit(1600)
+        return String(localized: "请根据下面的知识点和原题设计一道难度相近的变式题。先出题，等我作答后再讲解。", table: "Questions") + "\n" + subject.tutorLimit(1600)
     }
 }
 
@@ -180,7 +180,7 @@ actor TutorMistakeStore {
     }
 
     private func changedReview() -> TutorError {
-        TutorError(String(localized: "题目已更改。请回到题目本重新打开。"))
+        TutorError(String(localized: "题目已更改。请回到题目本重新打开。", table: "Questions"))
     }
 
     // The manual quick-save entry always creates its own card. Undo can only
@@ -214,7 +214,7 @@ actor TutorMistakeStore {
         let db = try ledger(scope)
         try db.transaction {
             guard let id = previous?.id ?? new?.id, try db.cards(id: id).first == previous, new == nil || new?.id == id
-            else { throw TutorError("这道题已保存或已更改，请重新打开错题本。") }
+            else { throw TutorError("这道题已保存或已更改，请重新打开错题本。", table: "Questions") }
             if let ticket = reviewDraft {
                 guard let previous, let new, new.reviews == previous.reviews + 1,
                       ticket.route.workspace == scope, ticket.route.card == id,
@@ -225,7 +225,7 @@ actor TutorMistakeStore {
                 guard !new.prompt.tutorTrim.isEmpty,
                       new.prompt.utf16.count <= 1800, new.reason.utf16.count <= 800,
                       new.solution.utf16.count <= 6000, new.topic.utf16.count <= 80,
-                      new.attempt.utf16.count <= 1200 else { throw TutorError("请精简题目或清理旧卡片。") }
+                      new.attempt.utf16.count <= 1200 else { throw TutorError("请精简题目或清理旧卡片。", table: "Questions") }
                 var pictures = image.map { [QuestionPicture(data: $0, kind: .ink)] } ?? []
                 if let photo { pictures.append(photo) }
                 if let reviewDraft, !reviewDraft.access.isAllowed { throw changedReview() }
@@ -251,7 +251,7 @@ enum QuestionReviewRefreshFailure: LocalizedError, Equatable {
     case ratingRecorded
 
     var errorDescription: String? {
-        String(localized: "评分已保存，但暂时无法刷新列表。请重新打开后查看。")
+        String(localized: "评分已保存，但暂时无法刷新列表。请重新打开后查看。", table: "Questions")
     }
 }
 
@@ -375,7 +375,7 @@ struct TutorMistakeBook: View {
         .overlay {
             if cards.isEmpty {
                 ContentUnavailableView("暂无错题", systemImage: "rectangle.stack",
-                                       description: Text("从助教回答的更多菜单添加错题或复习卡。"))
+                                       description: Text("从助教回答的更多菜单添加错题或复习卡。", tableName: "Questions"))
             }
         }
         .navigationTitle("错题本")
@@ -471,9 +471,9 @@ private struct TutorMistakeEditor: View {
                 TextField("我之前的解答", text: $attempt, axis: .vertical).lineLimit(2...8)
                 if !flashcard { TextField("我之前错在哪里", text: $reason, axis: .vertical).lineLimit(2...5) }
                 TextField("订正或答案", text: $solution, axis: .vertical).lineLimit(3...12)
-                if !valid { Text("请精简题目或清理旧卡片。").foregroundStyle(.secondary) }
+                if !valid { Text("请精简题目或清理旧卡片。", tableName: "Questions").foregroundStyle(.secondary) }
             } footer: {
-                Text("仅保存在当前用户的本机错题本。复习时会先隐藏订正和答案。")
+                Text("仅保存在当前用户的本机错题本。复习时会先隐藏订正和答案。", tableName: "Questions")
             }
         }
         .navigationTitle("加入错题本")
@@ -681,7 +681,7 @@ struct TutorCardReview: View {
                     if card.extractedWork == nil && card.attempt.isEmpty &&
                         !photos.contains(where: { $0.kind == .capture || $0.kind == .ink }) &&
                         !(card.attempts ?? []).contains(where: { $0.ink != nil || !$0.response.isEmpty }) {
-                        Text("尚未记录解答").foregroundStyle(.secondary)
+                        Text("尚未记录解答", tableName: "Questions").foregroundStyle(.secondary)
                     }
                     if let attempts = card.attempts, !attempts.isEmpty {
                         DisclosureGroup("作答记录") {
@@ -693,10 +693,10 @@ struct TutorCardReview: View {
                 }
                 Section("我之前错在哪里") {
                     if !card.reason.isEmpty { TutorMarkdown(source: card.reason) }
-                    else { Text("暂无明确错因").foregroundStyle(.secondary) }
+                    else { Text("暂无明确错因", tableName: "Questions").foregroundStyle(.secondary) }
                 }
                 Section("订正或答案") {
-                    if card.solution.isEmpty { Text("尚未填写答案").foregroundStyle(.secondary) }
+                    if card.solution.isEmpty { Text("尚未填写答案", tableName: "Questions").foregroundStyle(.secondary) }
                     else { TutorMarkdown(source: card.solution) }
                     if let notes = card.followups, !notes.isEmpty {
                         DisclosureGroup("追问与讲解") {
@@ -711,7 +711,7 @@ struct TutorCardReview: View {
                 }.disabled(draftTicket == nil || !mayUseDraft || requestingGrade || leavingDraft)
                 Section {
                     Button("准备一道变式题", systemImage: "wand.and.stars") { requestDeparture(variation) }
-                } footer: { Text("只将题目和知识点填入助教输入框，由你确认发送。") }
+                } footer: { Text("只将题目和知识点填入助教输入框，由你确认发送。", tableName: "Questions") }
             } else {
                 Button("查看我的解答、错因和订正") { revealed = true }
                     .accessibilityIdentifier("question-reveal")
@@ -765,7 +765,7 @@ struct TutorCardReview: View {
                 }
             } else if !keyboardComposing, !inkPending, confirmedDraft == lastEnqueued,
                       confirmedDraft?.isEmpty == false, confirmedDraft?.answer == attempt, draftDelay == nil {
-                Text("草稿已保存在本机。").font(.footnote).foregroundStyle(.secondary)
+                Text("草稿已保存在本机。", tableName: "Questions").font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("question-review-draft-saved")
             }
         }
@@ -1016,7 +1016,7 @@ private struct QuestionReviewAnswer: UIViewRepresentable {
             textContainer.lineFragmentPadding = 0
             font = .preferredFont(forTextStyle: .body)
             adjustsFontForContentSizeCategory = true
-            accessibilityLabel = String(localized: "先写下你的解答")
+            accessibilityLabel = String(localized: "先写下你的解答", table: "Questions")
             accessibilityIdentifier = "question-review-attempt"
             placeholder.text = accessibilityLabel
             placeholder.textColor = .placeholderText
@@ -1196,9 +1196,9 @@ private extension QuestionPicture {
     var title: String {
         switch kind {
         case .photo: return String(localized: "原题照片")
-        case .ink: return String(localized: "手写原稿")
-        case .attachment: return String(localized: "原题附件")
-        case .capture: return String(localized: "作答时的画面")
+        case .ink: return String(localized: "手写原稿", table: "Questions")
+        case .attachment: return String(localized: "原题附件", table: "Questions")
+        case .capture: return String(localized: "作答时的画面", table: "Questions")
         case .pdf:
             if let page { return "PDF · " + String(localized: "第 \(page) 页") }
             return "PDF"

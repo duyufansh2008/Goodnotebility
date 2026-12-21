@@ -248,7 +248,7 @@ final class AudioCapture: @unchecked Sendable {
         node.installTap(onBus: 0, bufferSize: AVAudioFrameCount(format.sampleRate / 10), format: format) { [weak self] buffer, _ in
             guard let self else { return }
             guard self.pending.wait(timeout: .now()) == .success else {
-                self.queue.async { self.fail(String(localized: "录音写入跟不上，已保留已录部分。")) }
+                self.queue.async { self.fail(String(localized: "录音写入跟不上，已保留已录部分。", table: "Recording")) }
                 return
             }
             let enqueued = QueuedRecordingPCM.enqueueCopy(of: buffer, format: format, on: self.queue) { copy in
@@ -257,7 +257,7 @@ final class AudioCapture: @unchecked Sendable {
             }
             if !enqueued {
                 self.pending.signal()
-                self.queue.async { self.fail(String(localized: "无法读取麦克风")) }
+                self.queue.async { self.fail(String(localized: "无法读取麦克风", table: "Recording")) }
             }
         }
         tapped = true
@@ -307,7 +307,7 @@ final class AudioCapture: @unchecked Sendable {
         }
         if frames >= frameLimit {
             fail(frameLimit == Self.frameBudget(existing: 0) ?
-                String(localized: "已连续录制 12 小时，请开始下一条录音。") :
+                String(localized: "已连续录制 12 小时，请开始下一条录音。", table: "Recording") :
                 String(localized: "当前录音已达上限，请开始新录音。"))
         }
     }

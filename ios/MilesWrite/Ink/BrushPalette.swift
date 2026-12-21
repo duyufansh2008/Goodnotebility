@@ -63,7 +63,7 @@ struct InkPalette: View {
     private var preview: some View {
         let w = min(36, max(3, size.wrappedValue))
         return Group {
-            if tool == .text { Text("字").font(.system(size: w)) }
+            if tool == .text { Text("字", tableName: "Canvas").font(.system(size: w)) }
             else if tool == .marker {
                 Capsule().frame(width: w, height: w * 0.42).rotationEffect(.degrees(Double(settings.angle)))
             } else if tool == .eraser { Circle().stroke().frame(width: w, height: w) }
@@ -87,7 +87,7 @@ struct InkPalette: View {
             HStack(spacing: 10) {
                 preview
                 Slider(value: snapped(size, step: tool == .pen ? 0.1 : 1), in: limits) {
-                    Text("粗细")
+                    Text("粗细", tableName: "Canvas")
                 } onEditingChanged: { if !$0 { dismiss() } }
                 .frame(height: 48)
                 .accessibilityValue(Text(Double(size.wrappedValue), format: .number.precision(.fractionLength(0...1))))
@@ -125,7 +125,7 @@ struct InkPalette: View {
                 Divider()
                 Toggle(isOn: $finger) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("用手指写字")
+                        Text("用手指写字", tableName: "Canvas")
                         Text(LocalizedStringKey(finger ? "双指移动画布" : "单指移动画布"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -136,7 +136,7 @@ struct InkPalette: View {
                 Divider()
                 HStack {
                     DeskIcon("angle")
-                    Slider(value: snapped($settings.angle, step: 1), in: 0...180) { Text("荧光笔角度") } onEditingChanged: {
+                    Slider(value: snapped($settings.angle, step: 1), in: 0...180) { Text("荧光笔角度", tableName: "Canvas") } onEditingChanged: {
                         if !$0 { dismiss() }
                     }
                 }.frame(height: 44)

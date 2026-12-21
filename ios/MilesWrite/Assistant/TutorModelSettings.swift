@@ -167,7 +167,7 @@ struct TutorModelSettings: View {
                     }.disabled(!contextCurrent)
                     Link("隐私权政策", destination: URL(string: "https://miles.bar/write/Privacy")!)
                 } footer: {
-                    Text("撤回后停止新的发送，包括网页搜索与接口验证。已发送的数据无法收回；本机笔记不受影响。")
+                    Text("撤回后停止新的发送，包括网页搜索与接口验证。已发送的数据无法收回；本机笔记不受影响。", tableName: "Assistant")
                 }
                 Section {
                     Picker("助教提供方", selection: Binding(get: { provider }, set: { next in
@@ -197,19 +197,19 @@ struct TutorModelSettings: View {
                         webStatus
                         if appleWebEnabled { originalSwitch() }
                     } footer: {
-                        Text("默认只把公开主题交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily），不附带画面、附件或历史。关闭后不做网页搜索。")
+                        Text("默认只把公开主题交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily），不附带画面、附件或历史。关闭后不做网页搜索。", tableName: "Assistant")
                     }
                 }
                 if provider == .custom && admin {
                     Section {
                         Label("管理员默认模型", systemImage: "checkmark.shield")
-                        Text("管理员登录后，助教和画板命名自动使用服务器现有模型。密钥不会发送到设备。")
+                        Text("管理员登录后，助教和画板命名自动使用服务器现有模型。密钥不会发送到设备。", tableName: "Assistant")
                         Toggle("按需查找公开资料", isOn: Binding(get: { managedWebEnabled }, set: { setWeb($0) }))
                             .accessibilityIdentifier("tutor-managed-web")
                         webStatus
                         if managedWebEnabled { originalSwitch() }
                     } footer: {
-                        Text("默认从问题中提取公开主题，交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily）。不会附带画面、附件或历史。")
+                        Text("默认从问题中提取公开主题，交给 miles.bar 及其搜索服务（Wikipedia 或 Tavily）。不会附带画面、附件或历史。", tableName: "Assistant")
                     }
                 } else if provider == .custom {
                     customModelSections
@@ -309,9 +309,9 @@ struct TutorModelSettings: View {
                 }
                 plainTextStatus
             } header: {
-                Text("选择模型")
+                Text("选择模型", tableName: "Assistant")
             } footer: {
-                Text("模型列表并不代表模型已经回答过。验证只发送固定测试文字，不发送笔记。接口可能计费。")
+                Text("模型列表并不代表模型已经回答过。验证只发送固定测试文字，不发送笔记。接口可能计费。", tableName: "Assistant")
             }
             .disabled(discovery != nil || webCheck != nil || !contextCurrent)
         } else if modelListUnavailable {
@@ -328,17 +328,17 @@ struct TutorModelSettings: View {
                             .disabled(discovery != nil || webCheck != nil)
                     }
                     Picker("命名模型", selection: $selectedNaming) {
-                        Text("使用助教模型").tag("")
+                        Text("使用助教模型", tableName: "Assistant").tag("")
                         ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
                     }.pickerStyle(.navigationLink).accessibilityIdentifier("naming-model")
                     Picker("简短纯文字提问", selection: $brief) {
-                        Text("使用助教模型").tag("")
+                        Text("使用助教模型", tableName: "Assistant").tag("")
                         ForEach(models, id: \.self) { Text(verbatim: $0).tag($0) }
                     }.pickerStyle(.navigationLink)
                     Button("检查助教模型能力") { probe() }
                         .disabled(discovery != nil || selectedAssistant.isEmpty)
                     if !diagnostics.isEmpty { Text(verbatim: diagnostics).font(.callout) }
-                    Text("检查只发三个测试样例，不发送笔记。接口可能计费。")
+                    Text("检查只发三个测试样例，不发送笔记。接口可能计费。", tableName: "Assistant")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -346,7 +346,7 @@ struct TutorModelSettings: View {
         }
         Section {
             if showsDraftSearch || !saved {
-                Text("当前配置尚未验证网页搜索")
+                Text("当前配置尚未验证网页搜索", tableName: "Assistant")
                     .accessibilityIdentifier("tutor-search-draft-unverified")
                 Text(LocalizedStringKey(savedProfileChanged
                     ? "暂时无法核对已保存配置。请关闭后重新打开。"
@@ -365,7 +365,7 @@ struct TutorModelSettings: View {
                 if let savedRelaySearch { originalSwitch(for: savedRelaySearch) }
             }
         } footer: {
-            Text("首次验证只向此接口发送固定公开测试，可能产生费用。验证成功后，默认只用提取出的公开主题搜索，不附带画面、附件或历史。")
+            Text("首次验证只向此接口发送固定公开测试，可能产生费用。验证成功后，默认只用提取出的公开主题搜索，不附带画面、附件或历史。", tableName: "Assistant")
         }.disabled(!contextCurrent)
         if showsDraftSearch, let previous = savedRelaySearch {
             Section("已保存配置的网页搜索仍开启") {
@@ -389,12 +389,12 @@ struct TutorModelSettings: View {
         } footer: {
             if edited && !canSave && discovery == nil {
                 if manualAssistant {
-                    Text("手动输入的模型需要先通过文字验证。")
+                    Text("手动输入的模型需要先通过文字验证。", tableName: "Assistant")
                 } else {
                     Text(LocalizedStringKey(models.isEmpty ? "填写接口和密钥，获取模型列表后再保存。" : "请选择助教模型。"))
                 }
             }
-            Text("提问和请求 AI 命名时，所选内容会直接发送到此接口。使用图片时请选择支持图片的模型。")
+            Text("提问和请求 AI 命名时，所选内容会直接发送到此接口。使用图片时请选择支持图片的模型。", tableName: "Assistant")
         }
     }
 
@@ -448,7 +448,7 @@ struct TutorModelSettings: View {
             TutorPermissions.shared.setWeb(true, scope: scope, receiver: receiver, originalAuthorized: allowed)
             shareOriginal = allowed
         }))
-        .accessibilityHint("开启后，你输入的问题可能原样发给上述服务；不会附带笔记或附件。")
+        .accessibilityHint(Text("开启后，你输入的问题可能原样发给上述服务；不会附带笔记或附件。", tableName: "Assistant"))
         .accessibilityIdentifier("tutor-web-share-question")
     }
 
@@ -480,14 +480,14 @@ struct TutorModelSettings: View {
                 Text(verbatim: modelListIssue).font(.footnote).foregroundStyle(.secondary)
             }
         } header: {
-            Text("OpenAI 兼容接口")
+            Text("OpenAI 兼容接口", tableName: "Assistant")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("填写 HTTPS 接口根地址或版本路径。继续会获取模型列表，只发送密钥，不发送画板。")
+                Text("填写 HTTPS 接口根地址或版本路径。继续会获取模型列表，只发送密钥，不发送画板。", tableName: "Assistant")
                 if account.inAccountWorkspace {
-                    Text("密钥仅保存在本机钥匙串，按账号隔离，不参与同步。")
+                    Text("密钥仅保存在本机钥匙串，按账号隔离，不参与同步。", tableName: "Assistant")
                 } else {
-                    Text("此设备的游客共用同一配置。共享设备上请在使用后移除密钥。")
+                    Text("此设备的游客共用同一配置。共享设备上请在使用后移除密钥。", tableName: "Assistant")
                 }
             }
         }
@@ -524,7 +524,7 @@ struct TutorModelSettings: View {
         guard contextCurrent, !admin else { throw CloudFailure.identity }
         if !secret.isEmpty { return try TutorProvider.credential(secret) }
         guard saved, let profile = try TutorVault.read(scope), profile.id == openedProfileID,
-              profile.base.absoluteString == endpoint else { throw TutorError("请输入有效的 API 密钥。") }
+              profile.base.absoluteString == endpoint else { throw TutorError("请输入有效的 API 密钥。", table: "Assistant") }
         return profile.token
     }
 
@@ -559,7 +559,7 @@ struct TutorModelSettings: View {
                       provider == .custom, TutorPermissions.shared.epoch(workspace) == epoch,
                       endpoint == address else { return }
                 modelListUnavailable = true
-                modelListIssue = (error as? TutorError)?.localizedDescription ?? String(localized: "无法获取模型列表。")
+                modelListIssue = (error as? TutorError)?.localizedDescription ?? String(localized: "无法获取模型列表。", table: "Assistant")
             }
         }
     }
@@ -659,7 +659,7 @@ struct TutorModelSettings: View {
                     ["stream": false, "messages": [["role": "user", "content": "Call ping once."]],
                      "tools": [["type":"function","function":["name":"ping","parameters":["type":"object","properties":TutorJSON()]] as TutorJSON] as TutorJSON]]
                 ]
-                let labels = [String(localized: "流式回答"), String(localized: "看图"), String(localized: "工具调用")]
+                let labels = [String(localized: "流式回答", table: "Assistant"), String(localized: "看图", table: "Assistant"), String(localized: "工具调用", table: "Assistant")]
                 for (index, sample) in examples.enumerated() {
                     try Task.checkCancellation()
                     guard scope == currentScope, model == assistantModel, !admin,
@@ -783,7 +783,7 @@ struct TutorModelSettings: View {
                     }
                     guard supported else {
                         refreshWebConsent()
-                        webMessage = String(localized: "此模型接口明确不支持兼容网页搜索。")
+                        webMessage = String(localized: "此模型接口明确不支持兼容网页搜索。", table: "Assistant")
                         return // Saving a definitive negative capability never grants web permission.
                     }
                 } else {
@@ -796,16 +796,16 @@ struct TutorModelSettings: View {
                 permissions.setWeb(true, scope: workspace, receiver: receiver, afterVerification: true)
                 if choice == .apple { TutorRelayWeb.setAppleEnabled(true, scope: workspace) }
                 refreshWebConsent()
-                if !personal { webMessage = String(localized: "已确认能够搜索网页。") }
+                if !personal { webMessage = String(localized: "已确认能够搜索网页。", table: "Assistant") }
             } catch {
                 guard (try? validate()) != nil else { return }
                 switch error {
                 case TutorRelayWeb.ProbeFailure.credentials:
-                    webMessage = String(localized: "搜索验证未获授权。请检查密钥或模型权限后重试。")
+                    webMessage = String(localized: "搜索验证未获授权。请检查密钥或模型权限后重试。", table: "Assistant")
                 case TutorRelayWeb.ProbeFailure.limited:
-                    webMessage = String(localized: "搜索服务当前限流或额度不足，未开启。请稍后重试。")
+                    webMessage = String(localized: "搜索服务当前限流或额度不足，未开启。请稍后重试。", table: "Assistant")
                 default:
-                    webMessage = String(localized: "未能验证搜索，开关仍关闭。请检查网络、密钥或额度后重试。普通问答不受影响。")
+                    webMessage = String(localized: "未能验证搜索，开关仍关闭。请检查网络、密钥或额度后重试。普通问答不受影响。", table: "Assistant")
                 }
             }
         }

@@ -1052,7 +1052,7 @@ private struct PersonalShelf: View {
                 Button(action: newBook) {
                     HStack(spacing: 7) {
                         DeskIcon("plus", size: 20)
-                        Text("新建笔记本").font(.subheadline.weight(.semibold))
+                        Text("新建笔记本", tableName: "Library").font(.subheadline.weight(.semibold))
                     }
                     .padding(.horizontal, compact ? 14 : 20).padding(.vertical, 6)
                     .frame(minHeight: 44).foregroundStyle(.white).background(buttonBlue, in: Capsule())
@@ -1063,7 +1063,7 @@ private struct PersonalShelf: View {
                         }.accessibilityIdentifier("library-create-whiteboard")
                     } label: {
                         Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44).deskMaterial()
-                    }.accessibilityLabel("更多新建选项")
+                    }.accessibilityLabel(Text("更多新建选项", tableName: "Library"))
                      .accessibilityIdentifier("library-create-more")
                 }
             }
@@ -1086,7 +1086,7 @@ private struct PersonalShelf: View {
                     do { try account.changeWorkspace(guest: true) }
                     catch { failure = error.localizedDescription }
                 }.buttonStyle(.bordered).frame(minHeight: 44)
-                 .accessibilityHint("切换到本机笔记，不会上传")
+                 .accessibilityHint(Text("切换到本机笔记，不会上传", tableName: "Library"))
             }
         }
     }

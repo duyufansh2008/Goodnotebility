@@ -99,7 +99,7 @@ struct CloudMerge {
             incoming.insert(key)
             if key.isEmpty {
                 guard let raw = change.value?["title"] as? String, raw.utf16.count <= 100 else { throw CloudFailure.invalid }
-                name = raw.isEmpty ? (base.board == "home" ? String(localized: "主页") : String(localized: "云端画板")) : raw
+                name = raw.isEmpty ? (base.board == "home" ? String(localized: "主页", table: "Sync") : String(localized: "云端画板")) : raw
             } else {
                 if next[key] == nil { keys.append(key) }
                 next[key] = change.value

@@ -117,7 +117,7 @@ enum TutorSources {
             pdf = document
         }
         guard let image = Documents.preview(copy, maxSize: CGSize(width: 1200, height: 1200), cachedPDF: pdf)
-        else { throw TutorError("这页没有可用预览") }
+        else { throw TutorError("这页没有可用预览", table: "Assistant") }
         try Task.checkCancellation()
         return (text, try Tutor.image(image, budget: imageBudget))
     }
@@ -163,7 +163,7 @@ extension TutorCatalog {
               let index = items.firstIndex(where: { $0.id == file.id }) else { return }
         for page in pages where reads.count < limit {
             guard page <= Documents.pageCount(file) else {
-                throw TutorError("指定的页码超出范围，请检查页码。")
+                throw TutorError("指定的页码超出范围，请检查页码。", table: "Assistant")
             }
             try Task.checkCancellation()
             try await inspectRequested(["ref": index + 1, "page": page], current: current, allowedVideo: nil)
@@ -176,7 +176,7 @@ extension TutorCatalog {
         let (ref, file) = try target(value, current: current)
         guard canSearch, searchable(file), let query = (value["query"] as? String)?.tutorTrim,
               !query.isEmpty, query.utf16.count <= 96, query.rangeOfCharacter(from: .controlCharacters) == nil, TutorWorkspace.safe(query) else {
-            throw TutorError("无法检索这份资料，请检查授权或指定页码。")
+            throw TutorError("无法检索这份资料，请检查授权或指定页码。", table: "Assistant")
         }
         let key = BoardSearchIndex.fold(query)
         let prefix = "ref=\(ref) "

@@ -103,13 +103,13 @@ enum TutorWeb {
 
     /// A search failure is a completed no-evidence turn, not permission to attach the private composer.
     static var noLiveEvidence: String {
-        String(localized: "这次没有可核实的网页来源，不能确认实时信息。普通问答仍可使用。")
+        String(localized: "这次没有可核实的网页来源，不能确认实时信息。普通问答仍可使用。", table: "Assistant")
     }
 
     /// The ordinary route remains available. Never present an ungrounded forecast or deadline as checked.
     static func offlinePrompt(_ text: String) -> String {
         guard TutorPublicTopic.asksForSources(text) || TutorPublicTopic.canonical(text) != nil else { return text }
-        return String(localized: "本次没有网页来源。请回答无需联网的部分，并明确说明不能核实实时信息；不要猜测或编造引用。") + "\n" + text
+        return String(localized: "本次没有网页来源。请回答无需联网的部分，并明确说明不能核实实时信息；不要猜测或编造引用。", table: "Assistant") + "\n" + text
     }
 
     static let endpoint = URL(string: "https://miles.bar/write/api/tutor/web")!
@@ -127,7 +127,7 @@ enum TutorWeb {
 
     static func request(query: String, language: String, authenticated: Bool) throws -> URLRequest {
         guard !query.isEmpty, query.utf16.count <= 240, query.rangeOfCharacter(from: .controlCharacters) == nil
-        else { throw TutorError("请输入不超过 240 个字符的单行公开查询。") }
+        else { throw TutorError("请输入不超过 240 个字符的单行公开查询。", table: "Assistant") }
         var req = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.httpShouldHandleCookies = authenticated
@@ -146,9 +146,9 @@ enum TutorWeb {
         try Task.checkCancellation()
         let (stream,response) = try await session.bytes(for: req, delegate: CloudTransport())
         guard let http = response as? HTTPURLResponse, http.url == endpoint else { throw TutorError() }
-        if http.statusCode == 429 { throw TutorError("提问过于频繁，请稍后再试") }
+        if http.statusCode == 429 { throw TutorError("提问过于频繁，请稍后再试", table: "Assistant") }
         guard http.statusCode == 200, http.mimeType == "application/json", response.expectedContentLength <= 32768
-        else { throw TutorError("公开资料服务暂不可用，未改用模型猜测。") }
+        else { throw TutorError("公开资料服务暂不可用，未改用模型猜测。", table: "Assistant") }
         var data = Data()
         for try await byte in stream {
             guard data.count < 32768 else { throw TutorError() }
@@ -161,7 +161,7 @@ enum TutorWeb {
         if result.scope == .wikipedia, let body = req.httpBody,
            let fields = try? JSONDecoder().decode([String: String].self, from: body),
            let query = fields["query"], TutorPublicTopic.canonical(query)?.contains("weather forecast ") == true {
-            throw TutorError("当前搜索只提供百科资料，无法核实实时天气。")
+            throw TutorError("当前搜索只提供百科资料，无法核实实时天气。", table: "Assistant")
         }
         return result
     }
@@ -192,7 +192,7 @@ enum TutorWeb {
         // just to summarize optional public excerpts; the UI always shows those sources.
         guard TutorPermissions.shared.permits(TutorDisclosure.content(body, naming: false),
                                               scope: route.scope, receiver: route.disclosureReceiver) else {
-            return String(localized: "已找到公开资料。未发送给在线模型整理，以下是原文摘录。")
+            return String(localized: "已找到公开资料。未发送给在线模型整理，以下是原文摘录。", table: "Assistant")
         }
         let reply = try await Tutor.stream(account:account,route:route,body:body,webDispatch:validate) { _ in }
         guard reply.proposal == nil else { throw TutorError() }

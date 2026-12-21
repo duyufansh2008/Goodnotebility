@@ -121,7 +121,7 @@ extension CloudCheckpoint {
 extension CloudCheckpoint {
     func tombstone() throws -> Data {
         guard cursor != nil, clock > 0, clock < 9_007_199_254_740_990, pending.isEmpty else {
-            throw CloudFailure.service(String(localized: "请先完成同步，再删除云端画板。"))
+            throw CloudFailure.service(String(localized: "请先完成同步，再删除云端画板。", table: "Sync"))
         }
         let record: CloudArchive.Object = ["title": "", "uuid": board, "manual": true, "deleted": true]
         let stamp: CloudArchive.Object = ["writer": writer, "n": clock + 1]
