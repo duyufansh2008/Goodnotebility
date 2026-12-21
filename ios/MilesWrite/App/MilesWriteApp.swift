@@ -54,6 +54,148 @@ private extension OpeningUITestFixture {
         return library
     }
 }
+
+private struct LastNotebookRemovalUITestFixture {
+    private enum Mode: String { case fresh, reopen }
+    private enum Fault: LocalizedError {
+        case unexpectedProposal, beforeIndexWrite
+
+        var errorDescription: String? {
+            switch self {
+            case .unexpectedProposal: "Unexpected last-notebook removal fixture proposal."
+            case .beforeIndexWrite: "Last notebook fixture: index write failed."
+            }
+        }
+    }
+
+    private static let modeKey = "MW_UI_LAST_REMOVAL_MODE"
+    private static let archivedKey = "MW_UI_LAST_REMOVAL_ARCHIVED"
+    private static let currentKey = "MW_UI_LAST_REMOVAL_CURRENT"
+
+    static var isRequested: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return [modeKey, archivedKey, currentKey].contains { env[$0] != nil }
+    }
+
+    private static func canonicalID(_ value: String?) -> UUID? {
+        guard let value, let id = UUID(uuidString: value), value == id.uuidString else { return nil }
+        return id
+    }
+
+    private static func requireType(_ url: URL, _ type: FileAttributeType) throws {
+        // Using the path without a trailing separator lets attributes reject symlinks.
+        var path = url.path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        let attributes = try FileManager.default.attributesOfItem(atPath: path)
+        guard attributes[.type] as? FileAttributeType == type else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+    }
+
+    private static func validateFiles(at root: URL, archived: Notebook, current: Notebook) throws {
+        let fm = FileManager.default
+        try requireType(root, .typeDirectory)
+        let required = Set(["Library.json", archived.filename, current.filename])
+        let currentSidecars = Set([
+            ".ink", ".previous.slot", ".previous.0", ".previous.1",
+            ".previous.0.ink", ".previous.1.ink"
+        ].map { current.filename + $0 })
+        let files = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        guard required.isSubset(of: Set(files.map(\.lastPathComponent))) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        for file in files {
+            let name = file.lastPathComponent
+            if required.contains(name) || currentSidecars.contains(name) {
+                try requireType(file, .typeRegular)
+            } else if name == "History" {
+                // An ordinary save may create only this fixture notebook's autosave history.
+                try requireType(file, .typeDirectory)
+                for folder in try fm.contentsOfDirectory(at: file, includingPropertiesForKeys: nil) {
+                    guard folder.lastPathComponent == current.id.uuidString else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    try requireType(folder, .typeDirectory)
+                    for snapshot in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+                        let name = snapshot.deletingPathExtension().lastPathComponent
+                        let parts = name.split(separator: "_", omittingEmptySubsequences: false)
+                        guard snapshot.pathExtension == "mwpk", parts.count == 3,
+                              let time = Int64(parts[0]), time > 0, parts[1] == "auto",
+                              canonicalID(String(parts[2])) != nil else { throw CocoaError(.fileReadCorruptFile) }
+                        try requireType(snapshot, .typeRegular)
+                    }
+                }
+            } else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+    }
+
+    @MainActor static func library() throws -> Library {
+        let env = ProcessInfo.processInfo.environment
+        guard let rawMode = env[modeKey], let mode = Mode(rawValue: rawMode),
+              let a = canonicalID(env[archivedKey]), let b = canonicalID(env[currentKey]), a != b else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.resolvingSymlinksInPath()
+            .appending(path: "LastNotebookRemovalUI-\(a.uuidString)-\(b.uuidString)", directoryHint: .isDirectory)
+        let archived = Notebook(id: a, name: "Removal fixture A", filename: a.uuidString + ".mwpk",
+                                archived: true, directory: root)
+        let current = Notebook(id: b, name: "Removal fixture B", filename: b.uuidString + ".mwpk", directory: root)
+        let initial = [current, archived]
+        if mode == .fresh {
+            // mkdir must succeed exclusively; nothing may be replaced in an existing fixture.
+            try fm.createDirectory(at: root, withIntermediateDirectories: false,
+                                   attributes: [.posixPermissions: 0o700])
+            try requireType(root, .typeDirectory)
+            let points = [CGPoint(x: 95, y: 142), CGPoint(x: 120, y: 166)].enumerated().map { index, location in
+                PKStrokePoint(location: location, timeOffset: Double(index) / 120, size: CGSize(width: 3, height: 3),
+                              opacity: 1, force: 0.6, azimuth: 1, altitude: .pi / 2)
+            }
+            let ink = PKStroke(ink: PKInk(.pen, color: .black),
+                               path: PKStrokePath(controlPoints: points, creationDate: Date()))
+            try archived.store.save(Board(), sharePDF: false)
+            try current.store.save(Board(drawing: PKDrawing(strokes: [ink])), sharePDF: false)
+            // Sole initial synthetic index. The test's removal still calls the real Library.
+            try JSONEncoder().encode(initial).write(to: root.appending(path: "Library.json"),
+                                                    options: [.atomic, .completeFileProtectionUnlessOpen])
+        }
+        try validateFiles(at: root, archived: archived, current: current)
+        guard try Library.index(at: root) == initial,
+              try archived.store.load().drawing.strokes.isEmpty,
+              try current.store.load().drawing.strokes.count == 1 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let library = Library(root: root)
+        guard library.workspace.isEmpty, library.workspaceIsReadable,
+              library.books == initial, library.current == current else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        if mode == .fresh {
+            var removed = current
+            removed.archived = true
+            let finalTail = [removed, archived]
+            library.beforeIndexWrite = { [weak library] next in
+                // Other paths (including cancellation and ordinary saving) cannot consume the fault.
+                guard next.contains(where: { $0.id == b && $0.archived }) else { return }
+                guard let library, library.workspace.isEmpty, library.workspaceIsReadable,
+                      library.current == current, library.books == initial, try Library.index(at: root) == initial,
+                      let replacement = next.first, Array(next.dropFirst()) == finalTail,
+                      !replacement.archived, replacement.directory == root, replacement.id != a, replacement.id != b,
+                      replacement.filename == replacement.id.uuidString + ".mwpk" else { throw Fault.unexpectedProposal }
+                try requireType(replacement.store.url, .typeRegular)
+                let blank = try replacement.store.load()
+                guard blank.drawing.strokes.isEmpty, blank.blocks.isEmpty, blank.pages == nil else {
+                    throw Fault.unexpectedProposal
+                }
+                library.beforeIndexWrite = nil
+                throw Fault.beforeIndexWrite
+            }
+        }
+        return library
+    }
+}
 #endif
 
 /// The shelf can discard a pending open without invalidating an editor that admitted writes.
@@ -93,6 +235,14 @@ struct MilesWriteApp: App {
 
     init() {
         #if DEBUG && targetEnvironment(simulator)
+        if LastNotebookRemovalUITestFixture.isRequested {
+            guard !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
+                  let seeded = try? LastNotebookRemovalUITestFixture.library() else {
+                fatalError("Cannot prepare the isolated last-notebook removal UI test fixture.")
+            }
+            _library = StateObject(wrappedValue: seeded)
+            return
+        }
         let pdfExportUI = NotebookPDFExportUITestGate.isRequested
         if OpeningUITestFixture.isRequested || pdfExportUI {
             guard let fixture = OpeningUITestFixture.active,

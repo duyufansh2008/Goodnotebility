@@ -1,6 +1,6 @@
 import {nativeTools,nativeModes} from './native-tutor.mjs';
-import {requestLanguage} from '../shared/language.ts';
-import {translate} from '../src/locales/i18n.ts';
+import {requestLanguage,translateFrom} from '../shared/language.ts';
+import assistantMessages from '../shared/assistant-messages.ts';
 import {confirmedNativeRecipient,streamChatKit} from './chatkit-proxy.mjs';
 import {appleConfiguration} from './apple-identity.mjs';
 import {createResearchRoute} from './tutor-web.mjs';
@@ -62,7 +62,7 @@ async function handle(req,res){
   let data;
   try{data=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{throw fail(400,'无法读取请求');}
   const language=requestLanguage(data?.language,req.headers['accept-language']);
-  const local=source=>translate(language,source);
+  const local=source=>translateFrom(assistantMessages,language,source);
   const prompt=key=>tutorPrompt(key,language);
   const pages=data?.pages ?? [];
   if(!Array.isArray(pages) || (naming && pages.length>2) || !pages.every(readImage))throw fail(400,'附件预览无效');

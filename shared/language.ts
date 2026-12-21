@@ -1,4 +1,14 @@
 export type Language='zh-Hans'|'zh-Hant'|'en';
+export type MessageTable=Readonly<Record<string,readonly [traditional:string,english:string]>>;
+
+// Source keys are also the Simplified Chinese fallback. Callers supply their
+// own catalog and language so a request never reads a window/worker preference.
+export function translateFrom(messages:MessageTable,language:Language,source:string,
+                              values?:readonly (string|number)[]):string{
+  const entry=Object.hasOwn(messages,source)?messages[source]:undefined;
+  const text=entry && language!=='zh-Hans'?entry[language==='en'?1:0]:source;
+  return values?.length?text.replace(/\{(\d+)\}/g,(_,i)=>String(values[Number(i)])):text;
+}
 
 export function preferredLanguage(tags:readonly string[]):Language{
   for(const tag of tags){

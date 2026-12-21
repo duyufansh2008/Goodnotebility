@@ -134,37 +134,75 @@ extension SettingsNavigationTests {
             tap(boards)
             XCTAssertTrue(boardList.becomesHittable(within: 10))
         }
-        func reveal(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        func reveal(_ control: XCUIElement, towardTop: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
             for _ in 0..<12 {
                 if control.exists && control.isHittable {
                     let list = boardList.frame, frame = control.frame
                     if list.contains(CGPoint(x: frame.midX, y: frame.midY)) { break }
                 }
-                boardList.swipeUp()
+                if towardTop { boardList.swipeDown() }
+                else { boardList.swipeUp() }
             }
             XCTAssertTrue(control.becomesHittable(within: 8), file: file, line: line)
             let frame = control.frame
             XCTAssertTrue(boardList.frame.contains(CGPoint(x: frame.midX, y: frame.midY)), file: file, line: line)
         }
 
+        func renameCurrent(suffix: String) throws -> String {
+            tap(button("note-title"))
+            let alert = app.alerts["重命名画板"].firstMatch
+            let field = alert.textFields.firstMatch
+            tap(field)
+            field.typeText(suffix)
+            let title = try XCTUnwrap(field.value as? String)
+            XCTAssertTrue(title.contains(suffix))
+            tap(alert.buttons["保存"].firstMatch)
+            XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
+            return title
+        }
+
+        func archiveCurrent(_ id: String, title: String) {
+            openBoards()
+            let remove = button("settings-remove-\(id)")
+            reveal(remove)
+            XCTAssertTrue(remove.hasValue(title, within: 6), "Archive only the intended fixture.")
+            tap(remove)
+            tap(app.alerts.buttons["移除"].firstMatch)
+            XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+        }
+
         let working = try makeNote(strokes: 1)
         tap(home)
         let toRemove = try makeNote(strokes: 2)
         XCTAssertNotEqual(toRemove, working)
-        openBoards()
-        let remove = button("settings-remove-\(toRemove)")
-        reveal(remove)
-        tap(remove)
-        tap(app.alerts.buttons["移除"].firstMatch)
-        XCTAssertTrue(close.waitForNonExistence(timeout: 10))
-        // Do not open B again from the shelf: doing so moves it ahead of A
-        // and would hide the active-editor change on the broken route.
+        let restoredTitle = try renameCurrent(suffix: " Restore B " + String(toRemove.prefix(8)))
+        archiveCurrent(toRemove, title: restoredTitle)
+        // Do not reopen the working notebook from the shelf between removal
+        // and restoration; that would hide an unexpected selection change.
+        XCTAssertEqual(try currentID(), working)
+        ink(1)
+
+        tap(home)
+        tap(create)
+        ink(0)
+        let staysRemoved = try currentID()
+        XCTAssertNotEqual(staysRemoved, working)
+        XCTAssertNotEqual(staysRemoved, toRemove)
+        let archivedTitle = try renameCurrent(suffix: " Restore A " + String(staysRemoved.prefix(8)))
+        XCTAssertNotEqual(archivedTitle, restoredTitle)
+        archiveCurrent(staysRemoved, title: archivedTitle)
         XCTAssertEqual(try currentID(), working)
         ink(1)
 
         openBoards()
+        let otherRestore = button("settings-restore-\(staysRemoved)")
+        reveal(otherRestore)
+        XCTAssertEqual(otherRestore.label, "恢复")
+        XCTAssertTrue(otherRestore.hasValue(archivedTitle, within: 6))
         let restore = button("settings-restore-\(toRemove)")
         reveal(restore)
+        XCTAssertEqual(restore.label, "恢复")
+        XCTAssertTrue(restore.hasValue(restoredTitle, within: 6))
         tap(restore)
         XCTAssertTrue(restore.waitForNonExistence(timeout: 8))
         let receipt = app.descendants(matching: .any)
@@ -182,14 +220,18 @@ extension SettingsNavigationTests {
         XCTAssertTrue(workingTile.wait(for: \.isSelected, toEqual: true, timeout: 12))
         XCTAssertTrue(restoredTile.becomesHittable(within: 12))
         XCTAssertFalse(restoredTile.isSelected)
+        XCTAssertFalse(button("library-board-\(staysRemoved)").exists)
         // After verifying the restored selection, take the explicit Settings
         // route to distinguish restoring to the shelf from opening a notebook.
         tap(workingTile)
         XCTAssertEqual(try currentID(), working)
         ink(1)
         openBoards()
+        reveal(otherRestore)
+        XCTAssertTrue(otherRestore.hasValue(archivedTitle, within: 6))
+        XCTAssertFalse(restore.exists)
         let openRestored = button("settings-open-\(toRemove)")
-        reveal(openRestored)
+        reveal(openRestored, towardTop: true)
         tap(openRestored)
         XCTAssertTrue(close.waitForNonExistence(timeout: 10))
         XCTAssertEqual(try currentID(), toRemove)
