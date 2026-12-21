@@ -172,6 +172,8 @@ class Advisory(unittest.TestCase):
                          "actions: read", "pull-requests: read", '[[ "$BASE" =~ ^[a-f0-9]{40}$ ]]',
                          'git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$BASE"',
                          '--base "$BASE" --replay-to "$GITHUB_SHA"', 'count[\'replay_independent_notes\']',
+                         "CONFLICTS: ${{ inputs.conflicts }}", "history+=(--conflicts)",
+                         "ios/ci/check-test-plans.py --sources", "xctest-sources.json",
                          "baseline.json", "current.json", "retention-days: 7", "jobs.json",
                          'JOBS: ${{ inputs.compare_jobs }}', '--compare-jobs "${list[@]}"'):
             self.assertIn(required, workflow)

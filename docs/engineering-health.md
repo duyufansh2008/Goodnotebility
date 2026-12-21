@@ -64,13 +64,13 @@ python3 -B tools/agents/health.py --base 5cbb1ed --limit 50 --replay-to origin/m
 
 ### 专用 Mac 上的按需报告
 
-仓库所有者可从 `main` 手动运行[工程健康与历史交叉回放](../.github/workflows/engineering-health.yml)，输入主线第一父链上的完整基线提交。需要读取当前样本中独立模拟器作业的计时和通过数时再勾选 `timings`。例如，以下调度会使用本文的旧样本。
+仓库所有者可从 `main` 手动运行[工程健康与历史交叉回放](../.github/workflows/engineering-health.yml)，输入主线第一父链上的完整基线提交。需要读取当前样本中独立模拟器作业的计时和通过数时再勾选 `timings`。另勾选 `conflicts` 可同时回放两份样本的主线同步，缺少的提交会在 `replay.unavailable` 中单列。以下调度使用本文的旧样本。
 
 ```sh
 gh workflow run engineering-health.yml --ref main -f baseline=5cbb1ede7c37341674f82e3569f512d0548c9aec -f timings=true
 ```
 
-轻量作业固定本次调度的主线提交。摘要区分旧样本实测、按新源码和词表路径估算、再采用独立日志的估算和当前样本实测。下载七天内保留的 `engineering-health-<提交>` 产物，查看 `baseline.json` 中的逐项归属与 `current.json` 中的当前记录。两次各选最近 50 个符合条件的 PR，样本可能重叠。缺少记录或样本构成变化都可能影响对照，不能据此推算吞吐量增幅。报告只读，不发起测试或变更集成队列。
+轻量作业固定本次调度的主线提交。摘要区分旧样本实测、按新源码和词表路径估算、再采用独立日志的估算和当前样本实测。下载七天内保留的 `engineering-health-<提交>` 产物，查看 `baseline.json` 中的逐项归属与 `current.json` 中的当前记录。同一产物的 `xctest-sources.json` 来自当前主线的测试清单，可以按目标、类和方法查找用例文件。将两次产物按标识比较可追踪路径变化，实际执行以对应回归结果为准。两次各选最近 50 个符合条件的 PR，样本可能重叠。缺少记录或样本构成变化都可能影响对照，不能据此推算吞吐量增幅。报告只读，不发起测试或变更集成队列。
 
 ## 改造前基线
 
