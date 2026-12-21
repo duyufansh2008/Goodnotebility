@@ -13,4 +13,6 @@
 
 局部辅助方法随用例放置，跨主题夹具才放在类入口，跨类工具放在 `Support/`，其中不写测试方法。每例负责清理自己的文件、故障钩子、偏好和任务，依赖 UIKit 的操作保留主线程隔离。新套件默认进入 Integration，只有逐方法审查过的纯逻辑用例进入 Core。
 
-迁移前的 `MilesWriteTests/<类名>.swift` 对应迁移后的同名入口及目录。类和方法决定稳定标识，移动文件无须改标识。专用 Mac 的 `python3 -B ios/ci/check-test-plans.py --sources` 会核对分区并输出标识到文件的 JSON。若改名，须同步 [测试计划](../TestPlans/)、[专项](../ci/recheck.py)、[冒烟清单](../ci/smoke-tests.txt) 和 [选测映射](../ci/pr_tests.py)，核对正式回归的逐例结果。执行规则见 [测试指南](../../docs/testing.md)。
+迁移前的 `MilesWriteTests/<类名>.swift` 对应迁移后的同名入口及目录。类和方法决定稳定标识，移动文件无须改标识。首次将一个类从单文件拆到同名目录时，原生 PR 的计划步骤会对照基线的用例标识和断言行，输出移动数量。先完成原样迁移，再修改断言。
+
+专用 Mac 的 `python3 -B ios/ci/check-test-plans.py --sources` 会核对分区并输出标识到文件的 JSON。若改名，须同步 [测试计划](../TestPlans/)、[专项](../ci/recheck.py)、[冒烟清单](../ci/smoke-tests.txt) 和 [选测映射](../ci/pr_tests.py)，核对正式回归的逐例结果。执行规则见 [测试指南](../../docs/testing.md)。

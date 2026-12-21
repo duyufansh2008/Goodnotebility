@@ -3,11 +3,13 @@
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 from xml.etree import ElementTree as ET
 
-from xctest_sources import source_map, suite_files
+from xctest_sources import first_splits, source_map, suite_files
 
 IOS = Path(__file__).resolve().parents[1]
 PROJECT = IOS / "MilesWrite.xcodeproj"
@@ -101,6 +103,23 @@ def partitions():
     return parts
 
 
+def check_migrations(base):
+    # The PR's native plan runs in a depth-two checkout. Inspect blobs only.
+    require(re.fullmatch(r"[0-9a-f]{40}", base), "Invalid test migration base")
+    bundles = ("MilesWriteTests", "MilesWriteUITests")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=IOS.parent, timeout=15).decode()
+
+    raw = git("ls-tree", "--name-only", "-rz", base, "--", *(f"ios/{bundle}" for bundle in bundles))
+    previous = {IOS.parent / path for path in raw.split("\0") if path.endswith(".swift")}
+    for bundle in bundles:
+        rows = first_splits(IOS / bundle, previous, lambda path: git("show", f"{base}:{path.relative_to(IOS.parent)}"))
+        for suite, total, moved, assertions in rows:
+            print(f"{bundle}/{suite}.swift -> {suite}/: moved {moved}/{total} methods, "
+                  f"retained all selectors and {assertions} assertion lines")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sources", action="store_true", help="Print the current XCTest selector to source map")
@@ -112,6 +131,8 @@ def main():
                  for selector, path in source_map(IOS / bundle).items()}
         print(json.dumps(paths, indent=2, sort_keys=True))
         return
+    if os.getenv("GITHUB_EVENT_NAME") == "pull_request" and os.getenv("PR_BASE_SHA"):
+        check_migrations(os.environ["PR_BASE_SHA"])
     amounts = {name: len(parts[name.lower()]["expected"]) for name in PLANS}
     print("Static focused plan selection: " + ", ".join(f"{k}={v}" for k, v in amounts.items()))
     print(f"{sum(amounts.values())} unique offline cases, 1 opt-in live OCR case excluded (not executed).")

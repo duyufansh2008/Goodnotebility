@@ -1,4 +1,5 @@
 """Map XCTest declarations and same-suite extensions to stable selectors."""
+from collections import Counter
 from pathlib import PurePosixPath
 import re
 
@@ -65,3 +66,32 @@ def source_map(root):
     if not paths:
         raise ValueError(f"No tests found in {root}")
     return paths
+
+
+def first_splits(root, previous, read):
+    """Compare a single-file suite to its first split, never freeze routine edits."""
+    existing = {path.parent for path in previous}
+    entries = sorted(path for path in root.glob("*Tests.swift") if path in previous
+                     and path.with_suffix("").is_dir() and path.with_suffix("") not in existing)
+    if not entries:
+        return []
+    paths = source_map(root)
+    checks = re.compile(r"\bXCT(?:Assert|Fail|Skip|Unwrap)")
+
+    def assertions(text):
+        return Counter(line.strip() for line in text.splitlines() if checks.search(line))
+
+    result = []
+    for entry in entries:
+        suite = entry.stem
+        old = read(entry)
+        selectors = {f"{suite}/{method}()" for method in METHOD.findall(old)}
+        missing = selectors - paths.keys()
+        if missing:
+            raise ValueError(f"Lost XCTest selectors during split of {entry}: {sorted(missing)}")
+        baseline = assertions(old)
+        current = assertions("\n".join(path.read_text() for path in suite_files(root, suite)))
+        if baseline - current:
+            raise ValueError(f"Missing assertion lines during split of {entry}: {sum((baseline - current).values())}")
+        result.append((suite, len(selectors), sum(paths[s] != entry for s in selectors), sum(baseline.values())))
+    return result

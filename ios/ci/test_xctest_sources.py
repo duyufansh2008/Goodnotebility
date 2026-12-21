@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pr_tests
 import ui_priority
-from xctest_sources import source_map, suite_name
+from xctest_sources import first_splits, source_map, suite_name
 
 SUITE = "WritingTests"
 DRAW = "    @MainActor\n    func testDraw() async throws {\n        draw()\n    }\n"
@@ -48,6 +48,20 @@ class XCTestSources(unittest.TestCase):
             self.assertEqual(ui_priority.changed("a" * 40), {"MilesWriteUITests/WritingTests/testDraw"})
             self.assertEqual(diff.call_count, 2)
             self.assertEqual(diff.call_args.args[0][-1], str(topic.resolve()))
+
+    def test_initial_split_retains_methods_and_checks_without_locking_future_edits(self):
+        old = {self.entry: self.entry.read_text().replace("draw()", "XCTAssertTrue(draw())")}
+        self.entry.write_text(f"final class {SUITE}: XCTestCase {{}}\n")
+        self.topic.write_text(EXTENSION.replace("draw()", "XCTAssertTrue(draw())"))
+        self.assertEqual(first_splits(self.root, set(old), old.get), [(SUITE, 1, 1, 1)])
+        self.topic.write_text(EXTENSION)
+        with self.assertRaisesRegex(ValueError, "Missing assertion"):
+            first_splits(self.root, set(old), old.get)
+        self.topic.write_text(EXTENSION.replace("testDraw", "testOther"))
+        with self.assertRaisesRegex(ValueError, "Lost XCTest"):
+            first_splits(self.root, set(old), old.get)
+        self.assertEqual(first_splits(self.root, {self.entry, self.topic}, old.get), [])
+        self.assertEqual(first_splits(self.root, set(), old.get), [])
 
     def test_duplicate_or_ambiguous_test_owner_fails_closed(self):
         for text in (EXTENSION, EXTENSION.replace(SUITE, "HomeTests"),
