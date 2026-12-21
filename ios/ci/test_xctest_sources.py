@@ -89,6 +89,17 @@ class XCTestSources(unittest.TestCase):
                          {"MilesWriteUITests/" + suite for suite in pr_tests.UI_SUITES})
         self.assertIsNone(pr_tests.select(["ios/MilesWriteTests/Support/Shared.swift"]))
 
+    def test_shared_ui_helpers_require_full_if_a_new_suite_is_not_mapped(self):
+        base, head, merge = "a" * 40, "b" * 40, "c" * 40
+        roots = b"Support\0" + b"".join(f"{name}.swift\0".encode() for name in pr_tests.UI_SUITES)
+        for extra in (b"", b"NewFlowTests.swift\0"):
+            replies = [f"{merge} {base} {head}".encode(),
+                       b"M\0ios/MilesWriteUITests/Support/UITestSupport.swift\0", roots + extra]
+            with patch.object(pr_tests, "git", side_effect=replies), patch.object(pr_tests, "owns", return_value=True):
+                groups = pr_tests.from_merge(self.root, base, head)
+                expected = sorted(f"{pr_tests.UI}/{name}" for name in pr_tests.UI_SUITES)
+                self.assertEqual(groups, None if extra else expected)
+
     def test_new_extension_must_belong_to_the_right_target_and_suite_in_the_tested_merge(self):
         base, head, merge = "a" * 40, "b" * 40, "c" * 40
         path = "ios/MilesWriteUITests/WritingTests/WritingInk.swift"

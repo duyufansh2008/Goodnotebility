@@ -125,6 +125,12 @@ def from_merge(root, expected_base, expected_head):
         selected = select(paths)
         if selected is None:
             return None
+        if all(f"{UI}/{name}" in selected for name in UI_SUITES):
+            # Shared helpers can affect a new UI suite even before routing knows
+            # its name. A full lane discovers all suites in that case.
+            roots = git(root, "ls-tree", "--name-only", "-z", f"{revision}:ios/{UI}")
+            if {os.fsdecode(p[:-6]) for p in roots.split(b"\0") if p.endswith(b".swift")} != UI_SUITES:
+                return None
         # Names eligible for the hand-reviewed routing must also be actual
         # members of their expected Xcode target at this tested merge revision.
         membership = {p: p.split("/")[1] for p in paths if not documentation(p)}
