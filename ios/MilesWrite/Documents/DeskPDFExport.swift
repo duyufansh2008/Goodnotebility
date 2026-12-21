@@ -194,7 +194,7 @@ extension WritingDesk {
                 if let unpublished { try? FileManager.default.removeItem(at: unpublished.directory) }
                 finishNotebookPDFExport(ticket)
             }
-            func check() throws {
+            @MainActor func check() throws {
                 try Task.checkCancellation()
                 guard exportUI.progress?.ticket == ticket, ownsNotebookPDFExport(ticket) else {
                     throw CancellationError()
@@ -202,7 +202,7 @@ extension WritingDesk {
             }
             do {
                 let prepared = try await NotebookPDFExport.prepareNotebook(scene, pages: pages, job: ticket.id,
-                                                                          title: title, check: check) { count in
+                                                                          title: title, check: { try check() }) { count in
                     guard exportUI.progress?.ticket == ticket else { return }
                     exportUI.progress?.completed = count
                     #if DEBUG && targetEnvironment(simulator)
