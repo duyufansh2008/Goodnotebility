@@ -278,9 +278,10 @@ extension WritingDesk {
                     fileAction("下载 Excel", "square.and.arrow.down") {
                         perform {
                             let file = try TutorWorkbook.write(item, excel: true)
-                            sharing = file
+                            let session = DeskShareSession(url: file, ownedDirectory: file.deletingLastPathComponent())
+                            do { try showDeskShare(session) }
+                            catch { session.discardOwnedDirectory(); throw error }
                             filesOpen = false
-                            panel = .share
                         }
                     }
                     .accessibilityLabel(fileLabel("下载 Excel") + " " + item.title)

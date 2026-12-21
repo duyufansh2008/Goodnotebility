@@ -418,7 +418,7 @@ struct WritingDesk: View {
     @State var searchSelection: (book: Notebook, destination: Destination, resume: SearchResume)?
     @State var pending = BoardBlock(kind: .text)
     @State var confirmLessonExport = false
-    @State var sharing: URL?
+    @State var sharing: DeskShareSession?
     @State var notebookPDFExport: NotebookPDFExportProgress?
     @State var notebookPDFExportTask: Task<Void, Never>?
     @State var reading = false
@@ -437,7 +437,6 @@ struct WritingDesk: View {
     @State var busy = false
     @State var rename = false
     @State var title = ""
-    @State var sharingFolder = UUID().uuidString
     @State var staged: BoardBlock?
     @State var importedPDFChoice: Documents.ImportCandidate?
     @State var fileImportSelection: DeskFileImportSelection?
