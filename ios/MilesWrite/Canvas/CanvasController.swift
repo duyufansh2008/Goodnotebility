@@ -824,9 +824,10 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         do {
             let files = try store.journalFiles()
             let ticket = PagedOpening.ticket(store: store, files: files)
-            // Large local archives also benefit without any preview metadata.
+            // Large local archives and possible external audio benefit even without a preview ticket.
             // A new notebook (no base) still opens immediately.
-            if ticket != nil || (store.bookID != nil && !store.practiceLayout && files.base != nil && !files.fitsInlineBudget) {
+            if ticket != nil || (store.bookID != nil && !store.practiceLayout && files.base != nil &&
+                                 (!files.fitsInlineBudget || store.hasLocalAudioDirectoryHint)) {
                 beginOpening(projection: ticket.map { ($0, files) }, owner: owner, budget: budget)
                 return
             }

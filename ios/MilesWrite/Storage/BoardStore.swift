@@ -117,6 +117,19 @@ struct BoardStore {
     }
 
     private var audioFolder: URL { url.appendingPathExtension("audio") }
+
+    // A scheduling hint only: this says nothing about actual references, size,
+    // or file integrity. The normal loader still validates the complete board.
+    var hasLocalAudioDirectoryHint: Bool {
+        guard url.isFileURL, let id = bookID,
+              url.lastPathComponent == id.uuidString + ".mwpk" || url.lastPathComponent == "Notebook.mwpk"
+        else { return false }
+        var path = audioFolder.path
+        // A terminal slash would make POSIX follow even a final symlink.
+        while path.hasSuffix("/") { path.removeLast() }
+        var metadata = stat()
+        return Darwin.lstat(path, &metadata) == 0 && metadata.st_mode & S_IFMT == S_IFDIR
+    }
     /// Publish already-encoded recovery files without overwriting any name. A
     /// staging hard link stays alive until the shelf index has actually committed;
     /// it proves which exact files can be removed on an ordinary failure.
