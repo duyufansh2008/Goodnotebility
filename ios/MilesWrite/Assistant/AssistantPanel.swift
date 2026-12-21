@@ -727,8 +727,21 @@ struct AssistantPanel: View {
                 }.accessibilityLabel(LocalizedStringKey(expanded ? "恢复宽度" : "加宽助教"))
             }
             if let collapse {
-                Button(action:collapse) { Image(systemName:"minus").frame(width:44,height:44).contentShape(Rectangle()) }
-                    .accessibilityLabel("收起助教").accessibilityIdentifier("chat-minimize")
+                Button(action: collapse) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "minus").accessibilityHidden(true)
+                            Text("收起助教").font(.subheadline.weight(.medium))
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8)
+                        Image(systemName: "minus")
+                            .frame(width: 44, height: 44)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("收起助教").accessibilityIdentifier("chat-minimize")
             }
             Button {
                 if let close { close() } else { dismiss() }
