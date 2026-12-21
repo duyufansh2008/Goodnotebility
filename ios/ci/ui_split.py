@@ -18,8 +18,16 @@ from recheck_pair import interval
 from recheck_products import product_digest
 from sim_products import fingerprint, validate_products
 from test_shards import digest, read_json
+from ui_priority import PAPER_TEXT, UI
 
 SETTINGS = "MilesWriteUITests/SettingsNavigationTests/"
+
+
+def peer_cases(cases):
+    # Keep paper text on the same iPad as the shelf keyboard interactions.
+    # Exchange a similarly timed, independently seeded cancellation case.
+    pending = UI + "HomeTests/testCancellingARealPendingNotebookReturnsToShelfAndKeepsTheNextNotebook"
+    return {c for c in cases if (c.startswith(SETTINGS) and c != PAPER_TEXT) or c == pending}
 
 
 def exchange():
@@ -69,7 +77,7 @@ def offer(derived, selected, report):
             clone(derived / "Build/Products", products)
             manifest = dict(identity=identity(), methods=sorted(selected), products=product_digest(products))
             atomic(path / "offer.json", manifest)
-            report(f"同次编译已就绪，一号可接手 {len(selected)} 项设置界面测试。")
+            report(f"同次编译已就绪，一号可接手 {len(selected)} 项界面测试。")
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             report(f"未能准备分片（{type(error).__name__}），单机执行原范围。")
             yield None
@@ -170,7 +178,7 @@ def peer(device, out):
     try:
         require(identity() == manifest["identity"], "peer checkout mismatch")
         cases = set(manifest["methods"])
-        require(cases and cases <= inventory() and all(c.startswith(SETTINGS) for c in cases)
+        require(cases and cases <= inventory() and peer_cases(cases) == cases
                 and sorted(cases) == manifest["methods"], "unexpected peer selection")
         with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
             products = scratch_products(tmp)

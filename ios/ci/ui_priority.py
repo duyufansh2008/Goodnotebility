@@ -11,6 +11,8 @@ from native_slot import ROOT
 from offline_gate import oid
 
 UI = "MilesWriteUITests/"
+PAPER_TEXT = UI + "SettingsNavigationTests/testCanvasTextCommitsAndUndoesFromPaper"
+SHELF = UI + "HomeTests/testNativeDemoAndOpenLocalBoard"
 METHOD = re.compile(r"^([ \t]*)(?:@\w+\s+)*func\s+(test\w+)\s*\(\s*\)")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 FAILED = re.compile(r"Test Case '-\[(MilesWriteUITests)\.(\w+) (test\w+)\]' failed \(")
@@ -106,6 +108,10 @@ def select(cases, paths, report):
             hints.update(changed(base))
         except (OSError, ValueError, subprocess.SubprocessError):
             report("无法确定界面测试差异，保留原有测试清单。")
-    if os.environ.get("MILES_UI_PROBE") == "true":
+    if PAPER_TEXT in cases & hints:
+        # Preserve the normal shelf/keyboard setup before the first paper tap.
+        # Only take a predecessor already required by this regression.
+        hints.add(SHELF)
+    if not (cases & hints) and os.environ.get("MILES_UI_PROBE") == "true":
         hints.add(UI + "WritingTests/testFingerDrawUndoAndReopen")
     return {c for c in cases & hints if c.startswith(UI)}

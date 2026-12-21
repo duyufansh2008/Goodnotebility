@@ -81,6 +81,18 @@ class UIPipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.combine([({UI}, passed(1)), part], {UI, UNIT})
 
+    def test_paper_tap_does_not_start_an_isolated_cold_shard(self):
+        cases = gate.inventory()
+        peer = split.peer_cases(cases)
+        self.assertIn(priority.PAPER_TEXT, cases - peer)
+        self.assertIn(priority.SHELF, cases - peer)
+        self.assertTrue(any(c.startswith("MilesWriteUITests/HomeTests/") for c in peer))
+        with patch.dict(os.environ, {}, clear=True), patch.object(priority, "previous", return_value={priority.PAPER_TEXT}):
+            first = priority.select(cases, [], print)
+            self.assertEqual(first, {priority.SHELF, priority.PAPER_TEXT})
+            self.assertFalse(first & split.peer_cases(cases - first))
+            self.assertEqual(priority.select({priority.PAPER_TEXT}, [], print), {priority.PAPER_TEXT})
+
     def test_only_one_side_can_own_settings(self):
         split.atomic(self.root / "offer.json", {})
         self.assertIsNone(split.collect((self.root, {}), {SETTINGS}, self.log, print))

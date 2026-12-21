@@ -207,7 +207,7 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
     paths = [] if focused or prior else ui_priority.indexes()
     first = ui_priority.select(cases, paths, report) if paths else set()
     split = full and not prior and os.environ.get("MILES_UI_SPLIT") == "true"
-    peer = {case for case in cases - first if case.startswith(ui_split.SETTINGS)} if split else set()
+    peer = ui_split.peer_cases(cases - first) if split else set()
     if not any(c.startswith(UI) for c in cases - first - peer):
         peer.clear()  # Keep a measurable UI interval on both runners.
     overlap = (not focused and not prior and os.environ.get("MILES_DEVICE_CACHE")
