@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import PencilKit
 import PDFKit
+import UniformTypeIdentifiers
 
 // A reference is stable within this account session (openWindow reuses it).
 // Its restored value has no path, title, account identifier, or authority to
@@ -183,18 +184,20 @@ final class NotebookWindowWorkset {
     func remember(_ plan: Plan) { lastPlan = plan }
 }
 
+@MainActor
 struct NotebookReferenceWindow: View {
     let route: NotebookReferenceRoute?
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
+    @State private var paragraphCopy = ReferenceParagraphCopy()
 
     var body: some View {
         NavigationStack {
             Group {
                 if let route, let book = route.resolve(in: library, account: account) {
-                    NotebookReferenceReader(book: book, route: route, phase: phase) {
+                    NotebookReferenceReader(book: book, route: route, phase: phase, paragraphCopy: paragraphCopy) {
                         route.resolve(in: library, account: account)?.store.url == book.store.url
                     }
                         .id(route)
@@ -204,8 +207,14 @@ struct NotebookReferenceWindow: View {
             }
             .navigationTitle("笔记对照")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { paragraphCopy.revoke(); dismiss() }
+                }
+            }
         }
+        .background { ReferenceParagraphCopyAnchor(copy: paragraphCopy) }
+        .onDisappear { paragraphCopy.revoke() }
         .privacySensitive()
     }
 }
@@ -215,6 +224,7 @@ private struct NotebookReferenceReader: View {
     let book: Notebook
     let route: NotebookReferenceRoute
     let phase: ScenePhase
+    let paragraphCopy: ReferenceParagraphCopy
     let authorized: @MainActor () -> Bool
 
     private struct LoadKey: Equatable { let active: Bool; let revision: Int }
@@ -244,7 +254,7 @@ private struct NotebookReferenceReader: View {
                     Text(verbatim: book.name).font(.headline).lineLimit(2)
                     if readingText, case .pages(let renderer) = contents {
                         ReferencePageReading(blocks: renderer.referenceBlocks(on: page), pages: renderer.pages, index: page,
-                                             authorized: authorized)
+                                             paragraphCopy: paragraphCopy, currentPage: copyablePage)
                             .id(page)
                     } else {
                         ReferenceZoomImage(image: image)
@@ -263,6 +273,7 @@ private struct NotebookReferenceReader: View {
                         }
                         .padding(.horizontal)
                         Button {
+                            paragraphCopy.revoke()
                             readingText.toggle()
                         } label: {
                             Group {
@@ -294,6 +305,7 @@ private struct NotebookReferenceReader: View {
             await load()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            paragraphCopy.revoke()
             paused = true
             revision &+= 1
             NotebookWindowWorkset.shared.reset()
@@ -301,6 +313,7 @@ private struct NotebookReferenceReader: View {
             image = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            paragraphCopy.revoke()
             revision &+= 1
             snapshot = nil
             image = nil
@@ -312,11 +325,19 @@ private struct NotebookReferenceReader: View {
             failed = false
         }
         .onChange(of: phase) { _, phase in
+            if phase != .active { paragraphCopy.revoke() }
             if phase == .background { revision &+= 1; snapshot = nil; image = nil; failed = false }
         }
     }
 
+    private func copyablePage() -> Int? {
+        guard phase == .active, protectedAvailable, UIApplication.shared.isProtectedDataAvailable,
+              !paused, !failed, readingText, image != nil, case .some(.pages(_)) = contents, authorized() else { return nil }
+        return page
+    }
+
     private func refresh() {
+        paragraphCopy.revoke()
         snapshot = nil
         image = nil
         failed = false
@@ -326,6 +347,7 @@ private struct NotebookReferenceReader: View {
 
     private func turn(_ next: Int) {
         guard case .pages(let renderer) = contents, renderer.pages.sheets.indices.contains(next) else { return }
+        paragraphCopy.revoke()
         image = renderer.referencePage(next)
         page = next
     }
@@ -471,24 +493,120 @@ struct ReferencePageTranscript: Sendable {
     }
 }
 
+// One reading view may copy only the displayed text of its current, in-memory page.
+// No copy action can outlive a page change or transfer to another window.
+@MainActor
+final class ReferenceParagraphCopy {
+    struct Ticket: Equatable {
+        fileprivate let page: Int
+        private let nonce = UUID()
+
+        fileprivate init(page: Int) { self.page = page }
+    }
+
+    private var active: Ticket?
+    private var passages: [String] = []
+    fileprivate weak var anchor: UIView?
+
+    fileprivate var windowIsActive: Bool {
+        guard let window = anchor?.window, !window.isHidden else { return false }
+        return window.windowScene?.activationState == .foregroundActive
+    }
+
+    func begin(page: Int) -> Ticket {
+        let ticket = Ticket(page: page)
+        active = ticket
+        passages = []
+        return ticket
+    }
+
+    @discardableResult
+    func show(_ transcript: ReferencePageTranscript, for ticket: Ticket) -> Bool {
+        guard ticket == active else { return false }
+        passages = transcript.passages
+        return true
+    }
+
+    func revoke(_ ticket: Ticket? = nil) {
+        guard ticket == nil || ticket == active else { return }
+        active = nil
+        passages = []
+    }
+
+    @discardableResult
+    func copy(_ row: Int, displayed: String, for ticket: Ticket, currentPage: Int?, windowActive: Bool,
+              write: (String) -> Void) -> Bool {
+        guard ticket == active, currentPage == ticket.page, windowActive,
+              passages.indices.contains(row), passages[row].utf8.elementsEqual(displayed.utf8) else { return false }
+        write(displayed)
+        return true
+    }
+}
+
+// Check the actual window hosting this reference, not the app's key window or another scene.
+private struct ReferenceParagraphCopyAnchor: UIViewRepresentable {
+    let copy: ReferenceParagraphCopy
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        copy.anchor = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
+@MainActor
 private struct ReferencePageReading: View {
     let blocks: [BoardBlock]
     let pages: NotePages
     let index: Int
-    let authorized: @MainActor () -> Bool
-    @State private var value: ReferencePageTranscript?
+    let paragraphCopy: ReferenceParagraphCopy
+    let currentPage: @MainActor () -> Int?
+    private struct Shown {
+        let ticket: ReferenceParagraphCopy.Ticket
+        let transcript: ReferencePageTranscript
+    }
+
+    @State private var shown: Shown?
+    @State private var pendingTicket: ReferenceParagraphCopy.Ticket?
+    @State private var copied: Int?
 
     var body: some View {
         Group {
-            if let value {
-                if value.passages.isEmpty {
+            if let shown {
+                let passages = shown.transcript.passages
+                if passages.isEmpty {
                     ContentUnavailableView("本页没有可读取的文字", systemImage: "text.magnifyingglass",
                         description: Text("请回到原笔记查看手写内容、图像或附件。"))
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(value.passages.indices, id: \.self) { idx in
-                                Text(verbatim: value.passages[idx])
+                            ForEach(passages.indices, id: \.self) { idx in
+                                let displayed = passages[idx]
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(verbatim: displayed)
+                                    Button {
+                                        // The action belongs to exactly the row that was rendered, not a newer same-page load.
+                                        let didCopy = paragraphCopy.copy(idx, displayed: displayed, for: shown.ticket,
+                                                                         currentPage: currentPage(),
+                                                                         windowActive: paragraphCopy.windowIsActive) { text in
+                                            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]],
+                                                                          options: [.localOnly: true])
+                                        }
+                                        if didCopy { copied = idx }
+                                    } label: {
+                                        Label("复制", systemImage: copied == idx ? "checkmark" : "doc.on.doc")
+                                            .frame(minWidth: 44, minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityIdentifier("reference-copy-paragraph-\(idx)")
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                                }
+                                .accessibilityElement(children: .contain)
                             }
                             Text("这里只显示可读取的文字，请回到原笔记查看其余内容。")
                                 .font(.footnote)
@@ -499,16 +617,27 @@ private struct ReferencePageReading: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task {
-            guard authorized(), UIApplication.shared.isProtectedDataAvailable else { return }
+            guard !Task.isCancelled, currentPage() == index else { return }
+            let ticket = paragraphCopy.begin(page: index)
+            pendingTicket = ticket
             let read = Task.detached(priority: .userInitiated) { [blocks, pages, index] in
                 try ReferencePageTranscript.load(blocks, pages: pages, index: index)
             }
             let result = await withTaskCancellationHandler {
                 await read.result
             } onCancel: { read.cancel() }
-            guard !Task.isCancelled, authorized(), UIApplication.shared.isProtectedDataAvailable,
-                  case .success(let current) = result else { return }
-            value = current
+            guard !Task.isCancelled, currentPage() == index, case .success(let current) = result,
+                  paragraphCopy.show(current, for: ticket) else { return }
+            shown = Shown(ticket: ticket, transcript: current)
+        }
+        .onDisappear {
+            if let pendingTicket { paragraphCopy.revoke(pendingTicket) }
+        }
+        .task(id: copied) { [copied] in
+            guard let copied else { return }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            guard !Task.isCancelled, self.copied == copied else { return }
+            self.copied = nil
         }
     }
 }
