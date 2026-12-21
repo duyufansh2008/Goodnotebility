@@ -270,6 +270,12 @@ class Advisory(unittest.TestCase):
                       start + idle + "2Z t = 24.5s Tap key\n" + stalled + end,
                       start + idle + stalled + end.replace("testNote", "testNew")):
             self.assertEqual(health.log_metrics(other), {})
+        # Preserve repeated invocations, drop unmatched ends and partial cases.
+        normal = start + "2Z t = 1s Tap secret document\n" + end.replace("90.396", "1.5")
+        rows = health.log_metrics(normal + data + end + start, include_cases=True)["ui_cases"]
+        self.assertEqual(rows, [dict(case="HomeTests/testNote", case_seconds=1.5, intervals=0, seconds=0),
+                                *result["animation_waits"]])
+        self.assertNotIn("secret", json.dumps(rows))
         combined = "iPad 核对 3 项，通过 3 项，跳过 0 项\n合计核对 7 项，实际通过 6 项，跳过 1 项"
         self.assertEqual(health.log_metrics(combined), dict(total=7, passed=6, skipped=1))
 
