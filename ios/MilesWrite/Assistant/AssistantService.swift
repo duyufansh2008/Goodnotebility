@@ -1018,7 +1018,20 @@ extension TutorProvider {
             result.additionalReads = operations.dropFirst().compactMap(\.proposal)
             return result
         }
-        guard let answer = turn["content"] as? String else { throw TutorError() }
+        let content = turn["content"]
+        let plain = content as? String
+        func absent(_ value: Any?) -> Bool { value == nil || value is NSNull }
+        let finish = choice["finish_reason"]
+        let tools = turn["tool_calls"]
+        // Only a direct reply with explicit "stop" proves this empty case.
+        // The SSE normalizer does not retain finish_reason or unsupported fields.
+        if !naming, (finish as? String) == "stop", absent(response["error"]),
+           absent(content) || plain?.tutorTrim.isEmpty == true,
+           absent(tools) || (tools as? [TutorJSON])?.isEmpty == true,
+           absent(turn["function_call"]), absent(turn["refusal"]) {
+            throw TutorError("回答为空，请重试")
+        }
+        guard let answer = plain else { throw TutorError() }
         let text = answer.tutorTrim
         if naming { return try TutorStream.external(text: title(text)) }
         var candidate = text
