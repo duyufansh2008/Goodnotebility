@@ -1,0 +1,89 @@
+name: 工程健康与历史交叉回放
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: 主线第一父链上的旧提交，填写完整 SHA
+        required: true
+        type: string
+      timings:
+        description: 附加当前样本的独立模拟器排队时间和构建统计
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: read
+  actions: read
+
+jobs:
+  measure:
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 12
+    env:
+      PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env: &auth
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          persist-credentials: false
+      - name: 仅读取已检出主线提交的历史
+        env: *auth
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            git fetch --unshallow --no-tags origin "$GITHUB_SHA"
+          fi
+      - name: 固定样本并分别记录实测与历史估算
+        env:
+          BASE: ${{ inputs.baseline }}
+          TIMINGS: ${{ inputs.timings }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE" =~ ^[a-f0-9]{40}$ ]]
+          git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$BASE"
+          out="$RUNNER_TEMP/engineering-health-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$out"
+          python3 -B tools/agents/health.py --github --base "$BASE" --replay-to "$GITHUB_SHA" --json > "$out/baseline.json"
+          mode=--github
+          if [[ "$TIMINGS" == true ]]; then mode=--jobs; fi
+          python3 -B tools/agents/health.py "$mode" --base "$GITHUB_SHA" --json > "$out/current.json"
+          python3 - "$out" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          old = json.loads((root / "baseline.json").read_text())
+          new = json.loads((root / "current.json").read_text())
+          print("## 生命周期重叠的 PR 中，修改相同文件的配对")
+          for label, group in [("原样本实测", old["delivery"]), ("原样本只映射源码和词表", old["projection"]),
+                               ("当前样本实测", new["delivery"])]:
+              count = group["concurrent"]
+              if count:
+                  print(f"- {label} {count['shared']} / {count['pairs']}")
+                  if group is old["projection"]:
+                      print(f"- 原样本同时改用独立日志的估算 {count['replay_independent_notes']} / {count['pairs']}")
+              else:
+                  print(f"- {label} 缺少生命周期记录")
+          print("当前与原始样本可能交叠。路径交叉不能推断实际合并冲突或开发耗时。")
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: engineering-health-${{ github.sha }}
+          path: ${{ runner.temp }}/engineering-health-${{ github.run_id }}-${{ github.run_attempt }}/*.json
+          if-no-files-found: error
+          retention-days: 7
