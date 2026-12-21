@@ -2961,6 +2961,172 @@ extension BoardTests {
         XCTAssertTrue(RecordingSession.accepts(.resume, for: one, active: one, paused: true))
         XCTAssertFalse(RecordingSession.accepts(.resume, for: one, active: one, paused: false))
     }
+
+    @MainActor
+    func testCapacityDepartureKeepsAnUnadmittedRecordingDraftUntilOneObjectIsRemoved() async throws {
+        let fm = FileManager.default
+        let root = store.url.deletingLastPathComponent()
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
+        func notebook(_ name: String) -> Notebook {
+            let id = UUID()
+            return Notebook(id: id, name: name, filename: id.uuidString + ".mwpk", directory: root)
+        }
+
+        func generatedClip(_ name: String, frames: AVAudioFrameCount) throws -> Recording.Clip {
+            let url = root.appending(path: name + ".m4a")
+            do {
+                let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000]
+                let writer = try AVAudioFile(forWriting: url, settings: settings)
+                let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: frames))
+                pcm.frameLength = frames
+                let samples = try XCTUnwrap(pcm.floatChannelData)[0]
+                for i in 0..<Int(frames) { samples[i] = 0.1 * sin(Float(i) * 0.0627) }
+                try writer.write(from: pcm)
+            }
+            let reader = try AVAudioFile(forReading: url)
+            let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: 128))
+            try reader.read(into: pcm, frameCount: pcm.frameCapacity)
+            XCTAssertGreaterThan(pcm.frameLength, 0)
+            return Recording.Clip(duration: Double(reader.length) / reader.processingFormat.sampleRate,
+                                  audio: try Data(contentsOf: url))
+        }
+
+        let a = notebook("Synthetic A"), b = notebook("Synthetic B")
+        let primary = a.store, other = b.store
+        XCTAssertEqual(primary.blockLimit, 10_000)
+        XCTAssertFalse(primary.practiceLayout)
+        let originalClip = try generatedClip("fixture-existing", frames: 22050)
+        let draftClip = try generatedClip("fixture-new", frames: 33075)
+        XCTAssertNotEqual(originalClip.audio, draftClip.audio)
+        let originalDrawing = sample()
+        let originalStroke = try XCTUnwrap(originalDrawing.strokes.first).groupKey
+        let originalAudio = Recording(clips: [originalClip], marks: [originalClip.duration / 3],
+                                      ink: [originalStroke: originalClip.duration / 4])
+        let existing = BoardBlock(kind: .recording, frame: CGRect(x: 4040, y: 3990, width: 260, height: 92),
+                                  recording: originalAudio)
+        let filler = (0..<(primary.blockLimit - 1)).map { i in
+            BoardBlock(kind: .text, frame: CGRect(x: CGFloat(8000 + (i % 100) * 110),
+                                                  y: CGFloat(8000 + (i / 100) * 70), width: 80, height: 40),
+                       text: "Fixture \(i)")
+        }
+        let discarded = try XCTUnwrap(filler.last)
+        let otherBlock = BoardBlock(kind: .text, text: "Independent note")
+        let center = CGPoint(x: 4096, y: 4096)
+        try primary.save(Board(drawing: originalDrawing, center: center, blocks: [existing] + filler),
+                         sharePDF: false)
+        try other.save(Board(blocks: [otherBlock]), sharePDF: false)
+        let full = try primary.journalFiles(), otherBefore = try other.journalFiles()
+        let fullIDs = [existing.id] + filler.map(\.id)
+
+        func openReady() async throws -> CanvasController {
+            let editor = CanvasController(store: primary)
+            editor.view.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+            editor.view.setNeedsLayout()
+            editor.view.layoutIfNeeded()
+            if !editor.ready && !editor.openingReadOnly { editor.restore() }
+            let deadline = ContinuousClock.now + .seconds(8)
+            while editor.openingReadOnly && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return try XCTUnwrap(editor.ready && !editor.openingReadOnly ? editor : nil, "Complete note never opened")
+        }
+
+        let editor = try await openReady()
+        let take = UUID().uuidString
+        let folder = primary.url.appendingPathExtension("voice")
+        let manifestURL = folder.appending(path: "draft.plist")
+        let clipURL = folder.appending(path: "00000.m4a")
+        let manifest = try PropertyListEncoder().encode(RecordingSession.Draft(
+            id: take, append: nil, point: center, ink: [:], marks: [draftClip.duration / 3],
+            peaks: [24], placement: nil, angle: nil))
+        func writeSameDraft() throws {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try manifest.write(to: manifestURL)
+            try draftClip.audio.write(to: clipURL)
+        }
+
+        func owner(book: UUID? = nil, directory: URL? = nil, workspace: String = "fixture-local",
+                   generation: UInt64 = 1, canvas: String = "fixture-a", takeID: String? = nil) -> RecordingNotebookLeaveIntent {
+            .init(book: book ?? a.id, directory: directory ?? root, workspace: workspace,
+                  generation: generation, canvas: canvas, take: takeID ?? take)
+        }
+        let intent = owner()
+        let appendTarget = editor.blocks.contains { $0.id == existing.id && $0.recording == originalAudio }
+        XCTAssertTrue(appendTarget)
+        XCTAssertEqual(editor.allBlocks.count, primary.blockLimit)
+        XCTAssertEqual(intent.decision(current: owner(), count: editor.allBlocks.count, limit: primary.blockLimit,
+                                       hasVisibleAppendTarget: false), .capacity)
+        XCTAssertEqual(intent.decision(current: owner(), count: editor.allBlocks.count, limit: primary.blockLimit,
+                                       hasVisibleAppendTarget: appendTarget), .proceed)
+        let changes: [RecordingNotebookLeaveIntent?] = [nil, owner(book: b.id), owner(directory: root.appending(path: "elsewhere")),
+            owner(workspace: "other"), owner(generation: 2), owner(canvas: "replacement"), owner(takeID: "later-take")]
+        for changed in changes {
+            XCTAssertEqual(intent.decision(current: changed, count: editor.allBlocks.count, limit: primary.blockLimit,
+                                           hasVisibleAppendTarget: true), .stale)
+        }
+
+        try writeSameDraft()
+        XCTAssertEqual(try AudioCapture.clips(in: folder), [draftClip])
+        editor.voice.recover()
+        editor.voice.cancelTask()
+        XCTAssertNil(editor.voice.activeTakeForControls)
+        XCTAssertTrue(editor.voice.error.hasSuffix(RecordingError("画板已超出存储上限").localizedDescription))
+        XCTAssertEqual(editor.status, .saved)
+        XCTAssertEqual(try primary.journalFiles(), full)
+        let refused = try primary.load()
+        XCTAssertTrue(editor.allBlocks.map(\.id) == fullIDs && refused.blocks.map(\.id) == fullIDs)
+        XCTAssertEqual(refused.blocks.first?.recording, originalAudio)
+        XCTAssertEqual(refused.drawing.strokes.map(\.groupKey), [originalStroke])
+        XCTAssertEqual(try Data(contentsOf: manifestURL), manifest)
+        XCTAssertEqual(try Data(contentsOf: clipURL), draftClip.audio)
+        XCTAssertEqual(try other.journalFiles(), otherBefore)
+
+        editor.change(discarded.id, to: nil)
+        editor.save()
+        XCTAssertEqual(editor.status, .saved)
+        XCTAssertNotEqual(try primary.journalFiles(), full)
+        editor.showRecordingDraft(BoardBlock(id: take, kind: .recording, frame: CGRect(x: 4050, y: 4120, width: 260, height: 92)))
+        XCTAssertEqual(editor.recordingDraft?.id, take)
+        XCTAssertFalse(editor.allBlocks.contains { $0.id == take })
+        XCTAssertEqual(editor.allBlocks.count, primary.blockLimit - 1)
+        XCTAssertEqual(intent.decision(current: owner(), count: editor.allBlocks.count, limit: primary.blockLimit,
+                                       hasVisibleAppendTarget: false), .proceed)
+        editor.showRecordingDraft(nil)
+
+        // Recovering disk data does not simulate an active mic take or the Stop button.
+        editor.voice.recover()
+        editor.voice.cancelTask()
+        XCTAssertNil(editor.voice.activeTakeForControls)
+        XCTAssertEqual(editor.status, .saved)
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        let cold = try await openReady()
+        let recovered = try XCTUnwrap(cold.allBlocks.first { $0.id == take }?.recording)
+        let expectedIDs = Array(fullIDs.dropLast()) + [take]
+        XCTAssertTrue(cold.allBlocks.map(\.id) == expectedIDs)
+        XCTAssertEqual(recovered.take, take)
+        XCTAssertEqual(recovered.clips, [draftClip])
+        XCTAssertEqual(recovered.marks, [draftClip.duration / 3])
+        XCTAssertEqual(cold.allBlocks.first { $0.id == existing.id }?.recording, originalAudio)
+        XCTAssertEqual(cold.drawing.strokes.map(\.groupKey), [originalStroke])
+
+        // The same completed audio can be left behind before cleanup.
+        let recoveredFiles = try primary.journalFiles()
+        try writeSameDraft()
+        cold.voice.recover()
+        cold.voice.cancelTask()
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        XCTAssertEqual(try primary.journalFiles(), recoveredFiles)
+        let saved = try primary.load()
+        XCTAssertTrue(saved.blocks.map(\.id) == expectedIDs)
+        XCTAssertEqual(saved.blocks.first { $0.id == take }?.recording, recovered)
+        XCTAssertEqual(saved.blocks.first { $0.id == existing.id }?.recording, originalAudio)
+        XCTAssertEqual(saved.drawing.strokes.map(\.groupKey), [originalStroke])
+        XCTAssertEqual(try other.journalFiles(), otherBefore)
+        XCTAssertEqual(try other.load().blocks, [otherBlock])
+        XCTAssertFalse(fm.fileExists(atPath: other.url.appendingPathExtension("voice").path))
+    }
 }
 
 extension BoardTests {
