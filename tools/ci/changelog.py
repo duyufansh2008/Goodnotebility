@@ -1,5 +1,6 @@
 """Check and prepare independent release notes in a disposable release checkout."""
 import argparse
+from collections import Counter
 import datetime
 import json
 from pathlib import Path
@@ -12,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[2]
 LABELS = {"ios": "", "development": "开发 ", "server": "服务端 "}
 PLATFORMS = (*LABELS, "web")
 VERSION = re.compile(r"[0-9]+(?:\.[0-9]+){2}(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?")
+JOURNAL = "ios/MilesWrite/JournalReleases.json"
+BLOCK = re.compile(r"000000000000000-release-(\d{4}-\d\d-\d\d)-([0-9a-f]{32})-(title|body)")
 
 
 def require(condition, message):
@@ -47,6 +50,46 @@ def read_entry(path, platform):
     return line
 
 
+def web_blocks(raw):
+    """Only UUID-based entries are backed by fragments. Legacy slugs stay untouched."""
+    blocks = {}
+    for item in json.loads(raw)["items"]:
+        match = BLOCK.fullmatch(item["id"])
+        if match:
+            date, key, field = match.groups()
+            stamp, text = blocks.setdefault(key, (date, {}))
+            require(stamp == date and field not in text, f"网页日志标识冲突 {key}")
+            text[field] = [item[k] for k in ("text", "traditional", "english")]
+    return blocks
+
+
+def check_history(root):
+    """The first parent is the base of a PR merge or the previous main revision."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root)
+
+    paths = git("diff", "--name-only", "-z", "--no-renames", "--diff-filter=MDT",
+                "HEAD^1", "HEAD", "--", "changes", JOURNAL).decode().split("\0")
+    for path in paths:
+        require(not path.startswith("changes/") or path.count("/") < 3, f"不能改写已归档条目 {path}")
+    if JOURNAL in paths:
+        before = web_blocks(git("show", "HEAD^1:" + JOURNAL))
+        after = web_blocks((root / JOURNAL).read_bytes())
+        for path in (root / "changes/web").glob("*/*.json"):
+            if path.stem in before:
+                require(before[path.stem] == after.get(path.stem), f"已发布的网页标识或文案变化 {path}")
+
+
+def markdown_sections(log):
+    sections = {}
+    for section in re.split(r"^## ", log.read_text(encoding="utf-8"), flags=re.M)[1:]:
+        heading, _, body = section.partition("\n")
+        title, separator, _ = heading.partition(" · ")
+        if separator:
+            sections.setdefault(title, []).append(Counter(body.splitlines()))
+    return sections
+
+
 def inventory(root):
     changes = root / "changes"
     require(changes.is_dir() and not changes.is_symlink(), "缺少 changes 目录")
@@ -70,15 +113,22 @@ def inventory(root):
             pending[platform][path] = entry
         else:
             archived.setdefault((platform, parts[1]), {})[path] = entry
+    blocks, logs = None, {}
     for (platform, version), entries in archived.items():
         if platform == "web":
-            continue  # The original journal generator validates translated stable IDs.
+            if blocks is None:
+                blocks = web_blocks((root / JOURNAL).read_bytes())
+            for path, entry in entries.items():
+                require(path.stem in blocks and blocks[path.stem][1] == entry,
+                        f"三语快照与网页归档不一致 {path}")
+            continue
         log = root / ("ios/CHANGELOG.md" if platform == "ios" else "CHANGELOG.md")
-        title = "## " + LABELS[platform] + version + " · "
-        _, marker, rest = log.read_text().partition(title)
-        lines = set(rest.split("\n## ", 1)[0].splitlines())
-        require(marker and all(f"- {line}" in lines for line in entries.values()),
-                f"{log} 缺少 {version} 的归档内容")
+        if log not in logs:
+            logs[log] = markdown_sections(log)
+        sections = logs[log].get(LABELS[platform] + version, [])
+        require(len(sections) == 1 and len(set(entries.values())) == len(entries)
+                and all(sections[0][f"- {line}"] == 1 for line in entries.values()),
+                f"{log} 的 {version} 归档内容缺失或重复")
     return pending
 
 
@@ -110,7 +160,7 @@ def web(root, day, entries):
     """Append in source order. The journal itself reverses that order and computes coordinates."""
     releases = root / "shared/releases.ts"
     translations = root / "src/locales/journal.ts"
-    bundle = root / "ios/MilesWrite/JournalReleases.json"
+    bundle = root / JOURNAL
     old = json.loads(bundle.read_text())["items"]
     rows, messages = [], []
     for path, entry in entries.items():
@@ -163,7 +213,7 @@ def prepare(root, platform, version, day):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="command", required=True)
-    commands.add_parser("check")
+    commands.add_parser("check").add_argument("--compare-parent", action="store_true")
     for action in ("preview", "released", "prepare"):
         command = commands.add_parser(action)
         command.add_argument("platform", choices=PLATFORMS)
@@ -176,6 +226,8 @@ def main():
         return
     pending = inventory(ROOT)
     if args.command == "check":
+        if args.compare_parent:
+            check_history(ROOT)
         print("待汇总条目", {key: len(value) for key, value in pending.items()})
     elif args.command == "released":
         require(not pending[args.platform], "请在打标签前先准备更新日志并合入归档补丁")
