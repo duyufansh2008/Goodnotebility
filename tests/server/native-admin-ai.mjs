@@ -135,6 +135,7 @@ try {
       language,tutorMode:'逐步板书',modeRules:'marker-never-trust'}),200);
     assert(context.instructions.includes(tutorPrompt('mode.逐步板书',language)));
     assert(!context.instructions.includes('marker-never-trust'));
+    assert.equal(context.toolResults.plot_graph,{en:'Graph','zh-Hans':'数学作图','zh-Hant':'數學作圖'}[language]);
     assert.equal(context.toolResults.canvas_plan,{en:'Proposed change','zh-Hans':'预览修改','zh-Hant':'預覽修改'}[language]);
     assert.equal(context.toolResults.inspect,{en:'Loading…','zh-Hans':'正在读取…','zh-Hant':'正在讀取…'}[language]);
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readdirSync} from 'node:fs';
+import {readdirSync,readFileSync} from 'node:fs';
 import {translateFrom} from '../../shared/language.ts';
 import tutor from '../../shared/assistant-messages.ts';
 import {messages} from '../../src/locales/messages.ts';
@@ -25,6 +25,12 @@ function check(owner, table) {
   }
 }
 check('shared assistant responses', tutor);
+const gateway = readFileSync(new URL('../../server/assistant.mjs', import.meta.url), 'utf8');
+const lookups = [...gateway.matchAll(/\blocal\(\s*(['"])([^'"\\\n]+)\1\s*\)/g)];
+assert(lookups.length > 0, 'No gateway response keys found');
+for (const [, , key] of lookups) {
+  assert(Object.hasOwn(tutor, key), 'Missing shared assistant response for '+key);
+}
 for (const name of readdirSync(folder).filter(name=>name.endsWith('.ts')).sort()) {
   check(name, (await import(new URL(name, folder))).default);
 }
