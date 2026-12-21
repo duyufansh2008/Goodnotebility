@@ -12962,6 +12962,22 @@
         }
       }
     },
+    "表格没有保存。可以先复制当前编辑的内容。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The table wasn’t saved. You can copy your edits from here."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表格未儲存。你可以先複製目前編輯的內容。"
+          }
+        }
+      }
+    },
     "表格对齐": {
       "extractionState": "manual",
       "localizations": {
