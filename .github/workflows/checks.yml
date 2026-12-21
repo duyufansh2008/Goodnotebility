@@ -4,6 +4,7 @@ on:
     paths: &web-paths
       - '**'
       - '!docs/**'
+      - '!changes/**' # Validated separately, even for a notes-only PR.
       - '!*.md'
       - '!.agents/**'
       - '!ios/*.md'
