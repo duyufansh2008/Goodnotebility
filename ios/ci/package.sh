@@ -34,6 +34,7 @@ else
   work=$(mktemp -d "$PWD/build/package.XXXXXXXX")
   trap 'rm -rf "$work"' EXIT
 fi
+python3 -B ci/device_inputs.py
 # Mirror only the current source trees. Preserve unchanged mtimes for Xcode.
 mkdir -p "$work/device" "$work/shared"
 for item in MilesWrite MilesWriteTests MilesWriteUITests StudyWidget NoteOCR; do
