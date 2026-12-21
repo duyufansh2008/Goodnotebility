@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 import auto_batch
-from batch_queue import REPO, RUNS, summary
+from batch_queue import REPO, RUNS, local_repository, summary
 from batch_rules import NOTES, urgent, policy
 from merge_batch import compose, need, oid
 
@@ -15,11 +15,11 @@ CONTEXT = "iOS 积压回归"
 QUERY = """
 query {
   repository(owner:"duyufansh2008", name:"Goodnotebility") {
-    isPrivate ref(qualifiedName:"refs/heads/main"){target{oid}}
+    databaseId nameWithOwner ref(qualifiedName:"refs/heads/main"){target{oid}}
     pullRequests(first:100, states:OPEN, baseRefName:"main") {
       pageInfo { hasNextPage }
       nodes {
-        number isDraft author{login} headRepository{nameWithOwner} headRefOid headRefName
+        number isDraft author{login} headRepository{databaseId nameWithOwner} headRefOid headRefName
         title reviewDecision labels(first:30){nodes{name} pageInfo{hasNextPage}}
         files(first:13){nodes{path changeType} pageInfo{hasNextPage}}
         commits(last:1){nodes{commit{oid
@@ -50,7 +50,7 @@ def pins(text):
 
 def eligible(pr, head, base):
     need(pr and not pr["isDraft"] and pr["headRefOid"] == head, "关闭、草稿或提交已变化")
-    need((pr["headRepository"] or {}).get("nameWithOwner") == REPO
+    need(local_repository(pr["headRepository"])
          and (pr["author"] or {}).get("login") == REPO.split("/")[0], "非所有者同仓提交")
     need(pr["reviewDecision"] != "CHANGES_REQUESTED", "等待审阅修改")
     commit = pr["commits"]["nodes"][-1]["commit"]
@@ -85,7 +85,8 @@ def live(base):
     data = json.loads(subprocess.check_output(["gh", "api", "graphql", "-f", "query=" + QUERY], timeout=60))
     need(not data.get("errors"), "incomplete GitHub snapshot")
     repo = data["data"]["repository"]
-    need(repo["isPrivate"] and repo["ref"]["target"]["oid"] == base, "main changed, discard stale results")
+    need(local_repository(repo), "unexpected repository")
+    need(repo["ref"]["target"]["oid"] == base, "main changed, discard stale results")
     need(not repo["pullRequests"]["pageInfo"]["hasNextPage"], "too many open requests")
     return {pr["number"]: pr for pr in repo["pullRequests"]["nodes"]}
 

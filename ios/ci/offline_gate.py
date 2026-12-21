@@ -13,6 +13,7 @@ from sim_products import LOCK, fingerprint, pins, require
 from test_shards import digest, partition, read_json
 
 REPO = "duyufansh2008/Goodnotebility"
+REPO_ID = 1491332487
 OWNER = REPO.split("/")[0]
 WIDGET = "MilesWriteTests/SettingsTests/testRecentWidgetReusesOnlyUnchangedProtectedPublication"
 LIVE = "MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse"
@@ -84,19 +85,27 @@ def read_receipt(raw, filename="offline-receipt.json"):
         return json.loads(archive.read(entry))
 
 
+def local_repository(repo):
+    return isinstance(repo, dict) and repo.get("id") == REPO_ID and repo.get("full_name") == REPO
+
+
+def trusted_source(run):
+    return (all(local_repository(run.get(k)) for k in ("repository", "head_repository"))
+            and all((run.get(k) or {}).get("login") == OWNER for k in ("actor", "triggering_actor")))
+
+
 def candidate(sha, before, tree, get=api):
     # Use the latest PR attempt, never an earlier green run after a failure.
     pr, = get(f"commits/{oid(sha)}/pulls")
     require(pr["merged_at"] and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main"
-            and all(pr[k]["repo"]["full_name"] == REPO for k in ("base", "head")), "not a merged local PR")
+            and all(local_repository(pr[k]["repo"]) for k in ("base", "head")), "not a merged local PR")
     head = oid(pr["head"]["sha"])
     runs = get(f"actions/workflows/ios.yml/runs?event=pull_request&head_sha={head}&per_page=1")
     run, = runs["workflow_runs"]
     rid, attempt = number(run["id"]), number(run["run_attempt"])
     require(run["event"] == "pull_request" and run["path"] == ".github/workflows/ios.yml"
             and run["status"] == "completed" and run["conclusion"] == "success"
-            and run["head_sha"] == head and all(run[k]["full_name"] == REPO for k in ("repository", "head_repository"))
-            and all(run[k]["login"] == OWNER for k in ("actor", "triggering_actor")), "untrusted run")
+            and run["head_sha"] == head and trusted_source(run), "untrusted run")
     jobs = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100")["jobs"]
     job, = [j for j in jobs if j["name"] == "simulator"]
     require(job["run_id"] == rid and job.get("run_attempt", attempt) == attempt and job["head_sha"] == head
@@ -185,9 +194,7 @@ def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
             and run["event"] in ("workflow_dispatch", "workflow_run", "schedule")
             and run["path"] == f".github/workflows/{BATCH_WORKFLOW}"
             and run["status"] == "completed" and run["conclusion"] == "success"
-            and all(run[k]["full_name"] == REPO and run[k]["private"] is True
-                    for k in ("repository", "head_repository"))
-            and all(run[k]["login"] == OWNER for k in ("actor", "triggering_actor")), "untrusted batch run")
+            and trusted_source(run), "untrusted batch run")
     jobs = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100")["jobs"]
     job, = [j for j in jobs if j["name"] == "native"]
     require(job["run_id"] == rid and job.get("run_attempt", attempt) == attempt and job["head_sha"] == base
@@ -215,16 +222,14 @@ def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
         pr, = get(f"commits/{oid(commit)}/pulls")
         require(pr["merged_at"] and pr["merge_commit_sha"] == commit and pr["number"] == member["pr"]
                 and pr["head"]["sha"] == member["head"] and pr["base"]["ref"] == "main"
-                and all(pr[k]["repo"]["full_name"] == REPO for k in ("base", "head")), "batch member not merged as tested")
+                and all(local_repository(pr[k]["repo"]) for k in ("base", "head")), "batch member not merged as tested")
     # A rerun may have started while reading the attempt-specific job/artifact.
     # Recheck the authoritative run at the end, not its old successful attempt.
     try:
         newest = get(f"actions/runs/{rid}")
         same = (all(newest[k] == run[k] for k in (
                     "id", "run_attempt", "head_sha", "head_branch", "event", "path", "status", "conclusion"))
-                and all(newest[k]["full_name"] == REPO and newest[k]["private"] is True
-                        for k in ("repository", "head_repository"))
-                and all(newest[k]["login"] == OWNER for k in ("actor", "triggering_actor")))
+                and trusted_source(newest))
     except Exception as error:
         raise BatchAttemptChanged("batch attempt no longer available") from error
     if not same:

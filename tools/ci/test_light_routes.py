@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import unittest
 
+import batch_queue
 import pr_scope
 
 
@@ -16,6 +17,37 @@ def jobs(name):
 
 
 class LightRouting(unittest.TestCase):
+    def test_mac_entry_jobs_pin_repository_and_owner_before_assignment(self):
+        for path in WORKFLOWS.glob("*.yml"):
+            for name, job in jobs(path.stem).items():
+                if "\n    needs:" in "\n" + job and "    if: always()" not in job.split("    steps:")[0]:
+                    continue
+                with self.subTest(workflow=path.name, job=name):
+                    guard = job.split("    runs-on:", 1)[0]
+                    self.assertIn(f"github.repository_id == '{batch_queue.REPO_ID}'", guard)
+                    self.assertIn(f"github.repository == '{batch_queue.REPO}'", guard)
+                    self.assertIn("github.actor == github.repository_owner", guard)
+                    self.assertIn("github.triggering_actor == github.repository_owner", guard)
+                    if path.stem == "ios-merge-preview":
+                        self.assertIn("github.event_name == 'merge_group' && github.event.repository.private == true", guard)
+                    else:
+                        self.assertNotIn("github.event.repository.private", guard)
+
+    def test_only_owner_local_prs_reach_the_mac(self):
+        for workflow, name in [("ios", "plan"), ("checks", "static"), ("pr-description", "check")]:
+            guard = jobs(workflow)[name].split("    runs-on:", 1)[0]
+            self.assertIn("github.event.pull_request.user.login == github.repository_owner", guard)
+            self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", guard)
+            self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", guard)
+        check = jobs("pr-description")["check"].split("statuses/$sha", 1)[0]
+        self.assertIn(".user.login == $owner", check)
+        self.assertIn("(.head.repo.id | tostring) == $id", check)
+        select = jobs("ios-auto-batch")["select"].split("    runs-on:", 1)[0]
+        self.assertIn("github.event.workflow_run.actor.login == github.repository_owner", select)
+        self.assertIn("github.event.workflow_run.head_repository.id == github.event.repository.id", select)
+        self.assertIn("inputs.sign && github.event.repository.private != true", jobs("ios")["plan"])
+        self.assertIn("mode == 'adhoc' && github.event.repository.private == true && inputs.sign", jobs("ios")["build"])
+
     def test_routes_are_bounded(self):
         for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish", "replay"},
                                 "ios-backlog": {"plan", "publish"}, "ios-recheck": {"plan", "overlap"},
