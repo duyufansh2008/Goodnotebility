@@ -7,6 +7,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 import zipfile
 
 from sim_products import LOCK, fingerprint, pins, require
@@ -18,6 +19,7 @@ OWNER = REPO.split("/")[0]
 WIDGET = "MilesWriteTests/SettingsTests/testRecentWidgetReusesOnlyUnchangedProtectedPublication"
 LIVE = "MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse"
 BATCH_WORKFLOW = "ios-auto-batch.yml"
+BATCH_RUNS = f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=100"
 BATCH_ARTIFACT = "offline-auto-batch"
 BATCH_TEST_STEP = "验证临时组合，按需定位失败"
 BATCH_UPLOAD_STEP = "Upload exact full auto-batch receipt"
@@ -237,20 +239,57 @@ def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
     return proof
 
 
+def cancelled_wake(run):
+    # Limit this exception to the automatic notification, never a dispatch or rerun.
+    return (run.get("status") == "completed" and run.get("conclusion") == "cancelled"
+            and run.get("event") == "workflow_run" and run.get("head_branch") == "main"
+            and run.get("path") == f".github/workflows/{BATCH_WORKFLOW}"
+            and type(run.get("run_attempt")) is int and run["run_attempt"] == 1 and trusted_source(run))
+
+
+def verify_empty_wakes(wakes, candidate, runs, get):
+    # Pay for the job lookups only after finding an otherwise exact receipt.
+    # Even an interrupted select job is not an empty wake.
+    require(len(wakes) <= 16, "too many cancelled batch notifications")
+
+    def snapshot(items):
+        # Recheck the receipt and every newer run on this base together. A
+        # rerun, disappearance, or new failure during these reads blocks reuse.
+        return sorted((number(r["id"]), number(r["run_attempt"]), r["head_branch"], r["event"],
+                       r["path"], r["status"], r["conclusion"], trusted_source(r))
+                      for r in items if r["head_sha"] == candidate["head_sha"] and r["id"] >= candidate["id"])
+
+    before = snapshot(runs)
+    require(len({item[0] for item in before}) == len(before), "ambiguous batch runs")
+    deadline = time.monotonic() + 30
+    for wake in wakes:
+        jobs = get(f"actions/runs/{number(wake['id'])}/attempts/1/jobs?per_page=100")
+        require(type(jobs.get("total_count")) is int and jobs["total_count"] == 0
+                and jobs.get("jobs") == [], "cancelled notification may have started")
+        require(time.monotonic() < deadline, "notification lookup budget exhausted")
+    require(before == snapshot(get(BATCH_RUNS)["workflow_runs"]), "batch runs changed during wake checks")
+    require(time.monotonic() < deadline, "notification lookup budget exhausted")
+    print(f"复查 {len(wakes)} 次未启动任何作业的自动唤醒，继续核对主线环境与完整清单。")
+
+
 def find_batch(commits, tree, get=api, check_delta=product_delta):
     require(2 <= len(commits) <= 5 and len(set(commits)) == len(commits), "no recent integration chain")
     # The API shows the newest attempt of each run. Bound API load. An unavailable
     # or ambiguous lookup is only a cache miss, never proof of validation.
-    runs = get(f"actions/workflows/{BATCH_WORKFLOW}/runs?branch=main&per_page=100")["workflow_runs"]
+    runs = get(BATCH_RUNS)["workflow_runs"]
     # Empty wakes and inspections can swamp the recent runs. Use the artifact
     # index only to narrow the lookup, never as evidence. Still process newer
     # cancellations/failures in order and re-read the exact attempt below.
     indexed = {}
     blocked = set()
+    cancelled = {}
     checked = 0
     for run in sorted(runs, key=lambda item: number(item["id"]), reverse=True):
         base = run.get("head_sha")
         if base not in commits[1:] or base in blocked:
+            continue
+        if cancelled_wake(run):
+            cancelled.setdefault(base, []).append(run)
             continue
         if run.get("status") != "completed" or run.get("conclusion") not in ("success", "skipped"):
             # Be conservative about a newer unfinished or failed batch on the same base.
@@ -267,13 +306,17 @@ def find_batch(commits, tree, get=api, check_delta=product_delta):
         checked += 1
         require(checked <= 8, "batch lookup budget exhausted")
         try:
-            return batch_receipt(run, commits, tree, get, check_delta)
+            proof = batch_receipt(run, commits, tree, get, check_delta)
         except BatchAttemptChanged:
             blocked.add(base)
+            continue
         except Exception:
             # A successful empty-queue wake or a distinct group on the same
             # base has no matching receipt and must not hide the tested group.
             continue
+        if base in cancelled:
+            verify_empty_wakes(cancelled[base], run, runs, get)
+        return proof
     raise ValueError("no eligible exact auto-batch receipt")
 
 
