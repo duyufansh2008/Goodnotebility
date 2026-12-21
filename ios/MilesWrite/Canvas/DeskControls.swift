@@ -272,8 +272,7 @@ extension WritingDesk {
     @ViewBuilder private func navigationControls(_ layout: DeskLayout) -> some View {
         HStack(spacing: 8) {
             Button {
-                closePopups()
-                if saveCurrent() { showLibrary = true }
+                if saveCurrentBeforeNotebookDeparture(closeMenus: closePopups) { showLibrary = true }
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
             }.accessibilityLabel("返回书架").accessibilityIdentifier("go-home")
@@ -457,7 +456,9 @@ extension WritingDesk {
         Menu {
             ForEach(library.books.filter { !$0.archived }) { other in
                 Button {
-                    if saveCurrent() { perform { try library.open(other) } }
+                    let leavesNotebook = other.id != book.id || other.directory != book.directory
+                    let saved = leavesNotebook ? saveCurrentBeforeNotebookDeparture(to: other) : saveCurrent()
+                    if saved { perform { try library.open(other) } }
                 } label: {
                     if other.id == book.id { Label(other.name, systemImage: "checkmark") }
                     else { Text(verbatim: other.name) }
