@@ -1,4 +1,4 @@
-import type { TextItem } from '../src/text/text';
+import type { TextItem } from './board-text.ts';
 
 export const releasePrefix='000000000000000-release-';
 const releases=[
