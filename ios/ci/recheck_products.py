@@ -30,7 +30,8 @@ def compilation_cache(derived, free_system, free_storage):
     cache = base / "FocusedCompilationCache.noindex"
     if cache.is_symlink():
         return []
-    cache.mkdir(exist_ok=True, mode=0o700)
+    # A review slot can be the first build on a newly provisioned listener.
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     return ["COMPILATION_CACHE_ENABLE_CACHING=YES", "COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES",
             "COMPILATION_CACHE_CAS_PATH=" + str(cache), "COMPILATION_CACHE_ENABLE_PLUGIN=NO",
             "COMPILATION_CACHE_REMOTE_SERVICE_PATH="]

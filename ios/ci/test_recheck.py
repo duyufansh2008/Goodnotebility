@@ -28,8 +28,9 @@ class Recheck(unittest.TestCase):
             root = Path(tmp).resolve() / "review/Xcode-27C47"
             def cache(path):
                 return products.compilation_cache(path / "DerivedData", 30, 95)
-            normal = cache(root / "simulator")
-            self.assertEqual(cache(root / "slot-3/simulator"), normal)
+            normal = cache(root / "slot-3/simulator")
+            self.assertTrue((root / "simulator/FocusedCompilationCache.noindex").is_dir())
+            self.assertEqual(cache(root / "simulator"), normal)
             self.assertNotEqual(cache(root / "device"), normal)
             self.assertNotEqual(cache(root.parents[1] / "main/Xcode-27C47/simulator"), normal)
 
