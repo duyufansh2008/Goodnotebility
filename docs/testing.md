@@ -24,6 +24,8 @@
 
 测试标识由目标、类和方法组成。首次从单文件拆到同名目录时，原生计划在合并快照中对照 PR 基线，逐类检查原有标识和断言行。专用 Mac 的 `python3 -B ios/ci/check-test-plans.py --sources` 输出当前标识到文件的 JSON，包括单独启用的 OCR。分组、故障注入及专项入口见 [单元和集成测试](../ios/MilesWriteTests/AGENTS.md) 与 [界面流程](../ios/MilesWriteUITests/AGENTS.md)。
 
+遇到还在修改旧测试文件的同仓分支时，先用 `git merge-tree --write-tree --name-only origin/main HEAD` 预览冲突。用 `git diff origin/main...HEAD -- ios/MilesWriteTests ios/MilesWriteUITests` 确认分支实际修改，按类和方法名在主线定位现文件。把原方法的改动带到对应扩展，新增方法放入同主题文件。保留条件编译、`@MainActor`、夹具生命周期和断言，避免整份恢复旧文件。即使 Git 自动合并，也要核对新增用例在合并树中仅出现一次，确认辅助方法在新位置可见，并检查正式回归中的对应标识。
+
 `ios/ci/pr_impact.py` 登记额外依赖的证据。例如修改 `InkModel.swift`，除原笔迹测试外，还会选中直接使用 `InkModel` 的文档和云端测试。维护规则时应核对真实用例，运行 `python3 -B ios/ci/test_pr_tests.py`。静态类型引用不是完整调用图，不证明历史故障覆盖率，也不改变主分支全量测试或发布门禁。
 
 选测还会读取同一合并提交中的 Xcode 工程。目录名相似不代表同属一个编译目标：改动的 Swift 源码和选中的测试组都必须是对应目标唯一且显式列出的源码。归属不明、工程引入未审查的自动目录或条件配置、系统属性列表解析不可用时，改跑完整离线套件。图谱只核对本工程现有的 App、Widget、单元及 UI 测试目标归属，不证明 Swift 编译输入闭包。Widget、NoteOCR、外部 SDK、资源及生成文件仍不走选测；没有跳过任何编译工作。
