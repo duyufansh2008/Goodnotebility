@@ -5,6 +5,7 @@ import re
 CASE = re.compile(r"(?m)^\s*(?:final\s+)?class\s+(\w+)\s*:\s*XCTestCase\b")
 EXTENSION = re.compile(r"(?m)^\s*(?:@\w+\s+)*(?:\w+\s+)?extension\s+(\w+)")
 METHOD = re.compile(r"(?m)^\s*(?:@\w+\s+)*func\s+(test\w+)\s*\(\s*\)")
+DECLARATION = re.compile(r"(?m)^[ \t]*(?:@\w+(?:\([^\n]*\))?[ \t]+|\w+[ \t]+)*func\s+(test\w+)\s*\(")
 FILE = re.compile(r"[A-Za-z_]\w*\.swift", re.ASCII)
 
 
@@ -38,6 +39,8 @@ def source_map(root):
         names.add(source.name.casefold())
         text = source.read_text()
         tests = METHOD.findall(text)
+        if tests != DECLARATION.findall(text):
+            raise ValueError(f"Unsupported XCTest method declaration: {source}")
         cases = CASE.findall(text)
         suite = suite_name(source.relative_to(root))
         if not suite:

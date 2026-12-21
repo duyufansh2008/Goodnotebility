@@ -43,12 +43,22 @@ def affected(suite, source, diff):
 def changed(base):
     root = Path(__file__).resolve().parents[1]
     result = set()
+    compare = ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames"]
+    revisions = [oid(base), "HEAD", "--"]
+    # A feature split should cost a hunk lookup only for changed sources.
+    names = subprocess.check_output(
+        [*compare, "--relative", "--name-only", "--diff-filter=AM", "-z", *revisions, UI],
+        cwd=root, timeout=10)
+    changed_paths = set(os.fsdecode(names).split("\0"))
     for path in (root / UI).rglob("*.swift"):
+        if path.relative_to(root).as_posix() not in changed_paths:
+            continue
+        suite = suite_name(path.relative_to(root / UI))
+        if not suite:
+            continue
         diff = subprocess.check_output(
-            ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0",
-             oid(base), "HEAD", "--", str(path)], cwd=root, text=True, timeout=10)
-        if diff and (suite := suite_name(path.relative_to(root / UI))):
-            result.update(affected(suite, path.read_text(), diff))
+            [*compare, "-U0", *revisions, str(path)], cwd=root, text=True, timeout=10)
+        result.update(affected(suite, path.read_text(), diff))
     return result
 
 

@@ -34,8 +34,25 @@ class XCTestSources(unittest.TestCase):
         self.assertEqual(ui_priority.affected(owner, EXTENSION, "@@ -0,0 +4 @@"),
                          {"MilesWriteUITests/WritingTests/testDraw"})
 
+    def test_only_changed_ui_sources_need_hunk_lookups(self):
+        ui = self.root / "MilesWriteUITests"
+        topic = ui / SUITE / "WritingInk.swift"
+        topic.parent.mkdir(parents=True)
+        topic.write_text(EXTENSION)
+        (ui / "WritingTests.swift").write_text(f"final class {SUITE}: XCTestCase {{}}\n")
+        (ui / "Support").mkdir()
+        (ui / "Support" / "UITestSupport.swift").write_text("extension XCTestCase {}\n")
+        names = b"MilesWriteUITests/WritingTests/WritingInk.swift\0MilesWriteUITests/Support/UITestSupport.swift\0"
+        with patch.object(ui_priority, "__file__", str(self.root / "ci" / "ui_priority.py")), \
+             patch.object(ui_priority.subprocess, "check_output", side_effect=[names, "@@ -0,0 +4 @@"]) as diff:
+            self.assertEqual(ui_priority.changed("a" * 40), {"MilesWriteUITests/WritingTests/testDraw"})
+            self.assertEqual(diff.call_count, 2)
+            self.assertEqual(diff.call_args.args[0][-1], str(topic.resolve()))
+
     def test_duplicate_or_ambiguous_test_owner_fails_closed(self):
         for text in (EXTENSION, EXTENSION.replace(SUITE, "HomeTests"),
+                     EXTENSION.replace("func testDraw()", "public func testHidden()"),
+                     EXTENSION.replace("func testDraw()", "func testHidden(_ input: Int)"),
                      EXTENSION + "extension HomeTests {}\n", DRAW,
                      f"final class {SUITE}: XCTestCase {{\n{DRAW}}}\n"):
             with self.subTest(text=text), self.assertRaises(ValueError):

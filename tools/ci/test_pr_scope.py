@@ -46,7 +46,8 @@ class Scope(unittest.TestCase):
             for name in [src, "ios/MilesWrite.xcodeproj/project.pbxproj",
                          "ios/MilesWriteTests/BoardTests.swift", "ios/MilesWriteTests/SettingsTests.swift",
                          "ios/MilesWriteUITests/HomeTests.swift", "tools/ci/pr_scope.py",
-                         "ios/ci/pr_tests.py", "ios/ci/pr_impact.py", "ios/ci/native_membership.py"]:
+                         "ios/ci/pr_tests.py", "ios/ci/pr_impact.py", "ios/ci/native_membership.py",
+                         "ios/ci/xctest_sources.py"]:
                 dest = root / name
                 dest.parent.mkdir(exist_ok=True, parents=True)
                 shutil.copyfile(route.ROOT / name, dest)

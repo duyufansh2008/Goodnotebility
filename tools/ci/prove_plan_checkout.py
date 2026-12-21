@@ -24,7 +24,7 @@ HELPERS = {
     "sim_products.py": "51a8db2f6f77f906f2f1ea2615736bcab3b27749",
     "split_pilot.py": "436c79e5be5c553e93c2fdd61f70c6f7474d65c5",
     "test_shards.py": "92bfe6b0a0df69e770eec03bd8d84bba08bb1319",
-    "xctest_sources.py": "26c152ed13caa9b40c688677091838ee3670b700",
+    "xctest_sources.py": "7ad53392931d62f66f5cdaae8defd88982f2257d",
 }
 ROOTS = ("ios/ci", "ios/MilesWriteTests", "ios/MilesWriteUITests", "ios/TestPlans",
          "ios/MilesWrite.xcodeproj/xcshareddata/xcschemes")
