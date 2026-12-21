@@ -16,6 +16,7 @@ struct Destination {
 struct NotebookDestination {
     let notebook: Notebook
     let value: Destination
+    var questionPlayback: QuestionPlaybackDestination?
 }
 
 enum StudyReturn {
@@ -24,9 +25,20 @@ enum StudyReturn {
 }
 
 extension WritingDesk {
-    func navigate(_ target: Destination) {
+    func navigate(_ target: Destination, questionPlayback scope: QuestionPlaybackScope? = nil) {
+        board.voice.cancelQuestionPlayback()
+        if target.reviewInk {
+            guard let scope, questionPlaybackScope == scope, acceptsQuestionPlayback else { return }
+            let source = target.block.flatMap { id in board.allBlocks.first(where: { $0.id == id }) }
+            if target.block != source?.id || target.bounds == nil ||
+                (target.pageCoordinates && (source?.kind != .pdf || source?.data == nil || target.page == nil)) {
+                board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                return
+            }
+        }
         if board.isFocused && (target.reviewInk || !board.blocks.contains(where: { $0.id == target.block })) {
             board.exitFocus()
+            if target.reviewInk && board.isFocused { return }
         }
         if let formula = target.graphFormula {
             guard !account.workspaceLocked, library.current.id == book.id, library.current.directory == book.directory,
@@ -66,8 +78,13 @@ extension WritingDesk {
             } else { world = bounds }
             board.go(to: CGPoint(x: world.midX, y: world.midY), animated: false)
             board.highlightSearch(world)
-            if target.reviewInk && !board.voice.reviewInk(in: world) {
-                board.issue = String(localized: "无法确定对应录音，已定位到原题。")
+            if target.reviewInk {
+                guard let scope, questionPlaybackScope == scope, acceptsQuestionPlayback,
+                      let anchor = QuestionPlaybackAnchor(target: target, source: source), anchor.world == world,
+                      board.voice.reviewInk(at: anchor, scope: scope) else {
+                    board.issue = String(localized: "无法确定对应录音，已定位到原题。")
+                    return
+                }
             }
             return
         }
@@ -90,6 +107,7 @@ extension WritingDesk {
             board.go(to: destination, animated: false)
         } else { board.go(to: CGPoint(x: item.frame.midX, y: item.frame.midY)) }
     }
+
     func openRecording(_ item: BoardBlock, location: RecordingLocation? = nil) {
         let voice = board.voice
         guard voice.selectForReview(item) else { return }
@@ -115,7 +133,7 @@ extension WritingDesk {
     }
 
     func openFullQuestions(_ open: @escaping @MainActor () -> Void) {
-        requestRecordingNavigation { if saveCurrent() { open() } }
+        requestRecordingNavigation { if saveCurrent(), beginQuestionPlaybackCover() { open() } }
     }
 
     private func requestRecordingNavigation(validTarget: @escaping @MainActor () -> Bool = { true },
@@ -141,7 +159,17 @@ extension WritingDesk {
     }
 
     @discardableResult
-    func openResult(_ book: Notebook, _ target: Destination, didOpen: (@MainActor () -> Void)? = nil) -> Bool {
+    func openResult(_ book: Notebook, _ target: Destination, questionPlayback origin: QuestionPlaybackDestination? = nil,
+                    didOpen: (@MainActor () -> Void)? = nil) -> Bool {
+        if target.reviewInk {
+            guard let origin, questionPlaybackScope == origin.scope else { return false }
+            guard origin.stillAddresses(target, notebook: book, board: board) else {
+                board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                return false
+            }
+        } else {
+            abandonQuestionPlayback()
+        }
         guard !account.workspaceLocked, !book.archived, book.directory == library.current.directory,
               let entry = library.books.first(where: { $0.id == book.id && !$0.archived }) else { return false }
         if board.voice.capturing {
@@ -186,9 +214,38 @@ extension WritingDesk {
             requestRecordingNavigation(validTarget: validTarget) { openResult(book, target, didOpen: didOpen) }
             return false
         }
+        if origin != nil, board.voice.locked {
+            board.issue = String(localized: "请先完成当前录音或转写，再打开另一段录音。")
+            return false
+        }
         guard saveCurrent() else { return false }
         do {
-            if library.current.id == entry.id && board.ready { navigate(target) }
+            if let origin {
+                // Bind a cross-notebook request to the actual newly opened
+                // destination, never to the departing desk's canvas.
+                let sameBook = library.current.id == entry.id
+                if !sameBook { try library.open(entry) }
+                guard !account.workspaceLocked, library.workspaceIsReadable,
+                      account.generation == origin.scope.generation, library.workspace == origin.scope.workspace,
+                      library.current.id == entry.id, library.current.directory == entry.directory else { return false }
+                let files = try entry.store.journalFiles()
+                // saveCurrent may legitimately advance this desk's own revision.
+                // It cannot authorize a change in a different notebook.
+                let ownSavePreservesSource = sameBook && origin.liveSource?.matches(target, board: board) == true
+                guard files == origin.files || ownSavePreservesSource else {
+                    board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                    return false
+                }
+                let scope = QuestionPlaybackScope(book: entry.id, directory: entry.directory, workspace: origin.scope.workspace,
+                                                  generation: origin.scope.generation, canvas: library.canvasID, editor: origin.scope.editor)
+                let admission = QuestionPlaybackDestination(scope: scope, target: origin.target, files: files,
+                                                            liveSource: origin.liveSource)
+                guard admission.stillAddresses(target, notebook: entry, board: board) else {
+                    board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                    return false
+                }
+                destination = NotebookDestination(notebook: entry, value: target, questionPlayback: admission)
+            } else if library.current.id == entry.id && board.ready { navigate(target) }
             else {
                 if library.current.id != entry.id { try library.open(entry) }
                 destination = NotebookDestination(notebook: entry, value: target)

@@ -70,6 +70,12 @@ extension MilesWriteApp {
                 iCloudBackup.didChangeAppleAccount()
             }
             .modifier(LocalSearchMaintenance(books: library.books, locked: account.workspaceLocked))
+            .onReceive(library.$current) { current in
+                // This binding outlives individual desk views. A genuine
+                // A→B→A must not resurrect an unconsumed route.
+                if let review = target?.questionPlayback, current.id != review.scope.book ||
+                    current.directory != review.scope.directory { target = nil }
+            }
             .onChange(of: library.workspace) { _, workspace in
                 NotebookWindowWorkset.shared.reset()
                 if StudyAccess.shared.ready { StudyAccess.shared.updateRequestWorkspace(workspace) }

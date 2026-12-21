@@ -39,41 +39,44 @@ extension WritingDesk {
                 LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
             }
             contextualControls(layout)
-            if questionUI.collected == nil, let studyReturn, !editorBusy {
-                HStack(spacing: 4) {
-                    switch studyReturn {
-                    case .question(let id):
-                        Button("返回刚才的题卡", systemImage: "arrow.uturn.backward") {
-                            openFullQuestions { questionUI.resume = id; showQuestions = true; self.studyReturn = nil }
+            QuestionPlaybackChoices(voice: board.voice, pages: board.pages, visible: acceptsQuestionPlayback,
+                                    work: layout.work, choose: chooseQuestionPlayback) {
+                if questionUI.collected == nil, let studyReturn, !editorBusy {
+                    HStack(spacing: 4) {
+                        switch studyReturn {
+                        case .question(let id):
+                            Button("返回刚才的题卡", systemImage: "arrow.uturn.backward") {
+                                openFullQuestions { questionUI.resume = id; showQuestions = true; self.studyReturn = nil }
+                            }
+                        case .search(let resume):
+                            Button("返回搜索结果", systemImage: "magnifyingglass") {
+                                searchUI.resume = resume
+                                panel = .search
+                                self.studyReturn = nil
+                            }
                         }
-                    case .search(let resume):
-                        Button("返回搜索结果", systemImage: "magnifyingglass") {
-                            searchUI.resume = resume
-                            panel = .search
-                            self.studyReturn = nil
-                        }
-                    }
-                    Button("关闭返回提示", systemImage: "xmark") { self.studyReturn = nil }
-                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
-                }.buttonStyle(.bordered).padding(5).deskMaterial()
-                 .frame(maxWidth: max(1, layout.workWidth - 12))
-                 .position(x: layout.workCenter, y: layout.work.minY + 76)
-            } else if questionUI.collected != nil, !editorBusy {
-                HStack(spacing: 6) {
-                    Label("已收录", systemImage: "checkmark.circle").font(.footnote)
-                    Button("查看") {
-                        openFullQuestions {
-                            questionUI.resume = questionUI.collected?.id
-                            questionUI.collected = nil
-                            showQuestions = true
-                        }
-                    }.frame(minHeight: 44)
-                    Button("撤销") { undoSelectionCollection() }.frame(minHeight: 44).disabled(questionUI.collecting)
-                    Button { questionUI.collected = nil } label: {
-                        Image(systemName: "xmark").frame(width: 44, height: 44)
-                    }.accessibilityLabel("关闭收录提示")
-                }.buttonStyle(.bordered).padding(4).deskMaterial()
-                 .position(x: layout.work.midX, y: layout.work.minY + 76)
+                        Button("关闭返回提示", systemImage: "xmark") { self.studyReturn = nil }
+                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                    }.buttonStyle(.bordered).padding(5).deskMaterial()
+                     .frame(maxWidth: max(1, layout.workWidth - 12))
+                     .position(x: layout.workCenter, y: layout.work.minY + 76)
+                } else if questionUI.collected != nil, !editorBusy {
+                    HStack(spacing: 6) {
+                        Label("已收录", systemImage: "checkmark.circle").font(.footnote)
+                        Button("查看") {
+                            openFullQuestions {
+                                questionUI.resume = questionUI.collected?.id
+                                questionUI.collected = nil
+                                showQuestions = true
+                            }
+                        }.frame(minHeight: 44)
+                        Button("撤销") { undoSelectionCollection() }.frame(minHeight: 44).disabled(questionUI.collecting)
+                        Button { questionUI.collected = nil } label: {
+                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                        }.accessibilityLabel("关闭收录提示")
+                    }.buttonStyle(.bordered).padding(4).deskMaterial()
+                     .position(x: layout.work.midX, y: layout.work.minY + 76)
+                }
             }
             if meter && !filesOpen && !board.palette {
                 CanvasFrameBadge(meter: board.meter, zoom: board.zoomPercent)
@@ -105,8 +108,7 @@ extension WritingDesk {
     @ViewBuilder private func navigationControls(_ layout: DeskLayout) -> some View {
         HStack(spacing: 8) {
             Button {
-                closePopups()
-                if saveCurrent() { showLibrary = true }
+                if saveCurrentBeforeNotebookDeparture(closeMenus: closePopups) { showLibrary = true }
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
             }.accessibilityLabel("返回书架").accessibilityIdentifier("go-home")
@@ -220,7 +222,9 @@ extension WritingDesk {
         Menu {
             ForEach(library.books.filter { !$0.archived }) { other in
                 Button {
-                    if saveCurrent() { perform { try library.open(other) } }
+                    let leavesNotebook = other.id != book.id || other.directory != book.directory
+                    let saved = leavesNotebook ? saveCurrentBeforeNotebookDeparture(to: other) : saveCurrent()
+                    if saved { perform { try library.open(other) } }
                 } label: {
                     if other.id == book.id { Label(other.name, systemImage: "checkmark") }
                     else { Text(verbatim: other.name) }

@@ -54,6 +54,7 @@ struct WritingDesk: View {
     @State var mountedDesk = false
     @Binding var openingSession: NotebookOpeningSession
     let openingToken: UUID
+    let openingCanvasID: String
     let openingOwner: @MainActor () -> UInt64?
 
     #if DEBUG && targetEnvironment(simulator)
@@ -102,6 +103,7 @@ struct WritingDesk: View {
         self._openingSession = openingSession
         let identity = library.canvasID, workspace = library.workspace, token = openingSession.wrappedValue.id
         self.openingToken = token
+        self.openingCanvasID = identity
         let owner: @MainActor () -> UInt64? = { [weak library, weak account] in
             guard openingSession.wrappedValue.owns(token),
                   let library, let account, !account.workspaceLocked, library.workspaceIsReadable,
@@ -141,6 +143,7 @@ struct WritingDesk: View {
                     if account.usesApple { Task { await account.validateAppleCredential() } }
                 } else {
                     liveNavigation = nil
+                    abandonQuestionPlayback()
                     cancelNotebookPDFExport()
                     board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()
                 }
@@ -195,6 +198,18 @@ struct WritingDesk: View {
             }
             .onChange(of: board.canHandleQueuedOpen && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
                 if opened { finishOpen() }
+            }
+            .onChange(of: acceptsQuestionPlayback ? destination?.questionPlayback?.id : nil, initial: true) { _, handoff in
+                if handoff != nil { finishOpen() }
+            }
+            .onChange(of: questionPlaybackCovered) { _, covered in
+                if covered { abandonQuestionPlayback() }
+            }
+            .onChange(of: acceptsQuestionPlayback) { _, visible in
+                if !visible { board.voice.cancelQuestionPlayback() }
+            }
+            .onReceive(board.voice.lockChanges) { locked in
+                if locked { abandonQuestionPlayback() }
             }
     }
 }

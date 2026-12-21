@@ -116,9 +116,24 @@ extension WritingDesk {
     func finishOpen() {
         guard board.canHandleQueuedOpen, library.current.id == book.id, library.current.directory == book.directory else { return }
         if let destination {
-            self.destination = nil
-            if board.ready, destination.notebook.id == book.id, destination.notebook.directory == book.directory {
-                navigate(destination.value)
+            if let review = destination.questionPlayback {
+                if !board.ready || questionPlaybackScope != review.scope {
+                    self.destination = nil
+                } else if acceptsQuestionPlayback {
+                    self.destination = nil
+                    guard review.stillAddresses(destination.value, notebook: book, board: board) else {
+                        board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                        return
+                    }
+                    navigate(destination.value, questionPlayback: review.scope)
+                }
+                // A healthy editor may have become ready before all sheet
+                // state has settled. Keep this exact scoped ticket until visible.
+            } else {
+                self.destination = nil
+                if board.ready, destination.notebook.id == book.id, destination.notebook.directory == book.directory {
+                    navigate(destination.value)
+                }
             }
         }
         if let openingFile {

@@ -37,7 +37,8 @@ extension WritingDesk {
         openWindow(id: "pdf-reference", value: ticket)
     }
     private var deskWithSheets: some View {
-        deskWithOverlays
+        let cover = questionUI.cover
+        return deskWithOverlays
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .task(id: imports.pages?.selection.id) {
                 guard let nonce = imports.pages?.selection.id, let deadline = imports.pages?.expiresAt else { return }
@@ -46,6 +47,7 @@ extension WritingDesk {
                 expirePDFPageInsertion(nonce)
             }
             .onChange(of: account.generation) { _, _ in
+                abandonQuestionPlayback()
                 cancelTransientWork()
                 board.cancelOpeningWindow()
                 board.viewIfLoaded?.setNeedsLayout()
@@ -55,24 +57,28 @@ extension WritingDesk {
                 closeUnownedReader()
             }
             .onChange(of: library.canvasID) { _, _ in
+                abandonQuestionPlayback()
                 cancelTransientWork()
                 discardPendingPDFPages()
                 cancelNotebookPDFExport()
             }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
             .onChange(of: library.workspace) { _, _ in
+                abandonQuestionPlayback()
                 questionUI.cancelPending()
                 closeUnownedReader()
             }
             .onChange(of: library.workspaceIsReadable) { _, readable in
                 closeUnownedReader()
                 if !readable {
+                    abandonQuestionPlayback()
                     questionUI.cancelPending()
                     cancelNotebookPDFExport()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
                             .receive(on: RunLoop.main)) { _ in
+                abandonQuestionPlayback()
                 cancelNotebookPDFExport()
             }
             .onReceive(library.$current) { current in
@@ -84,6 +90,7 @@ extension WritingDesk {
             }
             .onChange(of: showLibrary) { _, showing in
                 if showing {
+                    abandonQuestionPlayback()
                     cancelDeskFileImport()
                     cancelNotebookPDFExport()
                 }
@@ -94,6 +101,7 @@ extension WritingDesk {
                 if locked {
                     cancelTransientWork()
                     liveNavigation = nil
+                    abandonQuestionPlayback()
                     board.finishCanvasText()
                     cancelFileBackup()
                     cancelNotebookPDFExport()
@@ -118,11 +126,12 @@ extension WritingDesk {
                     photo = nil
                 }
             }
-            .fullScreenCover(isPresented: $showQuestions, onDismiss: { questionUI.seed = nil; questionUI.resume = nil }) {
+            .fullScreenCover(isPresented: $showQuestions, onDismiss: { finishQuestionDismissal(cover: cover) }) {
                 QuestionBoard(library: library, account: account, seed: questionUI.seed, resume: questionUI.resume,
                               locate: { item, target, card in
                     tutorUI.visible = false
-                    openResult(item, target) { studyReturn = .question(card) }
+                    if target.reviewInk { stageQuestionPlayback(item, target, card: card, cover: cover) }
+                    else { openResult(item, target) { studyReturn = .question(card) } }
                 }, compose: { prompt in
                     let key = (account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString
                     TutorDraftCache.put(TutorInput(text: prompt), boardID: key)

@@ -4,6 +4,8 @@ import PencilKit
 
 @MainActor @Observable
 final class DeskQuestionState {
+    var cover: UUID?
+    var departure: QuestionPlaybackDeparture?
     var seed: TutorFocus?
     var resume: UUID?
     var collected: TutorMistake?

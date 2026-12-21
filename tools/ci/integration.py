@@ -349,6 +349,50 @@ def resources():
     return jobs
 
 
+def resource_summary(jobs, now):
+    """Report requested labels, not presumed machine availability or queue order."""
+    def age(value):
+        try:
+            parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                return max(0, now - int(parsed.timestamp()))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            pass
+        return None
+
+    def link(job):
+        run, number = int(job["run"]), int(job["job"])
+        return f"[{number}]({RUNS}{run}/job/{number})"
+
+    result = {}
+    for labels in sorted({tuple(j["labels"]) for j in jobs}):
+        matching = [j for j in jobs if tuple(j["labels"]) == labels]
+        active = [j for j in matching if j["status"] == "in_progress"]
+        waiting = [j for j in matching if j["status"] != "in_progress"]
+        dated = [(seconds, j["job"], j) for j in waiting if (seconds := age(j["queued_at"])) is not None]
+        seconds, job, oldest = max(dated, default=(None, None, None))
+        label = " + ".join(labels)
+        result[label] = dict(running=len(active), waiting=len(waiting), longest_wait_seconds=seconds,
+                             longest_wait_job=job)
+        line = f"- `{label}` 执行中 {len(active)} 项，等待 {len(waiting)} 项。"
+        if oldest:
+            line += f"已知等待最久的作业 {link(oldest)} 已等 {seconds} 秒。"
+        for item in active:
+            line += f" 执行中 {link(item)}"
+            if type(item["step"]) is int:
+                line += f" 位于步骤 {item['step']}"
+                if (elapsed := age(item["step_started_at"])) is not None:
+                    line += f"，该步骤已运行 {elapsed} 秒"
+            line += "。"
+        summary(line)
+    if not result:
+        summary("本次查询未发现执行中或等待的原生作业。")
+    elif result.get("miles-sim-2", {}).get("waiting", 0) > 1:
+        summary("多项作业限定二号。若一号有空档，新建的独立全量 PR 可按说明选择「【共享模拟器】」。"
+                "已有作业保留排队，不要为此重新推送。")
+    return result
+
+
 def next_step(record, rows):
     n = record.get("next_pr")
     if n is None:
@@ -410,11 +454,13 @@ def report(base, rows, record, selected=()):
     data = dict(schema=1, repository=REPO, main=base, batch=record, open=waiting,
                 ready=[m["pr"] for m in selected], merge_authorized=False)
     data["next"] = next_step(record, rows)
-    data["observed_at"] = int(time.time())
     data["waiting"] = [r["pr"] for r in waiting if r["ticket"] == "PENDING"
                        and r["pr"] not in record.get("order", [])]
     if os.environ.get("INSPECT") == "true":
         data["resources"] = resources()
+    data["observed_at"] = int(time.time())
+    if "resources" in data:
+        data["by_label"] = resource_summary(data["resources"], data["observed_at"])
     summary(f"主线 {base}，队列 {record['state']}，原因 {record.get('reason', '—')}，"
             f"合入顺序 {record.get('order', [])}，下一个待审 {record.get('next_pr', '—')}，就绪 {data['ready']}。")
     save("queue.json", data)

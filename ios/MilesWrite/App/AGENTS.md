@@ -7,4 +7,4 @@
 
 检查 HomeTests、NativeServicesTests、DeskLifetimeTests 和 WritingTests。窗口切换、回听、系统搜索和恢复另查真机行为。
 
-从旧分支带入录音或题卡改动时，按入口迁移。原应用文件中的目标与回听门禁在 Canvas 的 DeskNavigation，题卡摘录和撤回在 Assistant 的 DeskQuestions，题卡弹层的关闭和返回入口在 DeskPresentation 与 DeskControls。先检查当前工作区、打开令牌和题卡身份，再开始回听。保留 DeskActions 的离开前保存和 DeskControls 的切换入口。题卡重入和种子分别使用 `questionUI.resume` 与 `questionUI.seed`，不要在应用入口再建一份。
+跨笔记定位在 Canvas 的 DeskNavigation。Assistant 的 DeskQuestionPlayback 负责回听凭据和多段录音选择，DeskQuestions 管理摘录、撤回和题卡会话。题卡弹层的关闭和返回入口在 DeskPresentation 与 DeskControls。先检查当前工作区、打开令牌和题卡身份，再开始回听。保留 DeskActions 的离开前保存和 DeskControls 的切换入口。题卡重入和种子分别使用 `questionUI.resume` 与 `questionUI.seed`，不要在应用入口再建一份。
