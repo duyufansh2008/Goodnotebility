@@ -1,4 +1,4 @@
-import {preferredLanguage,type Language} from '../../shared/language.ts';
+import {preferredLanguage,translateFrom,type Language} from '../../shared/language.ts';
 import {messages} from './messages.ts';
 
 // The window resolves the preference once. Its paper worker receives this same snapshot at startup.
@@ -10,9 +10,7 @@ export function initializeWorkerLanguage(windowLanguage:Language){
 }
 
 export function translate(language:Language,source:string,...values:(string|number)[]):string{
-  const entry=Object.hasOwn(messages,source)?messages[source]:undefined;
-  const text=entry && language!=='zh-Hans'?entry[language==='en'?1:0]:source;
-  return values.length?text.replace(/\{(\d+)\}/g,(_,i)=>String(values[Number(i)])):text;
+  return translateFrom(messages,language,source,values);
 }
 
-export const tr=(source:string,...values:(string|number)[])=>translate(language,source,...values);
+export const tr=(source:string,...values:(string|number)[])=>translateFrom(messages,language,source,values);
