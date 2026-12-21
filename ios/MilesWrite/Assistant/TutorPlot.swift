@@ -121,7 +121,7 @@ struct TutorPlot: Codable, Equatable {
 
     @MainActor static func block(_ diagram: TutorDiagram) throws -> BoardBlock {
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(diagram))
-        var item = try Tutor.output(["kind": "diagram", "title": String(localized: "函数图"), "place": false,
+        var item = try Tutor.output(["kind": "diagram", "title": String(localized: "函数图", table: "Assistant"), "place": false,
                                      "diagram": object], previous: nil)
         item.diagram = diagram
         guard item.valid else { throw TutorError() }
@@ -167,7 +167,7 @@ struct TutorPlotEditor: View {
                 Section {
                     TextField("y=x^2", text: $draft.first)
                     TextField("第二条曲线（选填）", text: $draft.second)
-                } footer: { Text("使用 x、数字、括号、+ − × / ^ 或 sqrt。两条曲线最多标出三个近似交点。") }
+                } footer: { Text("使用 x、数字、括号、+ − × / ^ 或 sqrt。两条曲线最多标出三个近似交点。", tableName: "Assistant") }
                 .font(.body.monospacedDigit()).autocorrectionDisabled().textInputAutocapitalization(.never)
                 Section("定义域") {
                     HStack {
@@ -201,7 +201,7 @@ struct TutorPlotEditor: View {
                 } catch {
                     if !Task.isCancelled {
                         preview = nil
-                        warning = String(localized: "请检查函数表达式和定义域。")
+                        warning = String(localized: "请检查函数表达式和定义域。", table: "Assistant")
                     }
                 }
             }

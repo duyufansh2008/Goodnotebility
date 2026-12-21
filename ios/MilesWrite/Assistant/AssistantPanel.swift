@@ -316,7 +316,7 @@ struct AssistantPanel: View {
             explicitWeb = false
             if delivery.pending?.publicLookup != nil || (provider == .custom && request != nil) {
                 cancel()
-                errorText = String(localized: "已撤回外部 AI 授权。已停止新的发送。")
+                errorText = String(localized: "已撤回外部 AI 授权。已停止新的发送。", table: "Assistant")
             }
             refreshDestination()
         }
@@ -550,14 +550,14 @@ struct AssistantPanel: View {
                         Toggle("附带个人记忆和笔记", isOn: $includeMemory)
                         if QuestionIntake.enabled(library.workspace) {
                             Toggle("收录到题目本", isOn: $includePractice)
-                            if includePractice { Text("题目、解答和相关图片仅保存在本机题目本。").font(.footnote).foregroundStyle(.secondary) }
+                            if includePractice { Text("题目、解答和相关图片仅保存在本机题目本。", tableName: "Assistant").font(.footnote).foregroundStyle(.secondary) }
                         }
                     } footer: {
-                        Text("允许查阅画板资料时，助教可收到目录及所需片段。原文件与音频留在本机。")
+                        Text("允许查阅画板资料时，助教可收到目录及所需片段。原文件与音频留在本机。", tableName: "Assistant")
                         if case .relay(_, let endpoint) = sendAccess.target {
                             Text("发送给：\(endpoint.absoluteString)")
                         } else if !destination.isEmpty { Text("发送给：\(destination)") }
-                        Text("外发前会核对接收方和资料范围，未获授权不会发送。")
+                        Text("外发前会核对接收方和资料范围，未获授权不会发送。", tableName: "Assistant")
                     }
                     if includeBoard && !textOnly && focus == nil {
                         Section("本画板资料") {
@@ -670,7 +670,7 @@ struct AssistantPanel: View {
             canvasDescription = ""
             destination = ""
         case .managed:
-            destination = String(localized: "App 的助教服务")
+            destination = String(localized: "App 的助教服务", table: "Assistant")
         case .relay(_, let endpoint):
             if let host = endpoint.host {
                 destination = host + (endpoint.port.map { ":\($0)" } ?? "")
@@ -716,7 +716,7 @@ struct AssistantPanel: View {
                 .frame(minHeight:44).contentShape(Rectangle())
             }
             .buttonStyle(.plain).disabled(request != nil || !ready)
-            .accessibilityHint("查看或调整本次提问的资料范围")
+            .accessibilityHint(Text("查看或调整本次提问的资料范围", tableName: "Assistant"))
             .accessibilityIdentifier("chat-scope-summary")
             Spacer(minLength:0)
             historyMenu.disabled(request != nil || !ready)
@@ -733,7 +733,7 @@ struct AssistantPanel: View {
             Button {
                 if let close { close() } else { dismiss() }
             } label: { DeskIcon("close",size:17).frame(width:44,height:44).contentShape(Rectangle()) }
-                .accessibilityLabel("关闭画布助教").accessibilityIdentifier("chat-close")
+                .accessibilityLabel(Text("关闭画布助教", tableName: "Assistant")).accessibilityIdentifier("chat-close")
         }.padding(.horizontal,12).padding(.top,6).foregroundStyle(.primary)
     }
 
@@ -784,7 +784,7 @@ struct AssistantPanel: View {
                 historyTicket = TutorHistoryTicket(scope: scope, displayed: Set(history.map(\.id)).union([thread.id]))
             }
         } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
-            .accessibilityLabel("更多助教操作").accessibilityIdentifier("chat-more")
+            .accessibilityLabel(Text("更多助教操作", tableName: "Assistant")).accessibilityIdentifier("chat-more")
     }
 
     /// Keep low-frequency notebook work out of the conversation menu and the input row.
@@ -793,16 +793,16 @@ struct AssistantPanel: View {
         DisclosureGroup(isExpanded: $showLearningTools) {
             if showLearningTools {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("学习资料").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                    Text("学习资料", tableName: "Assistant").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                     if let search { Button("搜索画板", systemImage: "magnifyingglass", action: search) }
                     Button("学习笔记", systemImage: "bookmark") { openNotes("") }
                     Button("本机学习", systemImage: "iphone") { offline = true }
-                    Text("练习与复习").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                    Text("练习与复习", tableName: "Assistant").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                     Button("用笔记做自测", systemImage: "list.clipboard", action: openStudyPlan)
                         .disabled(studySurface() == nil || account.workspaceLocked)
                     if let openQuestions { Button("打开题目本", systemImage: "rectangle.and.pencil.and.ellipsis", action: openQuestions) }
                     Button("按复习顺序练错题", systemImage: "book.closed") { practiceSheet = .library }
-                    Text("本笔记的助教设置").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                    Text("本笔记的助教设置", tableName: "Assistant").font(.caption).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                     Button("助教偏好", systemImage: "slider.horizontal.3") { styleSheet = true }
                         .accessibilityIdentifier("chat-preferences")
                     Button("个人记忆", systemImage: "person.crop.circle") {
@@ -999,7 +999,7 @@ struct AssistantPanel: View {
                 if !following {
                     Button { following = true; reader.scrollTo("latest") } label: {
                         Image(systemName: "arrow.down.circle.fill").font(.title).symbolRenderingMode(.hierarchical)
-                    }.padding(10).accessibilityLabel("查看新内容")
+                    }.padding(10).accessibilityLabel(Text("查看新内容", tableName: "Assistant"))
                 }
             }
             .onChange(of: delivery.pending?.id) { _, next in
@@ -1079,7 +1079,7 @@ struct AssistantPanel: View {
                 if speaking { speech.stop() }
                 else { speech.read(body, id: turn.id) }
             } label: {
-                Label(speaking ? String(localized: "停止朗读") : String(localized: "朗读回答"),
+                Label(speaking ? String(localized: "停止朗读", table: "Assistant") : String(localized: "朗读回答", table: "Assistant"),
                       systemImage: speaking ? "stop.fill" : "speaker.wave.2").labelStyle(.iconOnly)
             }.disabled(body.isEmpty)
             Menu {
@@ -1126,7 +1126,7 @@ struct AssistantPanel: View {
                             block.id = UUID().uuidString
                             if turn.sourceFocusID != nil {
                                 guard let focus, focus.id == turn.sourceFocusID, focus.matches(drawing(), row: anchor) else {
-                                    throw TutorError("圈选内容已移走，请重新圈选")
+                                    throw TutorError("圈选内容已移走，请重新圈选", table: "Assistant")
                                 }
                             }
                             try annotate(block, anchor)
@@ -1171,7 +1171,7 @@ struct AssistantPanel: View {
         UIPasteboard.general.string = answer
         copyReceipt = CopyReceipt(turnID: turnID)
         if UIAccessibility.isVoiceOverRunning {
-            UIAccessibility.post(notification: .announcement, argument: String(localized: "已复制回答"))
+            UIAccessibility.post(notification: .announcement, argument: String(localized: "已复制回答", table: "Assistant"))
         }
     }
 
@@ -1190,7 +1190,7 @@ struct AssistantPanel: View {
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: copied)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
-                .accessibilityValue(copied ? Text("已复制回答") : Text(""))
+                .accessibilityValue(copied ? Text("已复制回答", tableName: "Assistant") : Text(""))
         }
     }
 
@@ -1238,15 +1238,15 @@ struct AssistantPanel: View {
     private func sharingSummary(_ plan: TutorSendPlan) -> [String] {
         if plan.lookup != nil { return [String(localized: "仅文字")] }
         let fields = plan.fields
-        var items = [String(localized: "提问文字")]
+        var items = [String(localized: "提问文字", table: "Assistant")]
         if fields.contains(.picture) {
             items.append(plan.selection != nil ? String(localized: "圈选笔迹") : String(localized: "画面"))
         }
-        if fields.contains(.board) { items.append(String(localized: "允许查阅画板资料")) }
+        if fields.contains(.board) { items.append(String(localized: "允许查阅画板资料", table: "Assistant")) }
         if fields.contains(.workspace) { items.append(String(localized: "检索工作区资料")) }
-        if fields.contains(.attachments) { items.append(String(localized: "所选附件")) }
-        if fields.contains(.history), !thread.turns.isEmpty { items.append(String(localized: "对话历史")) }
-        if fields.contains(.memory) { items.append(String(localized: "可用记忆与笔记")) }
+        if fields.contains(.attachments) { items.append(String(localized: "所选附件", table: "Assistant")) }
+        if fields.contains(.history), !thread.turns.isEmpty { items.append(String(localized: "对话历史", table: "Assistant")) }
+        if fields.contains(.memory) { items.append(String(localized: "可用记忆与笔记", table: "Assistant")) }
         return items
     }
 
@@ -1263,12 +1263,12 @@ struct AssistantPanel: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("发送给：\(destination)").font(.caption.weight(.semibold))
                         Text("可能包含：\(sharingSummary(plan).joined(separator: " · "))").font(.caption)
-                        Text("外发前核对授权").font(.caption2)
+                        Text("外发前核对授权", tableName: "Assistant").font(.caption2)
                     }
                     .foregroundStyle(.secondary).multilineTextAlignment(.leading)
                     .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(request != nil)
-                 .accessibilityHint("查看或调整本次提问的资料范围")
+                 .accessibilityHint(Text("查看或调整本次提问的资料范围", tableName: "Assistant"))
             }
             if !pages.isEmpty {
                 HStack {
@@ -1277,13 +1277,13 @@ struct AssistantPanel: View {
                             .font(.caption).lineLimit(1)
                     }
                     Button { pages = []; fileName = ""; attachment = nil; attachmentNumbers = [] } label: { Image(systemName: "xmark.circle.fill") }
-                        .accessibilityLabel("移除附件")
+                        .accessibilityLabel(Text("移除附件", tableName: "Assistant"))
                 }.disabled(request != nil)
             }
             if let lookup = plan.lookup {
                 VStack(alignment: .leading, spacing: 2) {
                     if lookup.permit?.originalAuthorized == true {
-                        Text("只使用本次问题原文搜索，不附带画面、附件或历史。")
+                        Text("只使用本次问题原文搜索，不附带画面、附件或历史。", tableName: "Assistant")
                     } else {
                         Text("公开检索词：\(lookup.query)")
                     }
@@ -1296,7 +1296,7 @@ struct AssistantPanel: View {
                     if explicitWeb { Button("取消") { explicitWeb = false } }
                 }.font(.caption).foregroundStyle(.secondary)
             } else if !contextRequested && TutorPublicTopic.asksForSources(message) {
-                Text("本次不搜索网页，实时信息无法核实。").font(.caption).foregroundStyle(.secondary)
+                Text("本次不搜索网页，实时信息无法核实。", tableName: "Assistant").font(.caption).foregroundStyle(.secondary)
             }
             if dictation.active {
                 HStack {
@@ -1364,12 +1364,12 @@ struct AssistantPanel: View {
                 guard data.count <= Documents.maxBytes else { throw DocumentError.large }
                 let item = BoardBlock(kind: .pdf, data: data)
                 try selectAttachment(item)
-                fileName = String(localized: "粘贴的 PDF")
+                fileName = String(localized: "粘贴的 PDF", table: "Assistant")
             } else if let image = clipboard.image {
                 pages = [try Tutor.image(image)]
                 attachment = nil; attachmentNumbers = []
                 fileName = String(localized: "粘贴的图片")
-            } else { throw TutorError(String(localized: "剪贴板中没有图片或 PDF。")) }
+            } else { throw TutorError(String(localized: "剪贴板中没有图片或 PDF。", table: "Assistant")) }
             errorText = ""
         } catch { errorText = error.localizedDescription }
     }
@@ -1450,8 +1450,8 @@ struct AssistantPanel: View {
 
     private func blockedSend(_ reason: TutorSendPlan.Block) -> String {
         switch reason {
-        case .pendingEdit: return String(localized: "请先应用或放弃上次修改，再发送新问题。")
-        case .privateContext: return String(localized: "联网查询不发送附件或历史。请移除资料后重试。")
+        case .pendingEdit: return String(localized: "请先应用或放弃上次修改，再发送新问题。", table: "Assistant")
+        case .privateContext: return String(localized: "联网查询不发送附件或历史。请移除资料后重试。", table: "Assistant")
         case .searchUnavailable:
             return String(localized: "这次没有发送联网查询。可以直接普通提问；若要搜索，请在设置中开启并验证网页搜索。")
         }
@@ -1483,12 +1483,12 @@ struct AssistantPanel: View {
             guard displayed == current, outgoing.text == currentDraft.text, outgoing.name == currentDraft.name,
                   outgoing.pages == currentDraft.pages else {
                 refreshDestination()
-                errorText = String(localized: "发送范围已变化。请查看当前范围后再发送。")
+                errorText = String(localized: "发送范围已变化。请查看当前范围后再发送。", table: "Assistant")
                 return
             }
         }
         if let frozen = outgoing.frozenPlan, frozen != current {
-            errorText = String(localized: "发送范围已变化。请查看当前范围后再发送。")
+            errorText = String(localized: "发送范围已变化。请查看当前范围后再发送。", table: "Assistant")
             return
         }
         let sendPlan = displayed ?? current
@@ -1525,12 +1525,12 @@ struct AssistantPanel: View {
         guard TutorRelayWeb.acceptsPlainTurn(draft, canvas: false, selection: focus != nil,
                                              attached: attachment != nil || pinScreenshot || (selectedID != nil && !textOnly)),
               !query.tutorTrim.isEmpty else {
-            errorText = String(localized: "网页搜索只接受本次文字。请移除私人资料、圈选或未完成的回答。")
+            errorText = String(localized: "网页搜索只接受本次文字。请移除私人资料、圈选或未完成的回答。", table: "Assistant")
             return
         }
         guard let route = try? TutorRoute(account: account), let profile = route.personal,
               TutorRelayWeb.ready(profile) else {
-            errorText = String(localized: "这次没有发送。请检查搜索开关；若需用问题原文搜索，请在 AI 模型设置中允许。")
+            errorText = String(localized: "这次没有发送。请检查搜索开关；若需用问题原文搜索，请在 AI 模型设置中允许。", table: "Assistant")
             return
         }
         let sent = draft.forPublicLookup(intent).frozenForRetry(plan)
@@ -1569,7 +1569,7 @@ struct AssistantPanel: View {
         guard ready, request == nil, activeBook == library.current.id, activeWorkspace == library.workspace,
               draftID == boardID, !account.workspaceLocked else { return }
         guard draft.pages.isEmpty, draft.previousAnswer.isEmpty else {
-            errorText = String(localized: "联网查询不发送附件或历史。请移除资料后重试。"); return
+            errorText = String(localized: "联网查询不发送附件或历史。请移除资料后重试。", table: "Assistant"); return
         }
         let query = intent.query, outgoing = draft.forPublicLookup(intent).frozenForRetry(plan)
         let req: URLRequest
@@ -1596,8 +1596,8 @@ struct AssistantPanel: View {
                 catch {
                     try validate()
                     answer = choice == .apple
-                        ? String(localized: "Apple 本机模型未能完成讲解。仅列出公开摘录，未改用云端模型。")
-                        : String(localized: "当前模型未能完成讲解。仅列出公开摘录。")
+                        ? String(localized: "Apple 本机模型未能完成讲解。仅列出公开摘录，未改用云端模型。", table: "Assistant")
+                        : String(localized: "当前模型未能完成讲解。仅列出公开摘录。", table: "Assistant")
                 }
             }
             try validate()
@@ -1679,14 +1679,14 @@ struct AssistantPanel: View {
             if !requested.isEmpty && requested != attachmentNumbers {
                 let count = Documents.pageCount(item)
                 guard requested.allSatisfy({ $0 > 0 && $0 <= count }) else {
-                    errorText = String(localized: "指定的页码超出范围，请检查页码。")
+                    errorText = String(localized: "指定的页码超出范围，请检查页码。", table: "Assistant")
                     return
                 }
                 do {
                     pages = try Tutor.previews(item, pages: requested)
                     attachmentNumbers = requested
                     showingPages = true
-                    errorText = String(localized: "已按问题更新附件页码，核对后再发送。")
+                    errorText = String(localized: "已按问题更新附件页码，核对后再发送。", table: "Assistant")
                 } catch { errorText = error.localizedDescription }
                 return
             }
@@ -1695,7 +1695,7 @@ struct AssistantPanel: View {
         // A retry of an ordinary turn is never reclassified as public.
         let outgoing = draft.withoutWebSearch().frozenForRetry(sendPlan)
         if !fields.contains(.picture) && !outgoing.pages.isEmpty {
-            errorText = String(localized: "请关闭仅文字模式后再发送附件")
+            errorText = String(localized: "请关闭仅文字模式后再发送附件", table: "Assistant")
             return
         }
         let route: TutorRoute
@@ -1711,7 +1711,7 @@ struct AssistantPanel: View {
         guard connected == sendPlan.identity.target, route.scope == sendPlan.identity.scope,
               route.generation == sendPlan.identity.generation else {
             refreshDestination()
-            errorText = String(localized: "发送范围已变化。请查看当前范围后再发送。")
+            errorText = String(localized: "发送范围已变化。请查看当前范围后再发送。", table: "Assistant")
             return
         }
         guard delivery.begin(outgoing) else { return }
@@ -1839,7 +1839,7 @@ struct AssistantPanel: View {
                       catalog.excerpts.allSatisfy({ $0.hit(in: library.books) != nil }),
                       catalog.isCurrent(blocks()) else { throw CloudFailure.identity }
                 rounds += 1
-                guard rounds <= 5 else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
+                guard rounds <= 5 else { throw TutorError("资料已读取，请换一个问题或指定其他页。", table: "Assistant") }
                 status = drawingRequest ? "数学作图" : chosen == .plan ? "正在准备板书" : catalog.reads.isEmpty ? "思考中" : "正在查看资料"
                 var first: Int?
                 let summarize = collect && (QuestionIntake.problem(question) || selection != nil ||
@@ -1895,7 +1895,7 @@ struct AssistantPanel: View {
                 var staged: TutorDraft?
                 var output: BoardBlock?
                 if let value = reply.proposal {
-                    guard !answerFromReads else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
+                    guard !answerFromReads else { throw TutorError("资料已读取，请换一个问题或指定其他页。", table: "Assistant") }
                     // A provider (including plain JSON fallback) may return a tool we did not offer.
                     guard let kind = value["kind"] as? String, chosen.permits(kind) else { throw TutorError() }
                     switch kind {
@@ -1943,7 +1943,7 @@ struct AssistantPanel: View {
                         if !added {
                             if wantsTool && !retryTools { retryTools = true }
                             else if !wantsTool { answerFromReads = true }
-                            else { throw TutorError("资料已读取，请换一个问题或指定其他页。") }
+                            else { throw TutorError("资料已读取，请换一个问题或指定其他页。", table: "Assistant") }
                         }
                         partial = outgoing.previousAnswer
                         continue
@@ -1965,10 +1965,10 @@ struct AssistantPanel: View {
                 if reply.proposal == nil { answer = catalog.citedAnswer(answer, labels: labels) }
                 let marked = selection?.correction(in: answer)
                 if selection != nil { answer = TutorFocus.clean(answer) }
-                guard !answer.isEmpty else { throw TutorError("回答为空，请重试") }
+                guard !answer.isEmpty else { throw TutorError("回答为空，请重试", table: "Assistant") }
                 if reply.proposal == nil {
                     answer = outgoing.joined(answer)
-                    guard answer.utf16.count <= 64_000 else { throw TutorError("接口返回的内容过大。") }
+                    guard answer.utf16.count <= 64_000 else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
                 }
                 var diagram: TutorDiagram?
                 if let paths = reply.proposal?["diagram"] as? TutorJSON, output?.kind == .image {
@@ -2120,7 +2120,7 @@ private struct TutorAttachmentReview: View {
                                 let selected = parts.compactMap { Int($0) }
                                 guard !parts.isEmpty, Set(selected).count == parts.count,
                                       selected.allSatisfy({ (1...total).contains($0) }) else {
-                                    error = String(localized: "请检查页码")
+                                    error = String(localized: "请检查页码", table: "Assistant")
                                     return
                                 }
                                 do {

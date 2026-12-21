@@ -186,7 +186,7 @@ struct NotebookShortcutPreference: View {
         }, set: { enabled in
             access.setShared(enabled, book: book, workspace: workspace, library: library, account: account)
         }))
-        Text("开启后可在快捷指令中按标题选取本画板，不会共享正文。关闭后，原快捷指令将无法打开它。")
+        Text("开启后可在快捷指令中按标题选取本画板，不会共享正文。关闭后，原快捷指令将无法打开它。", tableName: "Library")
             .font(.footnote).foregroundStyle(.secondary)
     }
 }

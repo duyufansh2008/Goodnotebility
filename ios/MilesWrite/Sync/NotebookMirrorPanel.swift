@@ -75,7 +75,7 @@ private final class MirrorVisit: ObservableObject {
                     guard let scope, connected, let copy = staged else { throw CancellationError() }
                     try await mirror.confirm(copy.head, scope: scope, lease: lease)
                     try lease()
-                    let suffix = String(localized: "（设备间副本）")
+                    let suffix = String(localized: "（设备间副本）", table: "Backup")
                     try library.appendRemote(copy.board, title: String(copy.head.name.prefix(100 - suffix.count)) + suffix)
                     staged = nil
                     message = "已添加为新笔记，原笔记没有改变。"
@@ -106,9 +106,9 @@ struct NotebookMirrorPanel: View {
 
     var body: some View {
         SettingsCard {
-            Text("设备间传送").font(.headline)
+            Text("设备间传送", tableName: "Backup").font(.headline)
             if visit.connected {
-                Text("仅传送你点选的已保存笔记（最多 32 MB）。不会自动合并或覆盖笔记。")
+                Text("仅传送你点选的已保存笔记（最多 32 MB）。不会自动合并或覆盖笔记。", tableName: "Backup")
                     .font(.footnote).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 12) {
                     Button {
@@ -142,7 +142,7 @@ struct NotebookMirrorPanel: View {
                 }.disabled(visit.busy)
                 Button("断开本次连接") { visit.close() }
             } else {
-                Text("本次连接仅访问此工作空间的私人 iCloud。连接本身不会上传笔记，离开页面即断开。")
+                Text("本次连接仅访问此工作空间的私人 iCloud。连接本身不会上传笔记，离开页面即断开。", tableName: "Backup")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("连接本次设备间传送", systemImage: "icloud") {
                     visit.run(.connect, account: account, library: library)

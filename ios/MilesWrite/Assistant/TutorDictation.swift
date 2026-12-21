@@ -16,7 +16,7 @@ final class TutorDictation: ObservableObject {
     func begin(_ voice: RecordingSession, completion: @escaping (String) -> Void, failed: @escaping (String) -> Void) {
         guard !active else { return }
         guard !voice.locked, !voice.playing else {
-            failed(String(localized:"请先结束录音或播放。"))
+            failed(String(localized:"请先结束录音或播放。", table: "Assistant"))
             return
         }
         let id = UUID()
@@ -61,7 +61,7 @@ final class TutorDictation: ObservableObject {
                 guard self.token == id else { return }
                 let text = rows.map(\.display).joined(separator:" ").tutorTrim
                 cancel()
-                if !text.isEmpty { completion(text) } else { failed(String(localized:"没有识别到语音，请重试。")) }
+                if !text.isEmpty { completion(text) } else { failed(String(localized:"没有识别到语音，请重试。", table: "Assistant")) }
             } catch {
                 guard self.token == id else { return }
                 cancel()

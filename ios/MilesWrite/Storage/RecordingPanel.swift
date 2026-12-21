@@ -228,7 +228,7 @@ private struct RecordingDocument: View {
                 }
             }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 120)
         } message: {
-            Text("录音名称最多 120 个字符")
+            Text("录音名称最多 120 个字符", tableName: "Recording")
         }
         .onDisappear { cueLookup.reset(); if !voice.expanded { clean() } }
     }
@@ -254,7 +254,7 @@ private struct RecordingDocument: View {
                             voice.seek($0.location.x / width * note.duration)
                         })
                     }
-                }.accessibilityElement().accessibilityLabel("播放进度")
+                }.accessibilityElement().accessibilityLabel(Text("播放进度", tableName: "Recording"))
                 .accessibilityValue(Recording.clock(position))
                 .accessibilityAdjustableAction { voice.seek(voice.elapsed + ($0 == .increment ? 5 : -5)) }
             HStack {
@@ -280,7 +280,7 @@ private struct RecordingDocument: View {
             if !voice.busy.isEmpty || preparingExport {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(preparingExport ? String(localized: "正在导出…") : voice.busy).font(.caption)
+                    Text(preparingExport ? String(localized: "正在导出…", table: "Recording") : voice.busy).font(.caption)
                     if !voice.busy.isEmpty { Button("取消") { voice.cancelTask() } }
                 }
             }
@@ -300,9 +300,9 @@ private struct RecordingDocument: View {
         Button("标记重点") { voice.mark() }
         Button("查看书签") { voice.expanded = true; voice.tab = 2 }
         Button("笔记回放") { replay = true }.disabled(voice.note?.ink.isEmpty != false)
-        Button(voice.note?.locked == true ? String(localized: "解锁位置") : String(localized: "锁定位置")) { voice.update { $0.locked.toggle() } }
-        Button(voice.followInk ? String(localized: "关闭笔记回听") : String(localized: "开启笔记回听")) { voice.followInk.toggle() }
-        Button(voice.skipSilence ? String(localized: "保留静音") : String(localized: "跳过静音")) { voice.skipSilence.toggle() }
+        Button(voice.note?.locked == true ? String(localized: "解锁位置", table: "Recording") : String(localized: "锁定位置")) { voice.update { $0.locked.toggle() } }
+        Button(voice.followInk ? String(localized: "关闭笔记回听", table: "Recording") : String(localized: "开启笔记回听", table: "Recording")) { voice.followInk.toggle() }
+        Button(voice.skipSilence ? String(localized: "保留静音", table: "Recording") : String(localized: "跳过静音", table: "Recording")) { voice.skipSilence.toggle() }
         Button("继续录音") { voice.expanded = false; voice.begin(append: true) }.disabled(voice.locked)
         Button("裁剪或分割副本") { voice.pause(); rangeEditor = true }.disabled(voice.locked)
         Button("复制到画板") {
@@ -330,8 +330,8 @@ private struct RecordingDocument: View {
     private func document(_ note: Recording, at position: Double) -> some View {
         VStack(spacing: 6) {
             Picker("录音文档", selection: $voice.tab) {
-                Text("转写文稿").tag(0)
-                Text("AI 总结").tag(1)
+                Text("转写文稿", tableName: "Recording").tag(0)
+                Text("AI 总结", tableName: "Recording").tag(1)
                 Text("书签").tag(2)
             }.pickerStyle(.segmented)
             if voice.tab == 2 {
@@ -360,7 +360,7 @@ private struct RecordingDocument: View {
                     } else {
                         Button("发送文稿给 AI 助手提取重点") { voice.summarize(using: account) }
                             .buttonStyle(.borderedProminent)
-                        Text("只发送文稿。中断后再次提取，可继续已保存的进度。").font(.footnote).foregroundStyle(.secondary)
+                        Text("只发送文稿。中断后再次提取，可继续已保存的进度。", tableName: "Recording").font(.footnote).foregroundStyle(.secondary)
                         Button("仅在本机摘录") { voice.summarize(using: account, local: true) }
                             .buttonStyle(.bordered)
                     }
@@ -379,7 +379,7 @@ private struct RecordingDocument: View {
                             }
                             follow.toggle()
                         } label: {
-                            Text(follow ? String(localized: "跟随中") : String(localized: "跟随播放")).font(.caption.weight(.medium))
+                            Text(follow ? String(localized: "跟随中", table: "Recording") : String(localized: "跟随播放", table: "Recording")).font(.caption.weight(.medium))
                                 .frame(minWidth: 44, minHeight: 44)
                         }
                         .foregroundStyle(Color.accentColor)
@@ -387,7 +387,7 @@ private struct RecordingDocument: View {
                     }
                     if voice.tab == 0 && note.partial { Button("有新片段，重新转写全部") { requestText() }.font(.caption) }
                     if voice.tab == 1 {
-                        if !note.generated { Text("重点摘录").font(.caption).foregroundStyle(.secondary) }
+                        if !note.generated { Text("重点摘录", tableName: "Recording").font(.caption).foregroundStyle(.secondary) }
                         Menu("提取重点", systemImage: "text.badge.star") {
                             Button("发送文稿给 AI 助手提取重点") { voice.summarize(using: account) }
                             Button("重新发送文稿给 AI 助手提取重点") { voice.summarize(using: account, refresh: true) }
@@ -409,7 +409,7 @@ private struct RecordingDocument: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     if visible.isEmpty {
-                        Text("没有匹配的录音文字").font(.subheadline).foregroundStyle(.secondary)
+                        Text("没有匹配的录音文字", tableName: "Recording").font(.subheadline).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity).padding(.vertical, 10)
                     }
                     ForEach(visible) { row in
@@ -569,9 +569,9 @@ struct RecordButton: View {
         }
     }
     private var buttonLabel: Text {
-        if voice.capturing { return Text("结束录音") }
-        if voice.preparing { return Text("正在准备录音") }
-        return Text("开始录音")
+        if voice.capturing { return Text("结束录音", tableName: "Recording") }
+        if voice.preparing { return Text("正在准备录音", tableName: "Recording") }
+        return Text("开始录音", tableName: "Recording")
     }
 }
 
@@ -591,7 +591,7 @@ private struct InkReplay: View {
             VStack(spacing: 14) {
                 if let preview {
                     Image(uiImage: preview).resizable().scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("同步手写笔迹")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel(Text("同步手写笔迹", tableName: "Recording"))
                 } else {
                     ContentUnavailableView("当前时段暂无笔迹", systemImage: "pencil.line")
                 }
@@ -599,7 +599,7 @@ private struct InkReplay: View {
                     Text(row.display).font(.body).lineLimit(4)
                 }
                 Slider(value: Binding(get: { voice.displayElapsed }, set: { voice.seek($0) }), in: 0...note.duration)
-                    .accessibilityLabel("播放进度").accessibilityValue(Recording.clock(voice.displayElapsed))
+                    .accessibilityLabel(Text("播放进度", tableName: "Recording")).accessibilityValue(Recording.clock(voice.displayElapsed))
                 HStack(spacing: 12) {
                     Text(Recording.clock(voice.displayElapsed)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                     Button { voice.seek(voice.elapsed - 15) } label: { Image(systemName: "gobackward.15").frame(width: 44, height: 44) }

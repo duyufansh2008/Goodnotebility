@@ -163,13 +163,13 @@ struct TidySelection: View {
                 }.pickerStyle(.menu).font(.headline)
                 if let preview {
                     Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: .infinity)
-                        .accessibilityLabel(original ? Text("原始笔迹") : Text("整理预览"))
+                        .accessibilityLabel(original ? Text("原始笔迹") : Text("整理预览", tableName: "Canvas"))
                 } else { ProgressView().frame(maxHeight: .infinity) }
                 if mode != .arrows && mode != .geometry {
-                    Slider(value: $spacing, in: 0.2...2.5, step: 0.1).accessibilityLabel("间距")
+                    Slider(value: $spacing, in: 0.2...2.5, step: 0.1).accessibilityLabel(Text("间距", tableName: "Canvas"))
                 }
                 Toggle("查看原始笔迹", isOn: $original)
-                Text("只整理圈选笔迹，应用后可一次撤销。")
+                Text("只整理圈选笔迹，应用后可一次撤销。", tableName: "Canvas")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .padding(20).frame(maxWidth: 620)

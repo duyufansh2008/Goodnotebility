@@ -44,7 +44,7 @@ struct InkRecognition: View {
                 if let original {
                     Image(uiImage: original).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 90).background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                        .accessibilityLabel("原笔迹")
+                        .accessibilityLabel(Text("原笔迹", tableName: "Canvas"))
                 }
                 if prepared {
                     if candidates.count > 1 {
@@ -86,7 +86,7 @@ struct InkRecognition: View {
                                         Task(priority: LocalWorkScheduler.automaticIndexPriority()) {
                                             if InkOptions.enabled { await BoardSearchIndex.shared.warm(book) }
                                         }
-                                        status = String(localized: "已撤销校对")
+                                        status = String(localized: "已撤销校对", table: "Canvas")
                                     } catch { status = error.localizedDescription }
                                 }
                             }
@@ -150,9 +150,9 @@ struct InkRecognition: View {
             defer { saving = false }
             do {
                 undo = try await BoardSearchIndex.shared.correct(book, drawing: drawing, rect: rect, text: value, remember: remember)
-                status = String(localized: "已在本机修正，原稿不变")
+                status = String(localized: "已在本机修正，原稿不变", table: "Canvas")
             } catch SearchModelError.changed {
-                status = String(localized: "请保留原来的行数，或一次圈选一行。")
+                status = String(localized: "请保留原来的行数，或一次圈选一行。", table: "Canvas")
             } catch { status = error.localizedDescription }
         }
     }

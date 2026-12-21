@@ -115,7 +115,7 @@ struct GraphParser {
     private var depth = 0
     private var here: Character { i < tokens.count ? tokens[i] : "\0" }
     private var error: GraphError {
-        GraphError(String(format: NSLocalizedString("请检查第 %lld 个字符附近的数学符号。", comment: ""), Int64(i + 1)))
+        GraphError(String(format: NSLocalizedString("请检查第 %lld 个字符附近的数学符号。", tableName: "Canvas", comment: ""), Int64(i + 1)))
     }
     static func normalize(_ source: String) -> String {
         var s = source.lowercased().filter { !$0.isWhitespace && $0 != "$" }

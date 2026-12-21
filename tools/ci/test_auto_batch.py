@@ -228,6 +228,11 @@ class AutomaticTests(unittest.TestCase):
                 def run(args, **kwargs):
                     if args[0] == "git" or args[:2] == ["bash", "ci/source-revision.sh"]:
                         return real_run(args, **kwargs)
+                    if args == ["python3", "-B", "ios/ci/catalogs.py"]:
+                        stages.append("catalogs")
+                        self.assertTrue(kwargs["check"])
+                        self.assertEqual(kwargs["env"]["PR_BASE_SHA"], "c"*40)
+                        self.assertEqual(git("rev-parse", "HEAD"), sha)
                     if args[0] == "ios/ci/test.sh":
                         stages.append("xctest")
                         self.assertEqual(source_revision(), sha)
@@ -262,7 +267,7 @@ class AutomaticTests(unittest.TestCase):
                         with self.assertRaises(subprocess.CalledProcessError) as error:
                             auto_batch.run("c"*40, [item(1), item(2)])
                         self.assertEqual(error.exception.returncode, 1)
-                self.assertEqual(stages, ["pre_xctest", "xctest", "post_xctest", "pre_device", "verify"]
+                self.assertEqual(stages, ["catalogs", "pre_xctest", "xctest", "post_xctest", "pre_device", "verify"]
                                  + ([] if success else ["device_failed"]))
                 self.assertEqual(lock.read_text(), "fixture")
                 self.assertEqual(metadata.read_text(), "fixture")

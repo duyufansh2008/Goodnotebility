@@ -71,7 +71,7 @@ struct DocumentReader: View {
                     }
                 } else if source != nil {
                     ContentUnavailableView("此设备无法预览", systemImage: "doc.badge.ellipsis",
-                                           description: Text("可从右上角分享原文件。"))
+                                           description: Text("可从右上角分享原文件。", tableName: "Documents"))
                 } else {
                     ProgressView()
                 }
@@ -186,7 +186,7 @@ struct DocumentReader: View {
                 Button("取消", role: .cancel) {}
                 Button("导出") { exportPDF() }
             } message: {
-                Text("PDF 使用当前分页预览，排版和内容可能与原件不同。原文件和可编辑笔迹保留在画板中。")
+                Text("PDF 使用当前分页预览，排版和内容可能与原件不同。原文件和可编辑笔迹保留在画板中。", tableName: "Documents")
             }
             .task { await open() }
         }
@@ -225,7 +225,7 @@ struct DocumentReader: View {
                 .disabled(visiblePages.lowerBound == 0)
             Slider(value: Binding(get: { Double(block.page) }, set: { block.page = Int($0) }),
                    in: 0...Double(count - 1), step: 1)
-                .accessibilityLabel("页码")
+                .accessibilityLabel(Text("页码", tableName: "Documents"))
                 .accessibilityValue(Text("第 \(block.page + 1) 页，共 \(count) 页"))
             Group {
                 if visiblePages.count == 2 { Text("\(visiblePages.lowerBound + 1)–\(visiblePages.upperBound) / \(count)") }
@@ -715,9 +715,9 @@ enum ReaderMarkupCommitError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .stale, .write(.conflict):
-            String(localized: "笔记或讲义已经变化。批注未写入原件。")
+            String(localized: "笔记或讲义已经变化。批注未写入原件。", table: "Documents")
         case .write(.other):
-            String(localized: "批注还没保存。请点保存重试。")
+            String(localized: "批注还没保存。请点保存重试。", table: "Documents")
         case let .write(failure):
             failure.guidance
         }
@@ -1087,7 +1087,7 @@ struct BoardVideoPlayer: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(failed ? Text("重试") : Text("播放视频"))
+                .accessibilityLabel(failed ? Text("重试") : Text("播放视频", tableName: "Documents"))
             }
         }
         .task(id: loading) {
@@ -1200,10 +1200,10 @@ private struct DocumentNavigator: View {
         NavigationStack {
             VStack(spacing: 8) {
                 Picker("目录", selection: $filter) {
-                    Text("页码").tag(0)
+                    Text("页码", tableName: "Documents").tag(0)
                     Text("书签").tag(1)
                     Text("批注").tag(2)
-                    if block.chapterNames?.isEmpty == false { Text("章节").tag(3) }
+                    if block.chapterNames?.isEmpty == false { Text("章节", tableName: "Documents").tag(3) }
                 }.pickerStyle(.segmented).padding(.horizontal)
                 if searching { ProgressView() }
                 if indices.isEmpty && !searching {
@@ -1478,7 +1478,7 @@ struct ReferenceWindow: View {
             Text("只读快照").foregroundStyle(.secondary)
             if count > 1 {
                 Slider(value: selection, in: 0...Double(count - 1), step: 1)
-                    .accessibilityLabel("页码")
+                    .accessibilityLabel(Text("页码", tableName: "Documents"))
             }
             Text("\(page + 1) / \(count)").monospacedDigit()
         }.padding().background(.regularMaterial)

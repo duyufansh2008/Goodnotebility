@@ -1,0 +1,1521 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "不支持这个 Google Drive 备份格式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Google Drive backup format isn't supported."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支援這個 Google Drive 備份格式。"
+          }
+        }
+      }
+    },
+    "无法核验 Google Drive 备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Google Drive backup couldn’t be verified."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法驗證 Google Drive 備份。"
+          }
+        }
+      }
+    },
+    "另一台设备更新了此备份。请刷新后重试，原笔记已保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another device changed this backup. Refresh and retry. Your note was kept."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一部裝置更新了此備份。請重新整理後重試，原筆記已保留。"
+          }
+        }
+      }
+    },
+    "暂时无法连接 Google Drive，请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive isn’t available right now. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法連線至 Google Drive，請稍後再試。"
+          }
+        }
+      }
+    },
+    "此备份超过 16 MB。请改用「文件」保存可编辑备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This backup exceeds 16 MB. Save an editable backup to Files instead."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此備份超過 16 MB。請改用「檔案」儲存可編輯備份。"
+          }
+        }
+      }
+    },
+    "这些开关只控制 Google Drive 同步。要单独保存可编辑备份，请使用笔记中的文件菜单。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These options only control Google Drive sync. To save an editable backup separately, use the note’s file menu."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這些選項只控制 Google Drive 同步。若要個別儲存可編輯備份，請使用筆記中的檔案選單。"
+          }
+        }
+      }
+    },
+    "本机历史副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local history copies"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機歷史副本"
+          }
+        }
+      }
+    },
+    "选择一个时间点，检查后将副本存到「文件」的「我的 iPhone」或「我的 iPad」。不会修改书架或自动上传。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a time, then save the checked copy under On My iPhone or On My iPad in Files. Your shelf stays unchanged and nothing uploads automatically."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇一個時間點，檢查後將副本儲存至「檔案」的「我的 iPhone」或「我的 iPad」。不會修改書架或自動上傳。"
+          }
+        }
+      }
+    },
+    "未找到可供检查的本机历史。原文件已保留；不会猜测其他文件的归属。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No local history copies were found to check. Original files were kept; other files aren’t assigned to this workspace."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到可供檢查的本機歷史。原檔案已保留；不會猜測其他檔案的歸屬。"
+          }
+        }
+      }
+    },
+    "无法读取本机历史。请解锁设备后重试；原文件未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local history could not be read. Unlock the device and try again. Original files were not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取本機歷史。請解鎖裝置後重試；原檔案未改動。"
+          }
+        }
+      }
+    },
+    "副本未保存。原文件未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy was not saved. Original files were not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "副本未儲存。原檔案未改動。"
+          }
+        }
+      }
+    },
+    "这个版本不完整或不能独立打开。试试其他时间点，原文件未改动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This version is incomplete or cannot open on its own. Try another time. Original files were not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個版本不完整或不能獨立開啟。請試試其他時間點，原檔案未改動。"
+          }
+        }
+      }
+    },
+    "保存位置的笔迹预览": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ink at the saved position"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲存位置的筆跡預覽"
+          }
+        }
+      }
+    },
+    "版本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本"
+          }
+        }
+      }
+    },
+    "笔画": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strokes"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆畫"
+          }
+        }
+      }
+    },
+    "对象": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Objects"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "物件"
+          }
+        }
+      }
+    },
+    "所选版本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected version"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選版本"
+          }
+        }
+      }
+    },
+    "当前已保存": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last saved"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前已儲存"
+          }
+        }
+      }
+    },
+    "仅预览保存位置附近的内容。恢复会新建本机副本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview of the saved area. Restoring creates a new local copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅預覽儲存位置附近的內容。恢復會建立新的本機副本。"
+          }
+        }
+      }
+    },
+    "无法恢复 Google 登录，请检查网络或重新登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't restore Google sign-in. Check your connection or sign in again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法復原 Google 登入，請檢查網路或重新登入。"
+          }
+        }
+      }
+    },
+    "Google 登录未完成，请重试或使用网站授权登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google sign-in didn't finish. Try again or sign in through the website."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 登入未完成，請重試或使用網站授權登入。"
+          }
+        }
+      }
+    },
+    "断开连接会停止本机访问。要撤销 Google 授权，请前往 Google 账户。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnecting stops access on this device. Revoke permissions in your Google Account."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中斷連線會停止本機存取。若要撤銷 Google 授權，請前往 Google 帳戶。"
+          }
+        }
+      }
+    },
+    "自动保存": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autosave"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動儲存"
+          }
+        }
+      }
+    },
+    "编辑时约每 5 分钟保留一个版本，最多 12 个。手动和冲突版本单独保留。恢复后会新建副本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to 12 versions are saved about every 5 minutes while editing. Manual and conflict versions are kept separately. Restoring creates a copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "編輯時約每 5 分鐘保留一個版本，最多 12 個。手動和衝突版本單獨保留。復原後會新增副本。"
+          }
+        }
+      }
+    },
+    "从 Drive 恢复画板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recover a Board from Drive"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 Drive 復原畫板"
+          }
+        }
+      }
+    },
+    "云端版本会另存为新画板，并继续同步。原画板和历史版本保留在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Drive version becomes a new synced board. Your original board and its history stay on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端版本會另存為新畫板，並繼續同步。原畫板和歷史版本保留在此裝置。"
+          }
+        }
+      }
+    },
+    "账户操作": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account Actions"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳戶操作"
+          }
+        }
+      }
+    },
+    "使用系统浏览器登录 Google。登录后可分别开启画板和设置同步。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to Google in your browser to enable board and settings sync separately."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用系統瀏覽器登入 Google。登入後可分別開啟畫板和設定同步。"
+          }
+        }
+      }
+    },
+    "副本会加入账号书架并参与同步。游客原件保留在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copies join your account library and sync. Guest originals stay on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "副本會加入帳戶書架並參與同步。訪客原件保留在此裝置。"
+          }
+        }
+      }
+    },
+    "副本会加入本机账号书架。游客原件保留在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copies join your account library on this device. Guest originals stay here too."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "副本會加入此裝置的帳戶書架。訪客原件保留在此裝置。"
+          }
+        }
+      }
+    },
+    "复制并同步画板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy and Sync Boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製並同步畫板"
+          }
+        }
+      }
+    },
+    "云端已删除，本机原件已保留。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cloud board was deleted. The local original was kept."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端畫板已刪除，本機原件已保留。"
+          }
+        }
+      }
+    },
+    "正在连接…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在連線⋯"
+          }
+        }
+      }
+    },
+    "无法验证服务器响应": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t verify the server response."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法驗證伺服器回應"
+          }
+        }
+      }
+    },
+    "资料超过本机处理范围，请在网页中分批导出": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This content is too large for this device. Export it in smaller batches on the web."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "資料超出本機處理範圍，請在網頁分批匯出"
+          }
+        }
+      }
+    },
+    "账号已变更，请重新打开": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your account has changed. Please reopen this board."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳號已變更，請重新開啟"
+          }
+        }
+      }
+    },
+    "云端记录已变化，上传已暂停。请核对远端版本，本机编辑已保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cloud copy has changed. Uploads are paused. Review the remote version. Your local edits are safe."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雲端紀錄已變更，已暫停上傳。請核對遠端版本，本機編輯已保留。"
+          }
+        }
+      }
+    },
+    "Google Drive 暂不可用，请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive is temporarily unavailable. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 雲端硬碟暫時無法使用，請稍後再試。"
+          }
+        }
+      }
+    },
+    "此画板有无法安全对应的笔迹或文档。请另存本机副本，原云端画板不会被修改。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some strokes or documents couldn’t be matched safely. Save a local copy. The cloud board will stay unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分筆跡或文件無法安全對應。請另存本機副本，原雲端畫板不會被修改。"
+          }
+        }
+      }
+    },
+    "Google 授权未完成，请重新登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google authorization wasn’t completed. Please sign in again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 授權未完成，請重新登入"
+          }
+        }
+      }
+    },
+    "服务暂时不可用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Service temporarily unavailable"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服務暫時無法使用"
+          }
+        }
+      }
+    },
+    "无法打开登录窗口": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open the sign-in window."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法開啟登入視窗"
+          }
+        }
+      }
+    },
+    "请先保存当前画板，然后重试切换。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save this board before switching."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先儲存目前的畫板，然後再試著切換。"
+          }
+        }
+      }
+    },
+    "已另存到“我的画板”。打开新副本即可同步，原画板已保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to My Boards. Open the new copy to sync it. Your original board is still available."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已另存到「我的畫板」。開啟新副本即可同步，原畫板已保留。"
+          }
+        }
+      }
+    },
+    "等待同步": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to sync"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待同步"
+          }
+        }
+      }
+    },
+    "正在同步到 Drive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncing to Drive"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在同步到雲端硬碟"
+          }
+        }
+      }
+    },
+    "主页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Home"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "首頁"
+          }
+        }
+      }
+    },
+    "Google Drive 拒绝访问，请检查授权或可用空间。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive denied access. Check permissions and available storage."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 雲端硬碟拒絕存取，請檢查授權或可用空間。"
+          }
+        }
+      }
+    },
+    "Google Drive 请求失败，请检查授权、存储空间或网络连接": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive request failed. Check permissions, storage and your network connection."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 雲端硬碟要求失敗，請檢查授權、儲存空間或網路連線"
+          }
+        }
+      }
+    },
+    "上传中断，云端可能有未完成的副本。本机画板已保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload interrupted. There may be an incomplete cloud copy. Your local board is safe."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上傳中斷，雲端可能有未完成的副本。本機畫板已保留。"
+          }
+        }
+      }
+    },
+    "切换到游客画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to guest boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換至訪客畫板"
+          }
+        }
+      }
+    },
+    "另存并开启同步": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save a copy and turn on sync"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另存並啟用同步"
+          }
+        }
+      }
+    },
+    "画板空间切换暂停": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board switch paused"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已暫停切換畫板空間"
+          }
+        }
+      }
+    },
+    "未能保存原画板或读取目标目录。原有数据已保留，请检查设备空间和文件权限后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save the current board or open the destination folder. Your data is safe. Check storage and file permissions, then try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法儲存原畫板或讀取目標目錄。原有資料已保留，請檢查裝置空間和檔案權限後再試一次。"
+          }
+        }
+      }
+    },
+    "点按选择要复制到账号的游客画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select guest boards to copy to your account."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點一下以選擇要複製到帳號的訪客畫板"
+          }
+        }
+      }
+    },
+    "游客空间里还没有已保存的画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no saved guest boards yet."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "訪客空間中還沒有已儲存的畫板。"
+          }
+        }
+      }
+    },
+    "选择游客画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select guest boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選取訪客畫板"
+          }
+        }
+      }
+    },
+    "复制游客画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy guest boards"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製訪客畫板"
+          }
+        }
+      }
+    },
+    "确认复制，不上传": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy without uploading"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認複製，不上傳"
+          }
+        }
+      }
+    },
+    "请先保存并完成同步，再删除云端画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save the board and finish syncing before deleting the cloud copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先儲存畫板並完成同步，再刪除雲端畫板。"
+          }
+        }
+      }
+    },
+    "本机有新编辑，请先同步再删除。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync your latest local edits before deleting."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機有新的編輯，請先同步再刪除。"
+          }
+        }
+      }
+    },
+    "云端画板已移除。本机原件和历史版本已保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud board removed. Your local original and version history are safe."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移除雲端畫板。已保留本機原件和歷史版本。"
+          }
+        }
+      }
+    },
+    "无法确认云端删除结果。同步已关闭，本机原件已保留，请重新读取云端列表核对。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t confirm the cloud deletion. Sync is off and your local original is safe. Refresh the cloud list to check."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認雲端刪除結果。已關閉同步並保留本機原件，請重新載入雲端清單確認。"
+          }
+        }
+      }
+    },
+    "云端已删除，已停止同步。本机原件已保留，重新开启会创建新画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud board deleted and sync stopped. Your local original is safe. Turning sync back on creates a new board."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已刪除雲端畫板並停止同步。本機原件已保留，重新啟用會建立新畫板。"
+          }
+        }
+      }
+    },
+    "本机文件与当前编辑不一致，已暂停合并。请先保存本机版本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge paused because your edits differ from the local file. Save your local version first."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機檔案與目前的編輯不一致，已暫停合併。請先儲存本機版本。"
+          }
+        }
+      }
+    },
+    "已合并远端修改，原件可从历史版本恢复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud changes merged. You can restore the original from version history."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已合併雲端修改，可從歷史版本復原原件"
+          }
+        }
+      }
+    },
+    "请先完成同步，再删除云端画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish syncing before deleting the cloud board."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先完成同步，再刪除雲端畫板。"
+          }
+        }
+      }
+    },
+    "关闭面板后会重新核对两端改动。未冲突的内容自动合并，原版和包含远端冲突内容的副本都会保存在本机历史。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closing this panel checks both copies again. Nonconflicting edits merge automatically. Local history keeps the original and a copy containing the conflicting cloud edits."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉面板後會重新核對兩端變更。沒有衝突的內容會自動合併，本機歷史版本會保留原件和包含雲端衝突內容的副本。"
+          }
+        }
+      }
+    },
+    "含远端冲突项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With conflicting cloud edits"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含雲端衝突項目"
+          }
+        }
+      }
+    },
+    "自动合并前": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before automatic merge"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動合併前"
+          }
+        }
+      }
+    },
+    "解决冲突前": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before conflict resolution"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解決衝突前"
+          }
+        }
+      }
+    },
+    "云端删除前": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Before cloud deletion"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除雲端版本前"
+          }
+        }
+      }
+    },
+    "手动保存": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved manually"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動儲存"
+          }
+        }
+      }
+    },
+    "同步已暂停，点按重试可继续。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync paused. Tap Retry to continue."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步已暫停，點按重試可繼續。"
+          }
+        }
+      }
+    },
+    "Google Drive 授权失效，请重新登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive access expired. Sign in again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive 授權失效，請重新登錄。"
+          }
+        }
+      }
+    },
+    "正在验证 Drive 授权…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking Drive access…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在驗證 Drive 授權…"
+          }
+        }
+      }
+    },
+    "操作已取消。本机画板已保留，已上传的部分请在 Drive 中核对。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canceled. Your local board is safe. Check Drive for any items already uploaded."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作已取消。本機畫板已保留，已上傳的部分請在 Drive 中核對。"
+          }
+        }
+      }
+    },
+    "连接超时，请检查网络后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection timed out. Check your network and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連接超時，請檢查網絡後重試。"
+          }
+        }
+      }
+    },
+    "正在检查 Drive 更改…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking Drive for changes…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查 Drive 更改…"
+          }
+        }
+      }
+    },
+    "Apple 登录已失效，已返回访客。笔记仍在本机。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Apple sign-in is no longer valid. You are in guest mode. Your notes remain on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入已失效，已返回訪客。筆記仍在本機。"
+          }
+        }
+      }
+    },
+    "暂时无法验证 Apple 登录，已返回访客。笔记仍在本机；联网后可重新登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in could not be verified right now. You are in guest mode. Your notes remain on this device; sign in again when online."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法驗證 Apple 登入，已返回訪客。筆記仍在本機；連線後可重新登入。"
+          }
+        }
+      }
+    },
+    "账户已删除，但这台设备未能移除关联的本机模型密钥。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account deleted, but the linked model API key could not be removed from this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳戶已刪除，但這部裝置未能移除相關的本機模型密鑰。"
+          }
+        }
+      }
+    },
+    "删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After deletion, Apple sign-in cannot recover this workspace. Export notes you want to keep first. Files in iCloud and Google Drive are not deleted."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除後無法透過 Apple 登入取回此空間。請先輸出要保留的筆記。此操作不會刪除 iCloud 或 Google 雲端硬碟中的檔案。"
+          }
+        }
+      }
+    },
+    "Apple 登录账户已删除，Apple 授权已提交撤销。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your sign-in account was deleted. Apple authorization has been queued for revocation."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入帳戶已刪除，Apple 授權已提交撤銷。"
+          }
+        }
+      }
+    },
+    "Apple 登录暂不可用，请重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in is unavailable. Please try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入暫不可用，請重試。"
+          }
+        }
+      }
+    },
+    "Apple 登录只打开独立的本机笔记空间，不会开启 iCloud 备份。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple sign-in opens a separate notebook space on this device. It does not turn on iCloud backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 登入只會開啟獨立的本機筆記空間，不會開啟 iCloud 備份。"
+          }
+        }
+      }
+    },
+    "开启时会使用 Google 登录。游客笔记不会自动上传。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turning this on uses Google sign-in. Guest notes aren’t automatically uploaded."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟時會使用 Google 登入。訪客筆記不會自動上載。"
+          }
+        }
+      }
+    },
+    "删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove your server sessions and stored Google authorizations. Notes on this device and in Google Drive are kept. You will be signed out and must verify the current Google account."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除你的伺服器登入階段及已儲存的 Google 授權。不會刪除本機或 Google 雲端硬碟的筆記。你將登出，並須重新驗證目前的 Google 帳戶。"
+          }
+        }
+      }
+    },
+    "服务端账户数据已删除。本机和 Google Drive 的笔记未删除。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server account data was deleted. Notes on this device and in Google Drive were kept."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "伺服器帳戶資料已刪除。本機和 Google 雲端硬碟的筆記已保留。"
+          }
+        }
+      }
+    },
+    "内容未同步到 Drive · ": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Content not synced to Drive · "
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "內容未同步到 Drive · "
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -15,7 +15,7 @@ struct TutorStyle: View {
             Form {
                 Section("本笔记的学习目标") {
                     TextField("课程、考试范围或希望重点讲解的内容",text:$style.course,axis:.vertical).lineLimit(2...6)
-                    Text("开启个人记忆时随提问发送，最多 400 字。").font(.caption).foregroundStyle(.secondary)
+                    Text("开启个人记忆时随提问发送，最多 400 字。", tableName: "Assistant").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("批注颜色") {
                     HStack {
@@ -31,7 +31,7 @@ struct TutorStyle: View {
                     }
                 }
                 Section("我的手写样本") {
-                    Text("用套索圈选一个字符，输入对应文字后保存。样本只在本机使用。").font(.footnote)
+                    Text("用套索圈选一个字符，输入对应文字后保存。样本只在本机使用。", tableName: "Assistant").font(.footnote)
                     if let selection {
                         HStack {
                             TextField("单个字符",text:$sample)

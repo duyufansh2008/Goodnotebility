@@ -41,7 +41,7 @@ enum GraphTutor {
         prompt: String, history: [[String: String]], explain: Bool
     ) async throws -> String {
         let route = try TutorRoute(account: account)
-        guard prompt.utf16.count <= 2000 else { throw TutorError("请缩短作图要求后重试。") }
+        guard prompt.utf16.count <= 2000 else { throw TutorError("请缩短作图要求后重试。", table: "Canvas") }
         var body: TutorJSON = [
             "question": prompt, "nativeTutor": 2, "intent": explain ? "explain" : "graph",
             "language": Tutor.language, "history": Array(history.suffix(6)), "protocol": "chatkit",
@@ -53,7 +53,7 @@ enum GraphTutor {
         try route.check(account)
         if !explain, let spec = reply.proposal?["graph"] as? String { return spec }
         if !explain, reply.proposal == nil, let exact = literal(prompt) { return exact }
-        guard reply.proposal == nil else { throw TutorError("请重试，助教未返回可编辑图形。") }
+        guard reply.proposal == nil else { throw TutorError("请重试，助教未返回可编辑图形。", table: "Canvas") }
         return reply.answer
     }
 }
@@ -160,12 +160,12 @@ private struct SketchReview: View {
         } footer: {
             VStack(alignment: .leading, spacing: 5) {
                 if mode == .trace {
-                    Text("沿笔画等距描点。采用后可用「调整」逐点拖动。")
+                    Text("沿笔画等距描点。采用后可用「调整」逐点拖动。", tableName: "Canvas")
                 } else {
-                    Text("默认整理全部草图。自动拉直线条，拟合抛物线、圆和椭圆。点「整理范围」可单独处理一笔。")
+                    Text("默认整理全部草图。自动拉直线条，拟合抛物线、圆和椭圆。点「整理范围」可单独处理一笔。", tableName: "Canvas")
                 }
-                if fromLasso { Text("圈选笔迹按等比放入新坐标系，刻度为估计值。画板原稿不变。") }
-                Text("仅在本机处理。原稿保留在「图层」中，可随时显示或撤销。")
+                if fromLasso { Text("圈选笔迹按等比放入新坐标系，刻度为估计值。画板原稿不变。", tableName: "Canvas") }
+                Text("仅在本机处理。原稿保留在「图层」中，可随时显示或撤销。", tableName: "Canvas")
             }
         }
         .onAppear { refresh() }
@@ -181,13 +181,13 @@ private struct SketchReview: View {
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if let center = fit.center, let radii = fit.radii {
                 HStack {
-                    Text("中心")
+                    Text("中心", tableName: "Canvas")
                     Text(verbatim: center.label)
                     if fit.shape == .circle {
-                        Text("半径")
+                        Text("半径", tableName: "Canvas")
                         Text(verbatim: graphNumber(radii.x))
                     } else {
-                        Text("半轴")
+                        Text("半轴", tableName: "Canvas")
                         Text(verbatim: radii.label)
                     }
                 }.font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
@@ -269,13 +269,13 @@ struct GraphTutorSheet: View {
                 }
             } else {
                 Button("仅在本机生成预览", systemImage:"iphone") { offline() }
-                Text("只处理上面的文字，不发送图片或对话。支持的设备可用系统语言模型。")
+                Text("只处理上面的文字，不发送图片或对话。支持的设备可用系统语言模型。", tableName: "Canvas")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("发送并生成可编辑预览", systemImage: "wand.and.stars") { send(false) }
                 Button("只讲解这张图", systemImage: "text.bubble") { send(true) }
             }
         } footer: {
-            Text("发送时仅向当前助教提供问题、本次对话、图形数据及勾选的图片。草图刻度可能是估计值，请核对。")
+            Text("发送时仅向当前助教提供问题、本次对话、图形数据及勾选的图片。草图刻度可能是估计值，请核对。", tableName: "Canvas")
         }
         if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red) }
         if let candidate {
@@ -312,7 +312,7 @@ struct GraphTutorSheet: View {
                 try Task.checkCancellation()
                 guard job == key else { return }
                 candidate = next
-                explanation = String(localized:"本机生成，未发送到云端。请核对公式后再采用。")
+                explanation = String(localized:"本机生成，未发送到云端。请核对公式后再采用。", table: "Canvas")
             } catch is CancellationError {} catch { if key == job { self.error = error.localizedDescription } }
         }
     }
@@ -327,7 +327,7 @@ struct GraphTutorSheet: View {
         key = job
         let cleanup = !explain && prompt.tutorTrim.isEmpty && candidate == nil
         let question = prompt.tutorTrim.isEmpty
-            ? (explain ? String(localized: "只讲解这张图") : String(localized: "根据整张草图的意图作图。把直线画直、抛物线画成标准抛物线，圆和椭圆用方程表示。保留标注、端点和交点，按原图判断其他形状。"))
+            ? (explain ? String(localized: "只讲解这张图") : String(localized: "根据整张草图的意图作图。把直线画直、抛物线画成标准抛物线，圆和椭圆用方程表示。保留标注、端点和交点，按原图判断其他形状。", table: "Canvas"))
             : prompt.tutorTrim
         let picture = showImage ? image : nil
         let input: MathGraph

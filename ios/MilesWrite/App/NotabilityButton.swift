@@ -55,7 +55,7 @@ struct NotabilityButton: View {
         }
         guard let grant = authorized,
               account.notability, account.subject == owner, grant.subject == owner else {
-            throw CloudFailure.service(String(localized: "请使用当前 Google 账号授权读取 Drive 文件夹。"))
+            throw CloudFailure.service(String(localized: "请使用当前 Google 账号授权读取 Drive 文件夹。", table: "Documents"))
         }
         return CloudDrive(account: account, grant: grant, generation: account.generation, interactive: false, notes: true)
     }
@@ -64,10 +64,10 @@ struct NotabilityButton: View {
     private func sync(drive: CloudDrive, folder: String) async throws {
         var drive = drive
         let grant = drive.grant
-        account.driveProgress(String(localized: "正在检查 Google Drive 中的 Notability 备份…"))
+        account.driveProgress(String(localized: "正在检查 Google Drive 中的 Notability 备份…", table: "Documents"))
         let files = try await drive.backups(in: folder)
         if files.isEmpty {
-            status = String(localized: "所选文件夹及其子文件夹中没有 PDF 或 .note 备份")
+            status = String(localized: "所选文件夹及其子文件夹中没有 PDF 或 .note 备份", table: "Documents")
             return
         }
         var imported = 0, skipped = 0, errors = [String]()
@@ -77,7 +77,7 @@ struct NotabilityButton: View {
             guard let version = file.sha256Checksum ?? file.modifiedTime else { errors.append(file.name); continue }
             let source = file.id + ":" + version
             if library.books.contains(where: { $0.notabilitySource == source }) { skipped += 1; continue }
-            account.driveProgress(String(format: String(localized: "正在导入 %lld/%lld · %@"), index+1, files.count, file.name))
+            account.driveProgress(String(format: String(localized: "正在导入 %lld/%lld · %@", table: "Documents"), index+1, files.count, file.name))
             do {
                 drive = try await drive.refreshedForImport()
                 let board = try await drive.downloadNote(file)
@@ -89,9 +89,9 @@ struct NotabilityButton: View {
             catch CloudFailure.identity { throw CloudFailure.identity }
             catch { errors.append(file.name) }
         }
-        status = String(format: String(localized: "已导入 %lld 份，跳过 %lld 份，失败 %lld 份"), imported, skipped, errors.count)
+        status = String(format: String(localized: "已导入 %lld 份，跳过 %lld 份，失败 %lld 份", table: "Documents"), imported, skipped, errors.count)
         if !errors.isEmpty {
-            status += " · " + errors.prefix(3).joined(separator: "、") + " · " + String(localized: "请检查文件大小或尝试 PDF 备份")
+            status += " · " + errors.prefix(3).joined(separator: "、") + " · " + String(localized: "请检查文件大小或尝试 PDF 备份", table: "Documents")
         }
     }
 }
@@ -122,7 +122,7 @@ private struct DriveFolderPicker: View {
                         Text(error)
                         Button("重试") { retry += 1 }
                     } else if folders.isEmpty {
-                        Text("没有子文件夹").foregroundStyle(.secondary)
+                        Text("没有子文件夹", tableName: "Documents").foregroundStyle(.secondary)
                     } else {
                         ForEach(folders) { folder in
                             Button { path.append(folder) } label: {
@@ -135,9 +135,9 @@ private struct DriveFolderPicker: View {
                         }
                     }
                 } header: {
-                    Text(path.last?.name ?? String(localized: "我的云端硬盘")).textCase(nil)
+                    Text(path.last?.name ?? String(localized: "我的云端硬盘", table: "Documents")).textCase(nil)
                 } footer: {
-                    Text("打开 Notability 备份所在的文件夹。导入范围包括子文件夹中的 PDF 和 .note 文件。")
+                    Text("打开 Notability 备份所在的文件夹。导入范围包括子文件夹中的 PDF 和 .note 文件。", tableName: "Documents")
                 }
             }
             .navigationTitle("Google Drive")

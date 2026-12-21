@@ -1,0 +1,529 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "尚未记录解答": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No work recorded yet"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未記錄解答"
+          }
+        }
+      }
+    },
+    "暂无明确错因": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No definite mistake recorded"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫無明確錯因"
+          }
+        }
+      }
+    },
+    "手写原稿": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original handwriting"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫原稿"
+          }
+        }
+      }
+    },
+    "原题附件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Problem attachment"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原題附件"
+          }
+        }
+      }
+    },
+    "作答时的画面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canvas at the time of answering"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作答時的畫面"
+          }
+        }
+      }
+    },
+    "草稿太大，无法保存在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft is too large to save on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿過大，無法儲存在此裝置。"
+          }
+        }
+      }
+    },
+    "题目已更改。请回到题目本重新打开。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The question has changed. Reopen it from the question book."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "題目已變更。請回到題目本重新開啟。"
+          }
+        }
+      }
+    },
+    "草稿已保存在本机。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft saved on this device."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿已儲存在此裝置。"
+          }
+        }
+      }
+    },
+    "评分已保存，但暂时无法刷新列表。请重新打开后查看。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The rating was saved, but the list couldn’t refresh. Reopen it to view the rating."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "評分已儲存，但暫時無法重新整理清單。請重新開啟後查看。"
+          }
+        }
+      }
+    },
+    "尚未填写答案": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No answer yet"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未填寫答案"
+          }
+        }
+      }
+    },
+    "题目本未能读写，请检查可用空间后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t access Question Book. Check available storage and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "題目本未能讀寫，請檢查可用空間後重試。"
+          }
+        }
+      }
+    },
+    "逐行核对我的解法。只讲第一处错误，有错时用「原题」「知识点」「错因」「订正」分行简述。看不清时先问我，不要猜。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check my work line by line. Explain only the first error. If there is one, use separate lines for Problem, Topic, Error and Correction. Ask if anything is unclear."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "逐行核對我的解法。只講第一處錯誤，有錯時用「原題」「知識點」「錯因」「訂正」分行簡述。看不清時先問我，不要猜。"
+          }
+        }
+      }
+    },
+    "只给一个相关知识点，不透露解法或答案。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Give me one relevant concept without revealing the method or answer."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只給一個相關知識點，不透露解法或答案。"
+          }
+        }
+      }
+    },
+    "只提示我下一步怎么做，先不揭晓答案。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Give me just the next step without revealing the answer."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只提示我下一步怎麼做，先不揭曉答案。"
+          }
+        }
+      }
+    },
+    "从我的解法继续，逐步讲完，再给出答案。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue from my work, explain each remaining step, then give the answer."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從我的解法繼續，逐步講完，再給出答案。"
+          }
+        }
+      }
+    },
+    "这是我订正后的笔迹。先检查上一次指出的问题是否解决。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is my revised work. First check whether I resolved the previous issue. "
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這是我訂正後的筆跡。先檢查上一次指出的問題是否解決。"
+          }
+        }
+      }
+    },
+    "请缩短公式并移除敏感信息。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shorten the formula and remove sensitive information."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請縮短公式並移除敏感信息。"
+          }
+        }
+      }
+    },
+    "请检查负号、分数线和上下标。确认后随圈选内容一起发送。清空公式可取消附带。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check signs, fractions, superscripts and subscripts. The formula will accompany the selection. Clear it to omit the formula."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查負號、分數線和上下標。確認後隨圈選內容一起發送。清空公式可取消附帶。"
+          }
+        }
+      }
+    },
+    "请让原圈选区域完整显示在画板内，或重新圈选。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the full selection on the canvas or select it again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請讓原圈選區域完整顯示在畫板內，或重新圈選。"
+          }
+        }
+      }
+    },
+    "仅发送预览中的内容。调整边缘以排除其他题目。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only this crop will be used. Adjust the edges to leave out other questions."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅發送預覽中的內容。調整邊緣以排除其他題目。"
+          }
+        }
+      }
+    },
+    "请根据下面的知识点和原题设计一道难度相近的变式题。先出题，等我作答后再讲解。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a similar practice problem at the same difficulty using the topic and problem below. Wait for my attempt before explaining."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請根據下面的知識點和原題設計一道難度相近的變式題。先出題，等我作答後再講解。"
+          }
+        }
+      }
+    },
+    "这道题已保存或已更改，请重新打开错题本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This question has already been saved or changed. Reopen your review notebook."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這道題已保存或已更改，請重新打開錯題本。"
+          }
+        }
+      }
+    },
+    "请精简题目或清理旧卡片。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shorten the question or remove old cards."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請精簡題目或清理舊卡片。"
+          }
+        }
+      }
+    },
+    "图片过大，请取消保存预览。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The image is too large. Turn off the selection preview."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片過大，請取消保存預覽。"
+          }
+        }
+      }
+    },
+    "从助教回答的更多菜单添加错题或复习卡。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add questions or cards from the More menu on a tutor answer."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從助教回答的更多菜單添加錯題或複習卡。"
+          }
+        }
+      }
+    },
+    "仅保存在当前用户的本机错题本。复习时会先隐藏订正和答案。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved only in your local review notebook. Answers and corrections stay hidden until you reveal them."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅保存在當前用戶的本機錯題本。複習時會先隱藏訂正和答案。"
+          }
+        }
+      }
+    },
+    "先写下你的解答": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try answering first"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先寫下你的解答"
+          }
+        }
+      }
+    },
+    "只将题目和知识点填入助教输入框，由你确认发送。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the question and topic are added to your draft. You choose when to send it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只將題目和知識點填入助教輸入框，由你確認發送。"
+          }
+        }
+      }
+    },
+    "发送画面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image to send"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送畫面"
+          }
+        }
+      }
+    },
+    "请逐步讲解圈选内容": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Explain the selected work step by step."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請逐步講解圈選內容"
+          }
+        }
+      }
+    },
+    "根据圈选内容出一道可交互的练习题": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create an interactive exercise based on the selected work."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根據圈選內容出一道可互動的練習題"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

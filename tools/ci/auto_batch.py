@@ -206,6 +206,8 @@ def run(base, selected, *, backlog=None):
         summary(f"验证 {group}，临时提交 {sha}，源码树 {tree}。")
         subprocess.run(["python3", "-B", "tools/ci/changelog.py", "check"], check=True)
         subprocess.run(["python3", "-B", "ios/ci/check-test-plans.py"], check=True)
+        # A move and a new lookup can pass alone but disagree in the combined tree.
+        subprocess.run(["python3", "-B", "ios/ci/catalogs.py"], check=True, env=dict(os.environ, PR_BASE_SHA=base))
         if backlog:
             sources = [p for m in selected for p in m["paths"] if p.endswith(".swift")]
             subprocess.run(["xcrun", "swiftc", "-frontend", "-parse", *sources], timeout=120, check=True)

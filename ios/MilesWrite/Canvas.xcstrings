@@ -1,0 +1,1179 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "页面操作未完成，请确认当前页后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page action didn’t finish. Check the page and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "頁面操作未完成，請確認目前頁面後重試。"
+          }
+        }
+      }
+    },
+    "用手指写字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write with a Finger"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用手指書寫"
+          }
+        }
+      }
+    },
+    "原笔迹": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original handwriting"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原筆跡"
+          }
+        }
+      }
+    },
+    "已撤销校对": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correction undone"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已復原校對"
+          }
+        }
+      }
+    },
+    "已在本机修正，原稿不变": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved locally. Your handwriting is unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在本機修正，原稿不變"
+          }
+        }
+      }
+    },
+    "请保留原来的行数，或一次圈选一行。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the original line count or select one line at a time."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請保留原來的行數，或一次圈選一行。"
+          }
+        }
+      }
+    },
+    "请对照原稿确认分式、根号范围和上下标。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check fractions, radicals, superscripts and subscripts against the original."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請對照原稿確認分式、根號範圍及上下標。"
+          }
+        }
+      }
+    },
+    "新笔迹颜色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New stroke color"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新筆跡顏色"
+          }
+        }
+      }
+    },
+    "手写内容已修改，请重新识别或直接编辑下方公式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handwriting changed. Recognize it again or edit the equation below."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫內容已修改，請重新辨識或直接編輯下方公式。"
+          }
+        }
+      }
+    },
+    "开启": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟"
+          }
+        }
+      }
+    },
+    "沿笔画等距描点。采用后可用「调整」逐点拖动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sample at equal distances along each stroke. After applying, drag individual points with Adjust."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沿筆畫等距描點。採用後可用「調整」逐點拖動。"
+          }
+        }
+      }
+    },
+    "默认整理全部草图。自动拉直线条，拟合抛物线、圆和椭圆。点「整理范围」可单独处理一笔。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Straighten lines and fit parabolas, circles and ellipses across the sketch. Select a single stroke to process it separately."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設整理全部草圖。自動拉直線條，擬合拋物線、圓和橢圓。點「整理範圍」可單獨處理一筆。"
+          }
+        }
+      }
+    },
+    "圈选笔迹按等比放入新坐标系，刻度为估计值。画板原稿不变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lassoed strokes are scaled uniformly to a new grid with estimated units. Board ink is unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圈選筆跡按等比放入新座標系，刻度為估計值。畫板原稿不變。"
+          }
+        }
+      }
+    },
+    "仅在本机处理。原稿保留在「图层」中，可随时显示或撤销。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processed on this device. Reveal the original in Layers or undo the change."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅在本機處理。原稿保留在「圖層」中，可隨時顯示或復原。"
+          }
+        }
+      }
+    },
+    "中心": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Center"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中心"
+          }
+        }
+      }
+    },
+    "半径": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Radius"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "半徑"
+          }
+        }
+      }
+    },
+    "半轴": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Semi-axes"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "半軸"
+          }
+        }
+      }
+    },
+    "三点共线": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The three points are collinear"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "三點共線"
+          }
+        }
+      }
+    },
+    "自动求交最多取前 8 条、显示 24 点。可在分析中指定两条。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto mode checks the first 8 curves and shows up to 24 intersections. Choose a pair in Analysis."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動求交最多取前 8 條、顯示 24 點。可在分析中指定兩條。"
+          }
+        }
+      }
+    },
+    "选择关于 x 的三次或以下多项式，查看导数、极值和定积分。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a polynomial in x of degree 3 or less to see its derivative, extrema and definite integral."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇關於 x 的三次或以下多項式，查看導數、極值和定積分。"
+          }
+        }
+      }
+    },
+    "请检查线性供需关系、交易区间和税额。当前没有有效的正交易量。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the linear supply and demand curves, the trading range and tax. No positive trade quantity is available."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查線性供需關係、交易區間和稅額。目前沒有有效的正交易量。"
+          }
+        }
+      }
+    },
+    "区间内没有严格极值点": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No strict extrema in this interval"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "區間內沒有嚴格極值點"
+          }
+        }
+      }
+    },
+    "极小值点": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local minimum"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "極小值點"
+          }
+        }
+      }
+    },
+    "极大值点": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local maximum"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "極大值點"
+          }
+        }
+      }
+    },
+    "积分区间须在定义域内。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stay within the domain of the function."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "積分區間須在定義域內。"
+          }
+        }
+      }
+    },
+    "只处理上面的文字，不发送图片或对话。支持的设备可用系统语言模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the text above is used. Photos and conversations stay out of the request. Supported devices can use the system language model."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只處理上面的文字，不傳送圖片或對話。支援的裝置可用系統語言模型。"
+          }
+        }
+      }
+    },
+    "本机生成，未发送到云端。请核对公式后再采用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created on this device. Nothing was sent to the cloud. Review the equations before applying."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機生成，未傳送到雲端。請覈對公式後再採用。"
+          }
+        }
+      }
+    },
+    "未提供可核对的结构化数值": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No structured values to verify"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未提供可覈對的結構化數值"
+          }
+        }
+      }
+    },
+    "本机核对": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device verification"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機覈對"
+          }
+        }
+      }
+    },
+    "无法核实": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to verify"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法覈實"
+          }
+        }
+      }
+    },
+    "交点不一致": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Intersection mismatch"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交點不一致"
+          }
+        }
+      }
+    },
+    "请缩短作图要求后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shorten the graph request and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請縮短作圖要求後重試。"
+          }
+        }
+      }
+    },
+    "公式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Formula"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式"
+          }
+        }
+      }
+    },
+    "公式作图": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plot an equation"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式作圖"
+          }
+        }
+      }
+    },
+    "原图已更改，请重新打开。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original has changed. Reopen the graph."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原圖已更改，請重新開啟。"
+          }
+        }
+      }
+    },
+    "发送时仅向当前助教提供问题、本次对话、图形数据及勾选的图片。草图刻度可能是估计值，请核对。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only your request, this conversation, graph data and selected image go to the current tutor. Check any estimated scale."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "傳送時僅向當前助教提供問題、本次對話、圖形資料及勾選的圖片。草圖刻度可能是估計值，請核對。"
+          }
+        }
+      }
+    },
+    "在纸上斜拖，拉出坐标系": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag diagonally to create axes"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在紙上斜拖，拉出座標系"
+          }
+        }
+      }
+    },
+    "拖入坐标系": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag to graph"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖入座標系"
+          }
+        }
+      }
+    },
+    "根据整张草图的意图作图。把直线画直、抛物线画成标准抛物线，圆和椭圆用方程表示。保留标注、端点和交点，按原图判断其他形状。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Infer the intended shapes from the whole sketch. Straighten lines, fit parabolas and use equations for circles and ellipses. Preserve labels, endpoints and intersections. Follow the sketch for other shapes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "根據整張草圖的意圖作圖。把直線畫直、拋物線畫成標準拋物線，圓和橢圓用方程表示。保留標註、端點和交點，按原圖判斷其他形狀。"
+          }
+        }
+      }
+    },
+    "斜率未确定": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slope unavailable"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "斜率未確定"
+          }
+        }
+      }
+    },
+    "显示或隐藏": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show or hide"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示或隱藏"
+          }
+        }
+      }
+    },
+    "移动图框": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move graph"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動圖框"
+          }
+        }
+      }
+    },
+    "编辑图层": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit layer"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "編輯圖層"
+          }
+        }
+      }
+    },
+    "请先选择函数图层。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a function layer first."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先選擇函式圖層。"
+          }
+        }
+      }
+    },
+    "请核对公式，识别有误时可以直接修改。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the equation. You can correct the result directly."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請核對公式，識別有誤時可以直接修改。"
+          }
+        }
+      }
+    },
+    "请核对负号、分数与上下标。支持参数 a、b、c、k、m、n、h。可在图层中设置分段区间。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check signs, fractions and exponents. Use a, b, c, k, m, n or h as parameters. Set intervals per layer."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請核對負號、分數與上下標。支援引數 a、b、c、k、m、n、h。可在圖層中設定分段區間。"
+          }
+        }
+      }
+    },
+    "请检查公式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the equation."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查公式。"
+          }
+        }
+      }
+    },
+    "请检查区间。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the interval."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查區間。"
+          }
+        }
+      }
+    },
+    "请检查控制点。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the control points."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查控制點。"
+          }
+        }
+      }
+    },
+    "请检查第 %lld 个字符附近的数学符号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the notation near character %lld."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查第 %lld 個字元附近的數學符號。"
+          }
+        }
+      }
+    },
+    "请检查范围、刻度和参数。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the range, tick intervals and parameters."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查範圍、刻度和引數。"
+          }
+        }
+      }
+    },
+    "请输入数字或分数。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a number or fraction."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請輸入數字或分數。"
+          }
+        }
+      }
+    },
+    "请重试，助教未返回可编辑图形。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The tutor did not return an editable graph. Try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請重試，助教未返回可編輯圖形。"
+          }
+        }
+      }
+    },
+    "调整图框大小": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resize graph"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "調整圖框大小"
+          }
+        }
+      }
+    },
+    "先定顶点，再点曲线上另一点": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Place the vertex, then another point"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先定頂點，再點曲線上另一點"
+          }
+        }
+      }
+    },
+    "沿曲线滑动查看坐标": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slide along a curve to trace"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沿曲線滑動檢視座標"
+          }
+        }
+      }
+    },
+    "间距": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spacing"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "間距"
+          }
+        }
+      }
+    },
+    "整理预览": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理預覽"
+          }
+        }
+      }
+    },
+    "只整理圈选笔迹，应用后可一次撤销。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only selected ink changes. Undo the entire edit in one step."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只整理圈選筆跡，套用後可一次復原。"
+          }
+        }
+      }
+    },
+    "函数图像": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Function graph"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "函數圖形"
+          }
+        }
+      }
+    },
+    "请缩小圈选范围。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a smaller area."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請縮小圈選範圍。"
+          }
+        }
+      }
+    },
+    "请核对符号和上下标。插入公式会保留原始笔迹。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check signs, superscripts and subscripts. Inserting the equation keeps your handwriting."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請核對符號和上下標。插入公式會保留原始筆跡。"
+          }
+        }
+      }
+    },
+    "未识别出公式，可手动输入 LaTeX。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No equation recognized. You can enter LaTeX manually."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未辨識出公式，可手動輸入 LaTeX。"
+          }
+        }
+      }
+    },
+    "字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "字"
+          }
+        }
+      }
+    },
+    "粗细": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thickness"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粗細"
+          }
+        }
+      }
+    },
+    "荧光笔角度": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Highlighter angle"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "螢光筆角度"
+          }
+        }
+      }
+    },
+    "继续按住，打开助教": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep holding to open the tutor"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續按住，開啟助教"
+          }
+        }
+      }
+    },
+    "批注文件超过 16 MB，请减少批注后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markup exceeds 16 MB. Remove some annotations and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標註檔案超過 16 MB，請減少標註後再試。"
+          }
+        }
+      }
+    },
+    "页面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pages"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "頁面"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

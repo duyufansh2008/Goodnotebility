@@ -44,7 +44,7 @@ struct AccountPanel: View {
                 SettingsCard {
                     Toggle("Google Drive 画板同步", isOn: binding(.boards))
                         .accessibilityIdentifier("sync-all-boards")
-                    Text("开启时会使用 Google 登录。游客笔记不会自动上传。")
+                    Text("开启时会使用 Google 登录。游客笔记不会自动上传。", tableName: "Sync")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.disabled(account.working)
             }
@@ -93,9 +93,9 @@ struct AccountPanel: View {
                 Button("取消", role: .cancel) { deletionOwner = nil }
             } message: { _ in
                 if account.usesApple {
-                    Text("删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。")
+                    Text("删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。", tableName: "Sync")
                 } else {
-                    Text("删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。")
+                    Text("删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。", tableName: "Sync")
                 }
             }
         .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
@@ -114,11 +114,11 @@ struct AccountPanel: View {
                 NativeAppleButton { window in
                     Task { await account.perform { try await account.apple(anchor: window) } }
                 }.frame(height: 48).accessibilityIdentifier("settings-apple")
-                Text("Apple 登录只打开独立的本机笔记空间，不会开启 iCloud 备份。")
+                Text("Apple 登录只打开独立的本机笔记空间，不会开启 iCloud 备份。", tableName: "Sync")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             googleButton
-            Text("使用系统浏览器登录 Google。登录后可分别开启画板和设置同步。")
+            Text("使用系统浏览器登录 Google。登录后可分别开启画板和设置同步。", tableName: "Sync")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             DisclosureGroup("管理员登录") {
@@ -156,7 +156,7 @@ struct AccountPanel: View {
                     if account.inAccountWorkspace {
                         Button("从游客空间复制画板", systemImage: "doc.on.doc") { detail = .guest }
                     }
-                    Button(account.visitingGuest ? String(localized: "返回账号画板") : String(localized: "切换到游客画板")) {
+                    Button(account.visitingGuest ? String(localized: "返回账号画板") : String(localized: "切换到游客画板", table: "Sync")) {
                         do { try account.changeWorkspace(guest: !account.visitingGuest) }
                         catch { account.message = error.localizedDescription }
                     }.accessibilityIdentifier("workspace-switch")
@@ -178,7 +178,7 @@ struct AccountPanel: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
-                }.accessibilityLabel("账户操作")
+                }.accessibilityLabel(Text("账户操作", tableName: "Sync"))
             }
             if !account.usesApple && account.subject != "admin" && account.inAccountWorkspace {
                 Divider()
@@ -187,14 +187,14 @@ struct AccountPanel: View {
                 Divider()
                 Toggle("同步所有设置", isOn: binding(.settings))
                     .accessibilityIdentifier("sync-all-settings")
-                Text("这些开关只控制 Google Drive 同步。要单独保存可编辑备份，请使用笔记中的文件菜单。")
+                Text("这些开关只控制 Google Drive 同步。要单独保存可编辑备份，请使用笔记中的文件菜单。", tableName: "Sync")
                     .font(.footnote).foregroundStyle(.secondary)
                 Divider()
                 NotabilityButton(account: account, library: library)
                 if account.usesNativeGoogle {
                     Link("管理 Google 第三方授权", destination: URL(string: "https://myaccount.google.com/connections")!)
                         .font(.footnote)
-                    Text("断开连接会停止本机访问。要撤销 Google 授权，请前往 Google 账户。")
+                    Text("断开连接会停止本机访问。要撤销 Google 授权，请前往 Google 账户。", tableName: "Sync")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if account.conflictingItems > 0 { ConflictPicker(account: account) }
@@ -223,9 +223,9 @@ struct AccountPanel: View {
             Button("取消", role: .cancel) {}
         }
         .alert(item: $recovering) { recovery in
-            Alert(title: Text("从 Drive 恢复画板"),
-                  message: Text("云端版本会另存为新画板，并继续同步。原画板和历史版本保留在本机。"),
-                  primaryButton: .default(Text("另存并开启同步")) {
+            Alert(title: Text("从 Drive 恢复画板", tableName: "Sync"),
+                  message: Text("云端版本会另存为新画板，并继续同步。原画板和历史版本保留在本机。", tableName: "Sync"),
+                  primaryButton: .default(Text("另存并开启同步", tableName: "Sync")) {
                       Task {
                           await account.perform { try await account.recoverRemoteBoard(recovery.id) }
                       }
@@ -269,7 +269,7 @@ private struct GuestBoardPicker: View {
             if let opened, account.inAccountWorkspace, account.generation == opened {
                 if !failure.isEmpty { Text(failure).foregroundStyle(.red) }
                 if candidates.isEmpty && failure.isEmpty {
-                    Text("游客空间里还没有已保存的画板。").foregroundStyle(.secondary)
+                    Text("游客空间里还没有已保存的画板。", tableName: "Sync").foregroundStyle(.secondary)
                 } else if !candidates.isEmpty {
                     Section {
                         ForEach(candidates) { book in
@@ -284,11 +284,11 @@ private struct GuestBoardPicker: View {
                             .accessibilityAddTraits(selected.contains(book.id) ? .isSelected : [])
                         }
                     } header: {
-                        Text("选择游客画板")
+                        Text("选择游客画板", tableName: "Sync")
                     } footer: {
                         Text(account.allBoards
-                             ? String(localized: "副本会加入账号书架并参与同步。游客原件保留在本机。")
-                             : String(localized: "副本会加入本机账号书架。游客原件保留在本机。"))
+                             ? String(localized: "副本会加入账号书架并参与同步。游客原件保留在本机。", table: "Sync")
+                             : String(localized: "副本会加入本机账号书架。游客原件保留在本机。", table: "Sync"))
                     }
                     Button("复制所选画板（\(selected.count)）") { confirmation = true }
                         .disabled(selected.isEmpty)
@@ -297,14 +297,14 @@ private struct GuestBoardPicker: View {
             }
         }
         .disabled(job != nil)
-        .navigationTitle("复制游客画板")
+        .navigationTitle(Text("复制游客画板", tableName: "Sync"))
         .navigationBarTitleDisplayMode(.inline)
         .overlay {
             if job != nil { ProgressView("正在复制…").padding().deskMaterial() }
         }
         .confirmationDialog("将所选 \(selected.count) 块画板复制到当前账号的本机书架？",
                             isPresented: $confirmation, titleVisibility: .visible) {
-            Button(account.allBoards ? String(localized: "复制并同步画板") : String(localized: "确认复制，不上传")) { copySelection() }
+            Button(account.allBoards ? String(localized: "复制并同步画板", table: "Sync") : String(localized: "确认复制，不上传", table: "Sync")) { copySelection() }
             Button("取消", role: .cancel) {}
         }
         .onAppear {
@@ -355,8 +355,8 @@ struct WorkspaceRecovery: View {
             Color(uiColor: .systemBackground).ignoresSafeArea()
             VStack(spacing: 18) {
                 Image(systemName: "lock.shield").font(.largeTitle)
-                Text("画板空间切换暂停").font(.headline)
-                Text("未能保存原画板或读取目标目录。原有数据已保留，请检查设备空间和文件权限后重试。")
+                Text("画板空间切换暂停", tableName: "Sync").font(.headline)
+                Text("未能保存原画板或读取目标目录。原有数据已保留，请检查设备空间和文件权限后重试。", tableName: "Sync")
                     .multilineTextAlignment(.center)
                 Button("重试切换") { account.retryWorkspace() }.buttonStyle(.borderedProminent)
                 LocalRecoveryButton(account: account, library: library)
@@ -419,11 +419,11 @@ private struct LocalRecoveryPicker: View {
         NavigationStack {
             List {
                 Section {
-                    Text("选择一个时间点，检查后将副本存到「文件」的「我的 iPhone」或「我的 iPad」。不会修改书架或自动上传。")
+                    Text("选择一个时间点，检查后将副本存到「文件」的「我的 iPhone」或「我的 iPad」。不会修改书架或自动上传。", tableName: "Sync")
                     if !problem.isEmpty { Text(problem) }
                     if !loaded || job != nil { ProgressView() }
                     if loaded && entries.isEmpty && problem.isEmpty {
-                        Text("未找到可供检查的本机历史。原文件已保留；不会猜测其他文件的归属。")
+                        Text("未找到可供检查的本机历史。原文件已保留；不会猜测其他文件的归属。", tableName: "Sync")
                     }
                     ForEach(entries) { entry in
                         Button {
@@ -438,7 +438,7 @@ private struct LocalRecoveryPicker: View {
                     }
                 }
             }
-            .navigationTitle("本机历史副本")
+            .navigationTitle(Text("本机历史副本", tableName: "Sync"))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
         }
         .privacySensitive()
@@ -450,7 +450,7 @@ private struct LocalRecoveryPicker: View {
                 entries = found
             } catch {
                 guard current, !Task.isCancelled else { return }
-                problem = String(localized: "无法读取本机历史。请解锁设备后重试；原文件未改动。")
+                problem = String(localized: "无法读取本机历史。请解锁设备后重试；原文件未改动。", table: "Sync")
             }
             loaded = true
         }
@@ -460,7 +460,7 @@ private struct LocalRecoveryPicker: View {
         .fileExporter(isPresented: $exporting, document: document, contentType: LocalRecoveryFile.type, defaultFilename: fileName) { result in
             document = nil
             if case .failure(let error) = result, (error as NSError).code != NSUserCancelledError {
-                problem = String(localized: "副本未保存。原文件未改动。")
+                problem = String(localized: "副本未保存。原文件未改动。", table: "Sync")
             }
         }
     }
@@ -479,7 +479,7 @@ private struct LocalRecoveryPicker: View {
                 exporting = true
             } catch {
                 guard current, !Task.isCancelled else { return }
-                problem = String(localized: "这个版本不完整或不能独立打开。试试其他时间点，原文件未改动。")
+                problem = String(localized: "这个版本不完整或不能独立打开。试试其他时间点，原文件未改动。", table: "Sync")
             }
         }
     }
@@ -496,7 +496,7 @@ private struct ConflictPicker: View {
                 Button("采用远端修改") { account.resolve(preferRemote: true) }
                 Button("稍后处理", role: .cancel) {}
             } message: {
-                Text("关闭面板后会重新核对两端改动。未冲突的内容自动合并，原版和包含远端冲突内容的副本都会保存在本机历史。")
+                Text("关闭面板后会重新核对两端改动。未冲突的内容自动合并，原版和包含远端冲突内容的副本都会保存在本机历史。", tableName: "Sync")
             }
     }
 }
@@ -560,7 +560,7 @@ private struct BoardHistoryPanel: View {
                 }
                 if !notice.isEmpty { Text(notice).font(.footnote) }
             } footer: {
-                Text("编辑时约每 5 分钟保留一个版本，最多 12 个。手动和冲突版本单独保留。恢复后会新建副本。")
+                Text("编辑时约每 5 分钟保留一个版本，最多 12 个。手动和冲突版本单独保留。恢复后会新建副本。", tableName: "Sync")
             }
             switch listing {
             case .unread: ProgressView()
@@ -617,15 +617,15 @@ private struct BoardHistoryPanel: View {
                             Image(uiImage: preview.image).resizable().scaledToFit()
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary.opacity(0.25)))
-                                .accessibilityLabel("保存位置的笔迹预览")
+                                .accessibilityLabel(Text("保存位置的笔迹预览", tableName: "Sync"))
                             Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 8) {
-                                GridRow { Text("版本"); Text("笔画"); Text("对象") }.foregroundStyle(.secondary)
-                                GridRow { Text("所选版本"); Text(String(preview.ink)); Text(String(preview.objects)) }
+                                GridRow { Text("版本", tableName: "Sync"); Text("笔画", tableName: "Sync"); Text("对象", tableName: "Sync") }.foregroundStyle(.secondary)
+                                GridRow { Text("所选版本", tableName: "Sync"); Text(String(preview.ink)); Text(String(preview.objects)) }
                                 if let ink = preview.savedInk, let objects = preview.savedObjects {
-                                    GridRow { Text("当前已保存"); Text(String(ink)); Text(String(objects)) }
+                                    GridRow { Text("当前已保存", tableName: "Sync"); Text(String(ink)); Text(String(objects)) }
                                 }
                             }.monospacedDigit()
-                            Text("仅预览保存位置附近的内容。恢复会新建本机副本。")
+                            Text("仅预览保存位置附近的内容。恢复会新建本机副本。", tableName: "Sync")
                                 .font(.footnote).foregroundStyle(.secondary)
                         } else if previewFailed {
                             ContentUnavailableView("无法预览这个版本", systemImage: "doc.badge.ellipsis")
@@ -666,12 +666,12 @@ private struct BoardHistoryPanel: View {
 
 private func historyReason(_ key: String) -> String {
     switch key {
-    case "auto": return String(localized: "自动保存")
-    case "cloud": return String(localized: "含远端冲突项")
-    case "merge": return String(localized: "自动合并前")
-    case "conflict": return String(localized: "解决冲突前")
-    case "removed": return String(localized: "云端删除前")
-    default: return String(localized: "手动保存")
+    case "auto": return String(localized: "自动保存", table: "Sync")
+    case "cloud": return String(localized: "含远端冲突项", table: "Sync")
+    case "merge": return String(localized: "自动合并前", table: "Sync")
+    case "conflict": return String(localized: "解决冲突前", table: "Sync")
+    case "removed": return String(localized: "云端删除前", table: "Sync")
+    default: return String(localized: "手动保存", table: "Sync")
     }
 }
 

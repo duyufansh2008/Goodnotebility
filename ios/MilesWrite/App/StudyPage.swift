@@ -15,8 +15,8 @@ extension View {
 }
 
 struct ExcerptTip: Tip {
-    var title: Text { Text("摘录题干") }
-    var message: Text? { Text("在上方长按选字，再点「使用选区」。也可以直接编辑下方文字。") }
+    var title: Text { Text("摘录题干", tableName: "Documents") }
+    var message: Text? { Text("在上方长按选字，再点「使用选区」。也可以直接编辑下方文字。", tableName: "Documents") }
     var image: Image? { Image(systemName: "text.viewfinder") }
     var options: [any TipOption] { [Tips.MaxDisplayCount(2)] }
 }
@@ -58,7 +58,7 @@ struct StudyPage: View {
                     InteractivePage(image: image, interaction: interaction)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(.white, in: RoundedRectangle(cornerRadius: 12))
-                        .accessibilityLabel("当前页预览")
+                        .accessibilityLabel(Text("当前页预览", tableName: "Documents"))
                 }
                 if busy { ProgressView("正在本机识别") }
                 if selectionReady && !editing { TipView(tip) }
@@ -68,7 +68,7 @@ struct StudyPage: View {
                         Button("使用选区") {
                             let selected = interaction.selectedText
                             guard !selected.isEmpty else {
-                                warning = String(localized: "请先在图片中长按选字")
+                                warning = String(localized: "请先在图片中长按选字", table: "Documents")
                                 return
                             }
                             edited = true
@@ -86,7 +86,7 @@ struct StudyPage: View {
                     }
                 }
                 TextEditor(text: Binding(get: { text }, set: { edited = true; text = $0 }))
-                    .studyWritingTools().focused($editing).accessibilityLabel("摘录文字")
+                    .studyWritingTools().focused($editing).accessibilityLabel(Text("摘录文字", tableName: "Documents"))
                     .scrollContentBackground(.hidden).padding(8)
                     .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
                     .frame(minHeight: 96, maxHeight: editing ? .infinity : 180)
@@ -123,7 +123,7 @@ struct StudyPage: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 warning = (error as? DocumentError) == .pdfExtraction
-                    ? String(localized: "此文档不允许复制文字") : error.localizedDescription
+                    ? String(localized: "此文档不允许复制文字", table: "Documents") : error.localizedDescription
                 return
             }
         }
@@ -206,7 +206,7 @@ private struct TranslationPreview: View {
                         }
                     }
                     if let error { Text(error).foregroundStyle(.secondary) }
-                } footer: { Text("翻译在设备上完成。首次使用时系统可能需要下载语言包。") }
+                } footer: { Text("翻译在设备上完成。首次使用时系统可能需要下载语言包。", tableName: "Documents") }
                 if !output.isEmpty {
                     Section("译文") { TextEditor(text: $output).studyWritingTools().frame(minHeight: 120) }
                 }

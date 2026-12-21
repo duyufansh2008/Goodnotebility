@@ -25,7 +25,7 @@ struct TutorMemory: Codable, Equatable {
     func save(_ key: String) throws {
         guard TutorWorkspace.safe(background), TutorWorkspace.safe(preferences),
               background.utf16.count <= 500, preferences.utf16.count <= 500 else {
-            throw TutorError("请先移除敏感信息")
+            throw TutorError("请先移除敏感信息", table: "Assistant")
         }
         let file = Self.location(key)
         var folder = file.deletingLastPathComponent()
@@ -89,8 +89,8 @@ struct TutorMemoryEditor: View {
                     Toggle("使用个人记忆", isOn: $memory.enabled)
                     TextField("学习阶段、科目与目标", text: $memory.background, axis: .vertical).lineLimit(2...5)
                     TextField("例如先给思路，保留英文术语", text: $memory.preferences, axis: .vertical).lineLimit(2...5)
-                } header: { Text("关于我") } footer: {
-                    Text("每项最多 500 字。仅保存在本机当前账户和模型配置下，开启时随问题发送。请勿填写密码或身份信息。")
+                } header: { Text("关于我", tableName: "Assistant") } footer: {
+                    Text("每项最多 500 字。仅保存在本机当前账户和模型配置下，开启时随问题发送。请勿填写密码或身份信息。", tableName: "Assistant")
                     Text(verbatim: destination)
                 }
                 Section {
@@ -104,12 +104,12 @@ struct TutorMemoryEditor: View {
                         }
                     }
                 } footer: {
-                    Text("从明确的讲解偏好和同一知识点的多道题中总结。只随相关问题发送摘要，手动偏好优先。")
+                    Text("从明确的讲解偏好和同一知识点的多道题中总结。只随相关问题发送摘要，手动偏好优先。", tableName: "Assistant")
                 }.disabled(!memory.enabled)
                 Section {
                     Toggle("延续本题早期条件", isOn: $memory.recall)
                 } footer: {
-                    Text("仅从本次对话选取最初题设和相关更正。新对话从头开始。")
+                    Text("仅从本次对话选取最初题设和相关更正。新对话从头开始。", tableName: "Assistant")
                 }
                 if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red) }
                 Button("清除个人记忆", role: .destructive) { erase = true }
@@ -225,7 +225,7 @@ struct TutorOfflineDesk: View {
                 Section {
                     TextEditor(text: $text).frame(minHeight: 126)
                         .onChange(of: text) { _, new in if new.utf16.count > 12000 { text = new.tutorLimit(12000) } }
-                } header: { Text("粘贴一段笔记") } footer: { Text("只在本机提取原文重点，不调用云端模型。") }
+                } header: { Text("粘贴一段笔记", tableName: "Assistant") } footer: { Text("只在本机提取原文重点，不调用云端模型。", tableName: "Assistant") }
                 if !text.tutorTrim.isEmpty {
                     let result = RecordingHighlights.excerpt(text)
                     Section("原文摘录") {

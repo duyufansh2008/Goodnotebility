@@ -23,12 +23,12 @@ struct DriveV2BackupPanel: View {
                     Button("备份当前笔记", systemImage: "icloud.and.arrow.up") { askUpload = true }
                         .disabled(loading)
                 } footer: {
-                    Text("Google Drive 会在此账号保留私密的可编辑副本，可包含附件和录音，上限 16 MB。现有同步设置不会改变。")
+                    Text("Google Drive 会在此账号保留私密的可编辑副本，可包含附件和录音，上限 16 MB。现有同步设置不会改变。", tableName: "Backup")
                 }
                 Section {
                     if loading { ProgressView().accessibilityLabel(Text("正在处理…")) }
                     else if let note { Text(note).foregroundStyle(.secondary) }
-                    if loaded && entries.isEmpty { Text("还没有 Drive V2 备份。").foregroundStyle(.secondary) }
+                    if loaded && entries.isEmpty { Text("还没有 Drive V2 备份。", tableName: "Backup").foregroundStyle(.secondary) }
                     ForEach(entries) { item in
                         Button {
                             run { try await restore(item) }
@@ -39,7 +39,7 @@ struct DriveV2BackupPanel: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        .accessibilityHint(Text("恢复为新副本"))
+                        .accessibilityHint(Text("恢复为新副本", tableName: "Backup"))
                         .disabled(loading)
                     }
                     if let next {
@@ -56,7 +56,7 @@ struct DriveV2BackupPanel: View {
                         }
                         .disabled(loading)
                     }
-                } header: { Text("最近的 Drive V2 备份") }
+                } header: { Text("最近的 Drive V2 备份", tableName: "Backup") }
                 Section {
                     Button("刷新 Drive 备份", systemImage: "arrow.clockwise") { refresh() }.disabled(loading)
                 }
@@ -70,7 +70,7 @@ struct DriveV2BackupPanel: View {
                 Button("确认备份") {
                     run {
                         try await makeBackup()
-                        note = String(localized: "已在 Google Drive 核验备份。")
+                        note = String(localized: "已在 Google Drive 核验备份。", table: "Backup")
                         do {
                             let page = try await list(nil)
                             visitedTokens.removeAll(); install(page)
@@ -81,7 +81,7 @@ struct DriveV2BackupPanel: View {
                     }
                 }
             } message: {
-                Text("会将当前笔记和附件发送到你连接的 Google Drive 账号。")
+                Text("会将当前笔记和附件发送到你连接的 Google Drive 账号。", tableName: "Backup")
             }
         }
         .onAppear { if !loaded && !loading { refresh() } }

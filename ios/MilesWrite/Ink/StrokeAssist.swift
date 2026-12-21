@@ -116,7 +116,7 @@ final class InkAssist {
                                                                zoom: board.canvas.zoomScale) else { return }
             live.prompt.text = board.allowGestureScreenshot
                 ? NSLocalizedString("继续按住，发送画布截图", comment: "")
-                : NSLocalizedString("继续按住，打开助教", comment: "")
+                : NSLocalizedString("继续按住，打开助教", tableName: "Canvas", comment: "")
             live.showCue(knot, in: board)
             live.schedule(.confirmation, at: ProcessInfo.processInfo.systemUptime + 1.15) { [weak board] current in
                 guard let board, board.observesNativeKnot, board.trace.trackingInput,

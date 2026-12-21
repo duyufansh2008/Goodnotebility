@@ -1,0 +1,74 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "新建笔记本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增筆記本"
+          }
+        }
+      }
+    },
+    "更多新建选项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More creation options"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多新增選項"
+          }
+        }
+      }
+    },
+    "切换到本机笔记，不会上传": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to notes on this device without uploading."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換到此裝置的筆記，不會上傳。"
+          }
+        }
+      }
+    },
+    "开启后可在快捷指令中按标题选取本画板，不会共享正文。关闭后，原快捷指令将无法打开它。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose this notebook by title in Shortcuts without sharing its contents. Turning this off invalidates existing shortcuts for this notebook."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟後可在捷徑中按標題選取本畫板，不會分享內文。關閉後，原捷徑將無法打開它。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
