@@ -154,6 +154,7 @@ struct QuestionBoard: View {
     // Keep the mounted editor and its data attached to the same workspace,
     // even if SwiftUI recreates this view value before dismissal.
     @State private var scope: String
+    @State private var playbackGeneration: UInt64
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -191,6 +192,7 @@ struct QuestionBoard: View {
         self.library = library
         self.account = account
         _scope = State(initialValue: library.workspace)
+        _playbackGeneration = State(initialValue: account.generation)
         self.seed = seed
         self.resume = resume
         self.locate = locate
@@ -836,10 +838,22 @@ struct QuestionBoard: View {
             return
         }
         let point = source.bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Board().center
-        if close() { locate(item, Destination(point: point, block: source.block, page: source.page, bounds: source.bounds, pageCoordinates: source.pageCoordinates == true, reviewInk: listen), id) }
+        let target = Destination(point: point, block: source.block, page: source.page, bounds: source.bounds,
+                                 pageCoordinates: source.pageCoordinates == true, reviewInk: listen)
+        if listen {
+            guard let admitted = availableFilterScope, playbackGeneration == account.generation,
+                  library.workspaceIsReadable else { return }
+            _ = close(beforeDismiss: {
+                guard admitted == availableFilterScope, playbackGeneration == account.generation,
+                      library.workspaceIsReadable else { return }
+                locate(item, target, id)
+            })
+        } else if close() {
+            locate(item, target, id)
+        }
     }
 
-    private func close() -> Bool {
+    private func close(beforeDismiss: () -> Void = {}) -> Bool {
         guard !board.inkBusy else { return false }
         board.save()
         guard board.status != .failed else {
@@ -848,6 +862,7 @@ struct QuestionBoard: View {
         }
         processing?.cancel()
         sheet = nil
+        beforeDismiss()
         dismiss()
         return true
     }

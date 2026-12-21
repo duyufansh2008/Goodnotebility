@@ -7888,6 +7888,57 @@
         }
       }
     },
+    "选择这道题的录音": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a recording for this question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇這道題的錄音"
+          }
+        }
+      }
+    },
+    "画板第 %lld 段 · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording %lld on this board · %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板第 %lld 段 · %@"
+          }
+        }
+      }
+    },
+    "录音或位置已变化，请从题卡重新回听。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording or its location changed. Return to the question card and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音或位置已變更，請從題卡重新回聽。"
+          }
+        }
+      }
+    },
     "无法确定对应录音，已定位到原题。": {
       "extractionState": "manual",
       "localizations": {

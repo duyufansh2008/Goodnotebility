@@ -346,9 +346,31 @@ extension WritingDesk {
         try library.create(scene, title: name)
     }
 
-    func navigate(_ target: Destination) {
+    func chooseQuestionPlayback(_ offer: QuestionPlaybackOffer, _ option: QuestionPlaybackOffer.Candidate) {
+        guard board.voice.questionPlaybackOffer?.id == offer.id else { return }
+        guard acceptsQuestionPlayback, let scope = questionPlaybackScope, scope == offer.scope else {
+            board.voice.cancelQuestionPlayback(nonce: offer.id)
+            return
+        }
+        if !board.voice.chooseQuestionPlayback(nonce: offer.id, option: option, scope: scope) {
+            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+        }
+    }
+
+    func navigate(_ target: Destination, questionPlayback scope: QuestionPlaybackScope? = nil) {
+        board.voice.cancelQuestionPlayback()
+        if target.reviewInk {
+            guard let scope, questionPlaybackScope == scope, acceptsQuestionPlayback else { return }
+            let source = target.block.flatMap { id in board.allBlocks.first(where: { $0.id == id }) }
+            if target.block != source?.id || target.bounds == nil ||
+                (target.pageCoordinates && (source?.kind != .pdf || source?.data == nil || target.page == nil)) {
+                board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                return
+            }
+        }
         if board.isFocused && (target.reviewInk || !board.blocks.contains(where: { $0.id == target.block })) {
             board.exitFocus()
+            if target.reviewInk && board.isFocused { return }
         }
         if let formula = target.graphFormula {
             guard !account.workspaceLocked, library.current.id == book.id, library.current.directory == book.directory,
@@ -388,8 +410,13 @@ extension WritingDesk {
             } else { world = bounds }
             board.go(to: CGPoint(x: world.midX, y: world.midY), animated: false)
             board.highlightSearch(world)
-            if target.reviewInk && !board.voice.reviewInk(in: world) {
-                board.issue = String(localized: "无法确定对应录音，已定位到原题。")
+            if target.reviewInk {
+                guard let scope, questionPlaybackScope == scope, acceptsQuestionPlayback,
+                      let anchor = QuestionPlaybackAnchor(target: target, source: source), anchor.world == world,
+                      board.voice.reviewInk(at: anchor, scope: scope) else {
+                    board.issue = String(localized: "无法确定对应录音，已定位到原题。")
+                    return
+                }
             }
             return
         }

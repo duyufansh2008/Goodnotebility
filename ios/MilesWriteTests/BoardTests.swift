@@ -3216,3 +3216,180 @@ extension BoardTests {
         XCTAssertTrue(second.acquire())
     }
 }
+
+extension BoardTests {
+    @MainActor
+    func testQuestionPlaybackUsesOnlyExactChosenRecordingAndPreservesCopiesAfterReopen() async throws {
+        let folder = store.url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let audio = folder.appending(path: "question-fixture.m4a")
+        do {
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000]
+            let writer = try AVAudioFile(forWriting: audio, settings: settings)
+            let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: 44100))
+            pcm.frameLength = pcm.frameCapacity
+            let samples = try XCTUnwrap(pcm.floatChannelData)[0]
+            for index in 0..<Int(pcm.frameLength) { samples[index] = 0 }
+            for _ in 0..<8 { try writer.write(from: pcm) }
+        }
+        let reader = try AVAudioFile(forReading: audio)
+        let clip = Recording.Clip(duration: Double(reader.length) / reader.processingFormat.sampleRate,
+                                  audio: try Data(contentsOf: audio))
+        XCTAssertGreaterThan(clip.duration, 6.0)
+        try store.save(Board(drawing: sample()), sharePDF: false)
+        let originalInk = try store.load().drawing
+        let stroke = try XCTUnwrap(originalInk.strokes.first)
+        let key = stroke.groupKey
+        let original = BoardBlock(kind: .recording, title: "Same synthetic title",
+                                  frame: CGRect(x: 200, y: 300, width: 260, height: 100),
+                                  recording: Recording(clips: [clip], marks: [1, 5], ink: [key: 4.25]))
+        try store.save(Board(drawing: originalInk, blocks: [original]), sharePDF: false)
+        let opening = openBoard(), voice = opening.voice
+        if !opening.ready { opening.restore() }
+        XCTAssertTrue(opening.ready)
+        defer { voice.capturing = false; voice.close() }
+        let target = Destination(point: .zero, block: nil, page: nil, bounds: stroke.renderBounds, reviewInk: true)
+        let anchor = try XCTUnwrap(QuestionPlaybackAnchor(target: target, source: nil))
+        let currentNotebook = shelfBook()
+        let owner = QuestionPlaybackScope(book: currentNotebook.id, directory: folder, workspace: "synthetic",
+                                          generation: 3, canvas: "private-fixture", editor: UUID())
+        let source = try XCTUnwrap(QuestionPlaybackLiveSource.capture(target, board: opening))
+        let beforeWrite = try store.journalFiles()
+        let unrelated = BoardBlock(kind: .text, text: "Unrelated synthetic save")
+        opening.change(unrelated.id, to: unrelated)
+        opening.save()
+        XCTAssertNotEqual(try store.journalFiles(), beforeWrite)
+        let witness = QuestionPlaybackDestination(scope: owner, target: .init(target, in: currentNotebook),
+                                                   files: beforeWrite, liveSource: source)
+        XCTAssertTrue(witness.stillAddresses(target, notebook: currentNotebook, board: opening))
+        XCTAssertFalse(witness.stillAddresses(target, notebook: shelfBook(), board: opening))
+        var otherBounds = target
+        otherBounds.bounds = stroke.renderBounds.offsetBy(dx: 1, dy: 1)
+        XCTAssertFalse(witness.stillAddresses(otherBounds, notebook: currentNotebook, board: opening))
+        opening.change(unrelated.id, to: nil)
+        XCTAssertTrue(voice.reviewInk(at: anchor, scope: owner))
+        XCTAssertNil(voice.questionPlaybackOffer, "One eligible result needs no choice.")
+        XCTAssertEqual(voice.itemID, original.id)
+        XCTAssertEqual(voice.elapsed, 1.25, accuracy: 0.001)
+        XCTAssertTrue(voice.playing)
+        XCTAssertTrue(voice.error.isEmpty)
+        voice.close()
+
+        var copy = original
+        copy.id = UUID().uuidString
+        copy.frame = original.frame.offsetBy(dx: 20, dy: 116)
+        let outside = try await VoiceFiles.slice(original, from: 0, to: 2)
+        let excerpt = try await VoiceFiles.slice(original, from: 3, to: 6)
+        opening.change(outside.id, to: outside)
+        XCTAssertTrue(voice.reviewInk(at: anchor, scope: owner))
+        XCTAssertNil(voice.questionPlaybackOffer, "A crop without this stroke does not add a candidate.")
+        XCTAssertEqual(voice.itemID, original.id)
+        voice.close()
+        opening.change(copy.id, to: copy)
+        opening.change(excerpt.id, to: excerpt)
+
+        func option(_ id: String, in offer: QuestionPlaybackOffer) throws -> QuestionPlaybackOffer.Candidate {
+            try XCTUnwrap(offer.options.first(where: { $0.id == id }))
+        }
+        func offer() throws -> QuestionPlaybackOffer {
+            XCTAssertTrue(voice.reviewInk(at: anchor, scope: owner))
+            XCTAssertNil(voice.itemID, "Multiple results must not open another player.")
+            XCTAssertFalse(voice.playing)
+            let offer = try XCTUnwrap(voice.questionPlaybackOffer)
+            XCTAssertEqual(Set(offer.options.map(\.id)), Set([original.id, copy.id, excerpt.id]))
+            XCTAssertEqual(try option(original.id, in: offer).anchorTime, 4.25)
+            XCTAssertEqual(try option(copy.id, in: offer).anchorTime, 4.25)
+            XCTAssertEqual(try option(excerpt.id, in: offer).anchorTime, 1.25)
+            XCTAssertNotEqual(try option(original.id, in: offer).ordinal, try option(copy.id, in: offer).ordinal)
+            return offer
+        }
+        func attempt(_ id: String, in offer: QuestionPlaybackOffer, scope: QuestionPlaybackScope? = nil) throws -> Bool {
+            try voice.chooseQuestionPlayback(nonce: offer.id, option: option(id, in: offer), scope: scope ?? owner)
+        }
+        let cancelled = try offer()
+        voice.cancelQuestionPlayback(nonce: cancelled.id)
+        XCTAssertFalse(try attempt(original.id, in: cancelled))
+        let expired = try offer(), latest = try offer()
+        XCTAssertFalse(try attempt(original.id, in: expired))
+        XCTAssertEqual(voice.questionPlaybackOffer?.id, latest.id)
+        let other = QuestionPlaybackScope(book: UUID(), directory: folder, workspace: "other",
+                                          generation: 4, canvas: "other", editor: UUID())
+        XCTAssertFalse(try attempt(original.id, in: latest, scope: other))
+        let revoked = try offer()
+        let replacedOwner = QuestionPlaybackScope(book: owner.book, directory: owner.directory, workspace: owner.workspace,
+                                                  generation: owner.generation + 1, canvas: owner.canvas, editor: owner.editor)
+        XCTAssertFalse(try attempt(original.id, in: revoked, scope: replacedOwner))
+
+        let startedRecording = try offer()
+        voice.capturing = true
+        XCTAssertFalse(try attempt(original.id, in: startedRecording))
+        voice.capturing = false
+        let removed = try offer()
+        opening.change(copy.id, to: nil)
+        XCTAssertFalse(try attempt(copy.id, in: removed))
+        opening.change(copy.id, to: copy)
+        let retimed = try offer()
+        var changed = copy
+        changed.recording?.ink[key] = 4.75
+        opening.change(copy.id, to: changed)
+        XCTAssertFalse(try attempt(copy.id, in: retimed))
+        XCTAssertNil(voice.itemID)
+        opening.change(copy.id, to: copy)
+        let chosen = try offer()
+        XCTAssertTrue(try attempt(excerpt.id, in: chosen))
+        XCTAssertEqual(voice.itemID, excerpt.id)
+        XCTAssertEqual(voice.elapsed, 0, accuracy: 0.001)
+        XCTAssertTrue(voice.playing)
+        XCTAssertTrue(voice.error.isEmpty)
+        voice.close()
+
+        opening.save()
+        XCTAssertEqual(opening.status, .saved)
+        let archived = try store.load()
+        XCTAssertEqual(archived.drawing.strokes.map(\.groupKey), [key])
+        let originals: [BoardBlock] = [original, outside, copy, excerpt]
+        XCTAssertEqual(Set(archived.blocks.map { $0.id }), Set(originals.map { $0.id }))
+        for item in originals {
+            let expected = try XCTUnwrap(item.recording)
+            let saved = try XCTUnwrap(archived.blocks.first(where: { $0.id == item.id })?.recording)
+            XCTAssertEqual(saved, expected)
+            XCTAssertEqual(saved.clips.map { $0.audio }, expected.clips.map { $0.audio })
+        }
+        let reopened = openBoard()
+        if !reopened.ready { reopened.restore() }
+        XCTAssertTrue(reopened.voice.reviewInk(at: anchor, scope: owner))
+        let cold = try XCTUnwrap(reopened.voice.questionPlaybackOffer)
+        XCTAssertEqual(cold.options, chosen.options)
+        XCTAssertTrue(reopened.voice.chooseQuestionPlayback(nonce: cold.id, option: try option(copy.id, in: cold), scope: owner))
+        XCTAssertEqual(reopened.voice.itemID, copy.id)
+        XCTAssertEqual(reopened.voice.elapsed, 1.25, accuracy: 0.001)
+        XCTAssertTrue(reopened.voice.playing)
+        XCTAssertTrue(reopened.voice.error.isEmpty)
+        reopened.voice.close()
+
+        let box = CGRect(x: 0, y: 0, width: 200, height: 300)
+        func pdf(_ filled: Bool) -> Data {
+            UIGraphicsPDFRenderer(bounds: box).pdfData { context in
+                for _ in 0..<2 {
+                    context.beginPage()
+                    if filled { context.cgContext.fill(CGRect(x: 4, y: 4, width: 20, height: 20)) }
+                }
+            }
+        }
+        var document = BoardBlock(kind: .pdf, frame: box.offsetBy(dx: 400, dy: 500), data: pdf(false),
+                                  pdfSizes: [box.size, box.size])
+        document.page = 0
+        let pageTarget = Destination(point: .zero, block: document.id, page: 0,
+                                     bounds: CGRect(x: 25, y: 35, width: 40, height: 20),
+                                     pageCoordinates: true, reviewInk: true)
+        let documentAnchor = try XCTUnwrap(QuestionPlaybackAnchor(target: pageTarget, source: document))
+        XCTAssertTrue(documentAnchor.stillMatches(in: [document]))
+        document.page = 1
+        XCTAssertFalse(documentAnchor.stillMatches(in: [document]))
+        document.page = 0
+        document.data = pdf(true)
+        XCTAssertFalse(documentAnchor.stillMatches(in: [document]))
+        XCTAssertFalse(documentAnchor.stillMatches(in: []))
+    }
+}
