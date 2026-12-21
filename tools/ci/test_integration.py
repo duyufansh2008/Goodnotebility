@@ -359,6 +359,30 @@ class Integration(unittest.TestCase):
         self.assertEqual(ci.next_step(ci.evaluate(BASE, self.green, self.prior), self.green)["pr"], 328)
         self.assertIsNone(ci.next_step(dict(state="testing"), self.green))
 
+    def test_resource_summary_counts_jobs_per_requested_label_and_links_to_real_steps(self):
+        timestamp = "2026-01-01T00:00:00Z"
+        job = dict(run=70, job=1, labels=["miles-sim-2"], status="queued", queued_at=timestamp,
+                   task="do not publish", started_at=None, step=None, step_started_at=None)
+        jobs = [job, dict(job, job=2, status="pending", queued_at="2026-01-01T08:00:15+08:00"),
+                dict(job, job=3, status="in_progress", labels=["miles-simulator"],
+                     step=7, step_started_at="2026-01-01T00:00:20Z"),
+                dict(job, job=4, status="waiting", labels=["miles-ci"], queued_at=None)]
+        with patch.object(ci, "summary") as show:
+            by_label = ci.resource_summary(jobs, 1767225660)
+        self.assertEqual(by_label["miles-sim-2"], dict(running=0, waiting=2, longest_wait_job=1,
+                                                     longest_wait_seconds=60))
+        self.assertEqual(by_label["miles-simulator"]["running"], 1)
+        self.assertIsNone(by_label["miles-ci"]["longest_wait_seconds"])
+        self.assertEqual(by_label["miles-ci"]["waiting"], 1)
+        output = " ".join(call.args[0] for call in show.call_args_list)
+        self.assertIn("runs/70/job/1", output)
+        self.assertIn("步骤 7，该步骤已运行 40 秒", output)
+        self.assertIn("【共享模拟器】", output)
+        self.assertNotIn("do not publish", output)
+        with patch.object(ci, "summary") as show:
+            self.assertEqual(ci.resource_summary([], 0), {})
+            show.assert_called_once()
+
     def test_queued_listener_cannot_hide_a_primary_in_a_pending_run(self):
         run = dict(id=43, path=".github/workflows/ios.yml", run_attempt=2, head_repository=dict(full_name=q.REPO))
         ignored = dict(run, id=9, head_repository=None)
