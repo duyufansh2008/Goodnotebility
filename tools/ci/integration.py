@@ -310,13 +310,24 @@ def publish(base, rows, order, verdict):
     return True
 
 
+def resource_runs(status):
+    page = 1
+    while True:
+        data = read(f"actions/runs?status={status}&per_page=100&page={page}")
+        yield from data["workflow_runs"]
+        if data["total_count"] <= 100 * page:
+            return
+        need(data["workflow_runs"], "incomplete workflow list")
+        page += 1
+
+
 def resources():
     """Observe assignments and waiting jobs without requiring runner-admin permissions."""
     jobs, observed = [], set()
-    for status in ("in_progress", "queued"):
-        page = read("actions/runs?status=" + status + "&per_page=50")
-        need(page["total_count"] <= 50, "incomplete workflow list")
-        for run in page["workflow_runs"]:
+    # A split listener pending on its concurrency group can make the whole
+    # run pending while its primary simulator is already running XCTest.
+    for status in ("pending", "waiting", "queued", "in_progress"):
+        for run in resource_runs(status):
             if (run["id"] in observed or not run["path"].startswith(".github/workflows/ios")
                     or (run["head_repository"] or {}).get("full_name") != REPO):
                 continue
@@ -326,9 +337,15 @@ def resources():
             for job in batch["jobs"]:
                 labels = sorted(set(job.get("labels", [])) & {"miles-ci", "miles-simulator", "miles-sim-1", "miles-sim-2"})
                 if labels and job["status"] in {"queued", "waiting", "in_progress", "pending"}:
+                    # The API can return created_at again as started_at,
+                    # even for a job still waiting with runner_id = 0.
+                    running = job["status"] == "in_progress"
+                    step = next((s for s in job.get("steps", []) if s["status"] == "in_progress"), {})
                     jobs.append(dict(run=run["id"], attempt=run["run_attempt"], job=job["id"], task=job["name"],
-                                     labels=labels, runner_id=job.get("runner_id"), status=job["status"],
-                                     queued_at=job["created_at"], started_at=job["started_at"]))
+                                     labels=labels, runner_id=job.get("runner_id") or None, status=job["status"],
+                                     queued_at=job["created_at"], started_at=job["started_at"] if running else None,
+                                     step=step.get("number") if running else None,
+                                     step_started_at=step.get("started_at") if running else None))
     return jobs
 
 
