@@ -503,6 +503,7 @@ private struct NativeSettings: View {
                                 Text(item.name).lineLimit(2)
                                 Spacer()
                                 action("恢复") { restoreRemoved(item) }
+                                    .accessibilityValue(Text(verbatim: item.name))
                                     .accessibilityIdentifier("settings-restore-\(item.id)")
                             }
                         } else {
