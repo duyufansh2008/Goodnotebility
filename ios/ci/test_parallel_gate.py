@@ -66,7 +66,7 @@ class InterleavedEvidence(unittest.TestCase):
     def test_both_interleavings_yield_the_same_evidence_for_peer_and_final_readers(self):
         # Real failure shapes: a diagnostic inside a method name, then a whole
         # case inside the text system's "reflowable" diagnostic.
-        reverse = REFLOW.replace("reflowable", "reflow" + line(UI) + "\r\nable") + "\n"
+        reverse = REFLOW.replace("reflowable", "reflow" + line(UI) + "\r\nable", 1) + "\n"
         probe = line(gate.WIDGET, "skipped") + "\n"
         original = "iPad 日志\n" + self.mixed + reverse + probe
         self.log.write_bytes(original.encode())
