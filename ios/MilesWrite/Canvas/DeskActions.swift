@@ -48,6 +48,39 @@ struct NotebookPDFExportProgress {
     var completed = 0
 }
 
+/// The native controller completes this presentation, not whichever URL
+/// happens to be on the desk when its callback is delivered.
+struct DeskShareSession: Equatable {
+    let id = UUID()
+    let url: URL
+    let ownedDirectory: URL?
+
+    @discardableResult
+    static func finish(_ ended: DeskShareSession, active: inout DeskShareSession?, nativeCompleted: Bool,
+                       temporaryRoot: URL = FileManager.default.temporaryDirectory) -> Bool {
+        let matched = active?.id == ended.id
+        if matched { active = nil }
+        // Removal of the SwiftUI host only releases state. Native completion
+        // is the point where an activity no longer needs the outgoing file.
+        if nativeCompleted {
+            ended.discardOwnedDirectory(protecting: active?.url, temporaryRoot: temporaryRoot)
+        }
+        return matched
+    }
+
+    func discardOwnedDirectory(protecting current: URL? = nil,
+                               temporaryRoot: URL = FileManager.default.temporaryDirectory) {
+        guard let directory = ownedDirectory?.standardizedFileURL,
+              directory.path == url.standardizedFileURL.deletingLastPathComponent().path,
+              directory.path != current?.standardizedFileURL.deletingLastPathComponent().path,
+              directory.deletingLastPathComponent().path == temporaryRoot.standardizedFileURL.path,
+              UUID(uuidString: directory.lastPathComponent)?.uuidString == directory.lastPathComponent,
+              let info = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              info.isDirectory == true, info.isSymbolicLink == false else { return }
+        try? FileManager.default.removeItem(at: directory)
+    }
+}
+
 enum NotebookPDFExport {
     case notebook(NotePages)
     case attachment(BoardBlock)
@@ -969,9 +1002,7 @@ extension WritingDesk {
                 // Adopt only this completed job into the existing share sheet
                 // and its cleanup. No progress view has a partial URL to share.
                 finishNotebookPDFExport(ticket)
-                sharingFolder = prepared.directory.lastPathComponent
-                sharing = prepared.url
-                panel = .share
+                try showDeskShare(DeskShareSession(url: prepared.url, ownedDirectory: prepared.directory))
                 unpublished = nil
             } catch is CancellationError {
                 // The job-specific staging directory is cleaned at the owner.
@@ -1120,21 +1151,32 @@ extension WritingDesk {
         cancelFileBackup()
     }
 
-    private func shareFile(_ ext: String, write: (URL) throws -> Void) throws {
-        let name = book.name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
-        let root = FileManager.default.temporaryDirectory.appending(path: sharingFolder)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
-                                                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
-        let url = root.appending(path: String(name.prefix(50)) + "." + ext)
-        try write(url)
-        sharing = url
+    func showDeskShare(_ session: DeskShareSession) throws {
+        guard sharing == nil else { throw DocumentError.invalid }
+        sharing = session
         panel = .share
     }
 
-    func cleanShare() {
-        guard let url = sharing, url.deletingLastPathComponent().lastPathComponent == sharingFolder else { return }
-        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
-        sharing = nil
+    private func shareFile(_ ext: String, write: (URL) throws -> Void) throws {
+        let name = book.name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        let url = root.appending(path: String(name.prefix(50)) + "." + ext)
+        let session = DeskShareSession(url: url, ownedDirectory: root)
+        do {
+            try write(url)
+            try showDeskShare(session)
+        } catch {
+            session.discardOwnedDirectory()
+            throw error
+        }
+    }
+
+    func finishDeskShare(_ session: DeskShareSession, nativeCompleted: Bool) {
+        if DeskShareSession.finish(session, active: &sharing, nativeCompleted: nativeCompleted), panel == .share {
+            panel = nil
+        }
     }
 
     func nameFromContent() {

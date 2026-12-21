@@ -139,7 +139,12 @@ extension WritingDesk {
                 if let result { perform { placePDF(try result.get()) } }
             }.ignoresSafeArea()
         case .share:
-            if let url = sharing { TutorShareSheet(url: url) }
+            if let session = sharing {
+                TutorShareSheet(url: session.url, onEnd: { reason in
+                    finishDeskShare(session, nativeCompleted: reason == .activityCompleted)
+                })
+                .id(session.id)
+            }
         }
     }
 
@@ -155,7 +160,6 @@ extension WritingDesk {
                 rename = true
             }
         }
-        cleanShare()
         // Opening a recording or document can present another sheet immediately.
         guard let selection = searchSelection else { return }
         searchSelection = nil

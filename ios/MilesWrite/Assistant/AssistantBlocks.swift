@@ -391,13 +391,33 @@ struct TutorShare: Identifiable {
 }
 
 struct TutorShareSheet: UIViewControllerRepresentable {
+    enum End: Equatable { case activityCompleted, hostRemoved }
+
+    final class Coordinator {
+        let onEnd: (@MainActor (End) -> Void)?
+        init(_ onEnd: (@MainActor (End) -> Void)?) { self.onEnd = onEnd }
+    }
+
     let url: URL
+    var onEnd: (@MainActor (End) -> Void)? = nil
+
+    func makeCoordinator() -> Coordinator { Coordinator(onEnd) }
+
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        controller.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
+        let handleEnd = context.coordinator.onEnd
+        controller.completionWithItemsHandler = { _, _, _, _ in
+            if let handleEnd { Task { @MainActor in handleEnd(.activityCompleted) } }
+            else { try? FileManager.default.removeItem(at: url) }
+        }
         return controller
     }
+
     func updateUIViewController(_ view: UIActivityViewController, context: Context) {}
+
+    static func dismantleUIViewController(_ view: UIActivityViewController, coordinator: Coordinator) {
+        if let handleEnd = coordinator.onEnd { Task { @MainActor in handleEnd(.hostRemoved) } }
+    }
 }
 
 enum RichSelection: Int, CaseIterable {

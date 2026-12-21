@@ -2325,3 +2325,87 @@ extension DocsTests {
         XCTAssertEqual(try Data(contentsOf: original.url), before)
     }
 }
+
+extension DocsTests {
+    func testDeskShareDismissalIsSessionScopedAndOnlyRemovesItsOwnedTemporaryDirectory() throws {
+        let fm = FileManager.default
+        let workspace = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: workspace) }
+        let allowed = workspace.appending(path: "outgoing", directoryHint: .isDirectory)
+        let elsewhere = workspace.appending(path: "elsewhere", directoryHint: .isDirectory)
+        try fm.createDirectory(at: allowed, withIntermediateDirectories: false)
+        try fm.createDirectory(at: elsewhere, withIntermediateDirectories: false)
+        let sample = Data("synthetic file".utf8)
+        func file(in parent: URL, name: String) throws -> (URL, URL) {
+            let dir = parent.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+            let url = dir.appending(path: name)
+            try sample.write(to: url)
+            return (dir, url)
+        }
+
+        // Completion clears the old Excel state even when its directory is
+        // outside the explicit app-owned root, without deleting that folder.
+        let (foreignDirectory, workbook) = try file(in: elsewhere, name: "sample.xlsx")
+        let excel = DeskShareSession(url: workbook, ownedDirectory: foreignDirectory)
+        var active: DeskShareSession? = excel
+        XCTAssertTrue(DeskShareSession.finish(excel, active: &active, nativeCompleted: true, temporaryRoot: allowed))
+        XCTAssertNil(active)
+        XCTAssertEqual(try Data(contentsOf: workbook), sample)
+
+        let (pendingDirectory, pendingURL) = try file(in: allowed, name: "pending.pdf")
+        let pending = DeskShareSession(url: pendingURL, ownedDirectory: pendingDirectory)
+        active = pending
+        XCTAssertTrue(DeskShareSession.finish(pending, active: &active, nativeCompleted: false, temporaryRoot: allowed))
+        XCTAssertNil(active)
+        XCTAssertEqual(try Data(contentsOf: pendingURL), sample, "SwiftUI removal does not establish that an OS activity is done.")
+
+        let (pdfDirectory, pdfURL) = try file(in: allowed, name: "same-title.pdf")
+        let pdf = DeskShareSession(url: pdfURL, ownedDirectory: pdfDirectory)
+        active = pdf
+        XCTAssertFalse(DeskShareSession.finish(excel, active: &active, nativeCompleted: true, temporaryRoot: allowed))
+        XCTAssertEqual(active?.id, pdf.id)
+        XCTAssertEqual(try Data(contentsOf: pdfURL), sample)
+        XCTAssertFalse(DeskShareSession.finish(pending, active: &active, nativeCompleted: true, temporaryRoot: allowed))
+        XCTAssertFalse(fm.fileExists(atPath: pendingDirectory.path))
+        XCTAssertEqual(active?.id, pdf.id)
+        XCTAssertEqual(try Data(contentsOf: pdfURL), sample)
+        // An old token cannot clear or unlink a newer session, even if it
+        // carries the same path. Real producers reserve distinct UUID folders.
+        let oldAtSamePath = DeskShareSession(url: pdfURL, ownedDirectory: pdfDirectory)
+        XCTAssertFalse(DeskShareSession.finish(oldAtSamePath, active: &active, nativeCompleted: true, temporaryRoot: allowed))
+        XCTAssertFalse(DeskShareSession.finish(oldAtSamePath, active: &active, nativeCompleted: false, temporaryRoot: allowed))
+        XCTAssertEqual(active?.id, pdf.id)
+        XCTAssertEqual(try Data(contentsOf: pdfURL), sample)
+        XCTAssertTrue(DeskShareSession.finish(pdf, active: &active, nativeCompleted: true, temporaryRoot: allowed))
+        XCTAssertNil(active)
+        XCTAssertFalse(fm.fileExists(atPath: pdfDirectory.path))
+
+        let (nextPDFDirectory, nextPDF) = try file(in: allowed, name: "same-title.pdf")
+        let next = DeskShareSession(url: nextPDF, ownedDirectory: nextPDFDirectory)
+        active = next
+        XCTAssertFalse(DeskShareSession.finish(pdf, active: &active, nativeCompleted: true, temporaryRoot: allowed))
+        XCTAssertEqual(active?.id, next.id)
+        XCTAssertEqual(try Data(contentsOf: nextPDF), sample)
+        XCTAssertTrue(DeskShareSession.finish(next, active: &active, nativeCompleted: true, temporaryRoot: allowed))
+        XCTAssertFalse(fm.fileExists(atPath: nextPDFDirectory.path))
+
+        // No matching file parent, even though both directories sit directly
+        // under the allowed root. Neither unrelated sibling can be removed.
+        let (backupDirectory, backup) = try file(in: allowed, name: "backup.mwpk")
+        let (untouchedDirectory, untouched) = try file(in: allowed, name: "untouched.mwpk")
+        let mismatched = DeskShareSession(url: backup, ownedDirectory: untouchedDirectory)
+        active = mismatched
+        XCTAssertTrue(DeskShareSession.finish(mismatched, active: &active, nativeCompleted: true, temporaryRoot: allowed))
+        XCTAssertNil(active)
+        XCTAssertEqual(try Data(contentsOf: backup), sample)
+        XCTAssertEqual(try Data(contentsOf: untouched), sample)
+        let ownedBackup = DeskShareSession(url: backup, ownedDirectory: backupDirectory)
+        active = ownedBackup
+        XCTAssertTrue(DeskShareSession.finish(ownedBackup, active: &active, nativeCompleted: true, temporaryRoot: allowed))
+        XCTAssertNil(active)
+        XCTAssertFalse(fm.fileExists(atPath: backupDirectory.path))
+        XCTAssertEqual(try Data(contentsOf: untouched), sample)
+    }
+}
