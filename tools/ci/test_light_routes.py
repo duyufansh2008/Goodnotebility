@@ -34,7 +34,7 @@ class LightRouting(unittest.TestCase):
                         self.assertNotIn("github.event.repository.private", guard)
 
     def test_only_owner_local_prs_reach_the_mac(self):
-        for workflow, name in [("ios", "plan"), ("checks", "static"), ("pr-description", "check")]:
+        for workflow, name in [("ios", "plan"), ("ios-recheck", "plan"), ("checks", "static"), ("pr-description", "check")]:
             guard = jobs(workflow)[name].split("    runs-on:", 1)[0]
             self.assertIn("github.event.pull_request.user.login == github.repository_owner", guard)
             self.assertIn("github.event.pull_request.head.repo.id == github.event.repository.id", guard)

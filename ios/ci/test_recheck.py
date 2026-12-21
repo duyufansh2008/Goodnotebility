@@ -92,6 +92,10 @@ class Recheck(unittest.TestCase):
             self.assertIsNone(products.lookup(root))
             products.remember(root)
             self.assertEqual(products.lookup(root), plan)
+            with patch.dict(os.environ, GITHUB_SHA="b" * 40, RECHECK_SHA=sha):
+                self.assertEqual(products.lookup(root), plan)
+            with patch.dict(os.environ, RECHECK_SHA="b" * 40):
+                self.assertIsNone(products.lookup(root))
             for path in (binary, plan, state):
                 path.write_text("rewritten")
                 self.assertIsNone(products.lookup(root))
