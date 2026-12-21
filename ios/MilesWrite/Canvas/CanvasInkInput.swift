@@ -304,40 +304,6 @@ extension CanvasController {
         observedDrawing = canvas.drawing
     }
 
-    func appendInk(_ stroke: PKStroke) {
-        voice.wrote(stroke)
-        var next = drawing
-        next.strokes.append(stroke)
-        if pages == nil { commitInk(next, slotEdit: .append(1)) }
-        else { replaceInk(next) } // Page clipping can change more than the appended stroke.
-    }
-
-    func replaceInk(_ next: PKDrawing) {
-        guard let pages else { commitInk(next); return }
-        let cleaned = next.strokes.compactMap { stroke -> PKStroke? in
-            let sheet = pages.frame(pages.index(stroke.renderBounds.midY))
-            return sheet.contains(stroke.renderBounds) ? stroke : pages.bounded(stroke)
-        }
-        commitInk(PKDrawing(strokes: cleaned))
-    }
-
-    func commitInk(_ next: PKDrawing, restoringSheets: NotePages? = nil, slotEdit: InkSlotEdit? = nil) {
-        let previous = drawing
-        let previousSheets = pages
-        if let restoringSheets, pages != restoringSheets {
-            setPageLayout(restoringSheets)
-            constrainPages()
-        }
-        install(next, slotEdit: slotEdit)
-        promoteReserveIfNeeded()
-        inkSelection = nil
-        history.registerUndo(withTarget: self) { target in
-            target.commitInk(previous, restoringSheets: previousSheets)
-        }
-        changed()
-        updateHistory()
-    }
-
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         captureNativeChanges()
         pencilInput.usingTool = true

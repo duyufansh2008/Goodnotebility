@@ -94,7 +94,7 @@ extension CanvasController {
 
     // A date is not unique. Before any destructive edit revalidate the
     // exact selected slots, including path, transform, color and eraser mask.
-    private func matchingIndices(_ selection: PKDrawing, in strokes: [PKStroke]) -> IndexSet? {
+    func matchingIndices(_ selection: PKDrawing, in strokes: [PKStroke]) -> IndexSet? {
         guard !lasso.indices.isEmpty, lasso.indices.count == selection.strokes.count,
               let last = lasso.indices.last, last < strokes.count,
               BoardStore.hasPrefix(lasso.indices.map { strokes[$0] }, selection) else { return nil }
@@ -191,7 +191,7 @@ extension CanvasController {
             item.size *= scale
             item.rotation += angle
             // Fitting each label separately would shear the group at a paper edge.
-            guard item.valid, fits(item.canvasBounds) else { issue = "内容超过画板支持的范围"; return }
+            guard item.valid, fits(item.canvasBounds) else { issue = String(localized: "内容超过画板支持的范围"); return }
             edits.append(LassoLabelEdit(index: index, before: original, after: item))
         }
         var replacements = selection.strokes
@@ -274,38 +274,6 @@ extension CanvasController {
                 target.applyLassoEdit(edit, expected: actual, replacingWith: expected, reverse: !reverse)
             }
         }
-    }
-
-    func transformSelection(by transform: CGAffineTransform?) {
-        _ = applySelectionTransform(transform)
-    }
-
-    private func applySelectionTransform(_ transform: CGAffineTransform?) -> (indices: IndexSet, strokes: [PKStroke])? {
-        guard let selected = inkSelection else { return nil }
-        var strokes = drawing.strokes
-        guard let indices = matchingIndices(selected, in: strokes) else { inkSelection = nil; return nil }
-        if let transform {
-            for index in indices {
-                var copy = strokes[index]
-                copy.transform = copy.transform.concatenating(transform)
-                let bounds = copy.renderBounds
-                guard !bounds.isNull, !bounds.isInfinite, bounds.midX.isFinite, bounds.midY.isFinite else { return nil }
-                if let pages {
-                    // A transform must keep every selected stroke. Clipping or dropping one here
-                    // would both lose ink and make the existing selection slots point at other ink.
-                    guard let start = copy.path.first?.location.applying(copy.transform),
-                          pages.frame(pages.index(start.y)).contains(bounds) else {
-                        issue = "所选笔迹不能移出纸张"
-                        return nil
-                    }
-                }
-                strokes[index] = copy
-            }
-        } else {
-            strokes = strokes.enumerated().compactMap { indices.contains($0.offset) ? nil : $0.element }
-        }
-        commitInk(PKDrawing(strokes: strokes), slotEdit: transform == nil ? .remove(indices) : .replace(indices))
-        return transform.map { _ in (indices, indices.map { strokes[$0] }) }
     }
 }
 

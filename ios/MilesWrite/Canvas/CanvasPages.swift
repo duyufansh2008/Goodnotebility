@@ -244,25 +244,6 @@ extension CanvasController {
         if showPageTools { showPageTools = false }
     }
 
-    func setPattern(_ pattern: Paper.Pattern) {
-        guard var next = pages else { paper = Paper(pattern: pattern, tone: paper.tone); return }
-        guard !inkBusy, !isFocused else { return }
-        let old = next
-        if currentPage == next.sheets.count { next.sheets.append(.init(pattern: pattern)) }
-        else { next.sheets[currentPage].pattern = pattern }
-        guard old != next else { return }
-        setSheets(next)
-    }
-
-    private func setSheets(_ next: NotePages) {
-        guard let old = pages else { return }
-        history.registerUndo(withTarget: self) { $0.setSheets(old) }
-        setPageLayout(next)
-        positionObjects()
-        changed()
-        updateHistory()
-    }
-
     var canEditPages: Bool {
         ready && !isFocused && !inkBusy && !voice.locked && !zoomingBoard && moving == nil && transformSource == nil
     }

@@ -370,7 +370,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.isUserInteractionEnabled = false
         canvas.accessibilityIdentifier = "writing-surface"
         canvas.isAccessibilityElement = true
-        canvas.accessibilityLabel = "书写画板"
+        canvas.accessibilityLabel = String(localized: "书写画板")
         canvas.overrideUserInterfaceStyle = .light
         canvas.backgroundColor = .clear
         background.onStyleChange = { [weak self] in self?.refreshAppearance() }
@@ -688,6 +688,74 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         finishOpening()
     }
 
+    // Programmatic ink edits and paper changes couple the before-value
+    // to one undo entry. Keep commitInk and setSheets private to this owner.
+    func transformSelection(by transform: CGAffineTransform?) {
+        _ = applySelectionTransform(transform)
+    }
+
+    private func applySelectionTransform(_ transform: CGAffineTransform?) -> (indices: IndexSet, strokes: [PKStroke])? {
+        guard let selected = inkSelection else { return nil }
+        var strokes = drawing.strokes
+        guard let indices = matchingIndices(selected, in: strokes) else { inkSelection = nil; return nil }
+        if let transform {
+            for index in indices {
+                var copy = strokes[index]
+                copy.transform = copy.transform.concatenating(transform)
+                let bounds = copy.renderBounds
+                guard !bounds.isNull, !bounds.isInfinite, bounds.midX.isFinite, bounds.midY.isFinite else { return nil }
+                if let pages {
+                    // A transform must keep every selected stroke. Clipping or dropping one here
+                    // would both lose ink and make the existing selection slots point at other ink.
+                    guard let start = copy.path.first?.location.applying(copy.transform),
+                          pages.frame(pages.index(start.y)).contains(bounds) else {
+                        issue = "所选笔迹不能移出纸张"
+                        return nil
+                    }
+                }
+                strokes[index] = copy
+            }
+        } else {
+            strokes = strokes.enumerated().compactMap { indices.contains($0.offset) ? nil : $0.element }
+        }
+        commitInk(PKDrawing(strokes: strokes), slotEdit: transform == nil ? .remove(indices) : .replace(indices))
+        return transform.map { _ in (indices, indices.map { strokes[$0] }) }
+    }
+
+    func appendInk(_ stroke: PKStroke) {
+        voice.wrote(stroke)
+        var next = drawing
+        next.strokes.append(stroke)
+        if pages == nil { commitInk(next, slotEdit: .append(1)) }
+        else { replaceInk(next) } // Page clipping can change more than the appended stroke.
+    }
+
+    func replaceInk(_ next: PKDrawing) {
+        guard let pages else { commitInk(next); return }
+        let cleaned = next.strokes.compactMap { stroke -> PKStroke? in
+            let sheet = pages.frame(pages.index(stroke.renderBounds.midY))
+            return sheet.contains(stroke.renderBounds) ? stroke : pages.bounded(stroke)
+        }
+        commitInk(PKDrawing(strokes: cleaned))
+    }
+
+    private func commitInk(_ next: PKDrawing, restoringSheets: NotePages? = nil, slotEdit: InkSlotEdit? = nil) {
+        let previous = drawing
+        let previousSheets = pages
+        if let restoringSheets, pages != restoringSheets {
+            pages = restoringSheets
+            constrainPages()
+        }
+        install(next, slotEdit: slotEdit)
+        promoteReserveIfNeeded()
+        inkSelection = nil
+        history.registerUndo(withTarget: self) { target in
+            target.commitInk(previous, restoringSheets: previousSheets)
+        }
+        changed()
+        updateHistory()
+    }
+
     struct ShapeProposal {
         let shape: InkModel.Shape
         let sequence: Int
@@ -728,7 +796,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
            visible.continuousPDF, visible.mode == incoming?.mode, visible.data == incoming?.data {
             block?.page = visible.page
         }
-        if let block, !block.valid { issue = "无法保存超出限制的对象"; return }
+        if let block, !block.valid { issue = String(localized: "无法保存超出限制的对象"); return }
         let old = oldIndex.map { blocks[$0] }
         guard old != block || drawing != nil else { return }
         if onSavedBlocks != nil {
@@ -790,6 +858,25 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             scope = .textObjects(region)
         }
         changed(navigation: navigation, scope: scope)
+        updateHistory()
+    }
+
+    func setPattern(_ pattern: Paper.Pattern) {
+        guard var next = pages else { paper = Paper(pattern: pattern, tone: paper.tone); return }
+        guard !inkBusy, !isFocused else { return }
+        let old = next
+        if currentPage == next.sheets.count { next.sheets.append(.init(pattern: pattern)) }
+        else { next.sheets[currentPage].pattern = pattern }
+        guard old != next else { return }
+        setSheets(next)
+    }
+
+    private func setSheets(_ next: NotePages) {
+        guard let old = pages else { return }
+        history.registerUndo(withTarget: self) { $0.setSheets(old) }
+        pages = next
+        positionObjects()
+        changed()
         updateHistory()
     }
 

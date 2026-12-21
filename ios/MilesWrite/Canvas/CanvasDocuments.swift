@@ -53,7 +53,7 @@ extension CanvasController {
         }
         if centerNew && existing == nil { block.center(at: boardCenter) }
         if let pages { block = pages.fitted(block) }
-        guard block.valid else { issue = "内容超过画板支持的范围"; return }
+        guard block.valid else { issue = String(localized: "内容超过画板支持的范围"); return }
         if block.continuousPDF, let current = existing, current.mode == block.mode,
            current.frame == block.frame, current.page != block.page,
            let index = blocks.firstIndex(where: { $0.id == block.id }) {
