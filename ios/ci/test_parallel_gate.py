@@ -2,6 +2,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -80,6 +81,35 @@ class Gates(unittest.TestCase):
             self.assertEqual(len(updates), 3)
             self.assertIn("距上次测试输出 20 秒", updates[-1])
             self.assertEqual(log.read_bytes(), b"fixture: error: failed\n")
+
+    def test_split_diagnostic_cannot_swallow_a_result_or_hide_a_duplicate(self):
+        code = ("import os, sys; os.write(2, b'Invalid reflow'); os.write(1, sys.argv[1].encode()); "
+                "os.write(2, b'able tokens count\\n'); os.write(2, sys.argv[2].encode())")
+        result = line(UNIT) + "\n"
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            for index, extra in enumerate(("", result)):
+                log = Path(folder) / f"lane-{index}.log"
+                command = [sys.executable, "-I", "-c", code, result, extra]
+                status = parallel.execute([("iPad", command, log, None)], folder,
+                                          lambda _: (30, 100), lambda _: None, cases={UNIT})
+                self.assertEqual(status, 0)
+                self.assertIn("Invalid reflowable tokens count", log.read_text())
+                if extra:
+                    with self.assertRaises(ValueError):
+                        parallel.validate_log(log, summary(1), {UNIT}, print)
+                else:
+                    parallel.validate_log(log, summary(1), {UNIT}, print)
+        with self.assertRaises(ValueError):
+            gate.validate(summary(1), ["garbled" + result], {UNIT})
+
+    def test_progress_never_joins_fragments_from_different_streams(self):
+        progress = parallel.TestProgress({UNIT}, 0)
+        record = (line(UNIT) + "\n").encode()
+        progress.update(record[:12], 1, "out")
+        progress.update(record[12:], 2, "err")
+        self.assertFalse(progress.results)
+        progress.update(record[12:], 3, "out")
+        self.assertEqual(progress.results, {UNIT: "passed"})
 
     def test_one_device_runs_the_exact_selection(self):
         cases = gate.inventory()
