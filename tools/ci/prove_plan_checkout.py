@@ -19,7 +19,7 @@ HELPERS = {
     "pr_impact.py": "00db06c0ff8ea7f97b2f0c76f01ade788e8d9b36",
     # Existing namesake of a standard module; do not silently trust changed code.
     "profile.py": "13854000cc10ef17101fad3c1f817eb7836d2327",
-    "pr_tests.py": "ed6df408cd83c890a26c01d9353cbcd7ce33ac43",
+    "pr_tests.py": "2f6ad4e50311d67205d21d8c94f8a7daa35ab6d0",
     "shard_schedule.py": "6aaf86db80e4ea4db3a63ba7dae452a829d895a3",
     "sim_products.py": "51a8db2f6f77f906f2f1ea2615736bcab3b27749",
     "split_pilot.py": "436c79e5be5c553e93c2fdd61f70c6f7474d65c5",

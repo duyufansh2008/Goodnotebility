@@ -1,0 +1,77 @@
+name: 更新日志
+on:
+  pull_request:
+    paths: &paths
+      - 'changes/**'
+      - 'tools/ci/changelog.py'
+      - '.github/workflows/changelog.yml'
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 生成此平台的更新日志补丁，供发布准备 PR 审查
+        required: true
+        type: choice
+        options: [ios, web, server, development]
+      version:
+        description: 三段版本号，可带预发布后缀
+        required: true
+        type: string
+      date:
+        description: 发布日期 YYYY-MM-DD
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  notes:
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') &&
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.user.login == github.repository_owner &&
+        github.event.pull_request.head.repo.id == github.event.repository.id &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 5
+    env:
+      PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          persist-credentials: false
+      - name: 检查条目格式和重复记录
+        run: python3 -B tools/ci/changelog.py check
+      - name: 在当前主线的临时副本中准备发布说明
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          VERSION: ${{ inputs.version }}
+          DAY: ${{ inputs.date }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/ci/changelog.py prepare "$PLATFORM" "$VERSION" "$DAY"
+          git add -A -- changes CHANGELOG.md ios/CHANGELOG.md shared/releases.ts src/locales/journal.ts ios/MilesWrite/JournalReleases.json
+          git diff --cached --check
+          git diff --cached --binary --no-renames > "$RUNNER_TEMP/changelog.patch"
+          git diff --cached --stat
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: changelog-${{ github.sha }}
+          path: ${{ runner.temp }}/changelog.patch
+          if-no-files-found: error
+          retention-days: 7

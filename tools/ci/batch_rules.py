@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from pr_scope import changes
+from pr_scope import NATIVE_NOTE, changes
 
 
 NOTES = {"CHANGELOG.md", "ios/CHANGELOG.md"}
@@ -17,7 +17,8 @@ RISK = re.compile(r"storage|sync/|account|auth|backup|migrat|archive|recover|res
 
 
 def policy(paths):
-    files = set(paths) - NOTES
+    # Keep fragments in the tree and collision checks. Only legacy logs may overlap.
+    files = {p for p in paths if p not in NOTES and not NATIVE_NOTE.fullmatch(p)}
     if not files or not all(SWIFT.fullmatch(p) or STRINGS.fullmatch(p) for p in files):
         return "direct"
     if len(files) > 10 or any(RISK.search(p) for p in files):

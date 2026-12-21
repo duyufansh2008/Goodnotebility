@@ -33,12 +33,14 @@ DOMAINS = {
 UI_SUITES = {"SettingsNavigationTests", "WritingTests", "HomeTests"}
 KNOWN = {f"{UI if name in UI_SUITES else UNIT}/{name}"
          for group in DOMAINS.values() for name in group} | {f"{UI}/HomeTests"}
+# The sparse pilot contains only ios/ci. Match the same data paths as pr_scope.
+NATIVE_NOTE = re.compile(r"changes/(ios|development)/[a-f0-9]{32}\.md")
 DOCS = {"CHANGELOG.md", "ios/CHANGELOG.md", "README.md", "ios/README.md",
         "docs/testing.md", "docs/ios-test-audit.md"}
 
 
 def documentation(path):
-    return path in DOCS or path.startswith("docs/") or bool(
+    return path in DOCS or path.startswith("docs/") or bool(NATIVE_NOTE.fullmatch(path) or
         re.fullmatch(r"(?:ios/|ios/ci/)?[^/]+\.md", path))
 
 

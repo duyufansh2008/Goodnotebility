@@ -74,6 +74,73 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(State.settled(scan).canReportNoMatches(for: retry, limitedCoverage: false))
     }
 
+    @MainActor
+    func testOCRCompletionOnlyReplacesRequestsThatIncludeTheNotebook() throws {
+        let directory = URL.temporaryDirectory.appending(path: "search-scope")
+        var original = Notebook(id: UUID(), name: "Lecture A", filename: "a.mwpk", category: "Physics")
+        original.directory = directory
+        var editor = Notebook(id: UUID(), name: "Lecture B", filename: "b.mwpk", category: "Economics")
+        editor.directory = directory
+        let books = [original, editor]
+
+        func request(_ area: BoardSearchScope, revision: Int = 7) -> BoardSearch.Request {
+            BoardSearch.Request(directory: editor.directory, text: "potential energy", semantic: false, recognize: true,
+                                active: true, paused: false, revision: revision, ready: true,
+                                area: area, source: .all, images: true)
+        }
+
+        // Returning to search can keep A as the scope while the current editor is B.
+        for area in [BoardSearchScope.current, .page, .category("Physics")] {
+            let shown = request(area)
+            let presentation = SearchRequestPresentation<BoardSearch.Request>.settled(shown)
+            let noticeForB = shown.indexRevision(after: editor.id, books: books, scopeBook: original.id)
+            XCTAssertNil(noticeForB, "\(area) does not search B.")
+            let afterB = request(area, revision: noticeForB ?? shown.revision)
+            XCTAssertEqual(afterB, shown)
+            XCTAssertTrue(presentation.owns(afterB))
+            XCTAssertTrue(presentation.didFinish(afterB))
+
+            // A completion includes the selected page scope for A. The notice carries no page number.
+            let next = try XCTUnwrap(shown.indexRevision(after: original.id, books: books, scopeBook: original.id))
+            XCTAssertEqual(next, shown.revision + 1)
+            let afterA = request(area, revision: next)
+            XCTAssertFalse(presentation.owns(afterA))
+            XCTAssertFalse(presentation.didFinish(afterA))
+        }
+
+        let all = request(.all)
+        XCTAssertEqual(all.indexRevision(after: original.id, books: books, scopeBook: nil), 8)
+        XCTAssertEqual(all.indexRevision(after: editor.id, books: books, scopeBook: original.id), 8)
+        XCTAssertEqual(request(.category("Economics")).indexRevision(after: editor.id, books: books,
+                                                                     scopeBook: original.id), 8)
+        XCTAssertEqual(request(.current).indexRevision(after: editor.id, books: books, scopeBook: editor.id), 8)
+    }
+
+    @MainActor
+    func testOCRCompletionDoesNotRefreshForUnknownArchivedOrWrongDirectoryBooks() {
+        let directory = URL.temporaryDirectory.appending(path: "search-directory")
+        var book = Notebook(id: UUID(), name: "Lecture", filename: "a.mwpk", category: "Physics")
+        book.directory = directory
+        var archived = book
+        archived.archived = true
+        var foreign = book
+        foreign.directory = directory.appending(path: "other")
+
+        func request(_ selectedDirectory: URL?, text: String = "potential energy") -> BoardSearch.Request {
+            BoardSearch.Request(directory: selectedDirectory, text: text, semantic: false, recognize: true,
+                                active: true, paused: false, revision: 2, ready: true,
+                                area: .all, source: .all, images: true)
+        }
+
+        let active = request(directory)
+        XCTAssertEqual(active.indexRevision(after: book.id, books: [book], scopeBook: nil), 3)
+        XCTAssertNil(active.indexRevision(after: UUID(), books: [book], scopeBook: nil))
+        XCTAssertNil(active.indexRevision(after: book.id, books: [archived], scopeBook: nil))
+        XCTAssertNil(active.indexRevision(after: book.id, books: [foreign], scopeBook: nil))
+        XCTAssertNil(request(nil).indexRevision(after: book.id, books: [book], scopeBook: nil))
+        XCTAssertNil(request(directory, text: "").indexRevision(after: book.id, books: [book], scopeBook: nil))
+    }
+
     func testCurrentSearchCacheDistinguishesPartialImagesFromCompleteAndStale() throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

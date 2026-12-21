@@ -63,9 +63,66 @@ class History(unittest.TestCase):
         output = report("parallel.py", "--base", self.initial, "--plan", "plan.json", a)
         self.assertEqual(output["overlap"][0]["risk"], "低")
         self.assertEqual(len(output["parallel_groups"]), 1)
-        output = report("health.py", "--base", a, "--conflicts")
+        output = report("health.py", "--base", a, "--conflicts", "--replay-to", a)
         self.assertEqual(output["sample"], [18])
         self.assertEqual(output["replay"]["unavailable"], [18])
+        self.assertEqual(output["projection"]["overlap"], output["overlap"])
+        self.assertIsNone(output["projection"]["concurrent"])
+
+    def test_project_moves_only_identifiable_members_on_both_sides(self):
+        log = Path("ios/CHANGELOG.md")
+        log.write_text("draw\n")
+        first = self.save(self.original.replace("begin()", "start()"), self.initial, subject="draw (#1)")
+        log.write_text("draw\nerase\n")
+        second = self.save(self.original.replace("begin()", "start()").replace("erase()", "erase(_ n: Int)"),
+                           first, subject="erase (#2)")
+        rows = health.sample(second, 2)
+        for row in rows:
+            row.update(created="2026-01-01", merged="2026-01-02")
+        moved = self.source.with_name("Erase.swift")
+        moved.write_text("extension Ink {\n    func erase(_ n: Int) {}\n}\n")
+        target = self.save(self.original.replace("    func erase() {}\n", ""), second)
+        result = health.project(second, target, rows)
+        self.assertEqual(result["overlap"]["shared"], 1)  # both PRs touched the release log
+        self.assertEqual(result["concurrent"]["replay_independent_notes"], 0)
+        self.assertEqual(result["evidence"][0]["estimated"], [str(moved)])
+        self.assertEqual(health.overlap(rows)["replay_independent_notes"], 1)
+        # A second implementation creates ambiguity. Removing it entirely is also unresolved.
+        duplicate = self.source.with_name("Another.swift")
+        duplicate.write_text("extension Ink {\n    func erase(_ s: String) {}\n}\n")
+        ambiguous = self.save(self.source.read_text(), target)
+        duplicate.unlink()
+        moved.unlink()
+        missing = self.save(self.source.read_text(), ambiguous)
+        for ref in (ambiguous, missing):
+            fallback = health.project(second, ref, rows)
+            self.assertEqual(fallback["overlap"]["replay_independent_notes"], 1)
+            self.assertEqual(fallback["evidence"][0]["unresolved"], 1)
+
+    def test_projection_keeps_unknown_scopes_and_keys_in_the_original_target(self):
+        root = self.source.parent.parent
+        table = root / "Localizable.xcstrings"
+        def write(path, *keys):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"strings": {k: {} for k in keys}}))
+        write(table, "笔")
+        base = self.save(self.original, self.initial)
+        write(table, "笔", "图形", "复习")
+        head = self.save("import Combine\n" + self.original.replace("begin()", "paint()"), base,
+                         subject="change (#5)")
+        write(root / "Canvas.xcstrings", "图形")
+        write(root / "Library.xcstrings", "复习")
+        write(root / "Assistant.xcstrings", "复习")
+        write(Path("ios/StudyWidget/Canvas.xcstrings"), "图形")
+        write(table, "笔")
+        moved = self.source.with_name("Draw.swift")
+        moved.write_text(self.original.replace("struct Ink", "extension Ink"))
+        target = self.save("struct Ink {}\n", head)
+        evidence = {item["original"]: item for item in health.project(head, target, health.sample(head, 1))["evidence"]}
+        self.assertEqual(evidence[str(table)]["estimated"], [str(root / "Canvas.xcstrings"), str(table)])
+        self.assertEqual(evidence[str(table)]["unresolved"], 1)
+        self.assertEqual(evidence[str(self.source)]["estimated"], sorted([str(moved), str(self.source)]))
+        self.assertEqual(evidence[str(self.source)]["unresolved"], 1)
 
     def test_first_parent_conflict_replay(self):
         main = self.save("struct Other {}", self.initial, subject="合并 #1：之前")
@@ -80,6 +137,20 @@ class History(unittest.TestCase):
 
 
 class Advisory(unittest.TestCase):
+    def test_report_uses_only_main_history_and_bounded_read_only_permissions(self):
+        workflow = (TOOLS.parents[1] / ".github/workflows/engineering-health.yml").read_text()
+        for required in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'",
+                         "github.actor == github.repository_owner", "github.triggering_actor == github.repository_owner",
+                         "vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web'",
+                         "persist-credentials: false", "contents: read", "checks: read", "statuses: read",
+                         "actions: read", "pull-requests: read", '[[ "$BASE" =~ ^[a-f0-9]{40}$ ]]',
+                         'git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$BASE"',
+                         '--base "$BASE" --replay-to "$GITHUB_SHA"', 'count[\'replay_independent_notes\']',
+                         "baseline.json", "current.json", "retention-days: 7"):
+            self.assertIn(required, workflow)
+        for excluded in (": write", "secrets.", "ios/ci/test.sh", "xcodebuild", "pull_request:", "schedule:"):
+            self.assertNotIn(excluded, workflow)
+
     def test_unknown_overlaps_cycles_and_duplicates(self):
         def task(name, **fields):
             return parallel.proposal({"id": name, **fields})
@@ -131,6 +202,23 @@ class Advisory(unittest.TestCase):
                 "合计核对 19 项，实际通过 18 项，跳过 1 项")
         self.assertEqual(health.log_metrics(data), dict(scope="full", warm_build_seconds=11.25,
                                                          total=19, passed=18, skipped=1))
+
+    def test_xctest_clock_waits_are_paired_per_case_without_retaining_screen_text(self):
+        start = "1Z Test Case '-[MilesWriteUITests.HomeTests testNote]' started.\n"
+        idle = "2Z     t =  23.27s   Wait for bar.miles.MilesWrite to idle\n"
+        stalled = "2Z    t =  83.48s App animations complete notification not received, will attempt to continue.\n"
+        end = "2Z Test Case '-[MilesWriteUITests.HomeTests testNote]' passed (90.396 seconds).\n"
+        data = start + idle + stalled + "2Z t = 84.0s Tap secret document\n" + end
+        result = health.log_metrics(data + "iPad 核对 587 项，通过 586 项，跳过 1 项\n")
+        self.assertEqual(result, dict(total=587, passed=586, skipped=1,
+                                     animation_waits=[dict(case="HomeTests/testNote", case_seconds=90.396,
+                                                           intervals=1, seconds=60.21)]))
+        for other in (idle + start + stalled + end, start + idle + stalled,
+                      start + idle + "2Z t = 24.5s Tap key\n" + stalled + end,
+                      start + idle + stalled + end.replace("testNote", "testNew")):
+            self.assertEqual(health.log_metrics(other), {})
+        combined = "iPad 核对 3 项，通过 3 项，跳过 0 项\n合计核对 7 项，实际通过 6 项，跳过 1 项"
+        self.assertEqual(health.log_metrics(combined), dict(total=7, passed=6, skipped=1))
 
     def test_github_rejects_mismatched_history_and_ignores_forks(self):
         row = {"merge": "new", "number": 5}
