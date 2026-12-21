@@ -5,7 +5,7 @@ import unittest
 
 IOS = Path(__file__).resolve().parents[1] / "MilesWrite"
 CANVAS = (IOS / "Canvas" / "CanvasController.swift").read_text()
-STORE = (IOS / "Storage" / "BoardStore.swift").read_text()
+STORE = (IOS / "Storage" / "PagedOpening.swift").read_text()
 APP = (IOS / "App" / "MilesWriteApp.swift").read_text()
 CONTROLS = (IOS / "Canvas" / "DeskControls.swift").read_text()
 EXTRA_READS = int(re.search(r"struct CompleteReadBudget \{\s*private var retries = (\d+)", STORE)[1])
