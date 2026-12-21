@@ -26,6 +26,14 @@ final class PencilTests: XCTestCase {
                         transform: .identity, mask: nil, randomSeed: seed)
     }
 
+    @MainActor
+    func lassoRectangle(_ c: CanvasController, _ rect: CGRect) {
+        c.selectInk([CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                     CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)].map {
+            InkSample(point: $0, time: 0, force: 0.5, altitude: 1, azimuth: 0, roll: 0)
+        })
+    }
+
     func testCorrectionIdentityTracksPartialErasureButNotPageTranslation() {
         var stroke = mark(CGPoint(x: 20, y: 20), PKInk(.pen, color: .black))
         let original = InkCorrections.key(nil, [stroke])
