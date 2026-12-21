@@ -1,0 +1,16 @@
+# 原生单元、组件与集成测试
+
+测试 Target 通过 `@testable import MilesWrite` 访问应用。根目录的 `<类名>.swift` 定义唯一的 `final class <类名>: XCTestCase` 并持有每例夹具。新增独立主题时在同名目录写 `extension <类名>`，以 `func test功能条件和结果()` 声明无参数方法，可用 `@MainActor`、`async` 和 `throws`。目录只分一层，同一 Target 的 Swift 文件名须唯一。
+
+| 改动位置 | 应核对的输入和结果 |
+| --- | --- |
+| [BoardTests](BoardTests/) | 以 [临时 store](BoardTests.swift) 创建样本。保存与恢复见 `BoardAutosave`、`CheckpointRecovery` 和 `ChunkHistory`，核对故障注入后原件、检查点和下次打开。书架、录音、分页开板各有独立文件 |
+| [PencilTests](PencilTests/) | 复用同类的画布与手势夹具。笔迹、缩放、套索和撤销分别核对显示、持久化、历史记录 |
+| [DocsTests](DocsTests/) 与 [InteropTests](InteropTests/) | 分别检查导入和阅读器边界、跨端笔记与录音打开。保留格式、权限、损坏数据和容量边界用例 |
+| [CloudTests](CloudTests/) 与 [NativeServicesTests](NativeServicesTests/) | 用 [Support](Support/) 中的模拟传输和请求记录检查并发及外发限制。按用例重置状态，禁止发送真实笔记或凭据 |
+| [SearchTests](SearchTests/) 与 [SettingsTests](SettingsTests/) | 核对索引和账户隔离、模型许可及系统入口。真实 OCR 用例继续单独显式启用 |
+| [AssistantTests](AssistantTests/) 与 [TutorPracticeTests](TutorPracticeTests/) | 用合成输入核对流式输出、提供方权限、题目收录和复习草稿 |
+
+局部辅助方法随用例放置，跨主题夹具才放在类入口，跨类工具放在 `Support/`，其中不写测试方法。每例负责清理自己的文件、故障钩子、偏好和任务，依赖 UIKit 的操作保留主线程隔离。新套件默认进入 Integration，只有逐方法审查过的纯逻辑用例进入 Core。
+
+迁移前的 `MilesWriteTests/<类名>.swift` 对应迁移后的同名入口及目录。类和方法决定稳定标识，移动文件无须改标识。专用 Mac 的 `python3 -B ios/ci/check-test-plans.py --sources` 会核对分区并输出标识到文件的 JSON。若改名，须同步 [测试计划](../TestPlans/)、[专项](../ci/recheck.py)、[冒烟清单](../ci/smoke-tests.txt) 和 [选测映射](../ci/pr_tests.py)，核对正式回归的逐例结果。执行规则见 [测试指南](../../docs/testing.md)。
