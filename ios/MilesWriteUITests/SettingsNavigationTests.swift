@@ -725,3 +725,153 @@ extension SettingsNavigationTests {
         ink(2)
     }
 }
+
+extension SettingsNavigationTests {
+    @MainActor
+    func testWideShelfDistinguishesSameNameCategoriesAcrossColdLaunch() throws {
+        continueAfterFailure = false
+        let a = UUID().uuidString, b = UUID().uuidString
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                               "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        // Reuse the isolated two-notebook store. In the first launch only
+        // mutate categories on the shelf. On reopen the hold is never armed.
+        app.launchEnvironment["MW_UI_OPENING_A"] = a
+        app.launchEnvironment["MW_UI_OPENING_B"] = b
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launch()
+
+        let create = app.buttons["library-create"].firstMatch
+        let sidebarHeading = app.staticTexts["Board Category"].firstMatch
+        let all = app.buttons["All"].firstMatch
+        let name = "Uncategorized"
+        let customName = "\(name), Custom"
+        let systemName = "\(name), System"
+        let custom = app.buttons[customName].firstMatch
+        let system = app.buttons[systemName].firstMatch
+        let boardPrefix = "library-board-"
+        let starterCategory = "Fixture Shelf Starter"
+        let boardA = app.buttons[boardPrefix + a].firstMatch
+        let boardB = app.buttons[boardPrefix + b].firstMatch
+        let home = app.buttons["go-home"].firstMatch
+        let paper = app.scrollViews["writing-surface"].firstMatch
+
+        func tap(_ item: XCUIElement, timeout: TimeInterval = 8) {
+            XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: timeout))
+            item.tap()
+        }
+        func checkWideShelf() {
+            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 12))
+            XCTAssertTrue(sidebarHeading.exists, "This heading is in the wide sidebar only.")
+            XCTAssertLessThan(sidebarHeading.frame.maxX, create.frame.minX)
+        }
+
+        func visibleCards() -> [XCUIElement] {
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+                .allElementsBoundByIndex
+        }
+        func isolatedStarterID() throws -> String? {
+            XCTAssertTrue(boardA.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertTrue(boardB.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            let cards = visibleCards()
+            let extra = cards.filter { $0.identifier != boardPrefix + a && $0.identifier != boardPrefix + b }
+            guard cards.count == 3, extra.count == 1, let starter = extra.first,
+                  starter.label == "Board 1" else {
+                XCTFail("Expected only the two fresh fixture notes and their own default starter.")
+                return nil
+            }
+            let id = String(starter.identifier.dropFirst(boardPrefix.count))
+            XCTAssertEqual(try XCTUnwrap(UUID(uuidString: id)).uuidString, id)
+            return id
+        }
+        func checkAllFixtureCards(starter id: String) {
+            for item in [boardA, boardB, app.buttons[boardPrefix + id].firstMatch] {
+                XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            }
+            let cards = visibleCards()
+            XCTAssertEqual(cards.count, 3)
+            XCTAssertEqual(Set(cards.map(\.identifier)), [boardPrefix + a, boardPrefix + b, boardPrefix + id])
+        }
+        func enterNewCategory(for id: String, name: String, action: String) {
+            tap(app.buttons["library-category-" + id].firstMatch)
+            tap(app.buttons["New Category"].firstMatch)
+            let prompt = app.alerts["Board Category"].firstMatch
+            let input = prompt.textFields.firstMatch
+            tap(input)
+            input.typeText(name)
+            XCTAssertEqual(input.value as? String, name)
+            tap(prompt.buttons[action].firstMatch)
+            XCTAssertTrue(prompt.waitForNonExistence(timeout: 8))
+        }
+        func checkStarterCategory(only id: String) {
+            let row = app.buttons[starterCategory].firstMatch
+            tap(row)
+            XCTAssertTrue(row.wait(for: \.isSelected, toEqual: true, timeout: 8))
+            XCTAssertEqual(row.value as? String, "1")
+            XCTAssertTrue(app.buttons[boardPrefix + id].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertEqual(visibleCards().map(\.identifier), [boardPrefix + id])
+            tap(all)
+            checkAllFixtureCards(starter: id)
+        }
+        func checkBothSources() {
+            for (label, item) in [(customName, custom), (systemName, system)] {
+                XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 8))
+                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", label)).count, 1)
+                XCTAssertEqual(item.value as? String, "1")
+                XCTAssertLessThan(item.frame.maxX, create.frame.minX, "This is a sidebar row, not a narrow filter chip.")
+            }
+        }
+        func select(_ row: XCUIElement, other: XCUIElement, label: String,
+                    shown: XCUIElement, hidden: XCUIElement) {
+            tap(row)
+            XCTAssertTrue(row.wait(for: \.isSelected, toEqual: true, timeout: 8))
+            XCTAssertFalse(other.isSelected)
+            XCTAssertTrue(shown.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertTrue(hidden.waitForNonExistence(timeout: 8))
+            XCTAssertEqual(visibleCards().map(\.identifier), [shown.identifier])
+            let titles = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
+            let title = titles.allElementsBoundByIndex.first { element in
+                element.frame.minX > row.frame.maxX && !element.frame.isEmpty
+                    && app.windows.firstMatch.frame.contains(element.frame)
+            }
+            XCTAssertNotNil(title, "The selected source must also be visible in the shelf heading.")
+        }
+        func openAndCheck(_ board: XCUIElement, id: String, ink: String) {
+            tap(board)
+            XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertEqual(home.value as? String, id)
+            XCTAssertTrue(paper.hasValue(ink, within: 10))
+            tap(home)
+            checkWideShelf()
+        }
+
+        checkWideShelf()
+        tap(all)
+        guard let starterID = try isolatedStarterID() else { return }
+        // Keep the automatically seeded synthetic note intact, but outside
+        // both groups whose one-notebook counts this test compares.
+        enterNewCategory(for: starterID, name: starterCategory, action: "Save")
+        checkStarterCategory(only: starterID)
+        enterNewCategory(for: a, name: name, action: "Cancel")
+        XCTAssertFalse(custom.exists)
+        XCTAssertFalse(system.exists)
+        checkAllFixtureCards(starter: starterID)
+        enterNewCategory(for: a, name: name, action: "Save")
+        checkBothSources()
+        select(custom, other: system, label: customName, shown: boardA, hidden: boardB)
+        select(system, other: custom, label: systemName, shown: boardB, hidden: boardA)
+
+        app.terminate()
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
+        app.launch()
+        checkWideShelf()
+        tap(all)
+        checkAllFixtureCards(starter: starterID)
+        checkStarterCategory(only: starterID)
+        checkBothSources()
+        select(custom, other: system, label: customName, shown: boardA, hidden: boardB)
+        openAndCheck(boardA, id: a, ink: "1")
+        select(system, other: custom, label: systemName, shown: boardB, hidden: boardA)
+        openAndCheck(boardB, id: b, ink: "0")
+    }
+}
