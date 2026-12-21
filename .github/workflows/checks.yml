@@ -134,7 +134,13 @@ jobs:
       - name: Build Web assets while preparing the browsers
         if: needs.static.outputs.web == 'true'
         run: |
-          bun run playwright install chromium webkit &
+          (
+            set -eo pipefail
+            log="$RUNNER_TEMP/browser-install.log"
+            start=$SECONDS
+            bun run playwright install chromium webkit 2>&1 | tee "$log"
+            echo "Playwright 准备耗时 $((SECONDS - start)) 秒，安装器报告下载 $(grep -c '^Downloading ' "$log" || true) 次"
+          ) &
           browsers=$!
           bun run build
           wait "$browsers"

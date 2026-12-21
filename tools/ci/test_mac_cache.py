@@ -45,6 +45,7 @@ echo "fixture 0 0 $((n * 1024 * 1024))"''',
         (self.volume / "goodnotebility-outputs").unlink(missing_ok=True)
         result = subprocess.run(["bash", str(self.script), target], text=True, capture_output=True,
                                 env={**self.env, **env})
+        self.messages = result.stdout
         if result.returncode:
             self.assertFalse(self.env_file.exists(), result.stderr)
             return None
@@ -58,6 +59,11 @@ echo "fixture 0 0 $((n * 1024 * 1024))"''',
                     dict(GITHUB_WORKSPACE=str(self.root)), dict(RUNNER_ARCH="X64")]:
             with self.subTest(env=env):
                 self.assertIsNone(self.prepare("device", **env))
+
+    def test_warns_about_optional_storage_without_blocking_normal_builds(self):
+        for amount in (89, 90):
+            self.prepare("device", CI_GIB=str(amount))
+            self.assertEqual("::warning::" in self.messages, amount == 89)
 
     def test_recovers_transient_disk_pressure(self):
         self.assertIsNotNone(self.prepare("simulator", SYS_GIB="13", RECOVERED_GIB="14"))

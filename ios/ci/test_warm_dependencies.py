@@ -30,11 +30,11 @@ class DependencyJobs(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    @patch.object(warm, "free_space", return_value=(32, 80))
+    @patch.object(warm, "free_space", return_value=(32, 90))
     def test_only_review_uses_branch_slots(self, space):
         self.assertEqual(len(list(warm.locations(self.root))), 5)
         self.assertEqual(len(list(warm.locations(self.root.parents[1] / "main/Xcode-27C47"))), 1)
-        space.return_value = (32, 79)
+        space.return_value = (32, 89)
         self.assertEqual(list(warm.locations(self.root))[0][1], self.state.parent)
         self.assertEqual(len(list(warm.locations(self.root))), 1)
 

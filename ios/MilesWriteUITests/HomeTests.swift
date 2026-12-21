@@ -87,15 +87,15 @@ final class HomeTests: XCTestCase {
         let boards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
 
         func createNotebook() throws -> String {
-            XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 12))
+            XCTAssertTrue(create.becomesHittable(within: 12))
             let existing = boards.allElementsBoundByIndex.map(\.identifier)
             create.tap()
             let home = app.buttons["go-home"].firstMatch
-            XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(home.becomesHittable(within: 10))
             home.tap()
             let newIdentifier = NSPredicate(format: "NOT (identifier IN %@)", argumentArray: [existing as NSArray])
             let created = boards.matching(newIdentifier).firstMatch
-            XCTAssertTrue(created.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(created.becomesHittable(within: 10))
             let id = String(created.identifier.dropFirst(prefix.count))
             _ = try XCTUnwrap(UUID(uuidString: id))
             return id
@@ -103,16 +103,16 @@ final class HomeTests: XCTestCase {
 
         func requestRemoval(_ id: String) {
             let more = app.buttons["library-category-\(id)"].firstMatch
-            XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(more.becomesHittable(within: 5))
             more.tap()
             let remove = app.buttons["library-delete-\(id)"].firstMatch
-            XCTAssertTrue(remove.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(remove.becomesHittable(within: 5))
             remove.tap()
         }
 
         func confirmRemoval(_ id: String) {
             let confirm = app.alerts.buttons["移除"].firstMatch
-            XCTAssertTrue(confirm.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(confirm.becomesHittable(within: 5))
             confirm.tap()
             XCTAssertTrue(app.buttons[prefix + id].firstMatch.waitForNonExistence(timeout: 8))
         }
@@ -126,9 +126,9 @@ final class HomeTests: XCTestCase {
 
         requestRemoval(id)
         let cancel = app.alerts.buttons["取消"].firstMatch
-        XCTAssertTrue(cancel.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(cancel.becomesHittable(within: 5))
         cancel.tap()
-        XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(original.becomesHittable(within: 5))
         requestRemoval(id)
         confirmRemoval(id)
         requestRemoval(newerID)
@@ -137,33 +137,33 @@ final class HomeTests: XCTestCase {
         app.terminate()
         app.launch()
         let removed = app.buttons["library-recently-removed"].firstMatch
-        XCTAssertTrue(removed.wait(for: \.isHittable, toEqual: true, timeout: 12))
+        XCTAssertTrue(removed.becomesHittable(within: 12))
         XCTAssertFalse(original.exists)
         removed.tap()
         let restore = app.buttons["library-restore-\(id)"].firstMatch
         let restoreNewer = app.buttons["library-restore-\(newerID)"].firstMatch
-        XCTAssertTrue(restore.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(restore.becomesHittable(within: 8))
         let dismiss = app.buttons["library-recovery-close"].firstMatch
-        XCTAssertTrue(dismiss.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(dismiss.becomesHittable(within: 5))
         dismiss.tap()
-        XCTAssertTrue(removed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(removed.becomesHittable(within: 5))
         XCTAssertFalse(original.exists)
         removed.tap()
 
         // The last removed notebook is a different identity. Restoring this
         // row must not pick that newer notebook as an implicit default.
-        XCTAssertTrue(restoreNewer.waitForExistence(timeout: 5))
-        XCTAssertTrue(restore.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(restoreNewer.appears(within: 5))
+        XCTAssertTrue(restore.becomesHittable(within: 8))
         restore.tap()
-        XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(original.becomesHittable(within: 10))
         XCTAssertTrue(create.isHittable, "Restoring does not enter the notebook.")
         XCTAssertFalse(app.buttons[prefix + newerID].firstMatch.exists)
 
         // Leave both synthetic fixtures reactivated for other shelf tests.
         removed.tap()
-        XCTAssertTrue(restoreNewer.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(restoreNewer.becomesHittable(within: 8))
         restoreNewer.tap()
-        XCTAssertTrue(app.buttons[prefix + newerID].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(app.buttons[prefix + newerID].firstMatch.becomesHittable(within: 8))
     }
 
     @MainActor
@@ -177,6 +177,13 @@ final class HomeTests: XCTestCase {
         entry.tap()
         let add = app.buttons["questions-add"].firstMatch
         XCTAssertTrue(add.becomesHittable(within: 10))
+        // A previous review may have left the persisted question board in grid mode.
+        let handwriting = app.buttons["手写画板"].firstMatch
+        if handwriting.exists {
+            XCTAssertTrue(handwriting.becomesHittable(within: 5))
+            handwriting.tap()
+            XCTAssertTrue(app.buttons["紧凑网格"].firstMatch.becomesHittable(within: 5))
+        }
         attachPreview(app, "Question board start")
         add.tap()
         let field = app.descendants(matching: .any)["questions-prompt"].firstMatch
@@ -473,7 +480,9 @@ extension HomeTests {
         }
 
         func showUnrevealedAnswer() {
-            if !isVisibleInReview(reveal) { scrollReview(towardBottom: true) }
+            // A visible, hittable button has already satisfied both checks.
+            if isVisibleInReview(reveal) { return }
+            scrollReview(towardBottom: true)
             XCTAssertTrue(reveal.becomesHittable(within: 6))
             XCTAssertTrue(isVisibleInReview(reveal), "The reveal button belongs to this visible review form")
         }
@@ -482,7 +491,7 @@ extension HomeTests {
         // TextView as focused but XCTest's TextView.typeText cannot route to it.
         func enterReviewDigit(_ digit: String, expecting value: String) {
             let keyboard = app.keyboards.firstMatch
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertTrue(keyboard.appears(within: 5))
             let key = keyboard.keys[digit].firstMatch
             if !key.isHittable {
                 let numbers = keyboard.keys["more"].firstMatch
@@ -500,7 +509,7 @@ extension HomeTests {
             let hide = keyboard.buttons["隐藏键盘"].firstMatch
             XCTAssertTrue(hide.becomesHittable(within: 5))
             hide.tap()
-            XCTAssertTrue(keyboard.wait(for: \.exists, toEqual: false, timeout: 5))
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         }
 
         app.launch()
@@ -532,9 +541,11 @@ extension HomeTests {
         let close = app.buttons["question-review-close"].firstMatch
         // Make an unsynced final change, then close via the regular button.
         // Do not wait for the autosave indicator or seed storage.
-        if !isVisibleInReview(reviewText) { scrollReview(towardBottom: false) }
-        XCTAssertTrue(reviewText.becomesHittable(within: 6))
-        XCTAssertTrue(isVisibleInReview(reviewText))
+        if !isVisibleInReview(reviewText) {
+            scrollReview(towardBottom: false)
+            XCTAssertTrue(reviewText.becomesHittable(within: 6))
+            XCTAssertTrue(isVisibleInReview(reviewText))
+        }
         XCTAssertTrue(scratch.hasValue("1", within: 5), "The form scroll must not add another stroke")
         reviewText.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.30)).tap()
         enterReviewDigit("8", expecting: finalAnswer)
@@ -543,7 +554,7 @@ extension HomeTests {
         scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.64)).press(forDuration: 0.08,
             thenDragTo: scratch.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.69)))
         close.tap()
-        XCTAssertTrue(close.wait(for: \.exists, toEqual: false, timeout: 8), "The reviewed card must actually close")
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8), "The reviewed card must actually close")
         openExactCard()
         XCTAssertTrue(reviewText.hasValue(finalAnswer, within: 6))
         XCTAssertTrue(scratch.hasValue("2", within: 6))
@@ -619,11 +630,19 @@ extension HomeTests {
         XCTAssertTrue(pen.isSelected)
         pen.tap()
         let finger = app.switches["finger-input"].firstMatch
-        XCTAssertTrue(finger.waitForExistence(timeout: 6))
+        XCTAssertTrue(finger.becomesHittable(within: 6))
         if finger.value as? String == "1" { pen.tap() }
         else {
             XCTAssertEqual(finger.value as? String, "0")
-            finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap()
+            // The accessibility frame includes the label. Target the switch at its trailing edge.
+            let toggle = finger.coordinate(withNormalizedOffset: .init(dx: 1, dy: 0.5))
+                .withOffset(.init(dx: -25, dy: 0))
+            toggle.tap()
+            // Only repeat a missed setup tap while the same palette is still visibly off.
+            if !finger.waitForNonExistence(timeout: 1.5), finger.exists, finger.isHittable,
+               finger.value as? String == "0", pen.isSelected {
+                toggle.tap()
+            }
         }
         XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
         draw(0.42)

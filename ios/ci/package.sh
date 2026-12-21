@@ -21,9 +21,11 @@ if [[ $mode == verify && -n ${MILES_DEVICE_CACHE:-} ]]; then
   if [[ -f "$work/pods.key" && $(cat "$work/pods.key") == "$key" &&
         -f "$work/device/MilesWrite.xcworkspace/contents.xcworkspacedata" &&
         -f "$work/device/Pods/Pods.xcodeproj/project.pbxproj" ]] &&
-        cmp -s "$work/device/Podfile.lock" "$work/device/Pods/Manifest.lock"; then
+        cmp -s Podfile.lock "$work/device/Podfile.lock" &&
+        cmp -s Podfile.lock "$work/device/Pods/Manifest.lock"; then
     echo 'Reusing CocoaPods workspace'
   else
+    echo 'CocoaPods 工作区缺失、输入变化或锁文件不一致，重建本项目的设备工作区'
     rm -f "$work/pods.key"
     rm -rf "$work/device" "$work/DerivedData"
   fi
@@ -67,10 +69,20 @@ if [[ -n ${MILES_PACKAGE_CACHE_PATH:-} ]]; then
   build+=(-packageCachePath "$MILES_PACKAGE_CACHE_PATH")
 fi
 if [[ $mode == verify && -n ${MILES_DEVICE_CACHE:-} ]]; then
-  build=(python3 ci/cached_xcodebuild.py "${build[@]:1}")
+  # This lane never opens the IDE. Keep the optimized Release product and dSYM.
+  build=(python3 ci/cached_xcodebuild.py "${build[@]:1}" COMPILER_INDEX_STORE_ENABLE=NO)
 fi
 if [[ $mode != adhoc ]]; then
-  "${build[@]}" build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+  if [[ $mode == verify && -n ${GITHUB_STEP_SUMMARY:-} && -n ${RUNNER_TEMP:-} ]]; then
+    timing=$(mktemp "$RUNNER_TEMP/device-timing.XXXXXXXX")
+    "${build[@]}" build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO | tee "$timing"
+    awk '/^SwiftCompile \([0-9]+ tasks?\) *\| *[0-9.]+ seconds?$/ {print "- 设备编译任务累计（可重叠） " $0}
+         /^note: [0-9]+ hits \/ [0-9]+ cacheable tasks/ {print "- 设备编译缓存 " $2,$3,$4,$5}' \
+      "$timing" >> "$GITHUB_STEP_SUMMARY"
+    rm -f "$timing"
+  else
+    "${build[@]}" build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+  fi
   app="$work/DerivedData/Build/Products/Release-iphoneos/MilesWrite.app"
   if [[ $mode == unsigned ]]; then
     mkdir "$work/Payload"

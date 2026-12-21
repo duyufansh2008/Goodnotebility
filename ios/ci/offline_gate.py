@@ -311,8 +311,13 @@ def promotion():
         if proof.get("kind") == "auto-batch":
             require(path == Path(env["RUNNER_TEMP"]) / ("prior-" + env["GITHUB_RUN_ID"] + ".json"),
                     "unexpected batch receipt path")
-        if proof["inputs"] == inputs() and sample() <= inventory():
+        current = inputs()
+        if proof["inputs"] == current and sample() <= inventory():
             return number(proof["run"])
+        # Only expose known field names. A mismatch never changes the full gate.
+        reason = next((key for key in current if proof["inputs"].get(key) != current[key]),
+                      "receipt_schema_or_sample")
+        print(f"主线回执未命中（{reason}），保留完整回归。")
     except Exception as error:
         print(f"Input check unavailable ({type(error).__name__}), running full XCTest.")
     return None
