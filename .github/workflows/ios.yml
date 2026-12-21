@@ -236,15 +236,41 @@ jobs:
         if: always() && env.MILES_OUTPUT_LEDGER != ''
         run: bash tools/ci/mac-cache.sh cleanup
 
-  ui-peer:
-    # Device work always goes first. Never run this on an untrusted checkout,
-    # a tag, a release or a second copy of an automatic batch.
+  ui-ready:
+    # A single lightweight listener waits for products. Never reserve a native
+    # listener while another PR is still using the primary simulator.
     needs: [plan, verify-device]
     if: needs.plan.outputs.split == 'true' && needs.verify-device.result == 'success'
+    concurrency:
+      group: ios-ui-ready
+      queue: max
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      available: ${{ steps.offer.outputs.available }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env: *checkout-auth
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 等待本次构建的可用分片
+        id: offer
+        env:
+          MILES_SIM_POOL: 'true'
+          MILES_UI_SPLIT: 'true'
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ios/ci/ui_split.py wait
+
+  ui-peer:
+    needs: [plan, verify-device, ui-ready]
+    if: needs.plan.outputs.split == 'true' && needs.ui-ready.outputs.available == 'true'
     runs-on: [self-hosted, macOS, ARM64, miles-sim-1]
     timeout-minutes: 25
     permissions:
-      actions: read
       contents: read
       pull-requests: read
     env:
@@ -258,16 +284,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: 等待本次构建的可用分片
-        id: offer
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -B ios/ci/ui_split.py wait
-      - if: steps.offer.outputs.available == 'true'
-        run: bash tools/ci/mac-cache.sh simulator
+      - run: bash tools/ci/mac-cache.sh simulator
       - name: 在一号 iPad 上执行设置界面分片
         id: tests
-        if: steps.offer.outputs.available == 'true'
         run: ios/ci/test.sh ui-peer
       - name: 保存一号 iPad 失败证据
         if: failure() && steps.tests.outputs.dir != ''

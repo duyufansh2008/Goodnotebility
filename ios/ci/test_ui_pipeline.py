@@ -98,6 +98,10 @@ class UIPipeline(unittest.TestCase):
         record = dict(source=digest(manifest), status=0, summary=passed(1), cases=[case],
                       interval=["2026-12-20T01:01:30", "2026-12-20T01:02:30"])
         report = Mock()
+        split.check_peer(ticket)
+        split.atomic(self.root / "done.json", dict(record, status=1))
+        with self.assertRaises(ValueError):
+            split.check_peer(ticket)
         for bad in [dict(status=65), dict(source="another"), dict(cases=[]), dict(cases=[case, case]),
                     dict(cases=[case.replace("testOpen", "testOld")]), dict(summary=passed(0))]:
             split.atomic(self.root / "done.json", dict(record, **bad))
@@ -106,6 +110,18 @@ class UIPipeline(unittest.TestCase):
         split.atomic(self.root / "done.json", record)
         self.assertEqual(split.collect(ticket, {SETTINGS}, self.log, report), passed(1))
         self.assertIn("30.00", report.call_args.args[0])
+
+    def test_runner_temp_alias_is_canonicalized_without_allowing_escape(self):
+        scratch = self.root / "real"
+        scratch.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(scratch, target_is_directory=True)
+        (scratch / "job").mkdir()
+        (scratch / "escape").symlink_to(self.root, target_is_directory=True)
+        with patch.object(split, "ROOT", self.root / "Slots"), patch.dict(os.environ, RUNNER_TEMP=str(alias)):
+            self.assertEqual(split.scratch_products(alias / "job"), scratch / "job/Products")
+            with self.assertRaises(ValueError):
+                split.scratch_products(alias / "escape")
 
     def test_attempt_and_repository_separation(self):
         env = dict(GITHUB_REPOSITORY=gate.REPO, GITHUB_REPOSITORY_ID=str(gate.REPO_ID),

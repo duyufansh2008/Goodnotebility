@@ -49,7 +49,7 @@ class LightRouting(unittest.TestCase):
         self.assertIn("mode == 'adhoc' && github.event.repository.private == true && inputs.sign", jobs("ios")["build"])
 
     def test_routes_are_bounded(self):
-        for workflow, light in {"ios": {"plan", "enqueue"}, "ios-auto-batch": {"select", "publish", "replay"},
+        for workflow, light in {"ios": {"plan", "enqueue", "ui-ready"}, "ios-auto-batch": {"select", "publish", "replay"},
                                 "ios-backlog": {"plan", "publish"}, "ios-recheck": {"plan", "overlap"},
                                 "ios-batch": set(), "ios-main-simulator": set(), "ios-merge-preview": set(),
                                 "ios-split-pilot": {"authorize", "plan", "static", "verdict"},
@@ -69,7 +69,9 @@ class LightRouting(unittest.TestCase):
                         self.assertNotIn(heavy, job)
                 elif workflow == "ios" and name == "ui-peer":
                     self.assertIn("miles-sim-1]", label)
-                    self.assertIn("needs: [plan, verify-device]", job)
+                    self.assertIn("needs: [plan, verify-device, ui-ready]", job)
+                    self.assertIn("needs.ui-ready.outputs.available == 'true'", job)
+                    self.assertIn("needs: [plan, verify-device]", tasks["ui-ready"])
                     self.assertIn("needs.plan.outputs.split == 'true'", job)
                     self.assertIn("ios/ci/test.sh ui-peer", job)
                     self.assertNotIn("secrets.", job)

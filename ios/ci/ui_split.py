@@ -1,4 +1,4 @@
-"""Same-attempt handoff between the two Mac listeners. No network or uploaded products."""
+"""Same-attempt handoff between the two Mac listeners. Products stay on this host."""
 from contextlib import contextmanager
 from datetime import datetime
 import json
@@ -89,6 +89,14 @@ def take(path, owner):
         return False
 
 
+def check_peer(ticket):
+    """Notice a failed peer without waiting for unrelated local suites to finish."""
+    path, manifest = ticket
+    if (path / "done.json").is_file():
+        result = read_json(path / "done.json")
+        require(result["source"] == digest(manifest) and result["status"] == 0, "peer failed or changed")
+
+
 def collect(ticket, selected, local_log, report):
     path, manifest = ticket
     if take(path, "local"):
@@ -118,12 +126,15 @@ def collect(ticket, selected, local_log, report):
 def wait_for_offer():
     path = exchange()
     # Do not boot an iPad while the primary is still building or testing priority cases.
-    for second in range(121):
+    deadline = time.monotonic() + 25 * 60
+    poll = 0
+    while time.monotonic() < deadline:
         if path.resolve() == path and (path / "offer.json").is_file():
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 print("available=true", file=output)
             return
-        if second % 15 == 0:
+        if time.monotonic() >= poll:
+            poll = time.monotonic() + 20
             try:
                 job = subprocess.check_output([
                     "gh", "api", f"repos/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}/attempts/"
@@ -132,9 +143,18 @@ def wait_for_offer():
                 if job == "completed":
                     break
             except (OSError, subprocess.SubprocessError):
-                break
-        time.sleep(1)
+                report("无法查询模拟器作业，仍以本次分片文件为准。")
+        time.sleep(2)
     report("没有可接手的分片，测试范围由模拟器作业负责。")
+
+
+def scratch_products(directory):
+    # The runner exposes an alias under its home. Resolve the trusted scratch
+    # parent first so the product validator still rejects all escaping links.
+    root = Path(directory).resolve(strict=True)
+    require(root.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True))
+            and root.is_relative_to(ROOT.parent), "outside this job's CI scratch directory")
+    return root / "Products"
 
 
 def peer(device, out):
@@ -153,7 +173,7 @@ def peer(device, out):
         require(cases and cases <= inventory() and all(c.startswith(SETTINGS) for c in cases)
                 and sorted(cases) == manifest["methods"], "unexpected peer selection")
         with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
-            products = Path(tmp) / "Products"
+            products = scratch_products(tmp)
             plan = clone(path / "Products", products)
             require(product_digest(products) == manifest["products"], "different simulator products")
             for action in ("boot", "bootstatus"):

@@ -97,7 +97,7 @@ class TestProgress:
               flush=True)
 
 
-def execute(commands, derived, free, report, *, cases):
+def execute(commands, derived, free, report, *, cases, monitor=None):
     children = []
     start = time.monotonic()
     try:
@@ -112,6 +112,8 @@ def execute(commands, derived, free, report, *, cases):
         progress = TestProgress(cases, start)
         offsets, alerted = {}, set()
         while pending:
+            if monitor:
+                monitor()
             for label, child, log in children:
                 if child.pid in pending and (child.pid == test_pid or child.pid not in alerted):
                     offset = offsets.get(child.pid, 0)
@@ -158,12 +160,12 @@ def only(cases):
     return ["-only-testing:" + c for c in sorted(cases)] + ["-skip-testing:" + LIVE]
 
 
-def stage(derived, result, common, log, selectors, cases, free, report, extra=()):
+def stage(derived, result, common, log, selectors, cases, free, report, extra=(), monitor=None):
     require(cases, "empty XCTest stage")
     cmd = ["xcodebuild", "test-without-building", *common, "-parallel-testing-enabled", "NO",
            "-resultBundlePath", str(result), *selectors]
     commands = [(f"iPad（{len(cases)} 项）", cmd, log, None), *extra]
-    status = execute(commands, derived, free, report, cases=cases)
+    status = execute(commands, derived, free, report, cases=cases, monitor=monitor)
     if status:
         return status, None
     summary = json.loads(subprocess.check_output(
@@ -218,8 +220,8 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
                       out / "device.log", device_env()))
     records = []
 
-    def local(group, bundle, log, flags, additional=()):
-        status, summary = stage(derived, bundle, common, log, flags, group, free, report, additional)
+    def local(group, bundle, log, flags, additional=(), monitor=None):
+        status, summary = stage(derived, bundle, common, log, flags, group, free, report, additional, monitor)
         if status:
             ui_priority.remember(paths, [log])
         else:
@@ -240,7 +242,8 @@ def run(derived, result, selectors, common, free, report, *, focused=False):
         remaining = cases - first - peer
         flags = [*selectors, *("-skip-testing:" + c for c in sorted(first | peer))]
         report(f"本次作业使用一台 iPad，设备编译{'并行' if overlap else '独立调度'}")
-        status = local(remaining, result, log, flags, extra)
+        monitor = (lambda: ui_split.check_peer(ticket)) if ticket else None
+        status = local(remaining, result, log, flags, extra, monitor)
         if status:
             return status
         if ticket:
