@@ -1,5 +1,6 @@
 """Read committed snapshots only. Symbol and module edges are lexical hints, never test selectors."""
 from collections import defaultdict
+import json
 from pathlib import PurePosixPath
 import posixpath
 import re
@@ -51,14 +52,14 @@ def module(path):
     return "/".join(parts[:min(depth, max(1, len(parts) - 1))])
 
 
-def read_tree(sha):
+def read_tree(sha, extensions=SOURCE):
     """One cat-file process, no checkout, symlink resolution or text filters."""
     blobs = {}
     for item in git("ls-tree", "-r", "-z", sha).split("\0"):
         if not item:
             continue
         meta, path = item.split("\t", 1)
-        if (meta.startswith("100") and path.startswith(PRODUCTS) and path.endswith(SOURCE)
+        if (meta.startswith("100") and path.startswith(PRODUCTS) and path.endswith(extensions)
                 and "/generated/" not in path and "/vendor/" not in path.lower()):
             blobs[path] = meta.split()[2]
     data = subprocess.check_output(["git", "cat-file", "--batch"],
@@ -139,26 +140,31 @@ def inventory(files):
             "implementations": implementations}
 
 
+def regions(before, after, path):
+    patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0",
+                before, after, "--", ":(literal)" + path)
+    affected = [[], []]
+    for hunk in re.findall(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", patch):
+        for side in (0, 1):
+            start, count = hunk[side * 2:side * 2 + 2]
+            start, count = int(start), int(count or 1)
+            if count:
+                affected[side].append((start, start + count - 1))
+    return affected
+
+
 def diff(base, head):
     """Changed paths and line intervals are observed. Names and boundaries are inferred."""
     common = git("merge-base", base, head).strip()
     args = ("diff", "--no-ext-diff", "--no-textconv", "--no-renames")
     paths = git(*args, "--name-only", "-z", common, head, "--").split("\0")[:-1]
     hints = defaultdict(set)
-    regions = {}
+    changed = {}
     for path in paths:
         if not path.endswith(SOURCE):
             continue
-        patch = git(*args, "--unified=0", common, head, "--", ":(literal)" + path)
-        hunks = re.findall(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", patch)
-        affected = [[], []]
-        for hunk in hunks:
-            for side in (0, 1):
-                start, count = hunk[side * 2:side * 2 + 2]
-                start, count = int(start), int(count or 1)
-                if count:
-                    affected[side].append((start, start + count - 1))
-        regions[path] = affected[0]
+        affected = regions(common, head, path)
+        changed[path] = affected[0]
         for sha, ranges in zip((common, head), affected):
             if not ranges:
                 continue
@@ -173,13 +179,78 @@ def diff(base, head):
                         hints["state"].add(owner + "." + prop)
                 names = set(IDENT.findall(code))
                 hints["transactions"].update(key for key, tokens in BOUNDARIES.items() if tokens & names)
-    return {"base": common, "head": head, "files": paths, "regions": regions,
+    return {"base": common, "head": head, "files": paths, "regions": changed,
             **{k: sorted(v) for k, v in hints.items()}}
+
+
+def swift_members(text):
+    """Identify direct members in the repository's four-space Swift style."""
+    owner = member = None
+    for number, line in enumerate(text.splitlines(), 1):
+        code = line.strip()
+        if not code or code.startswith(("//", "#")) or code == "}":
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent == 0:
+            match = re.search(r"\b(?:class|actor|enum|struct|extension)\s+([\w.]+)", code)
+            owner = match[1] if match else None
+            member = None
+        elif indent <= 4:
+            match = re.search(r"\b(func|var|let)\s+(\w+)", code) if owner and indent == 4 else None
+            member = (owner, match[1], match[2]) if match else None
+            if not match and code.startswith("@"):
+                continue
+        yield number, member
+
+
+def locations(sha):
+    """Use target-local owner names. Keep every candidate path for ambiguous declarations."""
+    index = defaultdict(set)
+    for path, text in read_tree(sha, (".swift", ".xcstrings")):
+        target = "/".join(path.split("/")[:2])
+        if path.endswith(".swift"):
+            for _, key in swift_members(text):
+                if key:
+                    index[target, key].add(path)
+        else:
+            for key in json.loads(text)["strings"]:
+                index[target, key].add(path)
+    return index
+
+
+def affected_members(before, after, path):
+    if path.endswith(".xcstrings"):
+        def table(ref):
+            if not git("ls-tree", ref, "--", ":(literal)" + path):
+                return {}  # new or deleted file
+            return json.loads(git("show", ref + ":" + path))["strings"]
+        old, new = table(before), table(after)
+        return {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
+
+    names = set()
+    for ref, ranges in zip((before, after), regions(before, after, path)):
+        if ranges:
+            for n, key in swift_members(git("show", ref + ":" + path)):
+                if any(lo <= n <= hi for lo, hi in ranges):
+                    names.add(key)
+    return names
+
+
+def project_path(before, after, path, old, new):
+    target = "/".join(path.split("/")[:2])
+    destinations, unknown = set(), 0
+    for key in affected_members(before, after, path) or {None}:
+        match = new.get((target, key), set())
+        if key is None or old.get((target, key)) != {path} or len(match) != 1:
+            unknown += 1
+            destinations.add(path)
+        else:
+            destinations.update(match)
+    return sorted(destinations), unknown
 
 
 def github(query, *fields):
     """Only used on explicit opt-in. All callers use fixed read-only GraphQL queries."""
-    import json
     result = subprocess.check_output(["gh", "api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}",
                                       "-f", "query=" + query, *fields], text=True)
     return json.loads(result)["data"]["repository"]
