@@ -486,8 +486,13 @@ extension WritingTests {
     @MainActor
     func testDismissingExcelShareAllowsWholePDFAndBackupInTheSameNotebook() throws {
         continueAfterFailure = false
+        let seedA = UUID(), seedB = UUID()
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        // A fresh guest shelf keeps other UI tests' notebooks out of the native menu.
+        app.launchEnvironment["MW_UI_OPENING_A"] = seedA.uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = seedB.uuidString
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
         app.launch()
         let paper = app.scrollViews["writing-surface"].firstMatch
         let home = app.buttons["go-home"].firstMatch
@@ -526,6 +531,8 @@ extension WritingTests {
         tap(app.buttons["library-create"].firstMatch)
         XCTAssertTrue(home.becomesHittable(within: 8))
         let notebookID = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
+        XCTAssertNotEqual(notebookID, seedA)
+        XCTAssertNotEqual(notebookID, seedB)
         func checkNotebook(_ strokes: Int) {
             XCTAssertTrue(home.becomesHittable(within: 8))
             XCTAssertEqual(home.value as? String, notebookID.uuidString)
