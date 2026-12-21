@@ -220,6 +220,23 @@ class Advisory(unittest.TestCase):
         combined = "iPad 核对 3 项，通过 3 项，跳过 0 项\n合计核对 7 项，实际通过 6 项，跳过 1 项"
         self.assertEqual(health.log_metrics(combined), dict(total=7, passed=6, skipped=1))
 
+    def test_job_logs_stay_in_a_pipe_across_cli_versions(self):
+        times = json.dumps(dict(created_at="2026-01-01T00:00:00Z", started_at="2026-01-01T00:01:00Z",
+                                completed_at="2026-01-01T00:03:00Z")).encode()
+        raw = b"\x1b[31mprivate input\x1b[0m\n0Z \x1b[32mXCTest full: \x1b[0mbuild\n"
+        legacy = subprocess.CalledProcessError(1, [], stderr=b"unknown flag: --allow-escape-sequences")
+        for responses in ([times, raw], [times, legacy, raw]):
+            with patch.object(subprocess, "check_output", side_effect=responses) as call:
+                self.assertEqual(health.simulator_job(2, "3"), dict(number=2, job="3", scope="full",
+                                                                   wait_seconds=60, run_seconds=120))
+                self.assertIn("--allow-escape-sequences", call.call_args_list[1].args[0])
+                for cmd in call.call_args_list[1:]:
+                    self.assertEqual(cmd.kwargs["stderr"], subprocess.PIPE)
+        denied = subprocess.CalledProcessError(1, [], stderr=b"unauthorized")
+        with patch.object(subprocess, "check_output", side_effect=[times, denied]) as call:
+            self.assertTrue(health.simulator_job(2, "3")["unavailable"])
+            self.assertEqual(call.call_count, 2)
+
     def test_github_rejects_mismatched_history_and_ignores_forks(self):
         row = {"merge": "new", "number": 5}
         with patch.object(health, "github", return_value={"p0": {"mergeCommit": {"oid": "old"}}}):
