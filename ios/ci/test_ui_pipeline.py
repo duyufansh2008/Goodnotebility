@@ -86,7 +86,7 @@ class UIPipeline(unittest.TestCase):
         peer = split.peer_cases(cases)
         self.assertIn(priority.PAPER_TEXT, cases - peer)
         self.assertIn(priority.SHELF, cases - peer)
-        self.assertTrue(any(c.startswith("MilesWriteUITests/HomeTests/") for c in peer))
+        self.assertTrue(peer and all(c.startswith(split.SETTINGS) for c in peer))
         with patch.dict(os.environ, {}, clear=True), patch.object(priority, "previous", return_value={priority.PAPER_TEXT}):
             first = priority.select(cases, [], print)
             self.assertEqual(first, {priority.SHELF, priority.PAPER_TEXT})

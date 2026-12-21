@@ -18,16 +18,14 @@ from recheck_pair import interval
 from recheck_products import product_digest
 from sim_products import fingerprint, validate_products
 from test_shards import digest, read_json
-from ui_priority import PAPER_TEXT, UI
+from ui_priority import PAPER_TEXT
 
 SETTINGS = "MilesWriteUITests/SettingsNavigationTests/"
 
 
 def peer_cases(cases):
-    # Keep paper text on the same iPad as the shelf keyboard interactions.
-    # Exchange a similarly timed, independently seeded cancellation case.
-    pending = UI + "HomeTests/testCancellingARealPendingNotebookReturnsToShelfAndKeepsTheNextNotebook"
-    return {c for c in cases if (c.startswith(SETTINGS) and c != PAPER_TEXT) or c == pending}
+    # Coordinate-based paper and shelf interactions stay on the build runner.
+    return {c for c in cases if c.startswith(SETTINGS) and c != PAPER_TEXT}
 
 
 def exchange():
