@@ -2,6 +2,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PencilKit
 
+enum DeskPanel: String, Identifiable {
+    case pages, importFile, backupFolder, restoreBackup, restoreLegacyBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
+    case previewBackup, driveV2Backup, searchCurrentBook
+    var id: String { rawValue }
+}
+
 extension WritingDesk {
     @ViewBuilder
     func sheet(_ target: DeskPanel) -> some View {
@@ -51,11 +57,7 @@ extension WritingDesk {
                 }
             }
         case .search, .searchCurrentBook:
-            BoardSearch(books: library.books, current: book, document: board.activeBlock, navigate: { book, destination, resume in
-                searchSelection = (book, destination, resume)
-            }, ask: { showLibrary = false; showTutor(auto: false) }, initialQuery: shortcutQuery, resume: searchResume,
-               initialArea: target == .searchCurrentBook ? .current : .all)
-                .safeAreaInset(edge: .top, spacing: 0) { LiveSearchRecordingStatus(voice: board.voice) }
+            searchPanel(currentBookOnly: target == .searchCurrentBook)
         case .editor:
             NavigationStack {
                 BlockEditor(block: $pending)
@@ -79,22 +81,22 @@ extension WritingDesk {
             }
         case .pages: NotePageList(board: board)
         case .importFile:
-            if let selection = fileImportSelection {
+            if let selection = imports.selection {
                 BoardFilePicker { url in
-                    guard panel == .importFile, var pending = fileImportSelection,
+                    guard panel == .importFile, var pending = imports.selection,
                           pending.receive(url, id: selection.id) else { return }
-                    fileImportSelection = pending
+                    imports.selection = pending
                     panel = nil
                 }.ignoresSafeArea()
             }
         case .backupFolder, .restoreBackup:
             let restore = target == .restoreBackup
-            let pickerID = backupPickerID
+            let pickerID = backupUI.pickerID
             BoardFilePicker(types: restore ? [UTType(exportedAs: "bar.miles.write.board")] : [.folder], asCopy: false) { url in
                 completeFileBackup(url, restore: restore, pickerID: pickerID)
             }.ignoresSafeArea()
         case .driveV2Backup:
-            if let ticket = backupTicket {
+            if let ticket = backupUI.ticket {
                 DriveV2BackupPanel(makeBackup: { try await createDriveV2Backup(ticket) },
                                    list: { try await driveV2Entries(ticket, after: $0) },
                                    restore: { try await restoreDriveV2Backup($0, ticket: ticket) },
@@ -106,7 +108,7 @@ extension WritingDesk {
                     .onChange(of: account.generation) { _, _ in panel = nil }
             }
         case .restoreLegacyBackup:
-            let pickerID = backupPickerID
+            let pickerID = backupUI.pickerID
             BoardFilePicker(types: [UTType(filenameExtension: "mileswrite") ?? .data], asCopy: true) { url in
                 completeLegacyFileRestore(url, pickerID: pickerID)
             }.ignoresSafeArea()
@@ -133,8 +135,8 @@ extension WritingDesk {
         case .scanner:
             let generation = account.generation
             ScanCamera { result in
-                guard importStillCurrent(generation) else { return }
-                importPickerDismissing = true
+                guard ownsDeskWork(generation) else { return }
+                imports.dismissing = true
                 panel = nil
                 if let result { perform { placePDF(try result.get()) } }
             }.ignoresSafeArea()
@@ -149,10 +151,10 @@ extension WritingDesk {
     }
 
     func panelDidDismiss() {
-        importPickerDismissing = false
+        imports.dismissing = false
         if panel == nil { finishDeskFileImport() }
-        shortcutQuery = ""
-        searchResume = nil
+        searchUI.query = ""
+        searchUI.resume = nil
         if let suggestedTitle {
             self.suggestedTitle = nil
             if !account.workspaceLocked && library.current.id == book.id {
@@ -160,120 +162,8 @@ extension WritingDesk {
                 rename = true
             }
         }
-        // Opening a recording or document can present another sheet immediately.
-        guard let selection = searchSelection else { return }
-        searchSelection = nil
-        guard !account.workspaceLocked else { return }
-        let previous = board.blocks.first { $0.id == selection.destination.block }
-        let origin = board.ready && book.id == selection.book.id ?
-            (board.boardCenter, board.canvas.zoomScale, previous?.id, previous?.page) : nil
-        openResult(selection.book, selection.destination) {
-            if let origin { searchOrigin = origin }
-            studyReturn = .search(selection.resume)
-        }
+        openPendingSearchResult()
     }
-
-    private var currentLiveSource: Bool {
-        activeRecordingScene && library.workspaceIsReadable && library.current.id == book.id &&
-        library.current.directory == book.directory && !library.current.archived && board.ready &&
-        !board.committingNotebookEdit && !board.inkBusy && !board.typingOnCanvas
-    }
-
-    func openSearchForInspection() {
-        if board.voice.capturing {
-            guard currentLiveSource else { return }
-            panel = .search
-        } else if saveCurrent() { panel = .search }
-    }
-
-    func openFullQuestions(_ open: @escaping @MainActor () -> Void) {
-        requestRecordingNavigation { if saveCurrent() { open() } }
-    }
-
-    private func requestRecordingNavigation(validTarget: @escaping @MainActor () -> Bool = { true },
-                                            _ open: @escaping @MainActor () -> Void) {
-        guard board.voice.capturing else { open(); return }
-        guard currentLiveSource, let take = board.voice.activeTakeForControls else { return }
-        liveNavigation = .init(source: NotebookBackupTicket(book: book.id, workspace: library.workspace,
-                                                            generation: account.generation),
-                               take: take, validTarget: validTarget, open: open)
-    }
-
-    func finishRecordingAndNavigate(_ request: LiveRecordingNavigation) {
-        guard currentLiveSource, request.matches(book: book.id, workspace: library.workspace,
-              generation: account.generation, take: board.voice.activeTakeForControls),
-              board.status != .failed else { return }
-        guard request.validTarget() else {
-            board.issue = String(localized: "目标已变化，未结束录音。请重新查找。")
-            return
-        }
-        board.voice.perform(.finish, for: request.take)
-        guard !board.voice.capturing, board.voice.error.isEmpty else { return }
-        request.open()
-    }
-
-    @discardableResult
-    func openResult(_ book: Notebook, _ target: Destination, didOpen: (@MainActor () -> Void)? = nil) -> Bool {
-        guard !account.workspaceLocked, !book.archived, book.directory == library.current.directory,
-              let entry = library.books.first(where: { $0.id == book.id && !$0.archived }) else { return false }
-        if board.voice.capturing {
-            guard currentLiveSource else { return false }
-            if entry.id == self.book.id {
-                let block = target.block.flatMap { id in board.blocks.first { $0.id == id } }
-                let route = LiveRecordingSearchRoute.resolve(target, block: block, focused: board.isFocused)
-                switch route {
-                case .point(let location, let highlight):
-                    board.go(to: location, animated: false)
-                    if let highlight { board.highlightSearch(highlight) }
-                    didOpen?()
-                    return true
-                case .missing:
-                    board.issue = String(localized: "目标已变化，未结束录音。请重新查找。")
-                    return false
-                case .needsFullNavigation: break
-                }
-            }
-            // Opening a different editor/player is not a read-only peek. Never
-            // stop a take merely because a search suggestion was selected.
-            // A packed attachment in another notebook, or an ink-to-audio
-            // target, cannot be verified without loading a second document or
-            // activating playback. Do not end a take on a guess.
-            if target.reviewInk || (entry.id != self.book.id && (target.block != nil || target.page != nil ||
-                target.recording != nil || target.graphFormula != nil)) {
-                board.issue = String(localized: "录音仍在继续。要打开这个跨笔记或播放目标，请先在工具栏结束录音。")
-                return false
-            }
-            let validTarget: @MainActor () -> Bool = {
-                guard entry.directory == library.current.directory,
-                      library.books.contains(where: { $0.id == entry.id && !$0.archived && $0.directory == entry.directory })
-                else { return false }
-                if entry.id != self.book.id { return true } // Verified book-only navigation.
-                let live = target.block.flatMap { id in board.allBlocks.first { $0.id == id } }
-                return LiveRecordingSearchRoute.targetStillExists(target, block: live)
-            }
-            guard validTarget() else {
-                board.issue = String(localized: "目标已变化，未结束录音。请重新查找。")
-                return false
-            }
-            requestRecordingNavigation(validTarget: validTarget) { openResult(book, target, didOpen: didOpen) }
-            return false
-        }
-        guard saveCurrent() else { return false }
-        do {
-            if library.current.id == entry.id && board.ready { navigate(target) }
-            else {
-                if library.current.id != entry.id { try library.open(entry) }
-                destination = NotebookDestination(notebook: entry, value: target)
-            }
-            showLibrary = false
-            didOpen?()
-            return true
-        } catch {
-            board.issue = error.localizedDescription
-            return false
-        }
-    }
-
 }
 
 struct TraceDetails: View {
@@ -310,71 +200,6 @@ private struct CanvasPlot: View {
                 if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
             }
             context.stroke(path, with: .color(.accentColor), lineWidth: 2)
-        }
-    }
-}
-
-struct LiveRecordingNavigation {
-    let source: NotebookBackupTicket
-    let take: String
-    var validTarget: @MainActor () -> Bool = { true }
-    let open: @MainActor () -> Void
-    func matches(book: UUID, workspace: String, generation: UInt64, take current: String?) -> Bool {
-        source == NotebookBackupTicket(book: book, workspace: workspace, generation: generation) && current == take
-    }
-}
-
-enum LiveRecordingSearchRoute: Equatable {
-    case point(CGPoint, CGRect?)
-    case needsFullNavigation
-    case missing
-
-    static func targetStillExists(_ target: Destination, block: BoardBlock?) -> Bool {
-        if let id = target.block, block?.id != id { return false }
-        if let page = target.page {
-            guard let block, page >= 0, page < Documents.pageCount(block) else { return false }
-        }
-        if let live = target.recording {
-            guard let note = block?.recording, live.time.isFinite, note.duration.isFinite,
-                  live.time >= 0, live.time <= note.duration else { return false }
-        }
-        if let graph = target.graphFormula {
-            guard let block, graph.resolves(in: block) else { return false }
-        }
-        return true
-    }
-
-    static func resolve(_ target: Destination, block: BoardBlock?, focused: Bool) -> Self {
-        if let id = target.block, block?.id != id { return .missing }
-        guard !focused, target.recording == nil, !target.reviewInk, target.graphFormula == nil else {
-            return .needsFullNavigation
-        }
-        if let page = target.page, let block, block.page != page { return .needsFullNavigation }
-        var bounds = target.bounds
-        if target.pageCoordinates {
-            guard let source = block, let page = target.page, let original = bounds,
-                  let world = Documents.annotationBounds(original, page: page, in: source) else { return .missing }
-            bounds = world
-        }
-        if let rect = bounds {
-            guard !rect.isEmpty, !rect.isInfinite, rect.midX.isFinite, rect.midY.isFinite else { return .missing }
-            return .point(CGPoint(x: rect.midX, y: rect.midY), rect)
-        }
-        let point = target.point
-        guard point.x.isFinite, point.y.isFinite else { return .missing }
-        return .point(point, nil)
-    }
-}
-
-private struct LiveSearchRecordingStatus: View {
-    @ObservedObject var voice: RecordingSession
-    var body: some View {
-        if voice.capturing {
-            Group {
-                if voice.paused { Label("已暂停", systemImage: "pause.circle") }
-                else { Label("正在录音", systemImage: "record.circle") }
-            }
-            .font(.footnote).padding(4).accessibilityIdentifier("search-recording-status")
         }
     }
 }
