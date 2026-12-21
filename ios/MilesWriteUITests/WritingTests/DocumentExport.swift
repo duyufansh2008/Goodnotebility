@@ -54,6 +54,7 @@ extension WritingTests {
             let end = paper.coordinate(withNormalizedOffset: .init(dx: 0.44, dy: y + 0.04))
             start.press(forDuration: 0.08, thenDragTo: end)
         }
+        @MainActor
         func dismissRealShare() {
             XCTAssertTrue(activity.firstMatch.appears(within: 10))
             XCTAssertEqual(activity.count, 1)
@@ -62,7 +63,21 @@ extension WritingTests {
             XCTAssertEqual(activityHost.count, 1)
             XCTAssertTrue(host.frame.intersects(activity.firstMatch.frame))
             let close = host.buttons["header.closeButton"].firstMatch
-            tap(close)
+            // The remote sheet can expose a hittable Close during presentation.
+            // Compare its hit area across XCTest polls before tapping it once.
+            let deadline = ProcessInfo.processInfo.systemUptime + 10
+            var previous = CGRect.null
+            var ready = false
+            while !ready {
+                let remaining = deadline - ProcessInfo.processInfo.systemUptime
+                guard remaining > 0, close.wait(for: \.isHittable, toEqual: true, timeout: remaining) else { break }
+                let frame = close.frame
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                ready = !frame.isEmpty && frame == previous && host.frame.contains(center) && close.isEnabled
+                previous = frame
+            }
+            XCTAssertTrue(ready, "The share sheet close button must be stable, enabled and hittable.")
+            close.tap()
             XCTAssertTrue(activity.firstMatch.waitForNonExistence(timeout: 8))
             XCTAssertTrue(activityHost.firstMatch.waitForNonExistence(timeout: 8))
         }

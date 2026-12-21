@@ -364,6 +364,7 @@ extension BoardTests {
         XCTAssertTrue(input.isFirstResponder)
         XCTAssertTrue(board.typingOnCanvas)
 
+        @MainActor
         func selectCaret(at location: Int) async throws -> CGFloat {
             let selection = NSRange(location: location, length: 0)
             input.selectedRange = selection
@@ -372,6 +373,20 @@ extension BoardTests {
             input.delegate?.textViewDidChangeSelection?(input)
             await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
                 DispatchQueue.main.async { next.resume() }
+            }
+            // A main-queue turn drains the app reveal, but keyboard and TextKit
+            // layout can still be pending. Observe only, never scroll for the app.
+            let deadline = ContinuousClock.now + .seconds(1)
+            while input.isFirstResponder, input.selectedRange == selection,
+                  let pending = input.selectedTextRange {
+                let rect = input.caretRect(for: pending.end)
+                let center = CGPoint(x: rect.midX, y: rect.midY)
+                if !rect.isEmpty && input.bounds.insetBy(dx: -1, dy: -1).contains(center) { break }
+                guard ContinuousClock.now < deadline else {
+                    print("Caret at UTF-16 offset \(location) timed out, \(rect), bounds: \(input.bounds)")
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(16))
             }
             XCTAssertEqual(input.selectedRange, selection)
             let range = try XCTUnwrap(input.selectedTextRange)
