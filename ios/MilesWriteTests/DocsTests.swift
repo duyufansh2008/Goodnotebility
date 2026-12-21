@@ -4,6 +4,7 @@ import ImageIO
 import PDFKit
 import PencilKit
 import XCTest
+import UIKit
 import UniformTypeIdentifiers
 import ZIPFoundation
 @testable import MilesWrite
@@ -499,15 +500,33 @@ final class DocsTests: XCTestCase {
         XCTAssertTrue(removed.applyPageListAction(.delete(a.id)))
         XCTAssertTrue(removed.showPage(0, explicit: true))
         XCTAssertFalse(removed.containsPDFInsertionPage(a.id))
-        removed.beginCanvasText(at: CGPoint(x: 160, y: 110))
-        XCTAssertTrue(removed.typingOnCanvas)
-        XCTAssertEqual(try removedPicker.insertToolbarSinglePDF(candidate, into: removed, current: scope,
-                                                                canvas: desk, writerGeneration: scope.generation), .retry)
-        XCTAssertTrue(removed.typingOnCanvas, "Refusal must precede settling the unrelated editor.")
-        XCTAssertEqual(removed.pages?.sheets.map(\.id), [b.id, c.id])
-        XCTAssertTrue(removed.blocks.isEmpty)
-        XCTAssertEqual(removed.drawing.strokes.count, 1)
-        removed.finishCanvasText(cancel: true)
+        do {
+            // A detached controller cannot keep a first responder. Make sure
+            // the failed insertion leaves the very same live editor in place.
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive })
+            let prior = scene.windows.first(where: \.isKeyWindow)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = removed
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; prior?.makeKey() }
+            window.layoutIfNeeded()
+            removed.instrument = .text
+            removed.beginCanvasText(at: CGPoint(x: 160, y: 110))
+            XCTAssertTrue(removed.typingOnCanvas)
+            let input = try XCTUnwrap(removed.view.subviews.flatMap(\.subviews).first {
+                $0.accessibilityIdentifier == "canvas-editor"
+            } as? UITextView)
+            XCTAssertTrue(input.window === window && input.isFirstResponder)
+            XCTAssertEqual(try removedPicker.insertToolbarSinglePDF(candidate, into: removed, current: scope,
+                                                                    canvas: desk, writerGeneration: scope.generation), .retry)
+            XCTAssertTrue(removed.typingOnCanvas, "Refusal must precede settling the unrelated editor.")
+            XCTAssertTrue(input.window === window && input.isFirstResponder)
+            XCTAssertEqual(removed.pages?.sheets.map(\.id), [b.id, c.id])
+            XCTAssertTrue(removed.blocks.isEmpty)
+            XCTAssertEqual(removed.drawing.strokes.count, 1)
+            removed.finishCanvasText(cancel: true)
+        }
 
         let (empty, _) = try editor("initial", Board.notebook())
         let initialPage = try XCTUnwrap(empty.pdfInsertionPage)
