@@ -749,8 +749,10 @@ extension SettingsNavigationTests {
         let systemName = "\(name), System"
         let custom = app.buttons[customName].firstMatch
         let system = app.buttons[systemName].firstMatch
-        let boardA = app.buttons["library-board-" + a].firstMatch
-        let boardB = app.buttons["library-board-" + b].firstMatch
+        let boardPrefix = "library-board-"
+        let starterCategory = "Fixture Shelf Starter"
+        let boardA = app.buttons[boardPrefix + a].firstMatch
+        let boardB = app.buttons[boardPrefix + b].firstMatch
         let home = app.buttons["go-home"].firstMatch
         let paper = app.scrollViews["writing-surface"].firstMatch
 
@@ -768,32 +770,29 @@ extension SettingsNavigationTests {
             app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
                 .allElementsBoundByIndex
         }
-        func archiveOnlySyntheticStarter() throws -> Bool {
-            let prefix = "library-board-"
+        func isolatedStarterID() throws -> String? {
             XCTAssertTrue(boardA.wait(for: \.isHittable, toEqual: true, timeout: 8))
             XCTAssertTrue(boardB.wait(for: \.isHittable, toEqual: true, timeout: 8))
             let cards = visibleCards()
-            let extra = cards.filter { $0.identifier != prefix + a && $0.identifier != prefix + b }
+            let extra = cards.filter { $0.identifier != boardPrefix + a && $0.identifier != boardPrefix + b }
             guard cards.count == 3, extra.count == 1, let starter = extra.first,
                   starter.label == "Board 1" else {
                 XCTFail("Expected only the two fresh fixture notes and their own default starter.")
-                return false
+                return nil
             }
-            let id = String(starter.identifier.dropFirst(prefix.count))
+            let id = String(starter.identifier.dropFirst(boardPrefix.count))
             XCTAssertEqual(try XCTUnwrap(UUID(uuidString: id)).uuidString, id)
-            tap(app.buttons["library-category-" + id].firstMatch)
-            tap(app.buttons["library-delete-" + id].firstMatch)
-            let alert = app.alerts["Remove"].firstMatch
-            XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Board 1\n")).firstMatch.exists)
-            tap(alert.buttons["Remove"].firstMatch)
-            return starter.waitForNonExistence(timeout: 8)
+            return id
         }
-        func checkTwoFixtureCards() {
-            XCTAssertTrue(boardA.wait(for: \.isHittable, toEqual: true, timeout: 8))
-            XCTAssertTrue(boardB.wait(for: \.isHittable, toEqual: true, timeout: 8))
-            XCTAssertEqual(Set(visibleCards().map(\.identifier)), ["library-board-" + a, "library-board-" + b])
+        func checkAllFixtureCards(starter id: String) {
+            for item in [boardA, boardB, app.buttons[boardPrefix + id].firstMatch] {
+                XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            }
+            let cards = visibleCards()
+            XCTAssertEqual(cards.count, 3)
+            XCTAssertEqual(Set(cards.map(\.identifier)), [boardPrefix + a, boardPrefix + b, boardPrefix + id])
         }
-        func enterNewCategory(for id: String, action: String) {
+        func enterNewCategory(for id: String, name: String, action: String) {
             tap(app.buttons["library-category-" + id].firstMatch)
             tap(app.buttons["New Category"].firstMatch)
             let prompt = app.alerts["Board Category"].firstMatch
@@ -803,6 +802,16 @@ extension SettingsNavigationTests {
             XCTAssertEqual(input.value as? String, name)
             tap(prompt.buttons[action].firstMatch)
             XCTAssertTrue(prompt.waitForNonExistence(timeout: 8))
+        }
+        func checkStarterCategory(only id: String) {
+            let row = app.buttons[starterCategory].firstMatch
+            tap(row)
+            XCTAssertTrue(row.wait(for: \.isSelected, toEqual: true, timeout: 8))
+            XCTAssertEqual(row.value as? String, "1")
+            XCTAssertTrue(app.buttons[boardPrefix + id].firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 8))
+            XCTAssertEqual(visibleCards().map(\.identifier), [boardPrefix + id])
+            tap(all)
+            checkAllFixtureCards(starter: id)
         }
         func checkBothSources() {
             for (label, item) in [(customName, custom), (systemName, system)] {
@@ -819,6 +828,7 @@ extension SettingsNavigationTests {
             XCTAssertFalse(other.isSelected)
             XCTAssertTrue(shown.wait(for: \.isHittable, toEqual: true, timeout: 8))
             XCTAssertTrue(hidden.waitForNonExistence(timeout: 8))
+            XCTAssertEqual(visibleCards().map(\.identifier), [shown.identifier])
             let titles = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
             let title = titles.allElementsBoundByIndex.first { element in
                 element.frame.minX > row.frame.maxX && !element.frame.isEmpty
@@ -837,14 +847,16 @@ extension SettingsNavigationTests {
 
         checkWideShelf()
         tap(all)
-        guard try archiveOnlySyntheticStarter() else { XCTFail("The isolated starter did not disappear."); return }
-        checkTwoFixtureCards()
-        enterNewCategory(for: a, action: "Cancel")
+        guard let starterID = try isolatedStarterID() else { return }
+        // Keep the automatically seeded synthetic note intact, but outside
+        // both groups whose one-notebook counts this test compares.
+        enterNewCategory(for: starterID, name: starterCategory, action: "Save")
+        checkStarterCategory(only: starterID)
+        enterNewCategory(for: a, name: name, action: "Cancel")
         XCTAssertFalse(custom.exists)
         XCTAssertFalse(system.exists)
-        XCTAssertTrue(boardA.exists)
-        XCTAssertTrue(boardB.exists)
-        enterNewCategory(for: a, action: "Save")
+        checkAllFixtureCards(starter: starterID)
+        enterNewCategory(for: a, name: name, action: "Save")
         checkBothSources()
         select(custom, other: system, label: customName, shown: boardA, hidden: boardB)
         select(system, other: custom, label: systemName, shown: boardB, hidden: boardA)
@@ -854,7 +866,8 @@ extension SettingsNavigationTests {
         app.launch()
         checkWideShelf()
         tap(all)
-        checkTwoFixtureCards()
+        checkAllFixtureCards(starter: starterID)
+        checkStarterCategory(only: starterID)
         checkBothSources()
         select(custom, other: system, label: customName, shown: boardA, hidden: boardB)
         openAndCheck(boardA, id: a, ink: "1")

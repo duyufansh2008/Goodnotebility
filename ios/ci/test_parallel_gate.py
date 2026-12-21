@@ -126,7 +126,7 @@ class Gates(unittest.TestCase):
                 self.assertEqual(mac_slots.select(root, dict(GITHUB_HEAD_REF="topic/test")), root)
 
     def test_receipt_non_transitive_and_bound_to_pr_merge(self):
-        repo = dict(full_name=gate.REPO)
+        repo = dict(id=gate.REPO_ID, full_name=gate.REPO, private=False)
         user = dict(login=gate.OWNER)
         pr = dict(number=9, merged_at="now", merge_commit_sha=D, head=dict(repo=repo, sha=B),
                   base=dict(repo=repo, ref="main"))
@@ -153,6 +153,7 @@ class Gates(unittest.TestCase):
             return dict(sha=C, tree=dict(sha=TREE), parents=[dict(sha=A), dict(sha=B)])
         self.assertEqual(gate.candidate(D, A, TREE, get), proof)
         for item, field, val in [(run, "event", "push"), (job, "steps", []), (run, "conclusion", "cancelled"),
+                                 (run, "head_repository", dict(repo, id=123)), (run, "triggering_actor", None),
                                  (proof, "base", C), (proof, "attempt", 1), (proof, "skipped", [UNIT]),
                                  (proof, "merge", A), (pr, "merge_commit_sha", C), (proof, "pr", 11)]:
             with patch.dict(item, {field: val}), self.assertRaises(ValueError):

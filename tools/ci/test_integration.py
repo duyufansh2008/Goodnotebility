@@ -26,7 +26,8 @@ def row(n, *, base=BASE, tree=T1, published=False):
     page = dict(hasNextPage=False)
     return dict(number=n, title="修改", headRefName="feature", isDraft=False, baseRefOid=base,
                 baseRef=dict(target=dict(oid=base)),
-                headRefOid=head, author=dict(login=ci.OWNER), headRepository=dict(nameWithOwner=q.REPO),
+                headRefOid=head, author=dict(login=ci.OWNER),
+                headRepository=dict(databaseId=q.REPO_ID, nameWithOwner=q.REPO),
                 updatedAt="2026-12-20T12:00:00Z", reviewDecision=None, mergeStateStatus="CLEAN",
                 mergeable="MERGEABLE", labels=dict(nodes=[], pageInfo=page),
                 files=dict(nodes=[dict(path=f"ios/MilesWrite/App/Test{n}.swift")], pageInfo=page),
@@ -221,8 +222,9 @@ class Integration(unittest.TestCase):
         self.assertEqual(ci.evaluate(BASE, self.green, (self.order, partial, "verified"))["order"], [330])
 
     def test_runner_offline_is_selected_not_passed_and_cancel_releases_it(self):
+        repo = dict(id=q.REPO_ID, full_name=ci.REPO, private=False)
         run = dict(status="in_progress", run_attempt=1, head_sha=BASE, path=ci.WORKFLOW, head_branch="main",
-                   repository=dict(full_name=ci.REPO, private=True), head_repository=dict(full_name=ci.REPO, private=True),
+                   repository=repo, head_repository=repo,
                    event="schedule", actor=dict(login=ci.OWNER), triggering_actor=dict(login=ci.OWNER))
         for status, job, expected in [("in_progress", "queued", "selected"), ("in_progress", "in_progress", "testing"),
                                       ("completed", "queued", "invalidated")]:
@@ -232,6 +234,13 @@ class Integration(unittest.TestCase):
                     patch.object(ci, "load_artifact", return_value=dict(self.order, schema=1, attempt=1)):
                 self.assertEqual(ci.previous()[2], expected)
         self.assertFalse(ci.trusted(dict(run, event="pull_request")))
+        self.assertFalse(ci.trusted(dict(run, head_repository=dict(repo, id=123))))
+        self.assertFalse(ci.trusted(dict(run, repository=None)))
+        self.assertFalse(ci.trusted(dict(run, triggering_actor=dict(login="other"))))
+        self.assertTrue(ci.trusted(dict(run, repository=dict(repo, private=True))))
+        for change in [dict(headRepository=None), dict(headRepository=dict(nameWithOwner=q.REPO, databaseId=123)),
+                       dict(author=dict(login="other"))]:
+            self.assertIsNone(q.entry(dict(row(330), **change), BASE))
 
     def test_handoff_expires_without_releasing_a_running_batch(self):
         with patch.dict(os.environ, HOLD_UNTIL="1100"), patch.object(ci.time, "time", return_value=1000), \

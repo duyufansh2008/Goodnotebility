@@ -13,7 +13,7 @@ import offline_gate as gate
 
 BASE, MID, HEAD, TESTED, TREE = ("a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40)
 STEPS = [gate.BATCH_TEST_STEP, gate.BATCH_UPLOAD_STEP]
-REPO = dict(full_name=gate.REPO, private=True)
+REPO = dict(id=gate.REPO_ID, full_name=gate.REPO, private=False)
 RUN = dict(id=30, run_attempt=2, head_sha=BASE, head_branch="main", event="schedule",
            path=f".github/workflows/{gate.BATCH_WORKFLOW}", status="completed", conclusion="success",
            repository=REPO, head_repository=REPO, actor=dict(login=gate.OWNER), triggering_actor=dict(login=gate.OWNER))
@@ -126,6 +126,7 @@ class BatchReceipts(unittest.TestCase):
     def test_failed_missing_partial_skipped_and_symlink_receipts_are_not_reused(self):
         cases = [
             fixture(artifact=False)[0],
+            fixture(latest=dict(RUN, head_repository=dict(REPO, id=123)))[0],
             fixture(job_steps=[gate.BATCH_TEST_STEP])[0],
             fixture(edit=dict(skipped=["MilesWriteUITests/Anything/testMissing"]))[0],
             fixture(edit=dict(attempt=1))[0],
@@ -139,6 +140,7 @@ class BatchReceipts(unittest.TestCase):
         get, _ = fixture()
         for run in [dict(RUN, conclusion="failure"), dict(RUN, status="in_progress"),
                     dict(RUN, head_repository=dict(REPO, full_name="outside/other")),
+                    dict(RUN, repository=dict(REPO, id=123)), dict(RUN, head_repository=None),
                     dict(RUN, triggering_actor=dict(login="outside")),
                     dict(RUN, path=".github/workflows/another.yml")]:
             with self.subTest(run=run), self.assertRaises(ValueError):

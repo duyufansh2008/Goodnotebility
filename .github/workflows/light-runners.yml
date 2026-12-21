@@ -22,7 +22,7 @@ env:
 
 jobs:
   install:
-    if: (inputs.operation == 'install' || inputs.operation == 'expand' || inputs.operation == 'install-simulator') && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: (inputs.operation == 'install' || inputs.operation == 'expand' || inputs.operation == 'install-simulator') && github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: [self-hosted, macOS, ARM64, miles-web]
     environment: mac-light-setup
     timeout-minutes: 12
@@ -52,7 +52,7 @@ jobs:
         run: bash tools/ci/install-light-runners.sh install
 
   verify:
-    if: inputs.operation == 'verify' && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
+    if: inputs.operation == 'verify' && github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +90,7 @@ jobs:
           echo "轻量运行器 $SLOT 已核对独立工作目录、临时目录、工具目录、测试计划与调度规则。" >> "$GITHUB_STEP_SUMMARY"
 
   simulator:
-    if: inputs.operation == 'verify-simulator' && github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
+    if: inputs.operation == 'verify-simulator' && github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, macOS, ARM64, miles-sim-2]
     timeout-minutes: 5
     env:

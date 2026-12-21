@@ -32,11 +32,13 @@ env:
 jobs:
   select:
     if: >-
-      github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
       github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       (vars.MILES_AUTO_BATCH == 'true' || (github.event_name == 'workflow_dispatch' && inputs.inspect)) &&
       (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == github.repository_owner &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       ((github.event.workflow_run.name == 'Goodnotebility iOS' && (github.event.workflow_run.event == 'pull_request' ||
       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))) ||
@@ -230,7 +232,7 @@ jobs:
     # No statuses, queue artifacts, native jobs or writes from a branch.
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.inspect && startsWith(github.ref, 'refs/heads/ci/') &&
-      github.event.repository.private && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 7

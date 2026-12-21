@@ -51,7 +51,7 @@ def short_wait(selected, rows, now, window):
     for row in rows.values():
         if (row["isDraft"] or row["headRefOid"] == first["head"] or row["mergeable"] == "CONFLICTING"
                 or row["reviewDecision"] == "CHANGES_REQUESTED" or row["files"]["pageInfo"]["hasNextPage"]
-                or (row["headRepository"] or {}).get("nameWithOwner") != REPO
+                or not queue.local_repository(row["headRepository"])
                 or (row["author"] or {}).get("login") != OWNER or row["labels"]["pageInfo"]["hasNextPage"]
                 or urgent(row["title"], row["headRefName"], [v["name"] for v in row["labels"]["nodes"]])
                 or ticket(row).get("state") not in (None, "PENDING")):
@@ -77,9 +77,9 @@ def load_artifact(item, name):
 def trusted(run):
     return (run["path"] == WORKFLOW and run["head_branch"] == "main"
             and run["event"] in {"workflow_run", "schedule", "workflow_dispatch"}
-            and all(run[k]["login"] == OWNER for k in ("actor", "triggering_actor"))
-            and all(run[k]["full_name"] == REPO and run[k]["private"] is True
-                    for k in ("repository", "head_repository")))
+            and all((run.get(k) or {}).get("login") == OWNER for k in ("actor", "triggering_actor"))
+            and all(repo.get("full_name") == REPO and repo.get("id") == queue.REPO_ID
+                    for repo in (run.get("repository") or {}, run.get("head_repository") or {})))
 
 
 def previous(parent=None):
