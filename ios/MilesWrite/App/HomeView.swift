@@ -722,6 +722,41 @@ struct ShelfInventory {
     }
 }
 
+/// Distinguishes same-name filters without changing their persisted category keys.
+struct ShelfCategoryLabels {
+    struct Caption: Equatable {
+        let name: String
+        let source: String?
+        var spokenName: String { source.map { "\(name), \($0)" } ?? name }
+    }
+
+    private let uncategorized: String
+    private let copy: HomeCopy
+    private let locale: Locale
+    private let hasCollision: Bool
+
+    init(_ inventory: ShelfInventory, copy: HomeCopy, locale: Locale) {
+        uncategorized = copy.shelfUncategorized
+        self.copy = copy
+        self.locale = locale
+        hasCollision = inventory.counts[""] != nil
+            && inventory.categories.contains { Self.matches($0, copy.shelfUncategorized, locale: locale) }
+    }
+
+    func caption(for filter: String?, defaultName: String) -> Caption {
+        guard let filter else { return Caption(name: defaultName, source: nil) }
+        if filter.isEmpty {
+            return Caption(name: uncategorized, source: hasCollision ? copy.shelfCategorySystem : nil)
+        }
+        let isCollision = hasCollision && Self.matches(filter, uncategorized, locale: locale)
+        return Caption(name: filter, source: isCollision ? copy.shelfCategoryCustom : nil)
+    }
+
+    private static func matches(_ lhs: String, _ rhs: String, locale: Locale) -> Bool {
+        lhs.compare(rhs, options: [.caseInsensitive, .widthInsensitive], locale: locale) == .orderedSame
+    }
+}
+
 private struct PersonalShelf: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
@@ -769,6 +804,7 @@ private struct PersonalShelf: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var shelfPhase
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.locale) private var shelfLocale
     private let buttonBlue = Color(UIColor(inkHex: "#155fc5"))
     private var accent: Color { adaptive("#155fc5", "#9ec3ff") }
     private var muted: Color { adaptive("#54647b", "#afbed3") }
@@ -836,23 +872,24 @@ private struct PersonalShelf: View {
         GeometryReader { frame in
             let width = frame.size.width
             let inventory = ShelfInventory(library.books, selected: filter)
+            let categoryLabels = ShelfCategoryLabels(inventory, copy: copy, locale: shelfLocale)
             // Long labels and narrow iPad windows use the same single-pane
             // navigation as iPhone. Selection is shared across both layouts.
             let showsSidebar = width >= 800 && !typeSize.isAccessibilitySize
             HStack(spacing: 0) {
                 if showsSidebar {
-                    sidebar(inventory)
+                    sidebar(inventory, labels: categoryLabels)
                         .frame(width: min(270, max(216, width * 0.26)))
                     Divider()
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if !showsSidebar { header(compact: width <= 570) }
-                        shelfHeading(compact: width <= 570)
+                        shelfHeading(compact: width <= 570, title: categoryLabels.caption(for: filter, defaultName: copy.boards))
                         if !account.workspaceLocked { TutorialShelfOffer() }
                         if !showsSidebar {
                             questionButton
-                            if !inventory.categories.isEmpty { filters(inventory) }
+                            if !inventory.categories.isEmpty { filters(inventory, labels: categoryLabels) }
                         }
                         if let context = removalContext,
                            library.books.contains(where: { $0.archived && $0.directory == context.directory }) {
@@ -999,15 +1036,17 @@ private struct PersonalShelf: View {
         } catch { restoreFailure = error.localizedDescription }
     }
 
-    private func shelfHeading(compact: Bool) -> some View {
+    private func shelfHeading(compact: Bool, title: ShelfCategoryLabels.Caption) -> some View {
         let layout = typeSize.isAccessibilitySize || (compact && typeSize >= .xxLarge)
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
             : AnyLayout(HStackLayout(spacing: 12))
         return VStack(alignment: .leading, spacing: 6) {
             layout {
-                Text(verbatim: shelfTitle)
+                categoryCaption(title, lines: nil)
                     .font(compact ? .title.bold() : .largeTitle.bold())
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: title.spokenName))
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: 8) {
                 Button(action: newBook) {
@@ -1052,9 +1091,20 @@ private struct PersonalShelf: View {
         }
     }
 
-    private var shelfTitle: String {
-        guard let filter else { return copy.boards }
-        return filter.isEmpty ? String(localized: "未分类") : filter
+    private func categoryCaption(_ caption: ShelfCategoryLabels.Caption, lines: Int?) -> some View {
+        HStack(spacing: 6) {
+            Text(verbatim: caption.name).lineLimit(lines)
+            if let source = caption.source {
+                Text(verbatim: source)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.12), in: Capsule())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private var questionButton: some View {
@@ -1063,7 +1113,7 @@ private struct PersonalShelf: View {
             .accessibilityIdentifier("library-questions")
     }
 
-    private func sidebar(_ inventory: ShelfInventory) -> some View {
+    private func sidebar(_ inventory: ShelfInventory, labels: ShelfCategoryLabels) -> some View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 brandButton(compact: true)
@@ -1072,12 +1122,12 @@ private struct PersonalShelf: View {
                 Divider().padding(.vertical, 4)
                 Text("画板分类").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
-                sidebarRow(nil, title: String(localized: "全部"), count: inventory.total)
+                sidebarRow(nil, title: labels.caption(for: nil, defaultName: String(localized: "全部")), count: inventory.total)
                 ForEach(inventory.categories, id: \.self) { category in
-                    sidebarRow(category, title: category, count: inventory.counts[category] ?? 0)
+                    sidebarRow(category, title: labels.caption(for: category, defaultName: ""), count: inventory.counts[category] ?? 0)
                 }
                 if !inventory.categories.isEmpty, let count = inventory.counts[""] {
-                    sidebarRow("", title: String(localized: "未分类"), count: count)
+                    sidebarRow("", title: labels.caption(for: "", defaultName: ""), count: count)
                 }
             }
             .padding(14)
@@ -1086,12 +1136,12 @@ private struct PersonalShelf: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground))
     }
 
-    private func sidebarRow(_ value: String?, title: String, count: Int) -> some View {
+    private func sidebarRow(_ value: String?, title: ShelfCategoryLabels.Caption, count: Int) -> some View {
         Button { filter = value } label: {
             HStack(spacing: 8) {
                 Image(systemName: value == nil ? "square.grid.2x2" : "folder")
                     .foregroundStyle(accent).accessibilityHidden(true)
-                Text(verbatim: title).lineLimit(2)
+                categoryCaption(title, lines: 2)
                 Spacer(minLength: 4)
                 Text(count, format: .number).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
@@ -1099,34 +1149,39 @@ private struct PersonalShelf: View {
             .background(filter == value ? accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
             .contentShape(Rectangle())
         }
+        .accessibilityLabel(Text(verbatim: title.spokenName))
+        .accessibilityValue(Text(count, format: .number))
         .accessibilityAddTraits(filter == value ? .isSelected : [])
     }
 
-    private func filters(_ inventory: ShelfInventory) -> some View {
+    private func filters(_ inventory: ShelfInventory, labels: ShelfCategoryLabels) -> some View {
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                filterButton(nil, String(localized: "全部"), inventory.total)
+                filterButton(nil, labels.caption(for: nil, defaultName: String(localized: "全部")), inventory.total)
                 ForEach(inventory.categories, id: \.self) { value in
-                    filterButton(value, value, inventory.counts[value] ?? 0)
+                    filterButton(value, labels.caption(for: value, defaultName: ""), inventory.counts[value] ?? 0)
                 }
                 if let count = inventory.counts[""] {
-                    filterButton("", String(localized: "未分类"), count)
+                    filterButton("", labels.caption(for: "", defaultName: ""), count)
                 }
             }.padding(.horizontal, 2)
         }.scrollIndicators(.hidden)
     }
 
-    private func filterButton(_ value: String?, _ title: String, _ count: Int) -> some View {
+    private func filterButton(_ value: String?, _ title: ShelfCategoryLabels.Caption, _ count: Int) -> some View {
         Button { filter = value } label: {
             HStack(spacing: 6) {
-                Text(verbatim: title).font(.subheadline.weight(.medium)).lineLimit(1)
+                categoryCaption(title, lines: 1).font(.subheadline.weight(.medium))
                 Text(count, format: .number).font(.footnote.monospacedDigit())
             }
             .padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 36)
             .foregroundStyle(filter == value ? accent : muted)
             .background(filter == value ? accent.opacity(0.11) : .clear, in: Capsule())
             .frame(minHeight: 44).contentShape(Rectangle())
-        }.accessibilityAddTraits(filter == value ? .isSelected : [])
+        }
+        .accessibilityLabel(Text(verbatim: title.spokenName))
+        .accessibilityValue(Text(count, format: .number))
+        .accessibilityAddTraits(filter == value ? .isSelected : [])
     }
 
     private func assign(_ item: Notebook, _ label: String?) {

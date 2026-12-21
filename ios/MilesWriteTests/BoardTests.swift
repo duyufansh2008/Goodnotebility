@@ -2053,6 +2053,61 @@ extension BoardTests {
     }
 
     @MainActor
+    func testShelfCategoryLabelsKeepMatchingCustomAndUncategorizedNotebooksDistinctAfterReopen() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        let uncategorized = library.current
+        var looseScene = Board()
+        looseScene.blocks = [BoardBlock(kind: .text, text: "Ungrouped sample")]
+        try uncategorized.store.save(looseScene)
+        var groupedScene = Board()
+        groupedScene.blocks = [BoardBlock(kind: .text, text: "Grouped sample")]
+        try library.create(groupedScene, title: "Grouped notebook")
+        let categorized = library.current
+        let looseBytes = try Data(contentsOf: uncategorized.store.url)
+        let groupedBytes = try Data(contentsOf: categorized.store.url)
+        let cases: [(locale: String, systemName: String, customName: String, copy: HomeCopy)] = [
+            ("zh-Hans", "未分类", "未分类", .simplified),
+            ("zh-Hant-HK", "未分類", "未分類", .traditional),
+            ("en", "Uncategorized", "uncategorized", .english)
+        ]
+
+        for example in cases {
+            let current = try XCTUnwrap(library.books.first { $0.id == categorized.id })
+            try library.categorize(current, as: example.customName)
+            let reopened = Library(root: root)
+            let all = ShelfInventory(reopened.books, selected: nil)
+            XCTAssertEqual(all.counts[""], 1)
+            XCTAssertEqual(all.counts[example.customName], 1)
+            XCTAssertEqual(ShelfInventory(reopened.books, selected: "").visibleIDs, [uncategorized.id])
+            XCTAssertEqual(ShelfInventory(reopened.books, selected: example.customName).visibleIDs, [categorized.id])
+
+            let locale = Locale(identifier: example.locale)
+            let labels = ShelfCategoryLabels(all, copy: example.copy, locale: locale)
+            let system = labels.caption(for: "", defaultName: "")
+            let custom = labels.caption(for: example.customName, defaultName: "")
+            XCTAssertEqual(system.name, example.systemName)
+            XCTAssertEqual(custom.name, example.customName)
+            XCTAssertEqual(system.source, example.copy.shelfCategorySystem)
+            XCTAssertEqual(custom.source, example.copy.shelfCategoryCustom)
+            XCTAssertNotEqual(system.spokenName, custom.spokenName)
+            XCTAssertNil(labels.caption(for: nil, defaultName: example.copy.boards).source)
+            XCTAssertNil(labels.caption(for: "Other", defaultName: "").source)
+
+            let original = try XCTUnwrap(reopened.books.first { $0.id == uncategorized.id })
+            let grouped = try XCTUnwrap(reopened.books.first { $0.id == categorized.id })
+            XCTAssertNil(original.category)
+            XCTAssertEqual(grouped.category, example.customName)
+            XCTAssertEqual(grouped.name, categorized.name)
+            XCTAssertEqual(try Data(contentsOf: original.store.url), looseBytes)
+            XCTAssertEqual(try Data(contentsOf: grouped.store.url), groupedBytes)
+            let onlyCustom = ShelfCategoryLabels(ShelfInventory([grouped], selected: example.customName),
+                                               copy: example.copy, locale: locale)
+            XCTAssertNil(onlyCustom.caption(for: example.customName, defaultName: "").source)
+        }
+    }
+
+    @MainActor
     func testShelfRenameDoesNotSwitchOrReviveAnotherBoard() throws {
         let root = store.url.deletingLastPathComponent()
         let library = Library(root: root)
