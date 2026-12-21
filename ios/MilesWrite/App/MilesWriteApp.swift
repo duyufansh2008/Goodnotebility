@@ -632,7 +632,7 @@ struct WritingDesk: View {
     @Binding private var openingSession: NotebookOpeningSession
     private let openingToken: UUID
     private let openingCanvasID: String
-    private let openingOwner: @MainActor () -> UInt64?
+    let openingOwner: @MainActor () -> UInt64?
     #if DEBUG && targetEnvironment(simulator)
     @State private var openingFixtureHeld = false
     @State private var openingFixtureReturned = false
