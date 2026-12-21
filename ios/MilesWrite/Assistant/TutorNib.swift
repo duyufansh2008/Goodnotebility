@@ -103,9 +103,9 @@ struct TutorNib {
     ]
     static func write(_ text: String, in b: CGRect, alphabet: [String:[Line]]) throws -> [Line] {
         let chars = Array(text.replacingOccurrences(of:"−",with:"-").replacingOccurrences(of:"*",with:"×"))
-        guard (1...96).contains(chars.count) else { throw TutorError("请缩短手写内容，或改用文字框。") }
+        guard (1...96).contains(chars.count) else { throw TutorError("请缩短手写内容，或改用文字框。", table: "Assistant") }
         let unit = min(b.height / 9, b.width / CGFloat(chars.count * 6))
-        guard unit >= 1.5 else { throw TutorError("请缩短手写内容，或改用文字框。") }
+        guard unit >= 1.5 else { throw TutorError("请缩短手写内容，或改用文字框。", table: "Assistant") }
         var result = [Line]()
         for (i,c) in chars.enumerated() where c != " " {
             let offset = b.minX + CGFloat(i * 6) * unit
@@ -118,7 +118,7 @@ struct TutorNib {
                         CGPoint(x:CGFloat(numbers[j])/5, y:CGFloat(numbers[j+1])/7)
                     }
                 }
-            } else { throw TutorError("该字符没有书写样本，已保留可编辑文字。") }
+            } else { throw TutorError("该字符没有书写样本，已保留可编辑文字。", table: "Assistant") }
             for path in lines {
                 result.append(path.map { v in
                     CGPoint(x:offset + (5*v.x + 0.6*(1-v.y))*unit,y:b.minY+(1+7*v.y)*unit)

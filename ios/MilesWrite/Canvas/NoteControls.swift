@@ -48,7 +48,7 @@ extension WritingDesk {
         HStack(spacing: 3) {
             pageAction("加一页同样的纸", "plus") {
                 if !board.applyPageListAction(.insertAfter(nil)), board.issue == nil {
-                    board.issue = String(localized: "页面操作未完成，请确认当前页后重试。")
+                    board.issue = String(localized: "页面操作未完成，请确认当前页后重试。", table: "Canvas")
                 }
             }.accessibilityIdentifier("note-add-following-page")
             Divider().frame(height: 20)
@@ -177,13 +177,13 @@ struct NotePageList: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if actionRefused {
-                    Text("页面操作未完成，请确认当前页后重试。")
+                    Text("页面操作未完成，请确认当前页后重试。", tableName: "Canvas")
                         .font(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading).padding()
                         .background(.regularMaterial)
                 }
             }
-            .navigationTitle("页面").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(Text("页面", tableName: "Canvas")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
@@ -266,7 +266,7 @@ struct NotePageList: View {
             actionRefused = true
             if voiceOver {
                 UIAccessibility.post(notification: .announcement,
-                                     argument: String(localized: "页面操作未完成，请确认当前页后重试。"))
+                                     argument: String(localized: "页面操作未完成，请确认当前页后重试。", table: "Canvas"))
             }
             return
         }

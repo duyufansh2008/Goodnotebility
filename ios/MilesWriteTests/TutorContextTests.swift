@@ -106,7 +106,7 @@ final class TutorContextTests: XCTestCase {
                 _ = try await receive(bytes)
                 XCTFail("A completed empty reply must remain a failure.")
             } catch {
-                XCTAssertEqual(error.localizedDescription, TutorError("回答为空，请重试").localizedDescription)
+                XCTAssertEqual(error.localizedDescription, TutorError("回答为空，请重试", table: "Assistant").localizedDescription)
             }
             XCTAssertEqual(requests, before + 1, "Do not dispatch a second request after a completed response.")
         }
@@ -135,7 +135,7 @@ final class TutorContextTests: XCTestCase {
                                        finish: "tool_calls"))
             XCTFail("Do not treat an invalid tool request as an empty model reply.")
         } catch {
-            XCTAssertEqual(error.localizedDescription, TutorError("助教返回的工具请求不完整或不兼容，请重试。").localizedDescription)
+            XCTAssertEqual(error.localizedDescription, TutorError("助教返回的工具请求不完整或不兼容，请重试。", table: "Assistant").localizedDescription)
         }
         XCTAssertEqual(requests, beforeInvalid + 1)
 

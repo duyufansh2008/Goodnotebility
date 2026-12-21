@@ -1,0 +1,397 @@
+import os
+import PencilKit
+import SwiftUI
+
+/// The queue orders complete disk transactions. The lock protects only the
+/// last accepted receipt, never disk I/O, PencilKit, or a MainActor callback.
+private struct CanvasSaveSequence: Sendable {
+    let writer = DispatchQueue(label: "bar.miles.write.autosave", qos: .userInitiated)
+    private let receipt = OSAllocatedUnfairLock(initialState: BoardStore.JournalFiles?.none)
+
+    func bind(_ files: BoardStore.JournalFiles) {
+        dispatchPrecondition(condition: .onQueue(writer))
+        receipt.withLock { $0 = files }
+    }
+
+    func expected() throws -> BoardStore.JournalFiles {
+        dispatchPrecondition(condition: .onQueue(writer))
+        guard let files = receipt.withLock({ $0 }) else { throw BoardStore.SaveConflict() }
+        return files
+    }
+}
+
+@MainActor
+final class CanvasAutosave {
+    fileprivate var saveFailure = CanvasController.SaveFailure.other
+    fileprivate var snapshotInFlight: Int?
+    fileprivate var needsSnapshot = false
+    fileprivate var backgroundSave = UIBackgroundTaskIdentifier.invalid
+    fileprivate var pendingSave: Task<Void, Never>?
+    fileprivate var firstDirty: ContinuousClock.Instant?
+    fileprivate var saveDeadline = ContinuousClock.now
+    fileprivate let changeSession = UUID()
+    fileprivate var changeSequence = 0
+    fileprivate var pendingScope = NotebookChangeSet.Scope.viewport
+    fileprivate var durableChanges = [NotebookChangeSet]()
+    fileprivate var contentRevision = 0
+    fileprivate let saveSequence = CanvasSaveSequence()
+    fileprivate var revision = 0
+    fileprivate struct JournalBase: Sendable {
+        let id: UUID
+        let native: PKDrawing
+        let suffix: BoardStore.InkSuffix
+        let contentRevision: Int
+    }
+    fileprivate var baseline: JournalBase?
+    fileprivate var journalGeneration = 0
+    fileprivate var retryAttempt = 0
+    fileprivate var lastCheckpoint = ContinuousClock.now
+    fileprivate var lastSnapshotMS: (prepare: Double, write: Double)?
+
+    func bind(_ files: BoardStore.JournalFiles) {
+        let sequence = saveSequence
+        sequence.writer.sync { sequence.bind(files) }
+    }
+
+    func installBase(_ id: UUID, native: PKDrawing) {
+        baseline = JournalBase(id: id, native: native, suffix: .init([]), contentRevision: contentRevision)
+    }
+
+    fileprivate func cancelPending() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        firstDirty = nil
+    }
+}
+
+extension CanvasController {
+    enum SaveFailure: Equatable {
+        case space, access, conflict, other
+        init(_ error: Error) {
+            if error is BoardStore.SaveConflict { self = .conflict; return }
+            var value = error as NSError
+            for _ in 0..<4 {
+                if value.domain == NSCocoaErrorDomain {
+                    switch CocoaError.Code(rawValue: value.code) {
+                    case .fileWriteOutOfSpace: self = .space; return
+                    case .fileWriteNoPermission, .fileWriteVolumeReadOnly: self = .access; return
+                    default: break
+                    }
+                } else if value.domain == NSPOSIXErrorDomain {
+                    if value.code == Int(ENOSPC) { self = .space; return }
+                    if [Int(EACCES), Int(EPERM), Int(EROFS)].contains(value.code) { self = .access; return }
+                }
+                guard let next = value.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+                value = next
+            }
+            self = .other
+        }
+        var guidance: String {
+            switch self {
+            case .space: return String(localized: "本机空间不足。请保留当前笔记，腾出空间后重试。")
+            case .access: return String(localized: "目前无法写入这个位置。请保留当前笔记，恢复写入权限后重试。")
+            case .conflict: return String(localized: "原件已更改，未覆盖原件。请把当前修改另存为副本。")
+            case .other: return String(localized: "修改还没有保存。请不要退出应用，可以重试或另存副本。")
+            }
+        }
+    }
+
+    var lastSnapshotMS: (prepare: Double, write: Double)? { autosave.lastSnapshotMS }
+    var saveFailure: SaveFailure { autosave.saveFailure }
+    var durableChanges: [NotebookChangeSet] { autosave.durableChanges }
+    var contentRevision: Int { autosave.contentRevision }
+
+    func changed(incremental: Bool = false, viewportOnly: Bool = false, navigation: Bool = false,
+                         scope: NotebookChangeSet.Scope = .all) {
+        guard ready else { return }
+        if !viewportOnly && !navigation { invalidateReturnHistory() }
+        if !viewportOnly {
+            autosave.pendingScope = autosave.pendingScope.adding(scope)
+            autosave.contentRevision &+= 1
+            voice.invalidateInk()
+        }
+        if !incremental || isFocused {
+            autosave.baseline = nil
+            autosave.journalGeneration &+= 1
+        }
+        autosave.retryAttempt = 0
+        if status == .saved {
+            // Drop the editor-only share before evolving its copy-on-write state.
+            // A visible reader can keep displaying the last saved revision.
+            if offerSavedWindow != nil { NotebookWindowWorkset.shared.dropSeed(at: store.url) }
+            publishStatus(.pending)
+        }
+        autosave.revision &+= 1
+        let now = ContinuousClock.now
+        autosave.saveDeadline = min(now + .milliseconds(450), (autosave.firstDirty ?? now) + .seconds(2))
+        // One sleeper per burst, including a long pan. Keep the original
+        // upper bound on unsaved work even with 120 viewport updates per second.
+        guard autosave.firstDirty == nil else { return }
+        autosave.firstDirty = now
+        autosave.pendingSave?.cancel()
+        autosave.pendingSave = Task { [weak self] in
+            while let deadline = self?.autosave.saveDeadline {
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                guard !Task.isCancelled else { return }
+                guard self?.autosave.saveDeadline == deadline else { continue }
+                self?.autosave.firstDirty = nil
+                self?.writeSnapshot()
+                return
+            }
+        }
+    }
+
+    private func saved(_ commit: NotebookChangeSet.Commit) {
+        if let id = store.bookID, commit.after?.base != nil {
+            // Intermediate or superseded writes intentionally have no narrow
+            // scope. Only the next contiguous acknowledgment is eligible.
+            let contiguous = autosave.durableChanges.last?.commit.after == commit.before
+            let event = NotebookChangeSet.Commit(before: commit.before, after: commit.after,
+                checkpoint: commit.checkpoint, scope: contiguous ? commit.scope : .all, center: commit.center)
+            autosave.changeSequence &+= 1
+            if !contiguous { autosave.durableChanges.removeAll(keepingCapacity: true) }
+            autosave.durableChanges.append(NotebookChangeSet(notebookID: id, url: store.url, session: autosave.changeSession,
+                sequence: autosave.changeSequence, previousCheckpoint: autosave.durableChanges.last?.commit.checkpoint,
+                contentRevision: contentRevision, commit: event))
+            if autosave.durableChanges.count > 32 { autosave.durableChanges.removeFirst() }
+        } else { autosave.durableChanges.removeAll() }
+        NotebookChangeSet.Ledger.shared.publish(autosave.durableChanges, at: store.url)
+        autosave.pendingScope = .viewport
+        publishStatus(.saved)
+        publishSavedRevision(contentRevision)
+        if !editedBlocks.isEmpty {
+            let changed = allBlocks.filter { editedBlocks.contains($0.id) }
+            editedBlocks.removeAll()
+            if !changed.isEmpty { onSavedBlocks?(changed) }
+        }
+    }
+
+    private func retry(_ error: Error) {
+        DeviceEvents.record(.saveFailed)
+        autosave.saveFailure = SaveFailure(error)
+        publishStatus(.failed)
+        // A known conflict, read-only destination or full disk requires a
+        // user action. Retry transient/unclassified failures as before.
+        guard autosave.saveFailure == .other, autosave.retryAttempt < 4 else { return }
+        let delay = 1 << autosave.retryAttempt
+        autosave.retryAttempt += 1
+        autosave.pendingSave = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            self?.writeSnapshot()
+        }
+    }
+
+    private func writeSnapshot() {
+        guard !committingNotebookEdit else { return }
+        captureNativeChanges()
+        // A new edit schedules its own save. Do not start a second writer.
+        guard autosave.firstDirty == nil else { return }
+        guard autosave.snapshotInFlight == nil else { autosave.needsSnapshot = true; return }
+        let current = autosave.revision
+        autosave.snapshotInFlight = current
+        let destination = store
+        let sequence = autosave.saveSequence
+        let generation = autosave.journalGeneration
+        let base = autosave.lastCheckpoint.duration(to: .now) >= .seconds(300) || isFocused ? nil : autosave.baseline
+        // Do not use the old ticket if this operation replaces the checkpoint.
+        // Reinstall a successful ticket only when no incompatible edit intervened.
+        autosave.baseline = nil
+        let prepare = BoardSignposts.begin("Prepare autosave")
+        // Freeze model values on the main actor, never read a live view from
+        // the writer. Focus mode still merges the original layers here.
+        let zoom = canvas.zoomScale, center = boardCenter
+        // A previously queued ink save can also capture an intermediate
+        // viewport. Its eventual lift must compare against that last write.
+        notePinchSnapshot()
+        let start = ProcessInfo.processInfo.systemUptime
+        let content = contentRevision
+        let scope = autosave.pendingScope
+        let pageLayout = pages
+        let viewportOnly = base?.contentRevision == content
+        let native = canvas.drawing
+        let deferred = !isFocused
+        let origin = inkOrigin
+        let palette = deferred ? originalInk : [:]
+        let mayAppend = deferred && !inkBusy && !darkPaper && palette.isEmpty && !hasNativeContact
+        let snapshot: Board = deferred
+            ? Board(drawing: native, zoom: zoom, center: center, blocks: blocks,
+                    paper: paper, pages: pages, tools: tools, inkGroups: inkGroups)
+            : scene
+        let preparation = ProcessInfo.processInfo.systemUptime - start
+        BoardSignposts.end("Prepare autosave", prepare)
+        sequence.writer.async { [weak self] in
+            let interval = BoardSignposts.begin("Autosave")
+            defer { BoardSignposts.end("Autosave", interval) }
+            let started = ProcessInfo.processInfo.systemUptime
+            let result = Result<(ticket: CanvasAutosave.JournalBase?, checkpoint: Bool, change: NotebookChangeSet.Commit), Error> {
+                let expected = try sequence.expected()
+                if let base {
+                    // A viewport save carries forward all committed suffix ink.
+                    // Only skip verification when there is no pending content.
+                    let suffix = viewportOnly ? base.suffix : mayAppend
+                        ? BoardStore.cumulativeSuffix(native, after: base.native, keeping: base.suffix.strokes, origin: origin)
+                            .map { BoardStore.InkSuffix($0) }
+                        : nil
+                    if let suffix {
+                        let (after, committed) = try destination.saveInkSuffix(suffix, zoom: zoom, center: center,
+                                                                               base: base.id, expected: expected)
+                        sequence.bind(after)
+                        let ticket = CanvasAutosave.JournalBase(id: base.id, native: viewportOnly ? base.native : native,
+                                                 suffix: committed, contentRevision: content)
+                        // Only the writer has proved the full saved prefix is
+                        // unchanged. Never infer append geometry from a live
+                        // delegate callback or a mere difference in counts.
+                        let bounds = suffix.strokes.dropFirst(base.suffix.strokes.count).map(\.renderBounds)
+                        let region = NotebookChangeSet.Region.make(bounds, pages: pageLayout)
+                        let delta: NotebookChangeSet.Scope = viewportOnly ? .viewport : region.map { .appendedInk($0) } ?? .all
+                        return (ticket, false, .init(before: expected, after: after,
+                                                    checkpoint: base.id, scope: delta, center: center))
+                    }
+                }
+                var complete = snapshot
+                if deferred {
+                    complete.drawing = Self.canonicalInk(native, origin: origin, originalInk: palette)
+                }
+                let (id, after) = try destination.saveRevision(complete, expected: expected)
+                sequence.bind(after)
+                let ticket = deferred
+                    ? CanvasAutosave.JournalBase(id: id, native: native, suffix: .init([]), contentRevision: content) : nil
+                return (ticket, true, .init(before: expected, after: after,
+                                             checkpoint: id, scope: scope, center: complete.center))
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - started
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.autosave.snapshotInFlight == current else { return }
+                if case let .success(commit) = result {
+                    if commit.checkpoint {
+                        self.autosave.lastSnapshotMS = (preparation * 1000, elapsed * 1000)
+                        self.autosave.lastCheckpoint = .now
+                    }
+                    if self.autosave.journalGeneration == generation { self.autosave.baseline = commit.ticket }
+                } else if case let .failure(error) = result, !(error is BoardStore.SaveConflict),
+                          self.autosave.journalGeneration == generation {
+                    self.autosave.baseline = base
+                }
+                self.autosave.snapshotInFlight = nil
+                let queued = self.autosave.needsSnapshot
+                self.autosave.needsSnapshot = false
+                if case let .failure(error) = result, error is BoardStore.SaveConflict {
+                    // Keep the live edits in memory, but never retry over the
+                    // external file. Synchronous saves use the same guard.
+                    self.autosave.cancelPending()
+                    self.endBackgroundSave()
+                    self.retry(error)
+                    return
+                }
+                if self.autosave.revision != current {
+                    if self.status != .saved {
+                        if self.autosave.backgroundSave != .invalid { self.expediteAutosave() }
+                        else if queued { self.writeSnapshot() }
+                    } else {
+                        self.endBackgroundSave()
+                    }
+                    return
+                }
+                self.endBackgroundSave()
+                switch result {
+                case let .success(commit): self.saved(commit.change)
+                case let .failure(error): self.retry(error)
+                }
+            }
+            // Acknowledge the atomic replacement without waiting for optional
+            // history bookkeeping. Keep archiving on the same serial queue.
+            if case let .success(commit) = result, commit.checkpoint, let after = commit.change.after {
+                try? destination.archiveAutosave(expected: after)
+            }
+        }
+    }
+
+    // Start at the inactive transition, before UIKit suspends the app. Unlike
+    // switching notebooks, suspending does not require a synchronous success
+    // veto. All durable writes still go through the same serialized writer.
+    func saveForInactivity() {
+        guard ready, !committingNotebookEdit else { return }
+        captureNativeChanges()
+        checkpointActivePinchBeforeLeaving()
+        guard status != .saved else { return }
+        if autosave.backgroundSave == .invalid {
+            autosave.backgroundSave = UIApplication.shared.beginBackgroundTask(withName: "Save notebook") {
+                // UIKit calls the expiration handler on the main thread.
+                MainActor.assumeIsolated { self.endBackgroundSave() }
+            }
+            if autosave.backgroundSave == .invalid {
+                save()
+                return
+            }
+        }
+        if autosave.snapshotInFlight != autosave.revision { expediteAutosave() }
+    }
+
+    private func expediteAutosave() {
+        autosave.cancelPending()
+        writeSnapshot()
+    }
+
+    private func endBackgroundSave() {
+        guard autosave.backgroundSave != .invalid else { return }
+        let token = autosave.backgroundSave
+        autosave.backgroundSave = .invalid
+        UIApplication.shared.endBackgroundTask(token)
+    }
+
+    /// A copy gets its own notebook, never a write against the stale source
+    /// receipt. Do not snapshot transient interactions or an unfinished take.
+    func recoveryScene(for source: Notebook) throws -> Board {
+        guard source.store.url == store.url, ready, status == .failed,
+              !committingNotebookEdit, !typingOnCanvas, inlineText == nil, !voice.locked, !inkBusy,
+              !hasUnreportedInk, !canvas.isDragging, !canvas.isDecelerating, !canvas.isTracking,
+              !zoomingBoard, !canvas.isZooming, canvas.drawingGestureRecognizer.state == .possible,
+              moving == nil, transformSource == nil, !isFocused else { throw CocoaError(.userCancelled) }
+        // No editor commit, writer, receipt, or undo entry is produced here.
+        return scene
+    }
+
+    func save() {
+        guard ready, !committingNotebookEdit else { return }
+        flushCanvasText()
+        captureNativeChanges()
+        checkpointActivePinchBeforeLeaving()
+        guard status != .saved else { return }
+        defer { endBackgroundSave() }
+        prepareSynchronousCheckpoint()
+        // Switch/lock remains a synchronous full checkpoint. It supersedes
+        // any queued completion without allowing that completion to restore
+        // its older ticket after this serial write.
+        do { acceptSynchronousCheckpoint(try writeCheckpoint(scene, scope: autosave.pendingScope)) }
+        catch { retry(error) }
+    }
+
+    func prepareSynchronousCheckpoint() {
+        autosave.cancelPending()
+        autosave.needsSnapshot = false
+        autosave.snapshotInFlight = nil
+        autosave.revision &+= 1
+        autosave.journalGeneration &+= 1
+        autosave.baseline = nil
+    }
+
+    func writeCheckpoint(_ snapshot: Board, scope: NotebookChangeSet.Scope) throws -> NotebookChangeSet.Commit {
+        let sequence = autosave.saveSequence, destination = store
+        return try sequence.writer.sync {
+            let expected = try sequence.expected()
+            let (id, after) = try destination.saveRevision(snapshot, expected: expected)
+            sequence.bind(after)
+            return NotebookChangeSet.Commit(before: expected, after: after, checkpoint: id, scope: scope, center: snapshot.center)
+        }
+    }
+
+    func acceptSynchronousCheckpoint(_ commit: NotebookChangeSet.Commit) {
+        if !isFocused {
+            autosave.installBase(commit.checkpoint, native: canvas.drawing)
+        }
+        autosave.lastCheckpoint = .now
+        saved(commit)
+        let sequence = autosave.saveSequence, destination = store
+        if let after = commit.after { sequence.writer.async { try? destination.archiveAutosave(expected: after) } }
+    }
+}

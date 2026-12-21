@@ -20,7 +20,7 @@ enum TutorHandout {
                 return value
             })
         }
-        return try? Tutor.output(["kind": "sheet", "place": false, "title": String(localized: "讲义表格"), "rows": rows], previous: nil)
+        return try? Tutor.output(["kind": "sheet", "place": false, "title": String(localized: "讲义表格", table: "Assistant"), "rows": rows], previous: nil)
     }
 
     @MainActor static func parts(_ answer: String, output: BoardBlock?, diagram: TutorDiagram?) throws -> [BoardBlock] {
@@ -48,7 +48,7 @@ enum TutorHandout {
         var fence = false
         while i < lines.count {
             let line = lines[i], trimmed = line.tutorTrim
-            guard result.count < 40 else { throw TutorError("讲义过长，请分段加入。") }
+            guard result.count < 40 else { throw TutorError("讲义过长，请分段加入。", table: "Assistant") }
             if trimmed.hasPrefix(String(repeating: "\u{60}", count: 3)) { fence.toggle() }
             if !fence, trimmed.hasPrefix("|"), trimmed.hasSuffix("|") {
                 var rows = [String]()
@@ -84,7 +84,7 @@ enum TutorHandout {
             if let diagram { block.diagram = diagram }
             if block.valid { result.append(block) }
         }
-        guard result.count <= 40 else { throw TutorError("讲义过长，请分段加入。") }
+        guard result.count <= 40 else { throw TutorError("讲义过长，请分段加入。", table: "Assistant") }
         return result
     }
 
@@ -96,7 +96,7 @@ enum TutorHandout {
         let width = parts.map { $0.frame.width }.max() ?? 0
         let height = parts.reduce(CGFloat.zero) { $0 + $1.frame.height + 20 } - 20
         let canvas = (paper ?? CGRect(origin: .zero, size: Board.size)).insetBy(dx: 20, dy: 20)
-        guard width <= canvas.width, height <= canvas.height else { throw TutorError("讲义过长，请分段加入。") }
+        guard width <= canvas.width, height <= canvas.height else { throw TutorError("讲义过长，请分段加入。", table: "Assistant") }
         let x = min(max(canvas.minX, origin.x), canvas.maxX - width)
         let y = min(max(canvas.minY, origin.y), canvas.maxY - height)
         var columns = [x]
@@ -125,7 +125,7 @@ enum TutorHandout {
             consider(until: canvas.maxY)
             if nearest == 0 { break }
         }
-        guard var position = best else { throw TutorError("没有足够的空白区域，请减少所选内容。") }
+        guard var position = best else { throw TutorError("没有足够的空白区域，请减少所选内容。", table: "Assistant") }
         return parts.map { source in
             var copy = source
             copy.frame.origin = position
@@ -191,9 +191,9 @@ struct TutorStudio: View {
                     ForEach(items) { item in row(item) }
                     if !ready { ProgressView() }
                 } header: {
-                    Text("选择讲义内容")
+                    Text("选择讲义内容", tableName: "Assistant")
                 } footer: {
-                    Text("每项都能独立移动和编辑，整份讲义可一次撤销。")
+                    Text("每项都能独立移动和编辑，整份讲义可一次撤销。", tableName: "Assistant")
                 }
                 Section {
                     Button("添加函数图", systemImage: "function") {
@@ -256,7 +256,7 @@ struct TutorStudio: View {
                         .font(.title3).frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel(item.title)
-                .accessibilityValue(excluded.contains(item.id) ? String(localized: "未选择") : String(localized: "已选择"))
+                .accessibilityValue(excluded.contains(item.id) ? String(localized: "未选择", table: "Assistant") : String(localized: "已选择", table: "Assistant"))
                 Text(verbatim: item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Spacer()
                 if let spec = item.diagram?.plot {

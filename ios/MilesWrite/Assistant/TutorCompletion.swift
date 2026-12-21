@@ -4,7 +4,9 @@ typealias TutorJSON = [String: Any]
 
 struct TutorError: LocalizedError {
     let errorDescription: String?
-    init(_ message: String = "助教返回的内容无法使用，请重试") { errorDescription = NSLocalizedString(message, comment: "") }
+    init(_ message: String = "助教返回的内容无法使用，请重试", table: String? = nil) {
+        errorDescription = NSLocalizedString(message, tableName: table, comment: "")
+    }
 }
 
 /// Same immutable catalog used by the managed service. Never interpolate caller-supplied
@@ -218,11 +220,11 @@ struct TutorCompletion: Sendable {
             }
             if let name = fragment.name, name != call.name { call.name += name }
             if let args = fragment.arguments {
-                guard args.utf8.count <= 262_144 - argumentBytes else { throw TutorError("接口返回的内容过大。") }
+                guard args.utf8.count <= 262_144 - argumentBytes else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
                 argumentBytes += args.utf8.count
                 call.arguments += args
             }
-            guard call.name.utf8.count <= 32 else { throw TutorError("接口返回的内容过大。") }
+            guard call.name.utf8.count <= 32 else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
             calls[index] = call
         }
     }
@@ -242,7 +244,7 @@ struct TutorCompletion: Sendable {
         try append(fragments)
         guard !part.isEmpty else { return nil }
         let units = part.utf16.count
-        guard units <= 64_000 - answerUnits else { throw TutorError("接口返回的内容过大。") }
+        guard units <= 64_000 - answerUnits else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
         answerUnits += units
         answer += part
         let now = now ?? ProcessInfo.processInfo.systemUptime
@@ -253,7 +255,7 @@ struct TutorCompletion: Sendable {
 
     func finish() throws -> Data {
         try Task.checkCancellation()
-        guard done || reason != nil else { throw TutorError("连接已中断，请重试") }
+        guard done || reason != nil else { throw TutorError("连接已中断，请重试", table: "Assistant") }
         guard reason == nil || reason == "stop" || reason == "tool_calls" else { throw TutorError("回答已中断") }
         var message: TutorJSON = ["content": answer]
         if reason == "tool_calls" || !calls.isEmpty {

@@ -24,7 +24,7 @@ struct VoicePreferences: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(String(localized: "录音与转写")).font(.headline)
+            Text(String(localized: "录音与转写", table: "Recording")).font(.headline)
                 .onAppear { interrupted = voice.interruptedFiles }
             if let take = voice.activeTakeForControls {
                 GroupBox {
@@ -39,7 +39,7 @@ struct VoicePreferences: View {
             }
             if !interrupted.isEmpty {
                 DisclosureGroup("中断的原始录音") {
-                    Text(String(localized: "这些片段可能无法播放，可导出原文件尝试恢复。")).font(.footnote).foregroundStyle(.secondary)
+                    Text(String(localized: "这些片段可能无法播放，可导出原文件尝试恢复。", table: "Recording")).font(.footnote).foregroundStyle(.secondary)
                     ForEach(interrupted, id: \.self) { file in
                         ShareLink(item: file) {
                             let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
@@ -56,14 +56,14 @@ struct VoicePreferences: View {
             .pickerStyle(.menu).accessibilityIdentifier("voice-engine")
             if engine != VoiceEngine.xasr.rawValue {
                 Picker("系统识别语言", selection: $language) {
-                    Text(String(localized: "普通话")).tag("zh-CN")
-                    Text(String(localized: "粵語")).tag("zh-HK")
+                    Text(String(localized: "普通话", table: "Recording")).tag("zh-CN")
+                    Text(String(localized: "粵語", table: "Recording")).tag("zh-HK")
                     Text("English").tag("en-US")
                     Text(String(localized: "日本語")).tag("ja-JP")
                 }.pickerStyle(.menu)
             }
             Toggle("实时字幕", isOn: $live)
-            Text(String(localized: "录音结束后自动转写。自动模式优先使用 Apple 设备端模型，系统不支持时使用已下载的 X-ASR INT8。"))
+            Text(String(localized: "录音结束后自动转写。自动模式优先使用 Apple 设备端模型，系统不支持时使用已下载的 X-ASR INT8。", table: "Recording"))
                 .font(.footnote).foregroundStyle(.secondary)
             Divider()
             if let progress = voice.progress {
@@ -211,9 +211,9 @@ struct AudioEditor: View {
             Form {
                 if let item = voice.item, let note = item.recording {
                     AudioWave(peaks: note.peaks, fraction: start/note.duration, marks: [end], duration: note.duration).frame(height: 50)
-                    Text(String(localized: "开始 ") + Recording.clock(start))
+                    Text(String(localized: "开始 ", table: "Recording") + Recording.clock(start))
                     Slider(value: $start, in: 0...note.duration)
-                    Text(String(localized: "结束 ") + Recording.clock(end))
+                    Text(String(localized: "结束 ", table: "Recording") + Recording.clock(end))
                     Slider(value: $end, in: 0...note.duration)
                     Button("保存选中范围的副本") { save(item, windows: [(start, end)]) }.disabled(end-start < 0.2)
                     Button("从开始位置分成两份") { save(item, windows: [(0, start),(start, note.duration)]) }
@@ -221,7 +221,7 @@ struct AudioEditor: View {
                     if working { ProgressView() }
                     if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
                 }
-            }.disabled(working).navigationTitle("保留原件并另存").navigationBarTitleDisplayMode(.inline)
+            }.disabled(working).navigationTitle(Text("保留原件并另存", tableName: "Recording")).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("取消") { dismiss() }.disabled(working) }
         }.onAppear { end = voice.note?.duration ?? 0; start = voice.elapsed }.interactiveDismissDisabled(working)
     }

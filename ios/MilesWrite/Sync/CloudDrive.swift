@@ -102,8 +102,8 @@ struct CloudDrive {
             if http.statusCode == 410 { throw CloudFailure.conflict }
             throw CloudFailure.invalid
         case 408, 429, 500...599: throw CloudFailure.transient
-        case 401, 403: throw CloudFailure.service(String(localized: "Google Drive 拒绝访问，请检查授权或可用空间。"))
-        default: throw CloudFailure.service(String(localized: "Google Drive 请求失败，请检查授权、存储空间或网络连接"))
+        case 401, 403: throw CloudFailure.service(String(localized: "Google Drive 拒绝访问，请检查授权或可用空间。", table: "Sync"))
+        default: throw CloudFailure.service(String(localized: "Google Drive 请求失败，请检查授权、存储空间或网络连接", table: "Sync"))
         }
         return (body, http)
     }
@@ -414,7 +414,7 @@ struct CloudDrive {
         } catch {
             if error is URLError || error is CancellationError { throw error }
             if let reason = error as? CloudFailure, case .transient = reason { throw reason }
-            if uploaded > 0 { throw CloudFailure.service(String(localized: "上传中断，云端可能有未完成的副本。本机画板已保留。")) }
+            if uploaded > 0 { throw CloudFailure.service(String(localized: "上传中断，云端可能有未完成的副本。本机画板已保留。", table: "Sync")) }
             throw error
         }
     }
@@ -423,7 +423,7 @@ struct CloudDrive {
 extension CloudAccount {
     func driveClient(interactive: Bool = true) async throws -> CloudDrive {
         guard inAccountWorkspace, drive else { throw CloudFailure.identity }
-        if interactive { driveProgress(String(localized: "正在验证 Drive 授权…")) }
+        if interactive { driveProgress(String(localized: "正在验证 Drive 授权…", table: "Sync")) }
         guard let grant = try await googleGrant(notes: false) else { throw CloudFailure.invalid }
         guard !subject.isEmpty, grant.subject == subject else { throw CloudFailure.identity }
         guard !grant.token.isEmpty, grant.expires > Date().timeIntervalSince1970 * 1000 else { throw CloudFailure.invalid }
@@ -509,7 +509,7 @@ extension CloudDrive {
 
     func uploadPreferences(_ prefs: DrivePreferences) async throws {
         try prefs.validate()
-        if interactive { await account.driveProgress(String(localized: "正在同步到 Drive")) }
+        if interactive { await account.driveProgress(String(localized: "正在同步到 Drive", table: "Sync")) }
         try await postFile(name: Self.preferencesName, data: JSONEncoder().encode(prefs))
     }
 

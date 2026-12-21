@@ -51,7 +51,7 @@ enum NativeApple {
         }
         let (data, response) = try await CloudTransport.send(request, session: session, deadline: .seconds(18))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count <= 4096 else {
-            throw CloudFailure.service(String(localized: "Apple 登录暂不可用，请重试。"))
+            throw CloudFailure.service(String(localized: "Apple 登录暂不可用，请重试。", table: "Sync"))
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -122,7 +122,7 @@ private final class AppleAuthorization: NSObject, ASAuthorizationControllerDeleg
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
         if (error as? ASAuthorizationError)?.code == .canceled { finish(.failure(CancellationError())) }
-        else { finish(.failure(CloudFailure.service(String(localized: "Apple 登录暂不可用，请重试。")))) }
+        else { finish(.failure(CloudFailure.service(String(localized: "Apple 登录暂不可用，请重试。", table: "Sync")))) }
     }
 
     private func finish(_ result: Swift.Result<NativeApple.Proof, Error>) {

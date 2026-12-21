@@ -92,23 +92,23 @@ struct TutorPracticeBar: View {
     @State private var mode: Mode?
     @State private var hint = 0
     private var grading: String {
-        String(localized: "逐行核对我的解法。只讲第一处错误，有错时用「原题」「知识点」「错因」「订正」分行简述。看不清时先问我，不要猜。")
+        String(localized: "逐行核对我的解法。只讲第一处错误，有错时用「原题」「知识点」「错因」「订正」分行简述。看不清时先问我，不要猜。", table: "Questions")
     }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 Button("批改") { ask(grading) }
-                Button("讲解") { ask(String(localized: "请逐步讲解圈选内容")) }
+                Button("讲解") { ask(String(localized: "请逐步讲解圈选内容", table: "Questions")) }
                 Menu {
-                    Button("思路") { hint = 1; ask(String(localized: "只给一个相关知识点，不透露解法或答案。")) }
-                    Button("下一步") { hint = 2; ask(String(localized: "只提示我下一步怎么做，先不揭晓答案。")) }
-                    Button("完整解法") { hint = 0; ask(String(localized: "从我的解法继续，逐步讲完，再给出答案。")) }
+                    Button("思路") { hint = 1; ask(String(localized: "只给一个相关知识点，不透露解法或答案。", table: "Questions")) }
+                    Button("下一步") { hint = 2; ask(String(localized: "只提示我下一步怎么做，先不揭晓答案。", table: "Questions")) }
+                    Button("完整解法") { hint = 0; ask(String(localized: "从我的解法继续，逐步讲完，再给出答案。", table: "Questions")) }
                 } label: {
                     Text(LocalizedStringKey(hint == 0 ? "提示" : hint == 1 ? "下一步" : "完整解法"))
                 }
                 Button("再检查") { mode = .redo }
-                Button("练习") { ask(String(localized: "根据圈选内容出一道可交互的练习题")) }
+                Button("练习") { ask(String(localized: "根据圈选内容出一道可交互的练习题", table: "Questions")) }
                 Menu {
                     Button("核对公式", systemImage: "function") { mode = .formula }
                     Button("带上题干", systemImage: "crop") { mode = .paper }
@@ -140,7 +140,7 @@ struct TutorPracticeBar: View {
                         changed()
                         if item == .redo {
                             hint = 0
-                            ask(String(localized: "这是我订正后的笔迹。先检查上一次指出的问题是否解决。") + grading)
+                            ask(String(localized: "这是我订正后的笔迹。先检查上一次指出的问题是否解决。", table: "Questions") + grading)
                         }
                     }
                 }
@@ -171,9 +171,9 @@ private struct TutorFormulaCheck: View {
                     if valid && !draft.tutorTrim.isEmpty {
                         TutorRichText(source: "$$" + draft + "$$", size: 22).frame(minHeight: 54)
                     }
-                    if !valid { Text("请缩短公式并移除敏感信息。").foregroundStyle(.red) }
+                    if !valid { Text("请缩短公式并移除敏感信息。", tableName: "Questions").foregroundStyle(.red) }
                 } footer: {
-                    Text("请检查负号、分数线和上下标。确认后随圈选内容一起发送。清空公式可取消附带。")
+                    Text("请检查负号、分数线和上下标。确认后随圈选内容一起发送。清空公式可取消附带。", tableName: "Questions")
                 }
             }
             .navigationTitle("核对公式").navigationBarTitleDisplayMode(.inline)
@@ -214,12 +214,12 @@ private struct TutorRegionReview: View {
                 Section {
                     if let preview {
                         Image(uiImage: preview.image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 310)
-                            .accessibilityLabel("发送画面")
+                            .accessibilityLabel(Text("发送画面", tableName: "Questions"))
                     } else {
-                        Text("请让原圈选区域完整显示在画板内，或重新圈选。")
+                        Text("请让原圈选区域完整显示在画板内，或重新圈选。", tableName: "Questions")
                     }
                 } footer: {
-                    Text("仅发送预览中的内容。调整边缘以排除其他题目。")
+                    Text("仅发送预览中的内容。调整边缘以排除其他题目。", tableName: "Questions")
                 }
                 if area != nil {
                     Section {

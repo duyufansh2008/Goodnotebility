@@ -1,0 +1,403 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "批注还没保存。请点保存重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Annotations aren’t saved yet. Tap Save to try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批註尚未儲存。請點「儲存」重試。"
+          }
+        }
+      }
+    },
+    "笔记或讲义已经变化。批注未写入原件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The notebook or handout has changed. The original wasn’t updated."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記或講義已變更。批註未寫入原件。"
+          }
+        }
+      }
+    },
+    "导出离线课堂笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export offline class notes"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出離線課堂筆記"
+          }
+        }
+      }
+    },
+    "请使用当前 Google 账号授权读取 Drive 文件夹。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Drive folder access with your current Google account."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請使用目前的 Google 帳戶授權讀取 Drive 資料夾。"
+          }
+        }
+      }
+    },
+    "所选文件夹及其子文件夹中没有 PDF 或 .note 备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No PDF or .note backups found in this folder or its subfolders."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選資料夾及其子資料夾中沒有 PDF 或 .note 備份"
+          }
+        }
+      }
+    },
+    "没有子文件夹": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No subfolders"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有子資料夾"
+          }
+        }
+      }
+    },
+    "我的云端硬盘": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My Drive"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的雲端硬碟"
+          }
+        }
+      }
+    },
+    "打开 Notability 备份所在的文件夹。导入范围包括子文件夹中的 PDF 和 .note 文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open your Notability backup folder. Import includes PDF and .note files in subfolders."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟 Notability 備份所在的資料夾。匯入範圍包括子資料夾中的 PDF 和 .note 檔案。"
+          }
+        }
+      }
+    },
+    "正在检查 Google Drive 中的 Notability 备份…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking Google Drive for Notability backups…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在檢查 Google Drive 中的 Notability 備份…"
+          }
+        }
+      }
+    },
+    "正在导入 %lld/%lld · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Importing %lld of %lld · %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在匯入 %lld/%lld · %@"
+          }
+        }
+      }
+    },
+    "已导入 %lld 份，跳过 %lld 份，失败 %lld 份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imported %lld, skipped %lld, failed %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已匯入 %lld 份，略過 %lld 份，失敗 %lld 份"
+          }
+        }
+      }
+    },
+    "请检查文件大小或尝试 PDF 备份": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check file sizes or try a PDF backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查檔案大小或嘗試 PDF 備份"
+          }
+        }
+      }
+    },
+    "可从右上角分享原文件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share the original file from the top right."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可從右上角分享原始檔案。"
+          }
+        }
+      }
+    },
+    "页码": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page Number"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "頁碼"
+          }
+        }
+      }
+    },
+    "PDF 使用当前分页预览，排版和内容可能与原件不同。原文件和可编辑笔迹保留在画板中。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The PDF uses the current page previews. Layout and content may differ from the original. The original file and editable strokes stay on the board."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 使用目前的分頁預覽，排版和內容可能與原件不同。原始檔案和可編輯的筆跡會保留在畫板中。"
+          }
+        }
+      }
+    },
+    "播放视频": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play video"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放影片"
+          }
+        }
+      }
+    },
+    "章节": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chapters"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "章節"
+          }
+        }
+      }
+    },
+    "在上方长按选字，再点「使用选区」。也可以直接编辑下方文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch and hold the image to select text, then tap Use Selection. You can also edit the text below."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在上方長按選字，再點「使用選取範圍」。也可以直接編輯下方文字。"
+          }
+        }
+      }
+    },
+    "当前页预览": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page Preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本頁預覽"
+          }
+        }
+      }
+    },
+    "摘录文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Excerpt"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摘錄文字"
+          }
+        }
+      }
+    },
+    "摘录题干": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extract a Question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摘錄題幹"
+          }
+        }
+      }
+    },
+    "此文档不允许复制文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copying text from this document is unavailable."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此文件不允許複製文字"
+          }
+        }
+      }
+    },
+    "翻译在设备上完成。首次使用时系统可能需要下载语言包。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation runs on this device. The system may need to download a language pack first."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翻譯在裝置上完成。首次使用時系統可能需要下載語言套件。"
+          }
+        }
+      }
+    },
+    "请先在图片中长按选字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch and hold the image to select text first."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先在圖片中長按選字"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

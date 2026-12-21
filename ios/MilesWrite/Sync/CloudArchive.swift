@@ -410,7 +410,7 @@ struct CloudArchive {
         let strokes = entries.keys.filter { !$0.isEmpty }.sorted().compactMap { entries[$0]?.value }
         let data = try Self.portable(strokes)
         guard data.count <= Self.limit else { throw CloudFailure.exceeded }
-        let fallback = id == "home" ? String(localized: "主页") : String(localized: "云端画板")
+        let fallback = id == "home" ? String(localized: "主页", table: "Sync") : String(localized: "云端画板")
         let title = entries[""]?.value?["title"] as? String ?? ""
         let revision = entries.values.map(\.revision).max() ?? 0
         let versions = entries.mapValues { CloudVersion(n: $0.revision, writer: $0.writer, manual: $0.value?["manual"] as? Bool) }

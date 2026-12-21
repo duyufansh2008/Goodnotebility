@@ -367,7 +367,7 @@ struct GraphStudio: View {
 
     private func placement(_ size: CGSize) -> some View {
         VStack(spacing: 14) {
-            Text("在纸上斜拖，拉出坐标系").font(.headline)
+            Text("在纸上斜拖，拉出坐标系", tableName: "Canvas").font(.headline)
             HStack(spacing: 20) {
                 Button("取消") { finish(nil) }
                 Button("默认大小") { placeDefault(size) }
@@ -415,10 +415,10 @@ struct GraphStudio: View {
     @ViewBuilder private func handles(_ box: CGRect, size: CGSize) -> some View {
         Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
             .frame(width: 42, height: 42).deskMaterial().position(x: box.minX + 10, y: box.minY + 10)
-            .gesture(frameDrag(box, false)).accessibilityLabel("移动图框")
+            .gesture(frameDrag(box, false)).accessibilityLabel(Text("移动图框", tableName: "Canvas"))
         Image(systemName: "arrow.up.left.and.arrow.down.right")
             .frame(width: 42, height: 42).deskMaterial().position(x: box.maxX - 8, y: box.maxY - 8)
-            .gesture(frameDrag(box, true)).accessibilityLabel("调整图框大小")
+            .gesture(frameDrag(box, true)).accessibilityLabel(Text("调整图框大小", tableName: "Canvas"))
     }
     private func frameDrag(_ box: CGRect, _ resize: Bool) -> some Gesture {
         DragGesture(coordinateSpace: .named("graph-studio")).onChanged { g in
@@ -462,7 +462,7 @@ struct GraphStudio: View {
                         snap.toggle()
                         snapping = nil
                         hit = nil
-                    }.accessibilityValue(snap ? Text("开启") : Text("关闭"))
+                    }.accessibilityValue(snap ? Text("开启", tableName: "Canvas") : Text("关闭"))
                         .accessibilityIdentifier("graph-snap")
                     action("circle.grid.cross", "显示交点", active: graph.intersections) {
                         var next = graph
@@ -533,7 +533,7 @@ struct GraphStudio: View {
                             tool = .edit
                         }.foregroundStyle(.tint)
                     } else {
-                        Text("斜率未确定").font(.caption)
+                        Text("斜率未确定", tableName: "Canvas").font(.caption)
                     }
                 }.padding(10).deskMaterial()
             } else if firstPoint != nil {
@@ -542,9 +542,9 @@ struct GraphStudio: View {
             } else if tool == .spline && draft != nil {
                 Button("结束连线") { finishSpline() }.padding(9).deskMaterial()
             } else if tool == .parabola {
-                Text("先定顶点，再点曲线上另一点").font(.caption).padding(9).deskMaterial()
+                Text("先定顶点，再点曲线上另一点", tableName: "Canvas").font(.caption).padding(9).deskMaterial()
             } else if tool == .trace {
-                Text("沿曲线滑动查看坐标").font(.caption).padding(9).deskMaterial()
+                Text("沿曲线滑动查看坐标", tableName: "Canvas").font(.caption).padding(9).deskMaterial()
             } else if let layer = selectedLayer {
                 Button {
                     editLayer = layer
@@ -580,7 +580,7 @@ struct GraphStudio: View {
             .accessibilityValue(Text(GraphInkPalette.name(inkColor)))
             .popover(isPresented: $choosingInk) {
                 VStack(spacing: 8) {
-                    Text("新笔迹颜色").font(.headline)
+                    Text("新笔迹颜色", tableName: "Canvas").font(.headline)
                     GraphInkPalette(color: $inkColor) { choosingInk = false }
                 }
                 .frame(width: 200).padding(12)
@@ -592,7 +592,7 @@ struct GraphStudio: View {
             } label: {
                 VStack(spacing: 3) {
                     Image(systemName: "function")
-                    Text("公式").font(.caption2)
+                    Text("公式", tableName: "Canvas").font(.caption2)
                 }
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .contentShape(Rectangle())
@@ -669,7 +669,7 @@ struct GraphStudio: View {
                         } label: {
                             Image(systemName: item.hidden ? "eye.slash" : "eye").frame(width: 38, height: 40)
                         }
-                        .accessibilityLabel("显示或隐藏")
+                        .accessibilityLabel(Text("显示或隐藏", tableName: "Canvas"))
                         Button {
                             selected = item.id
                             layersOpen = false
@@ -722,7 +722,7 @@ struct GraphStudio: View {
                         transfer = nil
                         other = nil
                     }
-                ).accessibilityLabel("拖入坐标系")
+                ).accessibilityLabel(Text("拖入坐标系", tableName: "Canvas"))
             Button("加入此图") { addFormula() }.fontWeight(.semibold).foregroundStyle(.tint)
         }.padding(.horizontal, 14).frame(height: 50).deskMaterial()
             .overlay(alignment: .top) {
@@ -738,7 +738,7 @@ struct GraphStudio: View {
     private func addFormula() {
         let item = GraphLayer(kind: .formula, text: formula, color: inkColor)
         guard item.valid else {
-            warning = String(localized: "请检查公式。")
+            warning = String(localized: "请检查公式。", table: "Canvas")
             return
         }
         if update(item) {
@@ -823,7 +823,7 @@ struct GraphStudio: View {
         if tool == .spline { finishSpline() }
         var block = launch.target ?? BoardBlock(kind: .image)
         if let original = launch.target, !board.blocks.contains(original) {
-            warning = String(localized: "原图已更改，请重新打开。")
+            warning = String(localized: "原图已更改，请重新打开。", table: "Canvas")
             return
         }
         block.frame = world
@@ -943,7 +943,7 @@ struct GraphStudio: View {
                     remember(snapshot)
                 } else {
                     graph = snapshot
-                    warning = String(localized: "请检查控制点。")
+                    warning = String(localized: "请检查控制点。", table: "Canvas")
                 }
             }
             return
@@ -1000,7 +1000,7 @@ struct GraphStudio: View {
         guard let layer = selectedLayer ?? nearest(p, view: view), let f = GraphFunction(layer, graph),
             f.rule.axis != .implicit
         else {
-            warning = String(localized: "请先选择函数图层。")
+            warning = String(localized: "请先选择函数图层。", table: "Canvas")
             return
         }
         let t = f.rule.axis == .vertical ? p.y : p.x

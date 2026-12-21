@@ -63,7 +63,7 @@ struct QuestionReviewDraft: Codable, Equatable, Sendable {
     func validate() throws {
         guard answer.utf8.count <= 16_384,
               (ink?.count ?? 0) <= 4 * 1024 * 1024
-        else { throw TutorError(String(localized: "草稿太大，无法保存在本机。")) }
+        else { throw TutorError(String(localized: "草稿太大，无法保存在本机。", table: "Questions")) }
         if let ink { _ = try PKDrawing(data: ink) }
     }
 }
@@ -104,7 +104,7 @@ final class QuestionLedger {
     private let db: OpaquePointer
     private let directory: URL
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    private var failure: TutorError { TutorError("题目本未能读写，请检查可用空间后重试。") }
+    private var failure: TutorError { TutorError("题目本未能读写，请检查可用空间后重试。", table: "Questions") }
 
     init(folder: URL) throws {
         directory = folder
@@ -122,7 +122,7 @@ final class QuestionLedger {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_FILEPROTECTION_COMPLETE
         guard sqlite3_open_v2(path, &handle, flags, nil) == SQLITE_OK, let handle else {
             if let handle { sqlite3_close(handle) }
-            throw TutorError("题目本未能读写，请检查可用空间后重试。")
+            throw TutorError("题目本未能读写，请检查可用空间后重试。", table: "Questions")
         }
         do { try Self.protectDatabaseFiles(in: folder) }
         catch { sqlite3_close(handle); throw error }
@@ -387,7 +387,7 @@ final class QuestionLedger {
     private func attach(_ pictures: [QuestionPicture], to id: UUID) throws {
         for image in pictures {
             guard !image.data.isEmpty, image.data.count <= 1_500_000 else {
-                throw TutorError("图片过大，请取消保存预览。")
+                throw TutorError("图片过大，请取消保存预览。", table: "Questions")
             }
             try run("INSERT OR IGNORE INTO pictures(hash,bytes) VALUES(?,?)", [image.id], data: image.data)
             try run("INSERT OR IGNORE INTO links(card,hash,kind,page) VALUES(?,?,?,?)",

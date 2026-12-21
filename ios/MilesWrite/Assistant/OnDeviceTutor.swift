@@ -37,12 +37,12 @@ enum OnDeviceTutor {
         var errorDescription: String? {
             switch self {
             case .ready: return nil
-            case .requiresSystem: return String(localized: "本机问答需要 iOS 或 iPadOS 26 或更高版本。")
-            case .unsupportedDevice: return String(localized: "此设备不支持 Apple Intelligence。")
-            case .intelligenceOff: return String(localized: "请在系统设置中启用 Apple Intelligence。")
-            case .preparing: return String(localized: "系统的本机模型尚未就绪，请稍后重试。")
-            case .unsupportedLanguage: return String(localized: "本机模型不支持当前语言。")
-            case .unavailable: return String(localized: "本机模型暂不可用。未改用在线服务。")
+            case .requiresSystem: return String(localized: "本机问答需要 iOS 或 iPadOS 26 或更高版本。", table: "Assistant")
+            case .unsupportedDevice: return String(localized: "此设备不支持 Apple Intelligence。", table: "Assistant")
+            case .intelligenceOff: return String(localized: "请在系统设置中启用 Apple Intelligence。", table: "Assistant")
+            case .preparing: return String(localized: "系统的本机模型尚未就绪，请稍后重试。", table: "Assistant")
+            case .unsupportedLanguage: return String(localized: "本机模型不支持当前语言。", table: "Assistant")
+            case .unavailable: return String(localized: "本机模型暂不可用。未改用在线服务。", table: "Assistant")
             }
         }
     }
@@ -67,7 +67,7 @@ enum OnDeviceTutor {
     static func checkInput(_ input: TutorInput, canvas: Bool, selection: Bool) throws {
         guard input.pages.isEmpty, !canvas, !selection, input.previousAnswer.isEmpty,
               !GraphTutor.requestsGraph(input.text, continuing: false) else {
-            throw TutorError("Apple 本机模型仅支持文字。请移除附件或圈选，输入问题，或自行切换到自定义模型。")
+            throw TutorError("Apple 本机模型仅支持文字。请移除附件或圈选，输入问题，或自行切换到自定义模型。", table: "Assistant")
         }
     }
 
@@ -80,7 +80,7 @@ enum OnDeviceTutor {
         guard state == .ready else { throw state }
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, question.utf8.count <= inputLimit else {
-            throw TutorError("请缩短问题后重试。")
+            throw TutorError("请缩短问题后重试。", table: "Assistant")
         }
         let answer = try await generate(question)
         try Task.checkCancellation()
@@ -145,11 +145,11 @@ enum OnDeviceTutor {
                 try await validate()
                 let found = await attempt.result
                 if let found, !found.sources.isEmpty {
-                    return (String(localized: "本机模型未能完成讲解，仅列出查到的公开资料。"), found)
+                    return (String(localized: "本机模型未能完成讲解，仅列出查到的公开资料。", table: "Assistant"), found)
                 }
                 let searched = await attempt.used
                 if searched {
-                    return (String(localized: "未能查到可核对的公开资料。未转用其他服务。"), nil)
+                    return (String(localized: "未能查到可核对的公开资料。未转用其他服务。", table: "Assistant"), nil)
                 }
                 throw Status.unavailable
             }
@@ -164,7 +164,7 @@ enum OnDeviceTutor {
     /// evidence of live weather or a current deadline.
     static func groundedReply(_ response: String, evidence: TutorWeb.Result?) throws -> (String, TutorWeb.Result?) {
         guard let evidence, !evidence.sources.isEmpty else {
-            return (String(localized: "未能查到可核对的公开资料。未转用其他服务。"), nil)
+            return (String(localized: "未能查到可核对的公开资料。未转用其他服务。", table: "Assistant"), nil)
         }
         let answer = response.tutorTrim.tutorLimit(6000)
         guard !answer.isEmpty else { throw Status.unavailable }
@@ -197,7 +197,7 @@ enum OnDeviceTutor {
                     try Task.checkCancellation()
                     let state = status()
                     if state != .ready { throw state }
-                    throw TutorError("本机模型未能完成回答，请修改或缩短问题。未发送到云端。")
+                    throw TutorError("本机模型未能完成回答，请修改或缩短问题。未发送到云端。", table: "Assistant")
                 }
             }
         }

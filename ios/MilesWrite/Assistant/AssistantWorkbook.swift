@@ -62,7 +62,7 @@ enum TutorWorkbook {
 
     static func write(_ block: BoardBlock, excel: Bool) throws -> URL {
         guard block.kind == .sheet, !block.rows.isEmpty, block.rows.count <= 60,
-              block.rows.allSatisfy({ !$0.isEmpty && $0.count <= 12 }) else { throw TutorError("表格数据无效") }
+              block.rows.allSatisfy({ !$0.isEmpty && $0.count <= 12 }) else { throw TutorError("表格数据无效", table: "Assistant") }
         var block = block
         SheetFormula.recalculate(&block)
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

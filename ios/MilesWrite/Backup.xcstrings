@@ -1,0 +1,312 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "Google Drive 会在此账号保留私密的可编辑副本，可包含附件和录音，上限 16 MB。现有同步设置不会改变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive keeps a private, editable copy in this account. Backups can include attachments and recordings and are limited to 16 MB. Existing sync settings don’t change."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive 會在此帳號保留私密的可編輯副本，可包含附件和錄音，上限 16 MB。現有同步設定不會改變。"
+          }
+        }
+      }
+    },
+    "还没有 Drive V2 备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Drive V2 backups yet."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未有 Drive V2 備份。"
+          }
+        }
+      }
+    },
+    "恢复为新副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore as a new copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原為新副本"
+          }
+        }
+      }
+    },
+    "最近的 Drive V2 备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent Drive V2 Backups"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近的 Drive V2 備份"
+          }
+        }
+      }
+    },
+    "已在 Google Drive 核验备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup verified on Google Drive."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 Google Drive 驗證備份。"
+          }
+        }
+      }
+    },
+    "会将当前笔记和附件发送到你连接的 Google Drive 账号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This sends the current notebook and its attachments to the Google Drive account you connected."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "會將目前筆記和附件傳送至你連結的 Google Drive 帳號。"
+          }
+        }
+      }
+    },
+    "（设备间副本）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (device copy)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（裝置間副本）"
+          }
+        }
+      }
+    },
+    "设备间传送": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device transfer"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裝置間傳送"
+          }
+        }
+      }
+    },
+    "本次连接仅访问此工作空间的私人 iCloud。连接本身不会上传笔记，离开页面即断开。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to this workspace in your private iCloud. Connecting does not upload notes. Leaving this page disconnects."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次連線僅存取此工作空間的私人 iCloud。連線本身不會上載筆記，離開頁面即中斷。"
+          }
+        }
+      }
+    },
+    "仅传送你点选的已保存笔记（最多 32 MB）。不会自动合并或覆盖笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transfer only the saved notebook you choose (up to 32 MB). Nothing is automatically merged or overwritten."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅傳送你點選的已儲存筆記（最多 32 MB）。不會自動合併或覆寫筆記。"
+          }
+        }
+      }
+    },
+    "使用系统已登录的 iCloud，将当前空间的已保存笔记备份到应用专用的私人存储。这不是同步，不会覆盖笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back up saved notes in this workspace to the app’s private storage in the iCloud account used by this device. This isn’t sync and won’t overwrite notes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用系統已登入的 iCloud，將目前空間中已儲存的筆記備份至 App 專用的私人儲存空間。這不是同步，不會覆寫筆記。"
+          }
+        }
+      }
+    },
+    "部分笔记超过 128 MB，未自动备份。可在画板菜单手动导出。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some notes exceed 128 MB and weren’t backed up automatically. You can export them from the board menu."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分筆記超過 128 MB，未自動備份。可在畫板選單手動匯出。"
+          }
+        }
+      }
+    },
+    "部分本机笔记暂无法验证，未备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some local notes couldn’t be verified and weren’t backed up."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分本機筆記暫時無法驗證，未備份。"
+          }
+        }
+      }
+    },
+    "会把当前空间的笔迹、文字和附件备份到这台设备当前的 iCloud，占用你的 iCloud 存储。关闭后不会删除已有备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back up this workspace’s handwriting, text and attachments to the iCloud account on this device. Backups count toward your storage. Turning this off won’t delete existing backups."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "會將目前空間的筆跡、文字和附件備份至此裝置目前的 iCloud，並佔用你的 iCloud 儲存空間。關閉後不會刪除現有備份。"
+          }
+        }
+      }
+    },
+    "当前空间还没有 iCloud 备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This workspace has no iCloud backups yet."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前空間還沒有 iCloud 備份。"
+          }
+        }
+      }
+    },
+    "iCloud 备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud Backups"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 備份"
+          }
+        }
+      }
+    },
+    "新副本会添加到当前空间，原画板保持不变。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new copy will be added to this workspace without changing the original."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新副本會加入目前空間，原畫板保持不變。"
+          }
+        }
+      }
+    },
+    "（iCloud 副本）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (iCloud Copy)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（iCloud 副本）"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

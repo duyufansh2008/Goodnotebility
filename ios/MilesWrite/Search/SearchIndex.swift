@@ -1,182 +1,14 @@
 import Foundation
 import PencilKit
-import CryptoKit
 import PDFKit
 import Vision
-
-/// Recording cues use fractional seconds and a transcript tab, never a document page.
-struct RecordingLocation: Codable, Equatable {
-    let time: Double
-    let summary: Bool
-}
-
-/// Evidence for a visible, explicitly saved graph formula, not a generated explanation.
-struct GraphFormulaLocation: Codable, Equatable {
-    let layerID: UUID
-    let expression: String
-    let name: String
-
-    init?(_ layer: GraphLayer) {
-        guard layer.kind == .formula, !layer.hidden, !layer.text.isEmpty else { return nil }
-        layerID = layer.id
-        expression = layer.text
-        name = layer.label
-    }
-
-    var searchableText: String { name.isEmpty ? expression : name + " · " + expression }
-
-    func resolves(in block: BoardBlock) -> Bool {
-        guard block.kind == .image, let layer = block.mathGraph?.layers.first(where: { $0.id == layerID })
-        else { return false }
-        return GraphFormulaLocation(layer) == self
-    }
-}
-
-/// A return-to-result witness for indexed scan text, not a second OCR record.
-enum SearchScanFragment: Equatable {
-    case exact(Data)
-    // Semantic passages and OCR alternatives can represent only a portion
-    // of a row. They can open the right page, but cannot restore a result.
-    case unverifiable
-
-    fileprivate init(text: String) {
-        self = .exact(Data(SHA256.hash(data: Data(text.utf8))))
-    }
-}
-
-struct SearchHit: Identifiable {
-    let id = UUID()
-    let book: Notebook
-    let snippet: String
-    let label: String
-    let point: CGPoint
-    let block: String?
-    let page: Int?
-    var approximate = false
-    var relevance: Double?
-    var bounds: CGRect?
-    var recording: RecordingLocation?
-    var graphFormula: GraphFormulaLocation?
-    var scanFragment: SearchScanFragment?
-
-    static func indexed(_ row: BoardSearchIndex.Entry, book: Notebook, snippet: String,
-                        recognize: Bool, approximate: Bool = false, relevance: Double? = nil) -> SearchHit {
-        // Scan-PDF rows share the attachment centre; unlike recognised pen
-        // strokes they do not have individual bounds. Identify the full
-        // existing entry, not the possibly identical display excerpt.
-        let scanned = recognize && row.block != nil && row.page != nil && row.bounds == nil &&
-            row.localRecording != true && row.recording == nil && row.graphFormula == nil
-        let fragment: SearchScanFragment? = if !scanned { nil }
-        else if approximate || relevance != nil || row.boundary != nil { .unverifiable }
-        else { SearchScanFragment(text: row.text) }
-        return SearchHit(book: book, snippet: snippet, label: row.label, point: row.point,
-                         block: row.block, page: row.page, approximate: approximate, relevance: relevance,
-                         bounds: row.bounds, recording: row.recording, graphFormula: row.graphFormula,
-                         scanFragment: fragment)
-    }
-
-    /// Exact results from a later book can displace an earlier approximate hit.
-    static func ranked(_ existing: [SearchHit], adding batch: [SearchHit], limit: Int) -> [SearchHit] {
-        let all = existing + batch
-        let primary = all.filter { !$0.approximate }
-        let fuzzy = all.filter { $0.approximate && $0.relevance == nil }
-        let related = all.filter { $0.relevance != nil }.sorted { ($0.relevance ?? 0) > ($1.relevance ?? 0) }
-        return Array((primary + fuzzy + related).prefix(limit))
-    }
-}
-
-/// Tickets arbitrate only the lifetime of an already-loaded working set.
-/// Requests and their scheduling remain the responsibility of the existing callers.
-struct SearchRuntimeUse {
-    private(set) var users = 0
-    private(set) var generation: UInt64 = 0
-    mutating func invalidate() { generation &+= 1 }
-    mutating func enter() { invalidate(); users += 1 }
-    mutating func leave() { precondition(users > 0); users -= 1 }
-    func canRetire(_ ticket: UInt64) -> Bool { users == 0 && generation == ticket }
-}
-
-/// These bytes are held only to memoize an exact SHA-256, never as source or index data.
-/// Isolated by BoardSearchIndex; there is no await between lookup, hashing and admission.
-struct SearchAttachmentDigests {
-    private var entries = [(bytes: Data, digest: String)]()
-    private var reducedUntil: ContinuousClock.Instant?
-    private static let normalBudget = 32 * 1024 * 1024
-    private static let pressureBudget = 1024 * 1024
-    var retainedBytes: Int { entries.reduce(0) { $0 + $1.bytes.count } }
-
-    mutating func removeAll() { entries.removeAll() } // Do not reset the pressure deadline.
-
-    mutating func memoryWarning(until deadline: ContinuousClock.Instant, now: ContinuousClock.Instant = .now) {
-        guard deadline > now else { return }
-        reducedUntil = max(reducedUntil ?? deadline, deadline)
-        // Keep recent small hits instead of repeatedly flushing them on duplicate warnings.
-        entries.removeAll { $0.bytes.count > Self.pressureBudget }
-        while retainedBytes > Self.pressureBudget { entries.removeFirst() }
-    }
-
-    mutating func cached(_ bytes: Data) -> String? {
-        guard let i = entries.lastIndex(where: { $0.bytes == bytes }) else { return nil }
-        let hit = entries.remove(at: i)
-        entries.append(hit)
-        return hit.digest
-    }
-
-    mutating func digest(_ bytes: Data, now: ContinuousClock.Instant? = nil) -> String {
-        if let hit = cached(bytes) { return hit }
-        let digest = SearchStore.hash(bytes)
-        if let deadline = reducedUntil, (now ?? .now) >= deadline { reducedUntil = nil }
-        let budget = reducedUntil == nil ? Self.normalBudget : Self.pressureBudget
-        guard bytes.count <= budget else { return digest }
-        while entries.count >= 8 || retainedBytes > budget - bytes.count { entries.removeFirst() }
-        entries.append((bytes, digest))
-        return digest
-    }
-}
-
-/// Owned by BoardSearchIndex. Each waiting task gets its own cancellable stream;
-/// cancelling one background job must never unblock its siblings.
-struct SearchManualInkActivity {
-    private var active = 0
-    private var waiters = [UUID: AsyncStream<Void>.Continuation]()
-
-    mutating func begin() { active += 1 }
-    mutating func end() {
-        precondition(active > 0)
-        active -= 1
-        guard active == 0 else { return }
-        for signal in waiters.values { signal.finish() }
-        waiters.removeAll()
-    }
-
-    mutating func registerIfBusy() -> (id: UUID, signal: AsyncStream<Void>)? {
-        guard active > 0 else { return nil }
-        let id = UUID()
-        let (signal, continuation) = AsyncStream<Void>.makeStream()
-        waiters[id] = continuation
-        return (id, signal)
-    }
-
-    mutating func remove(_ id: UUID) { waiters.removeValue(forKey: id)?.finish() }
-}
 
 /// One serial worker limits decoded documents and Vision requests to a single board at a time.
 /// Keys include file identity because an autosave atomically replaces the previous file.
 actor BoardSearchIndex {
     static let shared = BoardSearchIndex()
     static let resultLimit = 100
-    struct Entry: Codable, Equatable {
-        let text: String, label: String
-        var point: CGPoint
-        var block: String?
-        var page: Int?
-        var localRecording: Bool?
-        var recording: RecordingLocation?
-        var alternatives: [String] = []
-        var bounds: CGRect?
-        var boundary: Int?
-        var graphFormula: GraphFormulaLocation?
-    }
+
     enum Runtime: Hashable, Sendable { case ocr, related }
     private var uses = [Runtime: SearchRuntimeUse]()
     private var timers = [Runtime: Task<Void, Never>]()
@@ -301,7 +133,7 @@ actor BoardSearchIndex {
         retireWhenIdle(.ocr)
         retireWhenIdle(.related)
         attachments.removeAll()
-        grouping = nil
+        cachedLines = nil
     }
 
     func memoryWarning(until deadline: ContinuousClock.Instant) {
@@ -319,7 +151,7 @@ actor BoardSearchIndex {
         recognitionAnchor = nil
         rowsByLane.removeAll()
         attachments.removeAll()
-        grouping = nil
+        cachedLines = nil
         clearRelated()
         index = nil
     }
@@ -360,39 +192,6 @@ actor BoardSearchIndex {
         if FileManager.default.fileExists(atPath: folder.path) {
             try FileManager.default.removeItem(at: folder)
         }
-    }
-
-    // One substituted character, restricted to non-trivial OCR queries like search/index.ts.
-    static func near(_ text: String, _ query: String) -> Bool {
-        let pattern = Array(query.utf16)
-        guard pattern.count >= 3 && pattern.count <= 128 else { return false }
-        let source = Array(text.utf16)
-        guard source.count >= pattern.count else { return false }
-        for offset in 0...(source.count - pattern.count) {
-            var mismatches = 0
-            for index in pattern.indices where source[offset + index] != pattern[index] {
-                mismatches += 1
-                if mismatches > 1 { break }
-            }
-            if mismatches <= 1 { return true }
-        }
-        return false
-    }
-
-    static func fold(_ text: String) -> String {
-        let folded = text.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive],
-                                  locale: Locale(identifier: "zh_Hans"))
-        let compact = String(folded.filter { !$0.isWhitespace })
-        if compact.utf8.allSatisfy({ $0 < 128 }) { return compact }
-        return compact.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? compact
-    }
-
-    static func selection(_ drawing: PKDrawing, rect: CGRect) -> PKDrawing {
-        let box = rect.standardized.insetBy(dx: -0.001, dy: -0.001)
-        return PKDrawing(strokes: drawing.strokes.filter {
-            let bounds = $0.renderBounds
-            return box.contains(CGPoint(x: bounds.midX, y: bounds.midY))
-        })
     }
 
     func transcribe(_ drawing: PKDrawing, rect: CGRect, book: Notebook? = nil) async throws -> String {
@@ -470,7 +269,7 @@ actor BoardSearchIndex {
         recognitionAnchor = nil
         rowsByLane.removeAll()
         attachments.removeAll()
-        grouping = nil
+        cachedLines = nil
         clearRelated()
         index = nil
         let folder = SearchStore.folder
@@ -568,41 +367,6 @@ actor BoardSearchIndex {
     func rebuild(_ book: Notebook) async throws {
         guard !book.archived else { return }
         for ink in [false,true] { _ = try await update(book, ink: ink, refresh: true) }
-    }
-
-    // Shared by the two serial warm lanes; allocated before either lane, but
-    // only decodes on a real reconciliation. Never survives this warm request.
-    final class IndexSnapshot {
-        let bookKey: String
-        let revision: String
-        let files: BoardStore.JournalFiles?
-        private var board: Board?
-        // Positions belong to this single decoded Board, not a potentially repeated block ID.
-        // Only complete, short PDFKit strings; no page images, OCR output or permissions.
-        private struct PDFLocation: Hashable {
-            let block: Int
-            let page: Int
-        }
-        private var shortPDFText = [PDFLocation: String]()
-        func rememberPDFText(_ text: String, block: Int, page: Int) {
-            guard shortPDFText.count < 128, !text.isEmpty,
-                  text.utf8.prefix(513).count <= 512 else { return }
-            shortPDFText[PDFLocation(block: block, page: page)] = text
-        }
-        func pdfText(block: Int, page: Int) -> String? {
-            shortPDFText[PDFLocation(block: block, page: page)]
-        }
-        init(bookKey: String, revision: String, files: BoardStore.JournalFiles?) {
-            self.bookKey = bookKey
-            self.revision = revision
-            self.files = files
-        }
-        func load(_ book: Notebook) throws -> Board {
-            if let board { return board }
-            let saved = try book.store.load()
-            board = saved
-            return saved
-        }
     }
 
     @discardableResult
@@ -832,21 +596,6 @@ actor BoardSearchIndex {
         return board.center
     }
 
-    enum Source: String, CaseIterable {
-        case all = "全部来源", ink = "手写", body = "正文", annotation = "批注", image = "图片", voice = "录音", formula = "图形公式"
-        func accepts(_ row: Entry, ink: Bool) -> Bool {
-            switch self {
-            case .all: return true
-            case .ink: return ink && row.bounds != nil
-            case .image: return ink && row.bounds == nil
-            case .annotation: return (ink && row.bounds != nil && row.block != nil) || row.label == searchText("笔记")
-            case .voice: return row.localRecording == true
-            case .formula: return row.graphFormula != nil
-            case .body: return !ink && row.graphFormula == nil && row.localRecording != true && row.label != searchText("笔记")
-            }
-        }
-    }
-
     enum CacheCoverage: Equatable {
         case missing, handwritingOnly, complete
 
@@ -952,305 +701,46 @@ actor BoardSearchIndex {
         }
     }
 
-    /// Refine a line hit only when opened. Keep the query path free of PencilKit calls.
-    @available(iOS 27.0, *)
-    static func refine(_ hit: SearchHit, query: String) async -> CGRect? {
-        guard hit.block == nil, let rect = hit.bounds, (try? SearchModel.checkPower()) != nil,
-              let board = try? hit.book.store.load() else { return nil }
-        let ink = selection(board.drawing, rect: rect.insetBy(dx: -2, dy: -2))
-        guard !ink.strokes.isEmpty, (try? await LocalWorkScheduler.shared.checkpoint(.recognition)) != nil else { return nil }
-        let recognizer = InkOptions.reader(InkOptions.language(hit.book))
-        let transform = InkOptions.recognitionTransform(ink)
-        await recognizer.updateDrawing(transform.isIdentity ? ink : ink.transformed(using: transform))
-        guard (try? SearchModel.checkPower()) != nil,
-              let match = await recognizer.firstMatchBounds(for: query) else { return nil }
-        let world = match.applying(transform.inverted())
-        return !world.isEmpty && !world.isInfinite && world.intersects(rect) ? world : nil
-    }
-
-    static func excerpt(_ text: String, matching query: String) -> String? {
-        guard !text.isEmpty, !query.isEmpty else { return nil }
-        var start = text.startIndex
-        while start < text.endIndex {
-            if Task.isCancelled { return nil }
-            let end = text.index(start, offsetBy: 1024, limitedBy: text.endIndex) ?? text.endIndex
-            let part = String(text[start..<end]).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-            let normalized = fold(part)
-            if let range = normalized.range(of: query) {
-                let offset = normalized.distance(from: normalized.startIndex, to: range.lowerBound)
-                let chars = Array(part)
-                var index = 0, seen = 0
-                while index < chars.count && seen < offset {
-                    if !chars[index].isWhitespace { seen += 1 }
-                    index += 1
-                }
-                let begin = max(0, index - 24)
-                return (begin > 0 || start != text.startIndex ? "…" : "") + String(chars.dropFirst(begin).prefix(128))
-            }
-            if end == text.endIndex { break }
-            start = text.index(end, offsetBy: -128)
-        }
-        return nil
-    }
-
-    /// Cooperative background slices; the immutable PDF stays with the index actor.
-    /// The caller still commits the entire matching revision, never a partial prefix.
-    func backgroundPDFEntries(_ item: BoardBlock, capture: (snapshot: IndexSnapshot, block: Int)? = nil,
-                              checkpoint: () async throws -> Void) async throws -> [Entry] {
-        guard item.kind == .pdf else { return try Self.entries(Board(blocks: [item])) }
-        var metadata = item
-        metadata.data = nil
-        var output = try Self.entries(Board(blocks: [metadata]))
-        // Use the same copy-permission gate as all other text extraction.
-        guard let pdf = try? Documents.extractionPDF(item.data) else { return output }
-        let count = pdf.pageCount
-        let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
-        var sliceStart = ContinuousClock.now
-        var slicePages = 0
-        for i in 0..<count {
-            try Task.checkCancellation()
-            if slicePages >= 8 || (slicePages > 0 && sliceStart.duration(to: .now) >= .milliseconds(20)) {
-                try await checkpoint()
-                try Task.checkCancellation()
-                sliceStart = .now
-                slicePages = 0
-            }
-            autoreleasepool {
-                if let text = pdf.page(at: i)?.string, !text.isEmpty {
-                    if let capture { capture.snapshot.rememberPDFText(text, block: capture.block, page: i) }
-                    output.append(Entry(text: text, label: "PDF", point: center, block: item.id, page: i))
-                }
-            }
-            slicePages += 1
-        }
-        return output
-    }
-
-    static func entries(_ board: Board, includeGraphFormulas: Bool = false) throws -> [Entry] {
-        var output: [Entry] = []
-        for item in board.blocks {
-            try Task.checkCancellation()
-            let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
-            func add(_ value: String, _ label: String, _ page: Int? = nil, recording: RecordingLocation? = nil) {
-                if !value.isEmpty {
-                    output.append(Entry(text: value, label: label, point: center, block: item.id, page: page,
-                                        localRecording: item.kind == .recording ? true : nil, recording: recording))
-                }
-            }
-            add(item.title, searchText("名称"))
-            for (number, note) in item.notes.sorted(by: { $0.key < $1.key }) {
-                if (0..<100000).contains(number) { add(note, searchText("笔记"), number) }
-            }
-            switch item.kind {
-            case .recording:
-                if let audio = item.recording {
-                    let transcript = searchText("录音文稿")
-                    let summary = searchText("录音重点")
-                    for cue in audio.transcript {
-                        add(cue.display, transcript, recording: RecordingLocation(time: cue.time, summary: false))
-                    }
-                    for cue in audio.summary {
-                        add(cue.display, summary, recording: RecordingLocation(time: cue.time, summary: true))
-                    }
-                }
-            case .image:
-                // This extractor is also used by the tutor and question intake. Only
-                // the private on-device search index opts in to formula source text.
-                if includeGraphFormulas, let graph = item.mathGraph {
-                    for layer in graph.layers {
-                        try Task.checkCancellation()
-                        guard let formula = GraphFormulaLocation(layer) else { continue }
-                        output.append(Entry(text: formula.searchableText, label: "图形公式", point: center,
-                                            block: item.id, graphFormula: formula))
-                    }
-                }
-            case .text: add(item.text, searchText("文字"))
-            case .sheet:
-                for (index, row) in item.rows.enumerated() { add(row.joined(separator: " · "), searchText("表格 · 行 %d", index + 1)) }
-            case .pdf:
-                if let pdf = try? Documents.extractionPDF(item.data) {
-                    for i in 0..<pdf.pageCount {
-                        try Task.checkCancellation()
-                        autoreleasepool { add(pdf.page(at: i)?.string ?? "", "PDF", i) }
-                    }
-                }
-            case .epub:
-                let text: String
-                if item.text.isEmpty, let data = item.data {
-                    text = (try? DocumentPackage(data).book().pages.joined(separator: "\u{c}")) ?? ""
-                } else { text = item.text }
-                for (i, page) in text.components(separatedBy: "\u{c}").enumerated() where !page.hasPrefix("\u{2}") {
-                    add(page, searchText("电子书"), i)
-                }
-            case .word, .presentation:
-                if let data = item.data, let package = try? DocumentPackage(data) {
-                    let pages = (try? package.officeText(slides: item.kind == .presentation)) ?? []
-                    try Task.checkCancellation()
-                    for (index, page) in pages.enumerated() { add(page, item.kind == .word ? "Word" : searchText("幻灯片 %d", index + 1)) }
-                }
-            default: break
-            }
-        }
-        return output
-    }
-
-    struct Line {
-        var bounds: CGRect
-        var strokes: [PKStroke]
-        var last: TimeInterval
-        var digest: String?
-    }
-
     // Keep at most one bounded, workspace-scoped grouping in insertion order.
     // Only a verified append can extend it. New strokes may still join ANY
     // previous line, invalidating its digest before the recognition lookup.
-    private struct Grouping {
+    private struct CachedLines {
         let key: String
         let drawing: PKDrawing
         let rows: [Line]
         let points: Int
     }
-    private var grouping: Grouping?
-
-    // A PKDrawing archive contains document identity and is not a stable
-    // fingerprint for the same line. Hash geometry and the visible ink.
-    private static func lineDigest(_ strokes: [PKStroke]) -> String {
-        var buffer = Data()
-        func add(_ value: Double) {
-            var bits = value.bitPattern.littleEndian
-            withUnsafeBytes(of: &bits) { buffer.append(contentsOf: $0) }
-        }
-        for stroke in strokes {
-            buffer.append(contentsOf: String(describing: stroke.ink.inkType).utf8)
-            buffer.append(0)
-            let t = stroke.transform
-            for n in [t.a, t.b, t.c, t.d, t.tx, t.ty] { add(Double(n)) }
-            add(Double(stroke.randomSeed))
-            add(stroke.path.creationDate.timeIntervalSinceReferenceDate)
-            add(Double(stroke.path.count))
-            for point in stroke.path {
-                add(Double(point.location.x))
-                add(Double(point.location.y))
-                add(Double(point.size.width))
-                add(Double(point.size.height))
-                add(Double(point.opacity))
-                add(Double(point.force))
-                add(Double(point.azimuth))
-                add(Double(point.altitude))
-                add(point.timeOffset)
-            }
-            if let mask = InkCorrections.maskDigest(stroke) { buffer.append(contentsOf: mask.utf8) }
-            let spans = stroke.mask == nil ? [] : stroke.maskedPathRanges
-            add(Double(spans.count))
-            for span in spans {
-                add(Double(span.lowerBound))
-                add(Double(span.upperBound))
-            }
-        }
-        return SearchStore.hash(buffer)
-    }
+    private var cachedLines: CachedLines?
 
     func lines(_ drawing: PKDrawing, key: String?) async throws -> [Line] {
         let generation = epoch, model = preparation
         let strokes = drawing.strokes
-        var rows = [Line]()
+        var pass: LineGrouping
         var offset = 0, points = 0
-        if let key, let prior = grouping, prior.key == key, BoardStore.hasPrefix(strokes, prior.drawing) {
-            rows = prior.rows
+        if let key, let prior = cachedLines, prior.key == key, BoardStore.hasPrefix(strokes, prior.drawing) {
+            pass = LineGrouping(rows: prior.rows)
             offset = prior.drawing.strokes.count
             points = prior.points
+        } else {
+            pass = LineGrouping()
         }
-        // Keep only local candidates in the hot loop. Large strokes use a
-        // separate bucket so widely spaced rows do not degenerate into a scan.
-        var buckets = [Int: Set<Int>](), tall = Set<Int>()
-        func range(_ rect: CGRect) -> ClosedRange<Int>? {
-            let radius = max(rect.height, min(192, rect.width * 0.8))
-            guard radius < 512, abs(rect.midY) < 1e9 else { return nil }
-            return Int(floor((rect.midY - radius) / 96))...Int(floor((rect.midY + radius) / 96))
-        }
-        func register(_ i: Int, _ bounds: CGRect) {
-            guard let range = range(bounds) else { tall.insert(i); return }
-            for cell in range { buckets[cell, default: []].insert(i) }
-        }
-        for i in rows.indices { register(i, rows[i].bounds) }
         for index in offset..<strokes.count {
             let stroke = strokes[index]
             points += stroke.path.count
             if index.isMultiple(of: 64) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
             try SearchModel.checkPower()
-            let b = stroke.renderBounds
-            guard b.midX.isFinite, b.midY.isFinite, b.width > 0, b.height > 0 else { continue }
-            let time = stroke.path.creationDate.timeIntervalSinceReferenceDate
-            let last = time + (stroke.path.last?.timeOffset ?? 0)
-            var best: Int?, cost = CGFloat.infinity
-            var nearby = tall
-            if let range = range(b) {
-                for cell in range { if let ids = buckets[cell] { nearby.formUnion(ids) } }
-            } else { nearby = Set(rows.indices) }
-            for i in nearby.sorted(by: >) {
-                let a = rows[i].bounds, h = max(a.height, b.height)
-                let gap = max(0, b.minX - a.maxX, a.minX - b.maxX)
-                let dy = abs(b.midY - a.midY)
-                let recent = abs(time - rows[i].last) < 1.3
-                // Two horizontal bars of an equals sign or 二 can be only a
-                // pen width high. Use their common width to join that pair.
-                let bars = recent && gap == 0 && dy < min(a.width, b.width) * 0.75
-                    && a.width > a.height && b.width > b.height && a.width < b.width * 2
-                if !bars && (dy > h * 0.53 || gap > h * (recent ? 1.15 : 0.82)) { continue }
-                if !bars && a.union(b).width > h * 18 { continue }
-                let score = (dy + gap) / h + (recent ? 0 : 0.12)
-                if score < cost { best = i; cost = score }
-                if score < 0.1 { break }
-            }
-            if let i = best {
-                rows[i].bounds = rows[i].bounds.union(b)
-                rows[i].strokes.append(stroke)
-                rows[i].last = last
-                rows[i].digest = nil
-                register(i, rows[i].bounds)
-            } else {
-                register(rows.count, b)
-                rows.append(Line(bounds: b, strokes: [stroke], last: last))
-            }
+            pass.append(stroke)
         }
-        for index in rows.indices where rows[index].digest == nil {
+        for index in pass.rows.indices where pass.rows[index].digest == nil {
             if index.isMultiple(of: 32) { try await LocalWorkScheduler.shared.checkpoint(.recognition) }
             try Task.checkCancellation()
-            rows[index].digest = Self.lineDigest(rows[index].strokes)
+            pass.computeDigest(at: index)
         }
         if let key, generation == epoch, model == preparation {
-            grouping = strokes.count <= 8192 && points <= 120_000
-                ? Grouping(key: key, drawing: drawing, rows: rows, points: points) : nil
+            cachedLines = strokes.count <= 8192 && points <= 120_000
+                ? CachedLines(key: key, drawing: drawing, rows: pass.rows, points: points) : nil
         }
-        // Partition rows into horizontal bands before ordering expressions
-        // inside a band from left to right (ascenders may differ).
-        let sorted = rows.sorted { $0.bounds.midY < $1.bounds.midY }
-        var ordered = [Line](), band = [Line]()
-        for row in sorted {
-            if let anchor = band.first,
-               row.bounds.midY - anchor.bounds.midY > 0.45 * max(anchor.bounds.height, row.bounds.height) {
-                ordered += band.sorted { $0.bounds.minX < $1.bounds.minX }
-                band.removeAll(keepingCapacity: true)
-            }
-            band.append(row)
-        }
-        ordered += band.sorted { $0.bounds.minX < $1.bounds.minX }
-        var merged = [Line]()
-        for line in ordered {
-            if let previous = merged.last {
-                let a = previous.bounds, b = line.bounds, height = max(a.height, b.height)
-                let gap = b.minX - a.maxX
-                if abs(a.midY - b.midY) < height * 0.3, gap >= -height * 0.15, gap < height * 1.18,
-                   min(a.height, b.height) > height * 0.48, a.union(b).width < height * 20 {
-                    let strokes = (previous.strokes + line.strokes).sorted { $0.path.creationDate < $1.path.creationDate }
-                    merged[merged.count - 1] = Line(bounds: a.union(b), strokes: strokes,
-                                                     last: max(previous.last, line.last), digest: Self.lineDigest(strokes))
-                    continue
-                }
-            }
-            merged.append(line)
-        }
-        return merged
+        return pass.orderedLines()
     }
 
     private struct Parts {
@@ -1486,14 +976,6 @@ actor BoardSearchIndex {
                          bounds: CGRect(x: frame.minX + box.minX * frame.width, y: frame.maxY - box.maxY * frame.height,
                                         width: box.width * frame.width, height: box.height * frame.height))
         }
-    }
-}
-
-@available(iOS 27.0, *)
-private extension PKStrokeRecognizer {
-    /// SearchResult is local to the recognizer's executor; only geometry leaves it.
-    func firstMatchBounds(for query: String) async -> CGRect? {
-        await search(query).first?.bounds
     }
 }
 

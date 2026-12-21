@@ -88,7 +88,7 @@ struct TutorStream {
 
     mutating func finish() throws {
         _ = try feed("")
-        guard openItems.isEmpty, completed || proposal != nil else { throw TutorError("连接已中断，请重试") }
+        guard openItems.isEmpty, completed || proposal != nil else { throw TutorError("连接已中断，请重试", table: "Assistant") }
     }
 }
 
@@ -147,9 +147,9 @@ struct TutorThread: Identifiable, Codable {
     func transcript() -> String {
         var lines = [title]
         for turn in turns {
-            lines.append(String(localized: "提问") + "\n" + turn.question)
+            lines.append(String(localized: "提问", table: "Assistant") + "\n" + turn.question)
             if !turn.sources.isEmpty { lines.append(turn.sources.joined(separator: " · ")) }
-            lines.append(String(localized: "回答") + "\n" + turn.answer)
+            lines.append(String(localized: "回答", table: "Assistant") + "\n" + turn.answer)
             if let web = turn.publicEvidence {
                 for (i, source) in web.sources.enumerated() where source.verifiedLink {
                     var entry = "[\(i + 1)] " + source.title + " " + source.url.absoluteString
@@ -241,12 +241,12 @@ struct TutorDisclosure: OptionSet {
 
     var message: String {
         var types: [String] = []
-        if contains(.question) { types.append(String(localized: "问题文字")) }
-        if contains(.materials) { types.append(String(localized: "截图、附件页面或所选笔记资料")) }
-        if contains(.history) { types.append(String(localized: "对话历史")) }
-        if contains(.notes) { types.append(String(localized: "画板文字、图形数据或启用的学习记忆")) }
-        if contains(.transcript) { types.append(String(localized: "所选录音的转写文字（不含音频）")) }
-        if contains(.naming) { types.append(String(localized: "用于命名的笔记文字")) }
+        if contains(.question) { types.append(String(localized: "问题文字", table: "Assistant")) }
+        if contains(.materials) { types.append(String(localized: "截图、附件页面或所选笔记资料", table: "Assistant")) }
+        if contains(.history) { types.append(String(localized: "对话历史", table: "Assistant")) }
+        if contains(.notes) { types.append(String(localized: "画板文字、图形数据或启用的学习记忆", table: "Assistant")) }
+        if contains(.transcript) { types.append(String(localized: "所选录音的转写文字（不含音频）", table: "Assistant")) }
+        if contains(.naming) { types.append(String(localized: "用于命名的笔记文字", table: "Assistant")) }
         return types.joined(separator: " · ")
     }
 }
@@ -328,7 +328,7 @@ final class TutorPermissions {
     func checkWeb(_ permit: WebPermit) throws {
         try Task.checkCancellation()
         guard webPermit(scope: permit.scope, receiver: permit.receiver, existingConsent: true) == permit else {
-            throw TutorError("已撤回此空间的外部 AI 授权。请在 AI 模型设置中恢复联网。")
+            throw TutorError("已撤回此空间的外部 AI 授权。请在 AI 模型设置中恢复联网。", table: "Assistant")
         }
     }
 
@@ -342,12 +342,12 @@ final class TutorPermissions {
                    validate: @MainActor () throws -> Void, prompt: Prompt) async throws {
         try validate()
         guard !permits(data, scope: scope, receiver: receiver) else { return }
-        guard !pending else { throw TutorError("请先完成打开的 AI 隐私确认。") }
+        guard !pending else { throw TutorError("请先完成打开的 AI 隐私确认。", table: "Assistant") }
         let stamp = epoch(scope), key = receiverKey(receiver)
         let old = TutorDisclosure(rawValue: grants(scope)[key] ?? 0)
         pending = true
         defer { pending = false }
-        guard try await prompt(label, data.subtracting(old)) else { throw TutorError("未发送。可继续离线书写。") }
+        guard try await prompt(label, data.subtracting(old)) else { throw TutorError("未发送。可继续离线书写。", table: "Assistant") }
         try validate()
         guard stamp == epoch(scope) else { throw CancellationError() }
         var updated = grants(scope)
@@ -361,7 +361,7 @@ final class TutorPermissions {
         return {
             try validate()
             guard self.permits(data, scope: scope, receiver: receiver) else {
-                throw TutorError("已撤回外部 AI 权限。")
+                throw TutorError("已撤回外部 AI 权限。", table: "Assistant")
             }
         }
     }
@@ -386,17 +386,17 @@ private final class TutorConsentPrompt {
         let presenters = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive }
             .compactMap { $0.keyWindow?.rootViewController }
-        guard presenters.count == 1, var view = presenters.first else { throw TutorError("请从当前书写窗口重试。") }
+        guard presenters.count == 1, var view = presenters.first else { throw TutorError("请从当前书写窗口重试。", table: "Assistant") }
         while let next = view.presentedViewController { view = next }
         guard !(view is UIAlertController), !view.isBeingDismissed,
-              view.viewIfLoaded?.window != nil else { throw TutorError("请关闭其他提示后重试。") }
-        let title = String(localized: "允许发送给外部 AI？")
+              view.viewIfLoaded?.window != nil else { throw TutorError("请关闭其他提示后重试。", table: "Assistant") }
+        let title = String(localized: "允许发送给外部 AI？", table: "Assistant")
         let details = String(localized: "接收方：\(destination)\n资料：\(types.message)\n仅在你使用这些功能时发送。可在「AI 模型」撤回。")
         let alert = UIAlertController(title: title, message: details, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "保持本机"), style: .cancel) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: String(localized: "保持本机", table: "Assistant"), style: .cancel) { [weak self] _ in
             self?.finish(false)
         })
-        alert.addAction(UIAlertAction(title: String(localized: "允许发送"), style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: String(localized: "允许发送", table: "Assistant"), style: .default) { [weak self] _ in
             self?.finish(true)
         })
         return try await withCheckedThrowingContinuation { answer in
@@ -422,7 +422,7 @@ enum Tutor {
     static func request(_ path: String, _ body: TutorJSON, admin: String) throws -> URLRequest {
         guard ["ask", "name"].contains(path), !admin.isEmpty else { throw CloudFailure.identity }
         let data = try JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes])
-        guard data.count <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试") }
+        guard data.count <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试", table: "Assistant") }
         var request = URLRequest(url: URL(string: "https://miles.bar/write/api/admin/")!.appendingPathComponent(path),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 95)
         request.httpMethod = "POST"
@@ -438,10 +438,10 @@ enum Tutor {
     static func check(_ response: URLResponse, type: String) throws {
         guard let http = response as? HTTPURLResponse, http.url?.host == "miles.bar" else { throw TutorError() }
         switch http.statusCode {
-        case 401, 403: throw TutorError("请先在账户设置里登录 Goodnotebility")
-        case 429: throw TutorError("提问过于频繁，请稍后再试")
+        case 401, 403: throw TutorError("请先在账户设置里登录 Goodnotebility", table: "Assistant")
+        case 429: throw TutorError("提问过于频繁，请稍后再试", table: "Assistant")
         case 200 where http.mimeType == type: return
-        default: throw TutorError("助教服务暂不可用，请稍后重试")
+        default: throw TutorError("助教服务暂不可用，请稍后重试", table: "Assistant")
         }
     }
 
@@ -453,7 +453,7 @@ enum Tutor {
 
     static func image(_ source: UIImage, budget: Int? = nil) throws -> String {
         let side = max(source.size.width, source.size.height)
-        guard side.isFinite, side > 0 else { throw TutorError("画面为空") }
+        guard side.isFinite, side > 0 else { throw TutorError("画面为空", table: "Assistant") }
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
         format.scale = 1
@@ -475,7 +475,7 @@ enum Tutor {
             guard next < scale else { break }
             scale = next
         }
-        throw TutorError("画面和附件超过 5 MB，请减少附件后重试")
+        throw TutorError("画面和附件超过 5 MB，请减少附件后重试", table: "Assistant")
     }
 
     @MainActor
@@ -501,7 +501,7 @@ enum Tutor {
     static func boardName(_ data: Data) throws -> String {
         let names = try JSONDecoder().decode([String: String].self, from: data)
         guard let title = names["board"]?.tutorTrim, !title.isEmpty else {
-            throw TutorError("暂时无法判断画板主题，原标题已保留。")
+            throw TutorError("暂时无法判断画板主题，原标题已保留。", table: "Assistant")
         }
         return title.tutorLimit(64)
     }
@@ -513,7 +513,7 @@ enum Tutor {
         copy.mode = "single"
         let pdf = block.kind == .pdf ? try Documents.extractionPDF(block.data) : nil
         guard let bitmap = Documents.preview(copy, maxSize: CGSize(width: 1200, height: 1200), cachedPDF: pdf) else {
-            throw TutorError("这页没有可用预览")
+            throw TutorError("这页没有可用预览", table: "Assistant")
         }
         return try image(bitmap)
     }
@@ -530,7 +530,7 @@ enum Tutor {
         return try pages.map { page in
             let value = try autoreleasepool { try preview(item, page: page) }
             size += value.utf8.count
-            guard size <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试") }
+            guard size <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试", table: "Assistant") }
             return value
         }
     }
@@ -617,7 +617,7 @@ struct TutorProfile: Codable, Equatable {
         base = try TutorProvider.endpoint(endpoint)
         token = try TutorProvider.credential(key)
         guard TutorProvider.validModel(assistant), TutorProvider.validModel(naming) else {
-            throw TutorError("请选择助教模型和命名模型。")
+            throw TutorError("请选择助教模型和命名模型。", table: "Assistant")
         }
         self.assistant = assistant
         self.naming = naming
@@ -652,7 +652,7 @@ enum TutorVault {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let bytes = item as? Data,
               let profile = try? JSONDecoder().decode(TutorProfile.self, from: bytes).checked()
-        else { throw TutorError("无法读取本机钥匙串，请解锁设备后重试。") }
+        else { throw TutorError("无法读取本机钥匙串，请解锁设备后重试。", table: "Assistant") }
         return profile
     }
 
@@ -665,12 +665,12 @@ enum TutorVault {
             request.merge(value) { _, new in new }
             result = SecItemAdd(request as CFDictionary, nil)
         }
-        guard result == errSecSuccess else { throw TutorError("无法保存到本机钥匙串。") }
+        guard result == errSecSuccess else { throw TutorError("无法保存到本机钥匙串。", table: "Assistant") }
     }
 
     static func remove(_ scope: String) throws {
         let result = SecItemDelete(query(scope) as CFDictionary)
-        guard result == errSecSuccess || result == errSecItemNotFound else { throw TutorError("无法移除本机密钥。") }
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw TutorError("无法移除本机密钥。", table: "Assistant") }
     }
 }
 
@@ -690,12 +690,12 @@ struct TutorRoute {
         // This legacy route is exclusively online (naming, graph tools and managed/admin included).
         // Refuse BEFORE reading credentials or creating any network request.
         guard TutorModelChoice.read(scope) == .custom else {
-            throw TutorError("Apple 本机模型仅支持文字。请移除附件或圈选，输入问题，或自行切换到自定义模型。")
+            throw TutorError("Apple 本机模型仅支持文字。请移除附件或圈选，输入问题，或自行切换到自定义模型。", table: "Assistant")
         }
         if account.isAdmin && account.inAccountWorkspace {
             personal = nil
         } else {
-            guard let profile = try TutorVault.read(scope) else { throw TutorError("请先设置 AI 接口和模型。") }
+            guard let profile = try TutorVault.read(scope) else { throw TutorError("请先设置 AI 接口和模型。", table: "Assistant") }
             personal = profile
         }
     }
@@ -726,7 +726,7 @@ struct TutorRoute {
             let (bytes, response) = try await CloudTransport.send(req, session: account.session, deadline: .seconds(8))
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   (try? JSONDecoder().decode([String: String].self, from: bytes)["recipient"]) == "to-tokens-v1" else {
-                throw TutorError("暂时无法核实 AI 接收方，未发送。")
+                throw TutorError("暂时无法核实 AI 接收方，未发送。", table: "Assistant")
             }
         }
         return try await permissions.approve(data, scope: scope, receiver: receiver, label: label,
@@ -769,7 +769,7 @@ enum TutorProvider {
               parts.query == nil, parts.fragment == nil, (1...65535).contains(parts.port ?? 443),
               !parts.path.contains("\\"), !parts.path.contains("//"),
               !parts.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
-        else { throw TutorError("请输入不含密钥、参数或账号信息的 HTTPS 接口地址。") }
+        else { throw TutorError("请输入不含密钥、参数或账号信息的 HTTPS 接口地址。", table: "Assistant") }
         var path = parts.path
         while path.hasSuffix("/") { path.removeLast() }
         for suffix in ["/chat/completions", "/models", "/responses"] where path.hasSuffix(suffix) {
@@ -777,14 +777,14 @@ enum TutorProvider {
         }
         parts.path = path.isEmpty ? "/v1" : path
         parts.scheme = "https"
-        guard let url = parts.url else { throw TutorError("请输入有效的接口地址。") }
+        guard let url = parts.url else { throw TutorError("请输入有效的接口地址。", table: "Assistant") }
         return url
     }
 
     static func credential(_ value: String) throws -> String {
         let key = value.tutorTrim
         guard (1...4096).contains(key.utf8.count), key.utf8.allSatisfy({ (33...126).contains($0) })
-        else { throw TutorError("请输入有效的 API 密钥。") }
+        else { throw TutorError("请输入有效的 API 密钥。", table: "Assistant") }
         return key
     }
 
@@ -804,7 +804,7 @@ enum TutorProvider {
         request.setValue(body?["stream"] as? Bool == true ? "text/event-stream, application/json" : "application/json", forHTTPHeaderField: "Accept")
         if let body {
             let bytes = try JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes])
-            guard bytes.count <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试") }
+            guard bytes.count <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试", table: "Assistant") }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = bytes
         }
@@ -813,9 +813,9 @@ enum TutorProvider {
 
     static func models(_ data: Data) throws -> [String] {
         guard let object = try JSONSerialization.jsonObject(with: data) as? TutorJSON,
-              let entries = object["data"] as? [TutorJSON], entries.count <= 10_000 else { throw TutorError("无法获取模型列表。") }
+              let entries = object["data"] as? [TutorJSON], entries.count <= 10_000 else { throw TutorError("无法获取模型列表。", table: "Assistant") }
         let identifiers = Set(entries.compactMap { $0["id"] as? String }.filter(validModel))
-        guard !identifiers.isEmpty else { throw TutorError("接口没有返回可用模型。") }
+        guard !identifiers.isEmpty else { throw TutorError("接口没有返回可用模型。", table: "Assistant") }
         return identifiers.sorted()
     }
 
@@ -843,13 +843,13 @@ enum TutorProvider {
                     }
                     if description.contains("stream") { throw TutorCompatibility.streaming }
                 }
-                throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。")
-            case 401, 403: throw TutorError("接口拒绝访问，请检查 API 密钥和权限。")
-            case 429: throw TutorError("提问过于频繁，请稍后再试")
-            case 300...399: throw TutorError("已阻止接口重定向，请直接填写最终地址。")
-            default: throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。")
+                throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。", table: "Assistant")
+            case 401, 403: throw TutorError("接口拒绝访问，请检查 API 密钥和权限。", table: "Assistant")
+            case 429: throw TutorError("提问过于频繁，请稍后再试", table: "Assistant")
+            case 300...399: throw TutorError("已阻止接口重定向，请直接填写最终地址。", table: "Assistant")
+            default: throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。", table: "Assistant")
             }
-            guard http.expectedContentLength <= limit else { throw TutorError("接口返回的内容过大。") }
+            guard http.expectedContentLength <= limit else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
             if stream, http.mimeType?.lowercased() == "text/event-stream" {
                 var parser = TutorCompletion()
                 var line = Data()
@@ -857,7 +857,7 @@ enum TutorProvider {
                 do {
                     for try await byte in bytes {
                         size += 1
-                        guard size <= limit else { throw TutorError("接口返回的内容过大。") }
+                        guard size <= limit else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
                         if size % 8192 == 0 { try Task.checkCancellation() }
                         if byte != 10 { line.append(byte); continue }
                         if let text = try parser.feed(line) { await update(text) }
@@ -877,7 +877,7 @@ enum TutorProvider {
             }
             var result = Data()
             for try await byte in bytes {
-                guard result.count < limit else { throw TutorError("接口返回的内容过大。") }
+                guard result.count < limit else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
                 if result.count % 8192 == 0 { try Task.checkCancellation() }
                 result.append(byte)
             }
@@ -886,7 +886,7 @@ enum TutorProvider {
         } catch is CancellationError { throw CancellationError() }
         catch let error as TutorCompatibility { throw error }
         catch let error as TutorError { throw error }
-        catch { throw TutorError("无法连接模型接口，请检查网络和地址。") }
+        catch { throw TutorError("无法连接模型接口，请检查网络和地址。", table: "Assistant") }
     }
 }
 
@@ -896,7 +896,7 @@ extension TutorProvider {
         if !naming, body["offlineSourceFallback"] as? Bool == true, let query = body["question"] as? String {
             // Construct from an allowlist, not from the normal composer. No tools, history or private attachments.
             let messages: [TutorJSON] = [
-                ["role": "system", "content": String(localized: "本次没有网页来源。请回答无需联网的部分，并明确说明不能核实实时信息；不要猜测或编造引用。")],
+                ["role": "system", "content": String(localized: "本次没有网页来源。请回答无需联网的部分，并明确说明不能核实实时信息；不要猜测或编造引用。", table: "Assistant")],
                 ["role": "user", "content": query.tutorLimit(2000)]
             ]
             return ["model": profile.assistant, "stream": true, "messages": messages]
@@ -978,7 +978,7 @@ extension TutorProvider {
         let title = answer.tutorTrim.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”")).tutorTrim
         guard !title.isEmpty, title.utf16.count <= 128, !title.contains("\n"), !title.contains("\r"),
               !title.contains("{"), !title.contains("\u{60}") else {
-            throw TutorError("暂时无法判断画板主题，原标题已保留。")
+            throw TutorError("暂时无法判断画板主题，原标题已保留。", table: "Assistant")
         }
         return title.tutorLimit(64)
     }
@@ -1001,7 +1001,7 @@ extension TutorProvider {
               let choices = response["choices"] as? [TutorJSON], let choice = choices.first,
               !["length", "content_filter"].contains(choice["finish_reason"] as? String ?? ""),
               let turn = choice["message"] as? TutorJSON
-        else { throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。") }
+        else { throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。", table: "Assistant") }
         if let calls = turn["tool_calls"] as? [TutorJSON], !calls.isEmpty {
             guard !naming, calls.count <= TutorCompletion.maxCalls else { throw TutorError() }
             // Only independent source reads may be batched. Never execute the
@@ -1011,7 +1011,7 @@ extension TutorProvider {
                       calls.count == 1 || kind == "inspect" || kind == "read_pages",
                       let args = action["arguments"] as? String,
                       let value = try? JSONSerialization.jsonObject(with: Data(args.utf8)) as? TutorJSON
-                else { throw TutorError("助教返回的工具请求不完整或不兼容，请重试。") }
+                else { throw TutorError("助教返回的工具请求不完整或不兼容，请重试。", table: "Assistant") }
                 return try operation(kind, value)
             }
             var result = operations[0]
@@ -1029,7 +1029,7 @@ extension TutorProvider {
            absent(content) || plain?.tutorTrim.isEmpty == true,
            absent(tools) || (tools as? [TutorJSON])?.isEmpty == true,
            absent(turn["function_call"]), absent(turn["refusal"]) {
-            throw TutorError("回答为空，请重试")
+            throw TutorError("回答为空，请重试", table: "Assistant")
         }
         guard let answer = plain else { throw TutorError() }
         let text = answer.tutorTrim
@@ -1086,7 +1086,7 @@ extension TutorProvider {
             } catch TutorCompatibility.streaming where stream {
                 message["stream"] = false
             } catch is TutorCompatibility {
-                throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。")
+                throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。", table: "Assistant")
             }
         }
         var result = try parse(bytes, naming: naming, catalogEnabled: body["board"] != nil)

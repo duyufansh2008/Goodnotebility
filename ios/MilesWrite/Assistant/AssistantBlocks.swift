@@ -314,7 +314,7 @@ struct BlockEditor: View {
                     NativeRichEditor(text: $block.text, size: min(30, block.size), color: block.color.tutorColor ?? .label)
                         .frame(minHeight: 180)
                 }
-                Text("用 **粗体**、*斜体*、$…$ 或 $$…$$ 排版").font(.footnote).foregroundStyle(.secondary)
+                Text("用 **粗体**、*斜体*、$…$ 或 $$…$$ 排版", tableName: "Assistant").font(.footnote).foregroundStyle(.secondary)
             }
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
         }

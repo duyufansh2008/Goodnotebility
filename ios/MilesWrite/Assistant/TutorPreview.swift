@@ -180,7 +180,7 @@ struct TutorNotebookStyle: Codable {
     mutating func learn(_ character: String, _ ink: PKDrawing) throws {
         let b = ink.bounds
         guard character.count == 1, !character.tutorTrim.isEmpty, (1...32).contains(ink.strokes.count),
-              b.width > 1, b.height > 1 else { throw TutorError("请只圈选并填写一个字符。") }
+              b.width > 1, b.height > 1 else { throw TutorError("请只圈选并填写一个字符。", table: "Assistant") }
         var paths = [[CGPoint]]()
         for stroke in ink.strokes where !stroke.path.isEmpty {
             for range in stroke.visibleCenterline {

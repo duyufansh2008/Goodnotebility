@@ -65,12 +65,14 @@ def open_prs(base):
 
 def issue_status(issue):
     refs = [item["source"] for item in issue["timelineItems"]["nodes"]
-            if item.get("source", {}).get("repository") == issue["repository"]]
+            if item and (item.get("source") or {}).get("repository") == issue["repository"]]
     open_prs = sorted({p["number"] for p in refs if p["state"] == "OPEN"})
     merged = sorted({p["number"] for p in refs if p["state"] == "MERGED"})
     comments = [c for c in issue["comments"]["nodes"] if c["authorAssociation"] in ("OWNER", "MEMBER", "COLLABORATOR")]
     labels = {n["name"] for n in issue["labels"]["nodes"]}
-    if "等待真机验证" in labels or (comments and "等待真机验证" in comments[-1]["body"].splitlines()):
+    partial = [key for key in ("timelineItems", "comments", "labels")
+               if any(issue[key].get("pageInfo", {}).values())]
+    if "等待真机验证" in labels or (comments and "等待真机验证" in map(str.strip, comments[-1]["body"].splitlines())):
         status = "等待真机验证"
     elif open_prs:
         status = "已有 PR"
@@ -78,21 +80,38 @@ def issue_status(issue):
         status = "关联 PR 已合并，核对剩余验收"
     elif issue["assignees"]["totalCount"]:
         status = "已分配，确认开发进度"
+    elif partial:
+        status = "记录不全，先核对历史"
     else:
         status = "未见认领，先核对"
-    return {"number": issue["number"], "title": issue["title"], "status": status,
+    return {"id": f"{issue['repository']['nameWithOwner']}#{issue['number']}", "partial": partial,
+            "number": issue["number"], "title": issue["title"], "status": status,
             "related_open": open_prs, "related_merged": merged}
 
 
 def issues():
     for issue in connection("issues", """
-        repository {nameWithOwner} assignees(first:1) {totalCount} labels(first:50) {nodes {name}}
-        comments(last:10) {nodes {authorAssociation body}}
-        timelineItems(last:30,itemTypes:[CROSS_REFERENCED_EVENT]) {nodes {
+        repository {nameWithOwner} assignees(first:1) {totalCount} labels(first:50) {pageInfo {hasNextPage} nodes {name}}
+        comments(last:10) {pageInfo {hasPreviousPage} nodes {authorAssociation body}}
+        timelineItems(last:30,itemTypes:[CROSS_REFERENCED_EVENT]) {pageInfo {hasPreviousPage} nodes {
             ... on CrossReferencedEvent {source {... on PullRequest {number state repository {nameWithOwner}}}}
         }}
     """):
         yield issue_status(issue)
+
+
+def link_issues(tasks, records):
+    """Cross references include discussions. Keep them separate from closing links."""
+    opened = {task["id"]: task for task in tasks if "target" in task and task.get("source") in ("git", "github")}
+    for record in records:
+        related = {}
+        for number in record["related_open"]:
+            task = opened.get(f"#{number}")
+            if task:
+                related[task["id"]] = task["status"]
+                if record["id"] not in task.get("issues", ()):
+                    task.setdefault("references", []).append(record["id"])
+        record["related_checks"] = related
 
 
 def proposal(item):
@@ -108,6 +127,8 @@ def proposal(item):
 def compare(a, b):
     common = {key: sorted(set(a.get(key, [])) & set(b.get(key, [])))
               for key in ("files", "types", "symbols", "state", "transactions", "responsibilities", "issues")}
+    references = [set(t.get("issues", ())) | set(t.get("references", ())) for t in (a, b)]
+    common["possible_issues"] = sorted((references[0] & references[1]) - set(common["issues"]))
     lines = []
     if a.get("base") and a["base"] == b.get("base"):
         for path in common["files"]:
@@ -182,7 +203,9 @@ def display(result):
     if result["blocked"]:
         print("缺前置任务或存在循环", result["blocked"])
     for item in result["issues"]:
-        print("#" + str(item["number"]), item["title"], item["status"], item["related_open"], item["related_merged"])
+        print("#" + str(item["number"]), item["title"], item["status"], "开放", item["related_open"],
+              "已合入", item["related_merged"], "关联检查", item["related_checks"],
+              "记录不全 " + ",".join(item["partial"]) if item["partial"] else "")
 
 
 def main():
@@ -200,8 +223,10 @@ def main():
         tasks.extend(proposal(item) for item in json.loads(args.plan.read_text(encoding="utf-8")))
     if args.open:
         tasks.extend(open_prs(base))
+    records = list(issues()) if args.issues else []
+    link_issues(tasks, records)
     result = report(tasks, inventory(dict(read_tree(base))))
-    result.update(base=base, issues=list(issues()) if args.issues else [])
+    result.update(base=base, issues=records)
     if args.json:
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     else:
