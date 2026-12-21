@@ -840,6 +840,10 @@ final class Library: ObservableObject {
     private let root: URL
     private var directory: URL
     private var locked = false
+    #if DEBUG
+    // Instance-scoped fault just before replacing the shelf index.
+    var beforeIndexWrite: (([Notebook]) throws -> Void)?
+    #endif
     var workspaceIsReadable: Bool { !locked }
 
     static func key(_ subject: String) -> String {
@@ -992,6 +996,9 @@ final class Library: ObservableObject {
         guard !locked, let active = next.first(where: { !$0.archived }),
               next.allSatisfy({ $0.directory == directory }),
               !preservingCurrent || active == current else { throw CocoaError(.fileWriteUnknown) }
+        #if DEBUG
+        try beforeIndexWrite?(next)
+        #endif
         try Self.write(next, to: directory)
         books = next
         if !preservingCurrent { current = active }
@@ -1217,12 +1224,74 @@ final class Library: ObservableObject {
     }
 
     func archive(_ item: Notebook) throws {
-        guard item.directory == directory, books.contains(item) else { throw CocoaError(.fileReadNoSuchFile) }
-        if books.filter({ !$0.archived }).count == 1 && !item.archived { try create(Board(), title: "") }
+        guard item.directory == directory, let index = books.firstIndex(of: item) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
         var next = books
-        if let i = next.firstIndex(where: { $0.id == item.id }) { next[i].archived.toggle() }
-        try persist(next)
+        next[index].archived.toggle()
+        if !item.archived && !next.contains(where: { !$0.archived }) {
+            try archiveWithReplacement(next)
+        } else {
+            try persist(next)
+        }
         if !item.archived { NotebookShortcutAccess.shared.retire(item.id, workspace: workspace) }
+    }
+
+    private func archiveWithReplacement(_ archived: [Notebook]) throws {
+        guard !locked else { throw CocoaError(.fileWriteNoPermission) }
+        let target = directory
+        let id = UUID()
+        let filename = id.uuidString + ".mwpk"
+        func namesReplacement(_ item: Notebook) -> Bool { item.id == id || item.filename == filename }
+        guard !books.contains(where: namesReplacement) else { throw CocoaError(.fileWriteFileExists) }
+        let replacement = Notebook(id: id, name: String(localized: "画板") + " \(books.count + 1)",
+                                   filename: filename, waitingForName: true, directory: target)
+        let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        // A terminal slash can make POSIX follow a final symlink.
+        var targetPath = target.path
+        while targetPath.count > 1 && targetPath.hasSuffix("/") { targetPath.removeLast() }
+        let parent = Darwin.open(targetPath, flags)
+        guard parent >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { _ = Darwin.close(parent) }
+
+        let fm = FileManager.default
+        let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                 appropriateFor: target, create: true)
+        defer { try? fm.removeItem(at: staging) } // Only this system-created staging directory.
+        let staged = BoardStore(url: staging.appending(path: filename), bookID: id)
+        try staged.save(Board())
+
+        // Retain the original inode in private staging. The exclusive hard link
+        // cannot replace any pre-existing file, including a symlink.
+        let source = Darwin.open(staged.url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard source >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { _ = Darwin.close(source) }
+        var owned = stat()
+        guard Darwin.fstat(source, &owned) == 0, owned.st_mode & S_IFMT == S_IFREG else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        guard Darwin.linkat(AT_FDCWD, staged.url.path, parent, filename, 0) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        func ownsLink() -> Bool {
+            var live = stat()
+            return Darwin.fstatat(parent, filename, &live, AT_SYMLINK_NOFOLLOW) == 0 &&
+                live.st_mode & S_IFMT == S_IFREG && live.st_dev == owned.st_dev && live.st_ino == owned.st_ino
+        }
+        do {
+            guard ownsLink() else { throw CocoaError(.fileWriteNoPermission) }
+            // The blank replacement and archived original become visible in
+            // the same atomic index write; there is no intermediate shelf.
+            try persist([replacement] + archived)
+        } catch {
+            // Under the Library's synchronous, app-owned writer, remove only
+            // the observed unpublished link. Keep an unverified name or index.
+            if directory == target, !books.contains(where: namesReplacement),
+               let disk = try? Self.index(at: target), !disk.contains(where: namesReplacement), ownsLink() {
+                _ = Darwin.unlinkat(parent, filename, 0)
+            }
+            throw error
+        }
     }
 
     /// Restoring to the shelf is not opening the notebook. The persisted first
