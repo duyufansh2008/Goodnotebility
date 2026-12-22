@@ -1745,7 +1745,7 @@ struct AssistantPanel: View {
                     pdfOriginPreparation = nil
                 }
             }
-            func stillAdmitted() -> Bool {
+            @MainActor func stillAdmitted() -> Bool {
                 guard !Task.isCancelled, pdfOriginPendingAttempt == attempt,
                       (request.id == nil || request.id == attempt), request.pending == nil,
                       thread.id == threadID, let last = thread.turns.last, last.id == turn.id,

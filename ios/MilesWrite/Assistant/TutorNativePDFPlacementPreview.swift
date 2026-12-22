@@ -577,7 +577,7 @@ private final class TutorNativePDFSelectionSurface: UIView {
         border.fillColor = UIColor.clear.cgColor
         border.lineWidth = 2
         layer.addSublayer(border)
-        let drag = UIPanGestureRecognizer(target: self, action: #selector(select(_:)))
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(handlePDFRegionPan(_:)))
         drag.maximumNumberOfTouches = 1
         drag.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue),
                                   NSNumber(value: UITouch.TouchType.pencil.rawValue)]
@@ -619,7 +619,7 @@ private final class TutorNativePDFSelectionSurface: UIView {
         CATransaction.commit()
     }
 
-    @objc private func select(_ gesture: UIPanGestureRecognizer) {
+    @objc private func handlePDFRegionPan(_ gesture: UIPanGestureRecognizer) {
         guard canSelect, let shot = shown else { return }
         let point = gesture.location(in: self)
         if gesture.state == .began {
