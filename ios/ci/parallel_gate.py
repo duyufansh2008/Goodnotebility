@@ -71,11 +71,44 @@ def separate(first, second):
     return left + first[len(a):] + right + second[len(b):]
 
 
+def nested_records(first, stream):
+    """Handle a buffered sequence of complete records inside one diagnostic timestamp."""
+    # Only the observed split after the year, followed by a complete result.
+    if (not first.startswith(b"Test Case ", 4) or not first[:4].isdigit()
+            or not first.endswith(b"\n") or len(first) > 1024 or not first.isascii()
+            or not CASE.fullmatch(first[4:].removesuffix(b"\n").removesuffix(b"\r").decode("ascii"))):
+        return None
+    start = stream.tell()
+    records = [first[4:]]
+    # The diagnostic must resume after complete started/passed pairs. No
+    # searching past other output, failed tests, incomplete cases or retries.
+    for _ in range(32):
+        line = stream.readline(1025)
+        if len(line) > 1024 or not line.endswith(b"\n"):
+            break
+        raw = line.removesuffix(b"\n").removesuffix(b"\r")
+        if len(records) > 1 and REFLOW.fullmatch(first[:4] + raw):
+            return b"".join(records) + first[:4] + line
+        if not raw.startswith(b"Test Case ") or not raw.endswith(b" started."):
+            break
+        result = stream.readline(1025)
+        if len(result) > 1024 or not result.isascii() or not result.endswith(b"\n"):
+            break
+        body = result.removesuffix(b"\n").removesuffix(b"\r")
+        if not body.startswith(raw.removesuffix(b"started.") + b"passed ") or not CASE.fullmatch(body.decode("ascii")):
+            break
+        records.extend((line, result))
+    stream.seek(start)
+    return None
+
+
 def interruptions(log):
     previous = b""
     with log.open("rb") as stream:
         for line in stream:
             pair = separate(previous, line)
+            if not pair and line.startswith(b"Test Case ", 4):
+                pair = nested_records(line, stream)
             if pair:
                 yield stream.tell() - len(pair), pair
                 previous = b""
@@ -135,7 +168,7 @@ def verify_methods(result, cases, skipped):
 def validate_log(log, summary, cases, report, result=None):
     edits = list(interruptions(log)) if result else []
     if edits:
-        # Only permute bytes within the matched pairs. Publish the derived log
+        # Only permute bytes within the matched records. Publish the derived log
         # for the peer, timing and final receipt readers after BOTH gates pass.
         original = log.with_suffix(".raw.log")
         with tempfile.TemporaryDirectory(dir=log.parent) as scratch:
