@@ -35,6 +35,7 @@
 下文命令以仓库根目录为起点。保留既有 CI 覆盖，非必要不额外启动模拟器。
 
 1. 从[功能索引](docs/architecture.md)和[模块边界](docs/module-boundaries.md)找到负责行为的文件和使用方。网页、原生、服务端分别有 [src](src/AGENTS.md)、[ios](ios/AGENTS.md)、[server](server/AGENTS.md) 的局部说明。
+   需要核对开放任务或分支交叉时，见[并行分析和历史对照](docs/engineering-health.md)。结果只提供建议。
 2. 涉及存档、同步、工具定义、模型或生成文件时，先对照[兼容规则](docs/compatibility.md)。修改来源，再生成受影响的文件。保持旧笔记可读、账户隔离、撤销语义和本机搜索隐私。
 3. 按[测试指南](docs/testing.md)选覆盖改动的最小集合。首次配置见[开发环境](docs/development.md)。区分实际通过、环境缺失和未运行。浏览器模拟笔输入不能证明真机延迟。
 4. 交付前查看 `git diff --check`、`git diff --stat` 和新增文件。提交独立分支，按下方规范发起 PR。按[更新说明](docs/changelog.md)在 `changes/<平台>/` 新增独立条目，普通 PR 不改集中日志或已归档条目。合并、IPA 打包、部署、签名及正式发布分别按维护者授权执行。
