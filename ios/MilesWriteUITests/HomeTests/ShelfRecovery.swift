@@ -16,8 +16,9 @@ extension HomeTests {
             let existing = boards.allElementsBoundByIndex.map(\.identifier)
             create.tap()
             let home = app.buttons["go-home"].firstMatch
-            XCTAssertTrue(home.becomesHittable(within: 10))
+            XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
             home.tap()
+            XCTAssertTrue(home.waitForNonExistence(timeout: 10))
             let newIdentifier = NSPredicate(format: "NOT (identifier IN %@)", argumentArray: [existing as NSArray])
             let created = boards.matching(newIdentifier).firstMatch
             XCTAssertTrue(created.becomesHittable(within: 10))
@@ -53,6 +54,7 @@ extension HomeTests {
         let cancel = app.alerts.buttons["取消"].firstMatch
         XCTAssertTrue(cancel.becomesHittable(within: 5))
         cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
         XCTAssertTrue(original.becomesHittable(within: 5))
         requestRemoval(id)
         confirmRemoval(id)
@@ -71,6 +73,7 @@ extension HomeTests {
         let dismiss = app.buttons["library-recovery-close"].firstMatch
         XCTAssertTrue(dismiss.becomesHittable(within: 5))
         dismiss.tap()
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
         XCTAssertTrue(removed.becomesHittable(within: 5))
         XCTAssertFalse(original.exists)
         removed.tap()

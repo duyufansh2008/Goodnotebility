@@ -143,6 +143,7 @@ extension HomeTests {
             return reviewForm.frame.contains(center) && center.y >= reviewHeader.frame.maxY
         }
 
+        var scrolledForReceipt = false
         func scrollReview(towardBottom: Bool) {
             XCTAssertTrue(reviewForm.exists)
             XCTAssertTrue(reviewHeader.exists)
@@ -154,6 +155,7 @@ extension HomeTests {
             }
             let upper = reviewForm.coordinate(withNormalizedOffset: CGVector(dx: gutter, dy: 0.23))
             let lower = reviewForm.coordinate(withNormalizedOffset: CGVector(dx: gutter, dy: 0.79))
+            scrolledForReceipt = towardBottom
             if towardBottom { lower.press(forDuration: 0.05, thenDragTo: upper) }
             else { upper.press(forDuration: 0.05, thenDragTo: lower) }
         }
@@ -222,13 +224,17 @@ extension HomeTests {
         let close = app.buttons["question-review-close"].firstMatch
         // Make an unsynced final change, then close via the regular button.
         // Do not wait for the autosave indicator or seed storage.
-        if !isVisibleInReview(reviewText) {
+        // Return to the original editing position even when the center of
+        // the text view is still hittable below the navigation bar. Otherwise
+        // focusing it can move the form while the software keyboard slides in.
+        if scrolledForReceipt || !isVisibleInReview(reviewText) {
             scrollReview(towardBottom: false)
-            XCTAssertTrue(reviewText.becomesHittable(within: 6))
-            XCTAssertTrue(isVisibleInReview(reviewText))
         }
+        XCTAssertTrue(reviewText.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(isVisibleInReview(reviewText))
+        XCTAssertTrue(reviewText.hasValue(answer, within: 5))
         XCTAssertTrue(scratch.hasValue("1", within: 5), "The form scroll must not add another stroke")
-        reviewText.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.30)).tap()
+        reviewText.tap()
         enterReviewDigit("8", expecting: finalAnswer)
         hideReviewKeyboard()
         XCTAssertTrue(scratch.becomesHittable(within: 8))
