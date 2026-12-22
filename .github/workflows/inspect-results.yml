@@ -1,0 +1,76 @@
+name: 逐例核对历史结果包的记录格式
+on:
+  push:
+    branches: [engineering/inspect-log-426]
+    paths: [.github/workflows/inspect-results.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.event_name == 'push' && github.ref == 'refs/heads/engineering/inspect-log-426'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
+    timeout-minutes: 5
+    env:
+      PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50942467108
+          artifact-ids: 17499774047
+          merge-multiple: true
+          path: ${{ runner.temp }}/desk
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: fe56bf5c2832f3b88e1c3ba7569912cf1d644a32
+          path: original
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: 0d474afa24535375edac44c2cd7090d7d5247fe3
+          path: updated
+          persist-credentials: false
+      - name: 按原始主线清单核对实际归档，保留失败状态
+        run: |
+          set -euo pipefail
+          PYTHONPATH=original/ios/ci python3 -B -c 'import offline_gate as gate, json;print(json.dumps(sorted(gate.inventory())))' > "$RUNNER_TEMP/expected.json"
+          PYTHONPATH=updated/ios/ci python3 -B - "$RUNNER_TEMP/desk" "$RUNNER_TEMP/expected.json" <<'PY'
+          import json, sys, shlex, shutil, subprocess, tempfile
+          from pathlib import Path
+          import offline_gate as gate, parallel_gate as p
+          raw, = Path(sys.argv[1]).rglob('lane-0.log')
+          result = raw.with_name('Test.xcresult')
+          cases = set(json.loads(Path(sys.argv[2]).read_text()))
+          assert len(cases) == 603
+          flags = shlex.split(raw.read_text(errors='replace').splitlines()[1])
+          assert [x for x in flags if x.startswith(('-only-testing:', '-skip-testing:'))] == ['-skip-testing:' + gate.LIVE]
+          summary = json.loads(subprocess.check_output(['xcrun','xcresulttool','get','test-results','summary','--path',str(result)]))
+          with tempfile.TemporaryDirectory() as tmp:
+              lane = Path(tmp) / raw.name
+              shutil.copyfile(raw, lane)
+              assert len(list(p.interruptions(lane))) == 1
+              p.validate_log(lane, summary, cases, print, result)
+              assert lane.with_suffix('.raw.log').read_bytes() == raw.read_bytes()
+              with lane.open(errors='replace') as lines:
+                  assert gate.validate(summary, lines, cases) == [gate.WIDGET]
+          print('历史归档已核对。未重跑测试，未生成验证回执。')
+          PY
