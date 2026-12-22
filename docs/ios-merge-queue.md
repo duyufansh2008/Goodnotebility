@@ -2,7 +2,9 @@
 
 Green individual PRs do not prove their combination. This is a read-only **full iPad XCTest** gate on the proposed combined commit, not a PR smoke check, device build, IPA, signing or release. The workflow has no write permission, no manual dispatch and never merges.
 
-### Personal-repository lane: one integrator, one candidate at a time
+> 日常开发使用[异步流程](parallel-development.md)和[有序集成队列](macos-runner.md#有序集成队列)。以下手动预演只适用于已明确启用的独立候选验证。不要并行推进同一候选、暂停他人开发或绕过队列直接推送主线。
+
+### Optional manual preview of one candidate
 
 GitHub's [native merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) is an organization-repository feature. The fallback below does not enable branch protection. It requires a trusted integrator, exclusive updates to main during promotion, reviewed same-repository PRs, and a GitHub login with ordinary push permission. If other people or bots can write at the same time, or direct fast-forwards are forbidden, **stop**: use server-enforced strict/up-to-date required checks instead. Never bypass required reviews or checks.
 

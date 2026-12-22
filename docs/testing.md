@@ -1,6 +1,6 @@
 # 按改动选择测试
 
-先按[开发环境](development.md)安装依赖。下表的脚本在仓库根目录执行，`.mjs` 用 Node，`.ts` 用 Bun。浏览器测试从 `dist/` 读取构建结果，先运行 `bun run build`。清除用于线上验证的 `WRITE_URL` 和 `WRITE_PUBLIC_URL`，使用本机隔离服务。
+依赖安装、编译、测试与浏览器操作由[专用 Mac 工作流](macos-runner.md)执行。[开发环境](development.md)说明依赖。下表列出仓库根目录下的检查入口，`.mjs` 用 Node，`.ts` 用 Bun。浏览器测试从 `dist/` 读取构建结果，先运行 `bun run build`。清除用于线上验证的 `WRITE_URL` 和 `WRITE_PUBLIC_URL`，使用本机隔离服务。
 
 | 改动 | 从这里开始 | 需要加测的边界 |
 | --- | --- | --- |

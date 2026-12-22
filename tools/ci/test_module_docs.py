@@ -9,7 +9,8 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 INDEX = {"AGENTS.md", "ios/AGENTS.md", "docs/architecture.md", "docs/module-boundaries.md",
          "docs/parallel-development.md", "docs/compatibility.md", "docs/testing.md",
-         "docs/macos-runner.md"}
+         "docs/macos-runner.md", "docs/localization.md", "docs/changelog.md",
+         "docs/engineering-health.md"}
 
 
 def local_links(document, text):
@@ -43,6 +44,18 @@ class ModuleDocs(unittest.TestCase):
         modules = {p.split("/")[2] for p in tracked
                    if p.startswith("ios/MilesWrite/") and p.endswith(".swift") and p.count("/") == 3}
         index = (ROOT / "docs/module-boundaries.md").read_text(encoding="utf-8")
+        architecture = (ROOT / "docs/architecture.md").read_text(encoding="utf-8")
+        for swift in re.findall(r"`([A-Za-z0-9_/]+\.swift)`", architecture):
+            path = swift if swift.startswith("ios/") else "ios/MilesWrite/" + swift
+            self.assertIn(path, tracked, f"原生入口已移动 {path}")
+        for entry in re.findall(r"`([A-Za-z0-9_./-]+\.(?:svelte|ts|tsx|mjs|css|py))`", architecture):
+            path = entry if entry.startswith(("server/", "shared/", "src/", "ios/")) else posixpath.normpath("src/" + entry)
+            self.assertIn(path, tracked, f"源码入口已移动 {path}")
+        for suite in set(re.findall(r"[A-Z][A-Za-z0-9]*Tests\b", index, re.ASCII)):
+            if suite in {"MilesWriteTests", "MilesWriteUITests"}:
+                continue
+            self.assertTrue(any(f"ios/{bundle}/{suite}.swift" in tracked
+                                for bundle in ("MilesWriteTests", "MilesWriteUITests")), suite)
         for name in modules:
             self.assertIn(f"(../ios/MilesWrite/{name}/)", index, f"未登记模块 {name}")
 
