@@ -42,9 +42,13 @@
 
 调试默认使用临时数据和本机测试服务。不要把真实画板、模型密钥、登录令牌、签名材料或个人信息写入代码、测试样例和日志。
 
+## 项目 Skill 与新 Agent 接入
+
+仓库内 [.agents/skills/](.agents/skills) 是项目 Skill 的唯一来源。先查[任务路由与接入指南](docs/agent-skills.md)，按需读取匹配的 SKILL.md（从原生笔迹、数据完整性、产品体验、性能、CI 到独立审查）。支持自动发现的工具也须确认实际加载；没有 Skill 插件或命令时直接读取相同 Markdown 文件。无需额外安装或全量加载。任何 Skill 都不改变本文件及局部规则的权限、测试、数据安全和合并约束。
+
 ## iPad 产品体验任务
 
-先读 [产品原则](PRODUCT_PRINCIPLES.md)，再读 [用户旅程](docs/product/USER_JOURNEYS.md) 和对应[经验审计与待办](docs/product/UX_BACKLOG.md)。审计先冻结基线、记录真实场景和证据，不边审边写。查仓库 [.agents/skills/](.agents/skills) 中的对应技能，显式读取必要的 SKILL.md；未加载时不假定已生效。按产品原则区分本机/外部、原件/副本、必要确认与可撤销动作，保留旧档和已有用户路径。设计与实现完成后另席按 [独立验收条款](docs/product/UX_BACKLOG.md) 走到可用的真实终点。本条不改变仓库权限、任何部署批准或 CI 发布门槛。
+先读 [产品原则](PRODUCT_PRINCIPLES.md)，再读 [用户旅程](docs/product/USER_JOURNEYS.md) 和对应[经验审计与待办](docs/product/UX_BACKLOG.md)。审计先冻结基线、记录真实场景和证据，不边审边写。按[任务路由](docs/agent-skills.md)显式读取匹配的产品技能；未加载时不假定已生效。按产品原则区分本机/外部、原件/副本、必要确认与可撤销动作，保留旧档和已有用户路径。设计与实现完成后另席按 [独立验收条款](docs/product/UX_BACKLOG.md) 走到可用的真实终点。本条不改变仓库权限、任何部署批准或 CI 发布门槛。
 
 ## PR 说明规范
 
