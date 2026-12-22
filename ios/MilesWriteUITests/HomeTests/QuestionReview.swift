@@ -45,7 +45,7 @@ extension HomeTests {
         func choose(_ tool: XCUIElement) {
             XCTAssertTrue(tool.becomesHittable(within: 6))
             if !tool.isSelected { tool.tap() }
-            XCTAssertTrue(tool.wait(for: \.isSelected, toEqual: true, timeout: 5))
+            XCTAssertTrue(tool.isSelected || tool.wait(for: \.isSelected, toEqual: true, timeout: 5))
             XCTAssertTrue(tools.allSatisfy(\.exists))
             XCTAssertEqual(tools.filter(\.isSelected).map(\.identifier), [tool.identifier])
         }
@@ -143,6 +143,7 @@ extension HomeTests {
             return reviewForm.frame.contains(center) && center.y >= reviewHeader.frame.maxY
         }
 
+        var scrolledForReceipt = false
         func scrollReview(towardBottom: Bool) {
             XCTAssertTrue(reviewForm.exists)
             XCTAssertTrue(reviewHeader.exists)
@@ -154,6 +155,7 @@ extension HomeTests {
             }
             let upper = reviewForm.coordinate(withNormalizedOffset: CGVector(dx: gutter, dy: 0.23))
             let lower = reviewForm.coordinate(withNormalizedOffset: CGVector(dx: gutter, dy: 0.79))
+            scrolledForReceipt = towardBottom
             if towardBottom { lower.press(forDuration: 0.05, thenDragTo: upper) }
             else { upper.press(forDuration: 0.05, thenDragTo: lower) }
         }
@@ -172,12 +174,14 @@ extension HomeTests {
             let keyboard = app.keyboards.firstMatch
             XCTAssertTrue(keyboard.appears(within: 5))
             let key = keyboard.keys[digit].firstMatch
+            // UIKit exposes the keyboard before its slide-in transition finishes.
+            // Let XCTest synchronize with the first real key before changing layouts.
             if !key.isHittable {
                 let numbers = keyboard.keys["more"].firstMatch
-                XCTAssertTrue(numbers.becomesHittable(within: 4))
+                XCTAssertTrue(numbers.wait(for: \.isHittable, toEqual: true, timeout: 4))
                 numbers.tap()
             }
-            XCTAssertTrue(key.becomesHittable(within: 5))
+            XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 5))
             key.tap()
             XCTAssertTrue(reviewText.hasValue(value, within: 5), "The actual card answer must receive the key")
         }
@@ -220,13 +224,17 @@ extension HomeTests {
         let close = app.buttons["question-review-close"].firstMatch
         // Make an unsynced final change, then close via the regular button.
         // Do not wait for the autosave indicator or seed storage.
-        if !isVisibleInReview(reviewText) {
+        // Return to the original editing position even when the center of
+        // the text view is still hittable below the navigation bar. Otherwise
+        // focusing it can move the form while the software keyboard slides in.
+        if scrolledForReceipt || !isVisibleInReview(reviewText) {
             scrollReview(towardBottom: false)
-            XCTAssertTrue(reviewText.becomesHittable(within: 6))
-            XCTAssertTrue(isVisibleInReview(reviewText))
         }
+        XCTAssertTrue(reviewText.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(isVisibleInReview(reviewText))
+        XCTAssertTrue(reviewText.hasValue(answer, within: 5))
         XCTAssertTrue(scratch.hasValue("1", within: 5), "The form scroll must not add another stroke")
-        reviewText.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.30)).tap()
+        reviewText.tap()
         enterReviewDigit("8", expecting: finalAnswer)
         hideReviewKeyboard()
         XCTAssertTrue(scratch.becomesHittable(within: 8))

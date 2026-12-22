@@ -2,6 +2,18 @@ import XCTest
 
 extension XCTestCase {
     @MainActor
+    func createInfiniteWhiteboard(in app: XCUIApplication) {
+        let more = app.buttons["library-create-more"].firstMatch
+        XCTAssertTrue(more.becomesHittable(within: 15))
+        more.tap()
+        // Some UIKit menu presentations expose the action label, not its ID.
+        let whiteboard = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "library-create-whiteboard", "新建无限白板")).firstMatch
+        XCTAssertTrue(whiteboard.becomesHittable(within: 10), app.debugDescription)
+        whiteboard.tap()
+    }
+
+    @MainActor
     func attachPreview(_ app: XCUIApplication, _ name: String) {
         guard ProcessInfo.processInfo.environment["MILESWRITE_PREVIEWS"] == "1" else { return }
         let image = XCTAttachment(screenshot: app.screenshot())
@@ -12,8 +24,7 @@ extension XCTestCase {
 }
 
 // XCTest's first polling interval can cost a second even for a visible control.
-// Probe positive states immediately, then let XCTest synchronize transitions.
-// Keep disappearance checks and gesture completion waits independent.
+// Probe the expected state immediately, then let XCTest synchronize transitions.
 extension XCUIElement {
     @MainActor
     func hasValue(_ expected: String, within timeout: TimeInterval) -> Bool {
@@ -25,6 +36,13 @@ extension XCUIElement {
     @MainActor
     func appears(within timeout: TimeInterval) -> Bool {
         exists || waitForExistence(timeout: timeout)
+    }
+
+    // Only for a previously visible control after an explicit dismissal.
+    // Keep separate waits for gestures, system sheets and absence assertions.
+    @MainActor
+    func disappearsAfterInteraction(within timeout: TimeInterval) -> Bool {
+        !exists || waitForNonExistence(timeout: timeout)
     }
 
     @MainActor

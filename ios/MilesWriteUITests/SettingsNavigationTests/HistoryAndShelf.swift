@@ -33,20 +33,24 @@ extension SettingsNavigationTests {
         }
         func openHistory() {
             tap(button("tool-settings"))
-            if !accounts.isHittable {
-                let horizontal = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
-                for _ in 0..<4 where horizontal.exists && !accounts.isHittable { horizontal.swipeLeft() }
+            let horizontal = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
+            for _ in 0..<4 {
+                if accounts.isHittable { break }
+                if horizontal.exists { horizontal.swipeLeft() }
             }
             tap(accounts)
             let entry = button("board-history")
             let content = app.scrollViews.containing(.switch, identifier: "icloud-auto-backup").firstMatch
-            for _ in 0..<2 where content.exists && !entry.isHittable { content.swipeUp() }
+            for _ in 0..<2 {
+                if entry.isHittable { break }
+                if content.exists { content.swipeUp() }
+            }
             tap(entry)
             XCTAssertTrue(history.appears(within: 10))
         }
         func closeHistoryAndSettings() {
             tap(history.buttons["完成"].firstMatch)
-            XCTAssertTrue(history.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(history.disappearsAfterInteraction(within: 8))
             tap(button("settings-close"))
             XCTAssertTrue(pencil.becomesHittable(within: 10))
         }
@@ -105,7 +109,7 @@ extension SettingsNavigationTests {
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@",
                                                          "恢复为本机副本", "history-preview-restore")).firstMatch
         tap(confirm)
-        XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(preview.disappearsAfterInteraction(within: 8))
         XCTAssertTrue(containsText("已另存为本机恢复副本。当前画板保持不变。").appears(within: 8))
         closeHistoryAndSettings()
         ink(2) // Restore must not replace or switch the visible original.
@@ -119,7 +123,9 @@ extension SettingsNavigationTests {
         // slot. Reveal that exact tile even after other UI tests add notebooks.
         let grid = app.scrollViews.containing(.button, identifier: "library-create").firstMatch
         func reveal(_ tile: XCUIElement, towardEnd: Bool, file: StaticString = #filePath, line: UInt = #line) {
-            for _ in 0..<6 where !tile.isHittable && grid.isHittable {
+            for _ in 0..<6 {
+                if tile.isHittable { break }
+                guard grid.isHittable else { continue }
                 if towardEnd { grid.swipeUp() } else { grid.swipeDown() }
             }
             XCTAssertTrue(tile.becomesHittable(within: 10),
@@ -216,7 +222,7 @@ extension SettingsNavigationTests {
             input.typeText(name)
             XCTAssertEqual(input.value as? String, name)
             tap(prompt.buttons[action].firstMatch)
-            XCTAssertTrue(prompt.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(prompt.disappearsAfterInteraction(within: 8))
         }
         func checkStarterCategory(only id: String) {
             let row = app.buttons[starterCategory].firstMatch

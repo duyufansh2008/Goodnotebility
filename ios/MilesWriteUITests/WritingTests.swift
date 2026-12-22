@@ -64,14 +64,7 @@ final class WritingTests: XCTestCase {
         app.launch()
         // The primary shelf action creates a paged notebook. The neighboring
         // menu creates the infinite board needed to exercise native ink at 13%.
-        let more = app.buttons["library-create-more"].firstMatch
-        XCTAssertTrue(more.becomesHittable(within: 15))
-        more.tap()
-        // Some UIKit menu presentations expose the action label, not its ID.
-        let whiteboard = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
-            "library-create-whiteboard", "新建无限白板")).firstMatch
-        XCTAssertTrue(whiteboard.becomesHittable(within: 10), app.debugDescription)
-        whiteboard.tap()
+        createInfiniteWhiteboard(in: app)
         let pencil = app.buttons["tool-pencil"].firstMatch
         XCTAssertTrue(pencil.appears(within: 8))
         let boardID = try XCTUnwrap(UUID(uuidString: app.buttons["go-home"].firstMatch.value as? String ?? ""))
