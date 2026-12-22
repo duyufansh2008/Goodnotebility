@@ -82,6 +82,61 @@ class UIPipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.combine([({UI}, passed(1)), part], {UI, UNIT})
 
+    def test_stop_offering_only_after_same_attempt_listener_and_skipped_peer(self):
+        env = dict(GITHUB_RUN_ID="21", GITHUB_RUN_ATTEMPT="2", PR_HEAD_SHA="a" * 40)
+        ready = dict(name="ui-ready", run_id=21, run_attempt=2, head_sha=env["PR_HEAD_SHA"],
+                     status="completed", conclusion="success")
+        peer = dict(ready, name="ui-peer", conclusion="skipped")
+        with patch.dict(os.environ, env), patch.object(split, "report"), \
+                patch.object(split.subprocess, "check_output") as query:
+            query.return_value = json.dumps(dict(total_count=2, jobs=[ready, peer]))
+            self.assertTrue(split.listener_ended())
+            endpoint = f"repos/{gate.REPO}/actions/runs/21/attempts/2/jobs?per_page=100"
+            query.assert_called_once_with(["gh", "api", endpoint], timeout=8)
+            for jobs in ([ready], [ready, ready, peer], [dict(ready, run_id=22), peer],
+                         [dict(ready, run_attempt=1), peer], [ready, dict(peer, head_sha="b" * 40)],
+                         [dict(ready, conclusion="failure"), peer], [dict(ready, status="in_progress"), peer],
+                         [ready, dict(peer, conclusion="success")], [ready, dict(peer, status="queued")]):
+                query.return_value = json.dumps(dict(total_count=len(jobs), jobs=jobs))
+                self.assertFalse(split.listener_ended())
+            query.side_effect = [json.dumps(dict(total_count=3, jobs=[ready, peer])), "{", OSError()]
+            for _ in range(3):
+                self.assertFalse(split.listener_ended())
+
+    def test_ended_listener_preserves_priority_and_runs_all_remaining_cases_together(self):
+        cases = {UI, UNIT, SETTINGS, priority.SHELF}
+        env = dict(MILES_UI_SPLIT="true", MILES_UI_LISTENER_ENDED="true")
+        with patch.dict(os.environ, env, clear=True), patch.object(split, "exchange") as exchange, \
+                patch.object(priority, "indexes", return_value=[self.root / "previous"]), \
+                patch.object(priority, "select", return_value={UI}), \
+                patch.object(runner, "inventory", return_value=cases), \
+                patch.object(runner, "stage", side_effect=[(0, passed(1)), (0, passed(3))]) as stage:
+            self.assertEqual(runner.run(self.root, self.root / "Test.xcresult", [SKIP], [], Mock(), Mock()), 0)
+            exchange.assert_not_called()
+            first, rest = stage.call_args_list
+            self.assertEqual(first.args[5], {UI})
+            self.assertEqual(rest.args[5], cases - {UI})
+            self.assertEqual(rest.args[4], [SKIP, "-skip-testing:" + UI])
+            self.assertEqual(json.loads((self.root / "summary.json").read_text()), passed(4))
+
+    def test_peer_probe_does_not_claim_the_offer_or_follow_indirect_paths(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        with patch.object(split, "exchange", return_value=alias), self.assertRaises(ValueError):
+            split.peer_expired()
+        with patch.object(split, "exchange", return_value=self.root), patch.object(split, "report"):
+            split.atomic(self.root / "offer.json", {})
+            self.assertFalse(split.peer_expired())
+            self.assertTrue(split.take(self.root, "local"))
+            self.assertTrue(split.peer_expired())
+            (self.root / "offer.json").symlink_to(self.root / "local.json")
+            with self.assertRaises(ValueError):
+                split.peer_expired()
+            (self.root / "offer.json").unlink()
+            split.atomic(self.root / "offer.json", {"claim_until": 0})
+            self.assertTrue(split.peer_expired())
+            self.assertTrue((self.root / "offer.json").is_file())
+
     def test_paper_tap_does_not_start_an_isolated_cold_shard(self):
         cases = gate.inventory()
         peer = split.peer_cases(cases)

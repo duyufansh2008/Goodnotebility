@@ -86,6 +86,9 @@ def record_times(logs, peer_lines, cases, report):
 
 
 def schedule(cases, report):
+    if os.environ.get("MILES_UI_LISTENER_ENDED") == "true":
+        report("本次监听已结束，一号未接单。二号在同一组执行剩余用例。")
+        return set(), None
     allowed = peer_cases(cases)
     ui = {case for case in cases if case.startswith(UI)}
     if not allowed or not ui - allowed:
@@ -110,6 +113,28 @@ def schedule(cases, report):
             other += seconds
     report(f"按近期界面耗时分配，二号约 {local:.0f} 秒，一号含启动约 {other:.0f} 秒。")
     return selected, max(0, local - STARTUP)
+
+
+def listener_ended():
+    """A scheduling hint only, read before the producer can publish any offer."""
+    try:
+        run, attempt = (number(int(os.environ[key])) for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+        head = oid(os.environ["PR_HEAD_SHA"])
+        page = json.loads(subprocess.check_output([
+            "gh", "api", f"repos/{REPO}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
+        ], timeout=8))
+        jobs = page["jobs"]
+        if not isinstance(jobs, list) or page["total_count"] != len(jobs):
+            return False
+        for name, conclusion in (("ui-ready", "success"), ("ui-peer", "skipped")):
+            job, = [item for item in jobs if item["name"] == name]
+            if (number(job["run_id"]) != run or number(job["run_attempt"]) != attempt or job["head_sha"] != head
+                    or job["status"] != "completed" or job["conclusion"] != conclusion):
+                return False
+        return True
+    except (OSError, KeyError, TypeError, ValueError, RecursionError, subprocess.SubprocessError):
+        report("无法确认监听已结束，保留本次分片调度。")
+        return False
 
 
 def exchange():
@@ -305,6 +330,17 @@ def scratch_products(directory):
     return root / "Products"
 
 
+def peer_expired():
+    # Never claim here. Only peer() can take ownership after resource admission.
+    path = exchange()
+    require(path.parent.is_dir() and path.resolve() == path and not (path / "offer.json").is_symlink(),
+            "invalid exchange path")
+    if not expired(path):
+        return False
+    report("一号排队期间分片已过期或被收回，无需启动临时 iPad。")
+    return True
+
+
 def peer(device, out):
     import parallel_gate
     import ui_priority
@@ -353,5 +389,13 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, stop)
     if sys.argv[1:] == ["wait"]:
         wait_for_offer()
+    elif sys.argv[1:] == ["listener"]:
+        if listener_ended():
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                print("ended=true", file=output)
+    elif sys.argv[1:] == ["preflight"]:
+        if peer_expired():
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                print("expired=true", file=output)
     else:
         sys.exit(peer(sys.argv[1], Path(sys.argv[2])))

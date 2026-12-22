@@ -193,9 +193,13 @@ def main(suite):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)
+    if suite == "ui-peer":
+        from ui_split import peer_expired
     with lock_file(ROOT, "admission") as start, lock_file(ROOT, "primary") as primary:
         began = time.monotonic()
         while True:
+            if suite == "ui-peer" and peer_expired():
+                return 0
             role = admit(start, primary)
             if role:
                 break

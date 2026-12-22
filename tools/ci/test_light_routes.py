@@ -98,6 +98,22 @@ class LightRouting(unittest.TestCase):
                 else:
                     self.assertIn("miles-web]" if workflow == "checks" else "miles-ci]", label)
 
+    def test_split_preflight_does_not_share_credentials_with_tests_or_start_expired_peer(self):
+        tasks = jobs("ios")
+        simulator = tasks["simulator"]
+        before, tests = simulator.split("      - name: Test on iPad simulator\n")
+        listener = before.rsplit("      - name:", 1)[1]
+        self.assertIn("if: needs.plan.outputs.split == 'true'", listener)
+        self.assertIn("ios/ci/ui_split.py listener", listener)
+        self.assertIn("MILES_UI_LISTENER_ENDED: ${{ steps.listener.outputs.ended }}", tests)
+        self.assertNotIn("GH_TOKEN", tests.split("      - name:", 1)[0])
+        peer = tasks["ui-peer"]
+        self.assertLess(peer.index("*require-current"), peer.index("ios/ci/ui_split.py preflight"))
+        self.assertLess(peer.index("ios/ci/ui_split.py preflight"), peer.index("mac-cache.sh simulator"))
+        for command in ("mac-cache.sh simulator", "ios/ci/test.sh ui-peer"):
+            step = peer.split(command, 1)[0].rsplit("\n      - ", 1)[1]
+            self.assertIn("if: steps.offer.outputs.expired != 'true'", step)
+
     def test_shared_simulators_only_expand_to_unsplit_pairs(self):
         tasks = jobs("ios")
         plan = tasks["plan"].split("    steps:", 1)[0]
