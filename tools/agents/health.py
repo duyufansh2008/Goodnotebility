@@ -169,18 +169,17 @@ UI_CASE = re.compile(
 ELAPSED = re.compile(r"t =\s*(\d+(?:\.\d+)?)s\s+(.*)")
 
 
-def animation_waits(text):
+def ui_case_timings(text):
     """Keep only paired XCTest clock readings inside one complete UI case."""
     active = idle = None
     delays = []
-    waits = []
     for line in text.splitlines():
         if "Test Case '" in line:
             case = UI_CASE.search(line)
             name = f"{case[1]}/{case[2]}" if case else None
-            if case and case[3] and active == name and delays:
-                waits.append({"case": name, "case_seconds": float(case[3]),
-                              "intervals": len(delays), "seconds": round(sum(delays), 3)})
+            if case and case[3] and active == name:
+                yield {"case": name, "case_seconds": float(case[3]),
+                       "intervals": len(delays), "seconds": round(sum(delays), 3)}
             active = name if case and not case[3] else None
             idle, delays = None, []
         elif active and (event := ELAPSED.search(line)):
@@ -189,10 +188,9 @@ def animation_waits(text):
                     and detail.startswith("App animations complete notification not received")):
                 delays.append(stamp - idle)
             idle = stamp if detail.strip() == "Wait for bar.miles.MilesWrite to idle" else None
-    return waits
 
 
-def log_metrics(text):
+def log_metrics(text, *, include_cases=False):
     """Extract only aggregate fields. Never write or print raw job logs."""
     fields = {}
     if match := re.search(r"(?m)^\S+Z XCTest (full|changed): ", text):
@@ -208,7 +206,10 @@ def log_metrics(text):
         fields.update(total=total, passed=passed, skipped=skipped)
     if match := re.search(r"界面 XCTest 实际重叠 ([\d.]+) 秒", text):
         fields["ui_overlap_seconds"] = float(match[1])
-    if waits := animation_waits(text):
+    cases = list(ui_case_timings(text))
+    if include_cases and cases:
+        fields["ui_cases"] = cases
+    if waits := [case for case in cases if case["intervals"]]:
         fields["animation_waits"] = waits
     return fields
 
@@ -274,7 +275,7 @@ def compare_jobs(ids):
         if row["status"] == "success" and row["name"] in {"simulator", "ui-peer"}:
             try:
                 log = job_text(path)
-                row.update(log_metrics(log))
+                row.update(log_metrics(log, include_cases=True))
                 if windows := ui_intervals(log):
                     intervals[item] = windows
                     row["ui_seconds"] = round(sum((b - a).total_seconds() for a, b in windows), 3)
@@ -381,6 +382,8 @@ def main():
         else:
             for job, row in report["jobs"].items():
                 print(job, row["name"], row["status"], "排队秒数", row.get("wait_seconds", "未知"))
+                for case in sorted(row.get("ui_cases", []), key=lambda c: -c["case_seconds"])[:5]:
+                    print(" ", case["case"], case["case_seconds"], "秒，观测到动画等待", case["seconds"], "秒")
             for pair in report["pairs"]:
                 print(*pair["jobs"], "作业交集秒数", pair["job_seconds"], "界面测试交集秒数",
                       pair["ui_seconds"] if pair["ui_seconds"] is not None else "未知")
