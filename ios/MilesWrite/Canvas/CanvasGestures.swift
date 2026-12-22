@@ -192,7 +192,7 @@ extension CanvasController {
         }
         configureTool()
         UIAccessibility.post(notification: .announcement, argument: canvas.isRulerActive
-            ? String(localized: "直尺已打开") : String(localized: "直尺已关闭"))
+            ? String(localized: "直尺已打开", table: "Canvas") : String(localized: "直尺已关闭", table: "Canvas"))
     }
 
     @objc func tap(_ gesture: UITapGestureRecognizer) {

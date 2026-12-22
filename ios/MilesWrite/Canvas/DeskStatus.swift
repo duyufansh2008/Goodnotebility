@@ -84,7 +84,7 @@ extension WritingDesk {
             if pending.status == .inserting {
                 ProgressView("正在处理…")
             } else {
-                Text("PDF 还未放入笔记。请完成当前操作后再试。")
+                Text("PDF 还未放入笔记。请完成当前操作后再试。", tableName: "Documents")
             }
             HStack {
                 Button("取消", role: .cancel) { cancelPDFPageInsertion(pending.selection.id) }
@@ -230,9 +230,9 @@ private struct FailedNotebookSaveActions: View {
             Button("另存副本并打开") {
                 do { try copy() } catch {
                     if (error as? CocoaError)?.code == .userCancelled {
-                        failure = String(localized: "请先结束正在进行的编辑、手势或录音，再另存副本。")
+                        failure = String(localized: "请先结束正在进行的编辑、手势或录音，再另存副本。", table: "Canvas")
                     } else {
-                        failure = String(localized: "未能保存副本。请保留当前笔记，不要退出应用。")
+                        failure = String(localized: "未能保存副本。请保留当前笔记，不要退出应用。", table: "Canvas")
                     }
                 }
             }

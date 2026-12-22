@@ -111,7 +111,7 @@ enum NotebookPDFExport {
 
     private struct ScopeMissing: LocalizedError {
         var errorDescription: String? {
-            String(localized: "无限画布没有整本 PDF。请先选择要导出的文档，或使用「保存可编辑备份」保存画布、「分享当前画面（图片）」保存当前视图。")
+            String(localized: "无限画布没有整本 PDF。请先选择要导出的文档，或使用「保存可编辑备份」保存画布、「分享当前画面（图片）」保存当前视图。", table: "Documents")
         }
     }
 

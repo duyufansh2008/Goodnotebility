@@ -84,7 +84,7 @@ extension WritingDesk {
         guard !questionUI.collecting, !account.workspaceLocked, board.ready, !board.inkBusy,
               library.current.id == book.id, let focus = TutorFocus(ink) else { return }
         guard let jpeg = focus.selectionImage.jpegData(compressionQuality: 0.72), jpeg.count <= 1_500_000 else {
-            board.issue = String(localized: "选区太大，请缩小圈选后再收录。")
+            board.issue = String(localized: "选区太大，请缩小圈选后再收录。", table: "Questions")
             return
         }
         // Remaining on the page must not finish an ongoing lecture recording.

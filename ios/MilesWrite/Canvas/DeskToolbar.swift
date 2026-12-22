@@ -25,9 +25,9 @@ extension WritingDesk {
                 .onEnded { moveToolbar(to: layout.nearest(to: $0.location)) })
             .onChange(of: toolbarDrag != nil) { _, active in if active { closePopups() } }
             .accessibilityElement()
-            .accessibilityLabel("移动工具栏")
+            .accessibilityLabel(Text("移动工具栏", tableName: "Canvas"))
             .accessibilityValue(Text(layout.edge.name))
-            .accessibilityHint("拖到屏幕边缘，或选择停靠方向")
+            .accessibilityHint(Text("拖到屏幕边缘，或选择停靠方向", tableName: "Canvas"))
             .accessibilityIdentifier("toolbar-handle")
             .accessibilityActions {
                 ForEach(ToolbarEdge.allCases, id: \.self) { edge in
@@ -94,7 +94,7 @@ extension WritingDesk {
                 if board.instrument != .pen { board.instrument = .pen }
             }
         }
-        .accessibilityHint(brushSlot == slot ? Text("再次点按可调颜色、粗细与手指书写") : Text("选中这支笔"))
+        .accessibilityHint(brushSlot == slot ? Text("再次点按可调颜色、粗细与手指书写", tableName: "Canvas") : Text("选中这支笔", tableName: "Canvas"))
     }
 
     func toolButtons(step: CGFloat) -> some View {

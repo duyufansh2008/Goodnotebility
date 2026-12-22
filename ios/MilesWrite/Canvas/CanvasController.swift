@@ -370,7 +370,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.isUserInteractionEnabled = false
         canvas.accessibilityIdentifier = "writing-surface"
         canvas.isAccessibilityElement = true
-        canvas.accessibilityLabel = String(localized: "书写画板")
+        canvas.accessibilityLabel = String(localized: "书写画板", table: "Canvas")
         canvas.overrideUserInterfaceStyle = .light
         canvas.backgroundColor = .clear
         background.onStyleChange = { [weak self] in self?.refreshAppearance() }
@@ -801,7 +801,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
            visible.continuousPDF, visible.mode == incoming?.mode, visible.data == incoming?.data {
             block?.page = visible.page
         }
-        if let block, !block.valid { issue = String(localized: "无法保存超出限制的对象"); return }
+        if let block, !block.valid { issue = String(localized: "无法保存超出限制的对象", table: "Canvas"); return }
         let old = oldIndex.map { blocks[$0] }
         guard old != block || drawing != nil else { return }
         if onSavedBlocks != nil {

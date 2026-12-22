@@ -49,7 +49,7 @@ struct OpenChosenStudyBoard: AppIntent {
 
 private struct NotebookShortcutUnavailable: LocalizedError {
     var errorDescription: String? {
-        String(localized: "此快捷指令无法打开画板。请在当前空间重新选择已授权的画板。")
+        String(localized: "此快捷指令无法打开画板。请在当前空间重新选择已授权的画板。", table: "Library")
     }
 }
 

@@ -32,7 +32,7 @@ extension CanvasController {
                            appending strokes: [PKStroke] = []) throws {
         guard ready, !committingNotebookEdit, !typingOnCanvas, !inkBusy, !hasUnreportedInk,
               !zoomingBoard, !voice.locked, moving == nil, transformSource == nil,
-              !incoming.isEmpty || !strokes.isEmpty else { throw TutorError("请回到原画板再加入讲义。") }
+              !incoming.isEmpty || !strokes.isEmpty else { throw TutorError("请回到原画板再加入讲义。", table: "Assistant") }
         guard incoming.allSatisfy({ $0.valid && [.text, .sheet, .image].contains($0.kind) }) else { throw TutorError() }
         let ids = Set(incoming.map(\.id))
         let all = allBlocks
@@ -148,7 +148,7 @@ extension CanvasController {
 extension CanvasController {
     func applyTutor(_ draft: TutorDraft, count: Int) throws -> TutorReceipt {
         guard canEditPages, canvas.drawingGestureRecognizer.state == .possible else {
-            throw TutorError("请先退出专注模式或结束当前笔迹操作。")
+            throw TutorError("请先退出专注模式或结束当前笔迹操作。", table: "Assistant")
         }
         captureNativeChanges()
         let before = scene

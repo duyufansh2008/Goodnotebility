@@ -97,7 +97,7 @@ enum ExternalEditableBackupAdmission: Equatable {
 }
 private struct BackupSelectionError: LocalizedError {
     var errorDescription: String? {
-        String(localized: "请选择旧版 .mileswrite 备份。原笔记不会被覆盖。")
+        String(localized: "请选择旧版 .mileswrite 备份。原笔记不会被覆盖。", table: "Backup")
     }
 }
 
@@ -208,7 +208,7 @@ extension WritingDesk {
         } else if let text = clipboard.string {
             guard text.utf16.count <= 16000 else { board.issue = WebBoardError.large.localizedDescription; return }
             board.apply(BoardBlock(kind: .text, title: "粘贴的文字", text: text))
-        } else { board.issue = String(localized: "支持的文档可从文件或剪贴板导入。") }
+        } else { board.issue = String(localized: "支持的文档可从文件或剪贴板导入。", table: "Documents") }
     }
 
     func placePDF(_ data: Data) {
@@ -473,7 +473,7 @@ extension WritingDesk {
     }
 
     private func showFileImportRetry() {
-        board.issue = String(localized: "这次导入未完成。请在当前笔记重新选择文件。")
+        board.issue = String(localized: "这次导入未完成。请在当前笔记重新选择文件。", table: "Documents")
     }
 
     private func discardPickedCopy(_ url: URL) {
@@ -492,7 +492,7 @@ extension WritingDesk {
         case .ignore:
             return
         case .notifyBusy:
-            let notice = String(localized: "这次没有打开备份。请等当前操作结束，再从「文件」重试。")
+            let notice = String(localized: "这次没有打开备份。请等当前操作结束，再从「文件」重试。", table: "Backup")
             board.issue = ExternalEditableBackupAdmission.appendingNotice(notice, to: board.issue)
         case .accept:
             loadAcceptedFile(externalURL)

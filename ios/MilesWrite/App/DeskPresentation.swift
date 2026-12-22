@@ -196,9 +196,9 @@ extension WritingDesk {
                 Button("取消", role: .cancel) { clearPDFImportOffer(choice.block.id) }
             } message: { choice in
                 if choice.allowsPDFPageInsertion {
-                    Text("按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。")
+                    Text("按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。", tableName: "Documents")
                 } else if choice.pdfPageInsertion == .keepEncryptedOriginal {
-                    Text("加密 PDF 仅保留整份讲义，不会拆页。")
+                    Text("加密 PDF 仅保留整份讲义，不会拆页。", tableName: "Documents")
                 } else {
                     Text("此 PDF 不能拆页，但可以保留整份讲义。")
                 }
@@ -207,7 +207,7 @@ extension WritingDesk {
                 Button("导出 HTML 文件") { exportLesson() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("文件含画板预览、文字、全部录音和文稿。任何拿到文件的人都能在电脑浏览器中离线查看和回听。")
+                Text("文件含画板预览、文字、全部录音和文稿。任何拿到文件的人都能在电脑浏览器中离线查看和回听。", tableName: "Documents")
             }
             .alert("重命名画板", isPresented: $rename) {
                 TextField("名称", text: $title)

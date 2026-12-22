@@ -38,10 +38,10 @@ final class CanvasInkControlState {
         }
         var hint: String {
             switch self {
-            case .ink: return String(localized: "等这一笔完成后再试。")
-            case .recording: return String(localized: "当前音频操作结束后再试。")
-            case .zoom, .object: return String(localized: "等当前手势完成后再试。")
-            case .transaction: return String(localized: "等当前笔记操作完成后再试。")
+            case .ink: return String(localized: "等这一笔完成后再试。", table: "Canvas")
+            case .recording: return String(localized: "当前音频操作结束后再试。", table: "Canvas")
+            case .zoom, .object: return String(localized: "等当前手势完成后再试。", table: "Canvas")
+            case .transaction: return String(localized: "等当前笔记操作完成后再试。", table: "Canvas")
             }
         }
     }

@@ -71,7 +71,7 @@ extension WritingDesk {
                 panel = .searchCurrentBook
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("已打开整本笔记").font(.caption).foregroundStyle(.secondary)
+                    Text("已打开整本笔记", tableName: "Search").font(.caption).foregroundStyle(.secondary)
                     Label("在本笔记中查找", systemImage: "magnifyingglass")
                 }.fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
             }.accessibilityIdentifier("spotlight-search-this-book")
@@ -145,7 +145,7 @@ extension WritingDesk {
             }
         case .scan:
             guard VNDocumentCameraViewController.isSupported else {
-                library.problem = String(localized: "此设备不支持文档扫描")
+                library.problem = String(localized: "此设备不支持文档扫描", table: "Documents")
                 return
             }
             showLibrary = false
@@ -161,19 +161,19 @@ extension WritingDesk {
             // A queued request can outlive a grant, an unlocked session or an
             // unarchived notebook. Resolve from this scene's current library.
             guard let match = NotebookShortcutAccess.shared.notebook(for: handle, library: library, account: account) else {
-                library.problem = String(localized: "此快捷指令无法打开画板。请在当前空间重新选择已授权的画板。")
+                library.problem = String(localized: "此快捷指令无法打开画板。请在当前空间重新选择已授权的画板。", table: "Library")
                 return
             }
             perform { try library.open(match); showLibrary = false }
         case .open(let id):
             guard let match = library.books.first(where: { !$0.archived && $0.id == id }) else {
-                library.problem = String(localized: "当前空间中找不到此画板。")
+                library.problem = String(localized: "当前空间中找不到此画板。", table: "Library")
                 return
             }
             perform { try library.open(match); showLibrary = false }
         case let .resume(remote, point):
             guard useHandoff, let match = library.books.first(where: { !$0.archived && account.handoffKey($0.id) == remote }) else {
-                library.problem = String(localized: "请先在这台设备同步对应画板。")
+                library.problem = String(localized: "请先在这台设备同步对应画板。", table: "Library")
                 return
             }
             openResult(match, Destination(point: point, block: nil, page: nil))

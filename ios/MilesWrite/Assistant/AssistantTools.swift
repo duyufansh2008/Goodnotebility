@@ -14,7 +14,7 @@ struct TutorEdit {
                         current: [BoardBlock]) throws -> BoardBlock? {
         guard let edit = pending, edit.id == proposal, !edit.overwritesFormula || confirmed else { return nil }
         pending = nil
-        guard current.contains(edit.original) else { throw TutorError("画板内容已变化，未应用修改。") }
+        guard current.contains(edit.original) else { throw TutorError("画板内容已变化，未应用修改。", table: "Assistant") }
         return edit.result
     }
 }

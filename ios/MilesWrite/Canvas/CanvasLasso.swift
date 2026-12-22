@@ -191,7 +191,7 @@ extension CanvasController {
             item.size *= scale
             item.rotation += angle
             // Fitting each label separately would shear the group at a paper edge.
-            guard item.valid, fits(item.canvasBounds) else { issue = String(localized: "内容超过画板支持的范围"); return }
+            guard item.valid, fits(item.canvasBounds) else { issue = String(localized: "内容超过画板支持的范围", table: "Canvas"); return }
             edits.append(LassoLabelEdit(index: index, before: original, after: item))
         }
         var replacements = selection.strokes

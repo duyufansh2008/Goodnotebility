@@ -32,7 +32,7 @@ extension WritingDesk {
             let source = target.block.flatMap { id in board.allBlocks.first(where: { $0.id == id }) }
             if target.block != source?.id || target.bounds == nil ||
                 (target.pageCoordinates && (source?.kind != .pdf || source?.data == nil || target.page == nil)) {
-                board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。", table: "Recording")
                 return
             }
         }
@@ -82,7 +82,7 @@ extension WritingDesk {
                 guard let scope, questionPlaybackScope == scope, acceptsQuestionPlayback,
                       let anchor = QuestionPlaybackAnchor(target: target, source: source), anchor.world == world,
                       board.voice.reviewInk(at: anchor, scope: scope) else {
-                    board.issue = String(localized: "无法确定对应录音，已定位到原题。")
+                    board.issue = String(localized: "无法确定对应录音，已定位到原题。", table: "Recording")
                     return
                 }
             }
@@ -164,7 +164,7 @@ extension WritingDesk {
         if target.reviewInk {
             guard let origin, questionPlaybackScope == origin.scope else { return false }
             guard origin.stillAddresses(target, notebook: book, board: board) else {
-                board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。", table: "Recording")
                 return false
             }
         } else {
@@ -215,7 +215,7 @@ extension WritingDesk {
             return false
         }
         if origin != nil, board.voice.locked {
-            board.issue = String(localized: "请先完成当前录音或转写，再打开另一段录音。")
+            board.issue = String(localized: "请先完成当前录音或转写，再打开另一段录音。", table: "Recording")
             return false
         }
         guard saveCurrent() else { return false }
@@ -233,7 +233,7 @@ extension WritingDesk {
                 // It cannot authorize a change in a different notebook.
                 let ownSavePreservesSource = sameBook && origin.liveSource?.matches(target, board: board) == true
                 guard files == origin.files || ownSavePreservesSource else {
-                    board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                    board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。", table: "Recording")
                     return false
                 }
                 let scope = QuestionPlaybackScope(book: entry.id, directory: entry.directory, workspace: origin.scope.workspace,
@@ -241,7 +241,7 @@ extension WritingDesk {
                 let admission = QuestionPlaybackDestination(scope: scope, target: origin.target, files: files,
                                                             liveSource: origin.liveSource)
                 guard admission.stillAddresses(target, notebook: entry, board: board) else {
-                    board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                    board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。", table: "Recording")
                     return false
                 }
                 destination = NotebookDestination(notebook: entry, value: target, questionPlayback: admission)

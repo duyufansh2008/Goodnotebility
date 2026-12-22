@@ -88,10 +88,10 @@ extension CanvasController {
         }
         var guidance: String {
             switch self {
-            case .space: return String(localized: "本机空间不足。请保留当前笔记，腾出空间后重试。")
-            case .access: return String(localized: "目前无法写入这个位置。请保留当前笔记，恢复写入权限后重试。")
-            case .conflict: return String(localized: "原件已更改，未覆盖原件。请把当前修改另存为副本。")
-            case .other: return String(localized: "修改还没有保存。请不要退出应用，可以重试或另存副本。")
+            case .space: return String(localized: "本机空间不足。请保留当前笔记，腾出空间后重试。", table: "Canvas")
+            case .access: return String(localized: "目前无法写入这个位置。请保留当前笔记，恢复写入权限后重试。", table: "Canvas")
+            case .conflict: return String(localized: "原件已更改，未覆盖原件。请把当前修改另存为副本。", table: "Canvas")
+            case .other: return String(localized: "修改还没有保存。请不要退出应用，可以重试或另存副本。", table: "Canvas")
             }
         }
     }

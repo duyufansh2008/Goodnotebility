@@ -84,7 +84,7 @@ struct InlineSheet: View {
                     #endif
                 }.padding()
                 if saveConflict {
-                    Text("表格没有保存。可以先复制当前编辑的内容。")
+                    Text("表格没有保存。可以先复制当前编辑的内容。", tableName: "Canvas")
                         .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
                         .accessibilityIdentifier("inline-sheet-conflict")
                 }

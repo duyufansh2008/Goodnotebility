@@ -19,8 +19,8 @@ extension CanvasController {
         guard blocks.last?.id == block.id || blocks.contains(where: { $0.id == block.id }) else {
             if issue == nil {
                 issue = block.kind == .pdf
-                    ? String(localized: "PDF 还未放入笔记。请完成当前操作后再试。")
-                    : String(localized: "内容还未放入笔记。请完成当前操作后再试。")
+                    ? String(localized: "PDF 还未放入笔记。请完成当前操作后再试。", table: "Documents")
+                    : String(localized: "内容还未放入笔记。请完成当前操作后再试。", table: "Documents")
             }
             return false
         }
@@ -53,7 +53,7 @@ extension CanvasController {
         }
         if centerNew && existing == nil { block.center(at: boardCenter) }
         if let pages { block = pages.fitted(block) }
-        guard block.valid else { issue = String(localized: "内容超过画板支持的范围"); return }
+        guard block.valid else { issue = String(localized: "内容超过画板支持的范围", table: "Canvas"); return }
         if block.continuousPDF, let current = existing, current.mode == block.mode,
            current.frame == block.frame, current.page != block.page,
            let index = blocks.firstIndex(where: { $0.id == block.id }) {

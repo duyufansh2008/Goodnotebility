@@ -1,6 +1,386 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "等这一笔完成后再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again after the current stroke finishes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等這一筆完成後再試。"
+          }
+        }
+      }
+    },
+    "当前音频操作结束后再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again after the current audio operation finishes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前的音訊操作結束後再試。"
+          }
+        }
+      }
+    },
+    "等当前手势完成后再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again after the current gesture finishes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等目前手勢完成後再試。"
+          }
+        }
+      }
+    },
+    "等当前笔记操作完成后再试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again after the current notebook action finishes."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等目前筆記操作完成後再試。"
+          }
+        }
+      }
+    },
+    "本机空间不足。请保留当前笔记，腾出空间后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is out of space. Keep this notebook open, free up space, then retry."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機空間不足。請保留目前的筆記，騰出空間後重試。"
+          }
+        }
+      }
+    },
+    "目前无法写入这个位置。请保留当前笔记，恢复写入权限后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This location cannot be written to right now. Keep this notebook open and retry when write access is available."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前無法寫入這個位置。請保留目前的筆記，恢復寫入權限後重試。"
+          }
+        }
+      }
+    },
+    "原件已更改，未覆盖原件。请把当前修改另存为副本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original changed and was not overwritten. Save your current edits as a separate copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原件已更改，沒有被覆蓋。請將目前修改另存為副本。"
+          }
+        }
+      }
+    },
+    "修改还没有保存。请不要退出应用，可以重试或另存副本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your edits have not been saved. Keep the app open and retry or save a separate copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改尚未儲存。請不要退出 App，可以重試或另存副本。"
+          }
+        }
+      }
+    },
+    "请先结束正在进行的编辑、手势或录音，再另存副本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish the current edit, gesture, or recording before saving a copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先結束進行中的編輯、手勢或錄音，再另存副本。"
+          }
+        }
+      }
+    },
+    "未能保存副本。请保留当前笔记，不要退出应用。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The copy could not be saved. Keep this notebook and the app open."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能儲存副本。請保留目前的筆記，不要退出 App。"
+          }
+        }
+      }
+    },
+    "本次输入无法完整放在这一页，已保留之前的文字。请分段输入或使用无限画布。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This edit will not fit on the page. Your previous text is unchanged. Split it into smaller sections or use an infinite canvas."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次輸入無法完整放在這一頁，已保留之前的文字。請分段輸入或使用無限畫布。"
+          }
+        }
+      }
+    },
+    "再次点按可调颜色、粗细与手指书写": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap again for color, width, and finger writing options."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次點按可調整顏色、粗幼與手指書寫。"
+          }
+        }
+      }
+    },
+    "选中这支笔": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select this pen."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選取這支筆。"
+          }
+        }
+      }
+    },
+    "表格没有保存。可以先复制当前编辑的内容。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The table wasn’t saved. You can copy your edits from here."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表格未儲存。你可以先複製目前編輯的內容。"
+          }
+        }
+      }
+    },
+    "移动工具栏": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move toolbar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動工具列"
+          }
+        }
+      }
+    },
+    "拖到屏幕边缘，或选择停靠方向": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag to a screen edge or choose a docking position."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖到螢幕邊緣，或選擇停靠方向"
+          }
+        }
+      }
+    },
+    "编辑画布文字": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit canvas text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "編輯畫布文字"
+          }
+        }
+      }
+    },
+    "书写画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing canvas"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書寫畫板"
+          }
+        }
+      }
+    },
+    "内容超过画板支持的范围": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The content exceeds this board’s limits."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "內容超出畫板支援的範圍"
+          }
+        }
+      }
+    },
+    "无法保存超出限制的对象": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This object exceeds the size limit and can’t be saved."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "物件超出限制，無法儲存"
+          }
+        }
+      }
+    },
+    "直尺已打开": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ruler on"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直尺已打開"
+          }
+        }
+      }
+    },
+    "直尺已关闭": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ruler off"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直尺已關閉"
+          }
+        }
+      }
+    },
+    "页数或对象数量超过上限。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page or object limit exceeded."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "頁數或物件數量超過上限。"
+          }
+        }
+      }
+    },
     "页面操作未完成，请确认当前页后重试。": {
       "extractionState": "manual",
       "localizations": {
