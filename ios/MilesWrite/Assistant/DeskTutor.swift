@@ -5,6 +5,7 @@ import PencilKit
 @MainActor @Observable
 final class DeskTutorState {
     var visible = false
+    var pdfDeskVisit = UUID()
     var collapsed = false
     var auto = false
     @ObservationIgnored var namingTask: Task<Void, Never>?
@@ -76,7 +77,10 @@ extension WritingDesk {
                                   }
                                   return TutorStudySurface(canvas: library.canvasID, pageID: nil, paper: nil)
                               },
-                              summoned: tutorUI.auto, close: { tutorUI.visible = false },
+                              summoned: tutorUI.auto, close: {
+                                  tutorUI.pdfDeskVisit = UUID()
+                                  tutorUI.visible = false
+                              },
                               search: { openSearchForInspection() },
                               locate: { id, page, seconds in
                                   guard let block = board.allBlocks.first(where: { $0.id == id }) else { return }
@@ -94,7 +98,10 @@ extension WritingDesk {
                               }, openGraph: { launch in
                                   tutorUI.visible = false
                                   graphLaunch = launch
-                              }, controller: board, collapse: { collapseTutor() },
+                              }, controller: board, pdfDeskOwner: {
+                                  guard tutorUI.visible, !tutorUI.collapsed, let generation = inlineSheetOwnerGeneration else { return nil }
+                                  return TutorPDFQuestion.DeskOwner(generation: generation, visit: tutorUI.pdfDeskVisit)
+                              }, collapse: { collapseTutor() },
                               expand: layout.work.width >= 720 ? { tutorWide.toggle() } : nil,
                               expanded: tutorWide, minimized:tutorUI.collapsed,
                               reportIdle: { scope in tutorUI.idleAt = scope })

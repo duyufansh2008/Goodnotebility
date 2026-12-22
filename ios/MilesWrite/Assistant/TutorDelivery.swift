@@ -17,6 +17,50 @@ struct TutorLookupIntent: Equatable {
     var permit: TutorPermissions.WebPermit? = nil
 }
 
+// The user has reviewed exactly this rendered leaf. This value is retained only by the live
+// composer or its local routed retry, never by a plain draft, history persistence or a provider.
+struct TutorPDFQuestion: Equatable {
+    struct DeskOwner: Equatable {
+        let generation: UInt64
+        let visit: UUID
+
+        static func newVisit(succeeded: Bool, leavesDesk: Bool) -> UUID? {
+            succeeded && leavesDesk ? UUID() : nil
+        }
+    }
+
+    struct Scope: Equatable {
+        let identity: TutorSendPlan.Identity
+        let canvas: String
+        let directory: URL
+        let visit: UUID
+        let deskVisit: UUID
+
+        var permitsCustomProvider: Bool {
+            if case .relay = identity.target { return true }
+            return false
+        }
+    }
+
+    struct Visit {
+        private(set) var id = UUID()
+        private(set) var visible = false
+
+        mutating func observe(_ current: Bool) {
+            guard visible != current else { return }
+            visible = current
+            id = UUID()
+        }
+    }
+
+    let scope: Scope
+    let preview: TutorSources.PDFLeafPreview
+
+    func isCurrent(_ currentScope: Scope?, blocks: [BoardBlock]) -> Bool {
+        scope.permitsCustomProvider && currentScope == scope && preview.leaf.isCurrent(in: blocks)
+    }
+}
+
 struct TutorInput: Identifiable, Equatable {
     let id = UUID()
     let text: String
@@ -26,7 +70,20 @@ struct TutorInput: Identifiable, Equatable {
     var publicLookup: TutorLookupIntent? = nil
     var frozenPlan: TutorSendPlan? = nil
     var forbidsWebSearch = false
-    var keepsRetryMode: Bool { publicLookup != nil || forbidsWebSearch }
+    var pdfQuestion: TutorPDFQuestion? = nil
+    var keepsRetryMode: Bool { publicLookup != nil || forbidsWebSearch || pdfQuestion != nil }
+
+    func forPDFQuestion(_ question: TutorPDFQuestion) -> Self {
+        var input = self
+        input.pdfQuestion = question
+        input.publicLookup = nil
+        input.frozenPlan = nil
+        input.previousAnswer = ""
+        input.forbidsWebSearch = true
+        input.name = question.preview.leaf.caption
+        input.pages = []
+        return input
+    }
     var isEmpty: Bool { text.tutorTrim.isEmpty && pages.isEmpty }
     var question: String { text.tutorTrim.isEmpty ? String(localized: "请总结附件内容") : text.tutorTrim }
 
@@ -263,6 +320,8 @@ struct TutorDelivery {
     private(set) var pending: TutorInput?
     var retry: TutorInput?
 
+    func activePDF(staged: TutorPDFQuestion?) -> TutorPDFQuestion? { pending?.pdfQuestion ?? staged }
+
     mutating func begin(_ input: TutorInput) -> Bool {
         guard !input.isEmpty, pending == nil else { return false }
         pending = input
@@ -302,8 +361,9 @@ enum TutorDraftCache {
     static func put(_ draft: TutorInput?, boardID: String, routedRetry: TutorInput? = nil) {
         drafts.removeAll { $0.0 == boardID }
         let draft = draft.flatMap { $0.isEmpty ? nil : $0 }
-        let composer = draft?.publicLookup == nil ? draft : nil
-        let retry = routedRetry ?? (draft?.publicLookup != nil ? draft : nil)
+        let requiresRoute = draft?.publicLookup != nil || draft?.pdfQuestion != nil
+        let composer = requiresRoute ? nil : draft
+        let retry = routedRetry ?? (requiresRoute ? draft : nil)
         guard composer != nil || retry != nil else { return }
         drafts.insert((boardID, Entry(draft: composer, routedRetry: retry)), at: 0)
         if drafts.count > 4 { drafts.removeLast() }

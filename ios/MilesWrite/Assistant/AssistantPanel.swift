@@ -45,6 +45,7 @@ struct AssistantPanel: View {
     var openQuestions: (() -> Void)? = nil
     var openGraph: ((GraphLaunch) -> Void)? = nil
     var controller: CanvasController? = nil
+    var pdfDeskOwner: @MainActor () -> TutorPDFQuestion.DeskOwner? = { nil }
     var collapse: (() -> Void)? = nil
     var expand: (() -> Void)? = nil
     var expanded = false
@@ -108,6 +109,9 @@ struct AssistantPanel: View {
         let generation: UInt64
     }
     @State private var handout: HandoutDraft?
+    @State private var pdfReview: TutorPDFReviewEntry?
+    @State private var pdfQuestion: TutorPDFQuestion?
+    @State private var pdfVisit = TutorPDFQuestion.Visit()
     @State private var textOnly = false
     @State private var relayEnabled = false
     @State private var sendAccess = TutorSendPlan.Access()
@@ -125,6 +129,10 @@ struct AssistantPanel: View {
     @State private var studySession: TutorStudySession?
     @State private var offline = false
     @AppStorage("semanticSearch") private var semanticSearch = false
+
+    private var activePDFQuestion: TutorPDFQuestion? { request.pending?.pdfQuestion ?? pdfQuestion }
+    private var pdfQuestionPending: Bool { request.pending?.pdfQuestion != nil }
+    private var canChangeConversation: Bool { activePDFQuestion == nil && pdfReview == nil }
 
     private var collapsedIdleScope: TutorCanvasShortcutScope? {
         // Don't scan input, transcripts or the canvas while the panel is expanded.
@@ -156,7 +164,8 @@ struct AssistantPanel: View {
                 .fileImporter(isPresented: $picker.picking, allowedContentTypes: [.pdf, .image, .plainText, .commaSeparatedText,
                     UTType(filenameExtension: "xlsx") ?? .data, UTType(filenameExtension: "docx") ?? .data,
                     UTType(filenameExtension: "pptx") ?? .data]) { [owner = attachments] result in
-                    guard owner.consumeFile(attachments, in: activeScope) else { return }
+                    guard owner.consumeFile(attachments, in: activeScope),
+                          activePDFQuestion == nil, pdfReview == nil else { return }
                     switch result {
                     case .success(let url): attach(url, to: owner)
                     case .failure(let error): errorText = error.localizedDescription
@@ -175,8 +184,30 @@ struct AssistantPanel: View {
                 .sheet(isPresented: $attachments.showingPages) {
                     TutorAttachmentReview(attachments: attachments)
                 }
+                .sheet(item: $pdfReview) { entry in
+                    TutorPDFLeafReview(entry: entry, current: { pdfQuestionScope() },
+                                       blocks: blocks) { preview in
+                        let question = TutorPDFQuestion(scope: entry.scope, preview: preview)
+                        guard pdfReview?.id == entry.id, activePDFQuestion == nil, conversations.ticket == nil, !showCapture,
+                              let scope = activeScope, !attachments.picking, !attachments.showingPages,
+                              attachments.photo == nil, attachments.pages.isEmpty, attachments.item == nil, focus == nil, !explicitWeb,
+                              question.isCurrent(pdfQuestionScope(), blocks: blocks()) else {
+                            errorText = String(localized: "选中的 PDF 或问答范围已改变，请重新选页。", table: "TutorSinglePDF")
+                            return
+                        }
+                        // A dismissed file picker may still owe its callback. Retire its composer
+                        // before this page is adopted, so the old result cannot enter a later draft.
+                        attachments = TutorAttachments(scope: scope)
+                        pdfQuestion = question
+                    }
+                }
                 .onChange(of: picker.photo) { [owner = attachments] _, item in
-                    if let item, owner.isCurrent(attachments, in: activeScope) { attachPhoto(item, to: owner) }
+                    guard let item, owner.isCurrent(attachments, in: activeScope) else { return }
+                    guard activePDFQuestion == nil, pdfReview == nil else {
+                        if owner.photo == item { owner.photo = nil }
+                        return
+                    }
+                    attachPhoto(item, to: owner)
                 }
         }
         .deskGlass(radius: 26)
@@ -200,6 +231,10 @@ struct AssistantPanel: View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
             copyReceipt = nil
             dictation.cancel()
+            suspendScopedPDFQuestion()
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            suspendScopedPDFQuestion()
         }
         .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)) { _ in dictation.cancel() }
         .onChange(of:focus?.id) { _,_ in
@@ -212,7 +247,9 @@ struct AssistantPanel: View {
         .sheet(isPresented:$styleSheet) {
             TutorStyle(key:boardID,selection:focus?.ink,style:course) { course = $0 }
         }
-        .sheet(isPresented: $showCapture) { captureSheet }
+        .sheet(isPresented: $showCapture) {
+            if activePDFQuestion == nil && pdfReview == nil { captureSheet }
+        }
         .sheet(item: $practiceSheet) { page in
             TutorMistakeBook(page: page, library: library, account: account, locate: locateSearch, compose: { message = $0 })
         }
@@ -295,12 +332,17 @@ struct AssistantPanel: View {
         .onChange(of: library.workspace) { _, _ in studySession = nil }
         .onChange(of: account.workspaceLocked) { _, locked in
             if locked {
+                observePDFDesk(false)
                 studySession = nil
                 conversations.dismiss()
             }
         }
         .onChange(of: account.generation) { _, _ in
             studySession = nil
+            pdfReview = nil
+            pdfQuestion = nil
+            pdfVisit.observe(false)
+            pdfVisit.observe(pdfDeskOwner()?.generation == account.generation && !minimized)
             cancel()
             explicitWeb = false
             contextRequested = false
@@ -320,7 +362,16 @@ struct AssistantPanel: View {
         .onChange(of: inspect) { _, enabled in
             if !enabled && request.pending != nil { cancel() }
         }
-        .onDisappear { leaveConversation() }
+        .onChange(of: pdfDeskOwner(), initial: true) { old, owner in
+            if old != owner { observePDFDesk(false) }
+            observePDFDesk(owner?.generation == account.generation && !minimized)
+        }
+        .onDisappear {
+            leaveConversation()
+            pdfVisit.observe(false)
+            pdfReview = nil
+            pdfQuestion = nil
+        }
     }
 
     private func loadConversation() {
@@ -328,6 +379,9 @@ struct AssistantPanel: View {
         studySession = nil
         ready = false
         cancel()
+        pdfReview = nil
+        pdfQuestion = nil
+        pdfVisit.observe(pdfDeskOwner()?.generation == account.generation && !minimized)
         resetTools()
         errorText = ""
         edit = nil
@@ -388,6 +442,12 @@ struct AssistantPanel: View {
             let composer = TutorInput(text: message, name: attachments.name, pages: attachments.pages)
             let draft = contextRequested ? composer.withoutWebSearch() : composer
             let routedRetry: TutorInput? = request.retry?.keepsRetryMode == true ? request.retry : nil
+            if let pdf = pdfQuestion {
+                // Never restore a question intended for one PDF leaf as an ordinary draft.
+                let isolated = TutorInput(text: message).forPDFQuestion(pdf)
+                TutorDraftCache.put(nil, boardID: draftID, routedRetry: isolated.isEmpty ? routedRetry : isolated)
+                return
+            }
             let canSearch = draft.canStartWebLookup(privateContextRequested: contextRequested)
             let notYetSent: TutorLookupIntent? = canSearch && (explicitWeb || TutorWeb.command(draft.text) != nil) &&
                 !draft.isEmpty ? lookupIntent(query: TutorWeb.command(draft.text) ?? draft.question, forced: true) : nil
@@ -434,11 +494,13 @@ struct AssistantPanel: View {
     }
 
     private func openCapture() {
+        guard activePDFQuestion == nil, pdfReview == nil else { return }
         if !pinScreenshot || canvasCapture == nil { refreshCapture() }
         showCapture = true
     }
 
     private func refreshCapture() {
+        guard activePDFQuestion == nil, pdfReview == nil else { return }
         guard provider != .apple else { canvasCapture = nil; return }
         canvasCapture = TutorCanvasCapture(focus: focus, blocks: blocks, viewport: viewport,
                                            snapshot: snapshot, inkContext: inkContext, board: { controller?.scene })
@@ -507,6 +569,7 @@ struct AssistantPanel: View {
                 }
                 Section {
                     Button("联网查公开资料（仅发送查询）", systemImage: "globe") {
+                        guard activePDFQuestion == nil, pdfReview == nil else { return }
                         contextRequested = false
                         explicitWeb = true
                         showCapture = false
@@ -631,26 +694,32 @@ struct AssistantPanel: View {
         let displaysPicture = plan.fields.contains(.picture)
         let isTextScope = !displaysPicture && plan.fields.intersection([.history, .memory, .attachments]).isEmpty
         return HStack(spacing:2) {
-            Button(action: openCapture) {
-                HStack(spacing:6) {
-                    if displaysPicture {
-                        if let preview = canvasCapture?.image ?? focus?.selectionImage {
-                            Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
-                                .clipShape(RoundedRectangle(cornerRadius:6)).accessibilityHidden(true)
-                        } else {
-                            Image(systemName: "viewfinder").frame(width: 28, height: 28).accessibilityHidden(true)
+            if activePDFQuestion != nil {
+                Text("只问一页 PDF", tableName: "TutorSinglePDF").font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("chat-pdf-scope-summary")
+            } else {
+                Button(action: openCapture) {
+                    HStack(spacing:6) {
+                        if displaysPicture {
+                            if let preview = preview ?? focus?.selectionImage {
+                                Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
+                                    .clipShape(RoundedRectangle(cornerRadius:6)).accessibilityHidden(true)
+                            } else {
+                                Image(systemName: "viewfinder").frame(width: 28, height: 28).accessibilityHidden(true)
+                            }
                         }
+                        Text(LocalizedStringKey(isTextScope && !plan.isBlocked ? "仅文字" : !displaysPicture ? "本次提问" : focus == nil ? "本次画面" : "圈选笔迹"))
+                            .font(.subheadline.weight(.medium)).lineLimit(1)
                     }
-                    Text(LocalizedStringKey(isTextScope && !plan.isBlocked ? "仅文字" : !displaysPicture ? "本次提问" : focus == nil ? "本次画面" : "圈选笔迹"))
-                        .font(.subheadline.weight(.medium)).lineLimit(1)
+                    .frame(minHeight:44).contentShape(Rectangle())
                 }
-                .frame(minHeight:44).contentShape(Rectangle())
+                .buttonStyle(.plain).disabled(request.isRunning || !ready)
+                .accessibilityHint(Text("查看或调整本次提问的资料范围", tableName: "Assistant"))
+                .accessibilityIdentifier("chat-scope-summary")
             }
-            .buttonStyle(.plain).disabled(request.isRunning || !ready)
-            .accessibilityHint(Text("查看或调整本次提问的资料范围", tableName: "Assistant"))
-            .accessibilityIdentifier("chat-scope-summary")
             Spacer(minLength:0)
-            historyMenu.disabled(request.isRunning || !ready)
+            historyMenu.disabled(!canChangeConversation || request.isRunning || !ready)
             if let expand {
                 Button(action:expand) {
                     Image(systemName:expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
@@ -776,7 +845,7 @@ struct AssistantPanel: View {
     }
 
     private var historyScope: TutorHistoryTicket.Scope? {
-        request.isRunning ? nil : activeScope
+        canChangeConversation && !request.isRunning ? activeScope : nil
     }
 
     private var activeScope: TutorHistoryTicket.Scope? {
@@ -788,6 +857,7 @@ struct AssistantPanel: View {
     }
 
     private func select(_ item: TutorThread) {
+        guard canChangeConversation else { return }
         copyReceipt = nil
         clearPreview()
         receipt = nil
@@ -810,7 +880,7 @@ struct AssistantPanel: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    if thread.turns.isEmpty && !request.isRunning && request.retry == nil {
+                    if activePDFQuestion == nil && thread.turns.isEmpty && !request.isRunning && request.retry == nil {
                         if !appleSelected {
                             Button {
                                 send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")), canvasRequest: true)
@@ -862,6 +932,7 @@ struct AssistantPanel: View {
                             .disabled(request.isRunning)
                     }
                     TutorReplyFeedback(request: request, copiedTurn: copyReceipt?.turnID, canCopy: canCopyRetryQuestion,
+                        canRetry: { input in input.pdfQuestion.map { $0.isCurrent(pdfQuestionScope(), blocks: blocks()) } ?? true },
                         copied: { copyReceipt = CopyReceipt(turnID: $0) },
                         resend: { send(input: $0) }, discarded: { errorText = "" })
                     if let edit {
@@ -1079,8 +1150,8 @@ struct AssistantPanel: View {
 
     private func canCopyRetryQuestion(_ input: TutorInput) -> Bool {
         guard ready, !account.workspaceLocked, !input.text.tutorTrim.isEmpty,
-              let frozen = input.frozenPlan else { return false }
-        return frozen.identity.permitsLocalQuestionRecovery(in: sendIdentity(sendAccess.target))
+              let owner = input.pdfQuestion?.scope.identity ?? input.frozenPlan?.identity else { return false }
+        return owner.permitsLocalQuestionRecovery(in: sendIdentity(sendAccess.target))
     }
 
     private func sendIdentity(_ target: TutorSendPlan.Target) -> TutorSendPlan.Identity {
@@ -1129,7 +1200,10 @@ struct AssistantPanel: View {
     private func composer(_ draft: TutorInput, plan: TutorSendPlan) -> some View {
         @Bindable var picker = attachments
         return VStack(alignment: .leading, spacing: 8) {
-            if appleSelected {
+            if activePDFQuestion != nil {
+                // The separate leaf receipt below is the only send scope in this mode.
+                EmptyView()
+            } else if appleSelected {
                 Button(action: openCapture) {
                     Label(LocalizedStringKey(plan.lookup != nil ? "Apple 本机 · 可通过 miles.bar 查询公开资料，仅发送这次输入的文字。" : "Apple 本机 · 只处理文字，不外发"), systemImage: "iphone")
                         .font(.caption).foregroundStyle(.secondary)
@@ -1147,6 +1221,29 @@ struct AssistantPanel: View {
                 }.buttonStyle(.plain).disabled(request.isRunning)
                  .accessibilityHint(Text("查看或调整本次提问的资料范围", tableName: "Assistant"))
             }
+            if let pdf = activePDFQuestion {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: pdf.preview.leaf.caption).font(.caption.weight(.semibold))
+                    Text("只发送问题和这一页 PDF，不会写入试卷。", tableName: "TutorSinglePDF").font(.caption)
+                    if case .relay(_, let endpoint) = pdf.scope.identity.target {
+                        Text("本页将发送给：\(endpoint.absoluteString)", tableName: "TutorSinglePDF").font(.caption)
+                    }
+                    if pdfQuestion != nil && !request.isRunning {
+                        Button {
+                            // Dropping this route must not turn its unsent private question into an ordinary one.
+                            let isolated = TutorInput(text: message).forPDFQuestion(pdf)
+                            if !isolated.isEmpty { request.restoreRetry(isolated); message = "" }
+                            pdfQuestion = nil
+                        } label: { Text("移除单页 PDF", tableName: "TutorSinglePDF") }
+                        .font(.caption)
+                    }
+                }.foregroundStyle(.secondary).accessibilityIdentifier("chat-pdf-scope")
+
+            } else if controller != nil && attachments.pages.isEmpty && attachments.item == nil && focus == nil {
+                Button(action: openPDFQuestion) {
+                    Label { Text("只问一页 PDF", tableName: "TutorSinglePDF") } icon: { Image(systemName: "doc.text.magnifyingglass") }
+                }.font(.caption).disabled(request.isRunning || request.retry != nil || dictation.active || textOnly)
+            }
             if !attachments.pages.isEmpty {
                 HStack {
                     Button { attachments.showingPages = true } label: {
@@ -1157,23 +1254,25 @@ struct AssistantPanel: View {
                         .accessibilityLabel(Text("移除附件", tableName: "Assistant"))
                 }.disabled(request.isRunning)
             }
-            if let lookup = plan.lookup {
-                VStack(alignment: .leading, spacing: 2) {
-                    if lookup.permit?.originalAuthorized == true {
-                        Text("只使用本次问题原文搜索，不附带画面、附件或历史。", tableName: "Assistant")
-                    } else {
-                        Text("公开检索词：\(lookup.query)")
-                    }
-                    if explicitWeb { Button("取消") { explicitWeb = false } }
-                }.font(.caption).foregroundStyle(.secondary)
-            } else if case .blocked(let reason) = plan.mode {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: blockedSend(reason))
-                        .accessibilityIdentifier("chat-blocked-preview")
-                    if explicitWeb { Button("取消") { explicitWeb = false } }
-                }.font(.caption).foregroundStyle(.secondary)
-            } else if !contextRequested && TutorPublicTopic.asksForSources(message) {
-                Text("本次不搜索网页，实时信息无法核实。", tableName: "Assistant").font(.caption).foregroundStyle(.secondary)
+            if activePDFQuestion == nil {
+                if let lookup = plan.lookup {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if lookup.permit?.originalAuthorized == true {
+                            Text("只使用本次问题原文搜索，不附带画面、附件或历史。", tableName: "Assistant")
+                        } else {
+                            Text("公开检索词：\(lookup.query)")
+                        }
+                        if explicitWeb { Button("取消") { explicitWeb = false } }
+                    }.font(.caption).foregroundStyle(.secondary)
+                } else if case .blocked(let reason) = plan.mode {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: blockedSend(reason))
+                            .accessibilityIdentifier("chat-blocked-preview")
+                        if explicitWeb { Button("取消") { explicitWeb = false } }
+                    }.font(.caption).foregroundStyle(.secondary)
+                } else if !contextRequested && TutorPublicTopic.asksForSources(message) {
+                    Text("本次不搜索网页，实时信息无法核实。", tableName: "Assistant").font(.caption).foregroundStyle(.secondary)
+                }
             }
             if dictation.active {
                 HStack {
@@ -1186,15 +1285,25 @@ struct AssistantPanel: View {
                 }
             }
             HStack(alignment: .bottom) {
-                Menu {
-                    Button("选择附件", systemImage: "folder") { picker.pickFile(in: activeScope) }
-                    PhotosPicker(selection: $picker.photo, matching: .images) { Label("从照片选择", systemImage: "photo") }
-                        .id(ObjectIdentifier(picker))
-                    Button("粘贴图片或 PDF", systemImage: "doc.on.clipboard") { paste() }
-                } label: { Image(systemName: "paperclip").frame(width: 40, height: 44) }
-                .accessibilityLabel("选择附件").disabled(request.isRunning || textOnly || appleSelected)
-                TextField(LocalizedStringKey(appleSelected || explicitWeb || plan.lookup != nil ? "输入文字问题" : textOnly ? "输入问题" :
-                    focus == nil ? "询问笔记或输入问题" : "询问圈选内容"), text: $message, axis: .vertical)
+                if activePDFQuestion == nil {
+                    Menu {
+                        Button("选择附件", systemImage: "folder") { picker.pickFile(in: activeScope) }
+                        PhotosPicker(selection: $picker.photo, matching: .images) { Label("从照片选择", systemImage: "photo") }
+                            .id(ObjectIdentifier(picker))
+                        Button("粘贴图片或 PDF", systemImage: "doc.on.clipboard") { paste() }
+                    } label: { Image(systemName: "paperclip").frame(width: 40, height: 44) }
+                    .accessibilityLabel("选择附件").disabled(request.isRunning || textOnly || appleSelected)
+                }
+                TextField(text: Binding(get: { message }, set: {
+                    if !pdfQuestionPending { message = $0 }
+                }), prompt: nil, axis: .vertical) {
+                    if activePDFQuestion != nil { Text("输入这一页的问题", tableName: "TutorSinglePDF") }
+                    else {
+                        Text(LocalizedStringKey(appleSelected || explicitWeb || plan.lookup != nil ? "输入文字问题" : textOnly ? "输入问题" :
+                            focus == nil ? "询问笔记或输入问题" : "询问圈选内容"))
+                    }
+                }
+                    .disabled(pdfQuestionPending)
                     .lineLimit(1...5).padding(10).background(.background, in: RoundedRectangle(cornerRadius: 18))
                     .accessibilityIdentifier("chat-input")
                     .onChange(of: message) { _, value in
@@ -1219,7 +1328,11 @@ struct AssistantPanel: View {
                     Button { cancel() } label: { Image(systemName: "stop.circle.fill").font(.title).frame(width: 40, height: 44) }
                         .accessibilityLabel("停止").accessibilityIdentifier("chat-stop")
                 } else {
-                    Button { send(input: draft, displayed: plan) } label: { Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 40, height: 44) }
+                    Button {
+                        if let pdf = pdfQuestion {
+                            sendPDFQuestion(TutorInput(text: message).forPDFQuestion(pdf), fromComposer: true)
+                        } else { send(input: draft, displayed: plan) }
+                    } label: { Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 40, height: 44) }
                         .accessibilityLabel("发送").accessibilityIdentifier("chat-send").disabled(dictation.active || !ready || (message.tutorTrim.isEmpty && attachments.pages.isEmpty))
                 }
             }
@@ -1236,6 +1349,7 @@ struct AssistantPanel: View {
     }
 
     private func paste() {
+        guard activePDFQuestion == nil, pdfReview == nil else { return }
         do {
             try attachments.paste(question: message)
             errorText = ""
@@ -1243,6 +1357,7 @@ struct AssistantPanel: View {
     }
 
     private func attachPhoto(_ item: PhotosPickerItem, to owner: TutorAttachments) {
+        guard activePDFQuestion == nil, pdfReview == nil else { return }
         start("准备附件") {
             defer { if !Task.isCancelled, owner.photo == item { owner.photo = nil } }
             let payload = try await item.loadTransferable(type: Data.self)
@@ -1255,6 +1370,7 @@ struct AssistantPanel: View {
     }
 
     private func attach(_ url: URL, to owner: TutorAttachments) {
+        guard activePDFQuestion == nil, pdfReview == nil else { return }
         start("准备附件") {
             let item = try await Documents.load(url)
             try Task.checkCancellation()
@@ -1314,6 +1430,11 @@ struct AssistantPanel: View {
 
     private func send(input: TutorInput? = nil, canvasRequest: Bool = false, displayed: TutorSendPlan? = nil) {
         guard !dictation.active, !account.workspaceLocked else { return }
+        if let input, input.pdfQuestion != nil {
+            sendPDFQuestion(input, fromComposer: false)
+            return
+        }
+        guard activePDFQuestion == nil, pdfReview == nil else { return }
         let fromComposer = displayed != nil || input == nil
         let outgoing = input ?? composerInput
         let currentDraft = composerInput
@@ -1340,6 +1461,115 @@ struct AssistantPanel: View {
             sendApple(outgoing, canvas: canvasRequest, fromComposer: fromComposer, proposal: nil, plan: sendPlan)
         case .ordinary:
             sendCustom(outgoing, fromComposer: fromComposer, plan: sendPlan)
+        }
+    }
+
+    private func pdfQuestionScope() -> TutorPDFQuestion.Scope? {
+        guard hasActiveBoard, library.workspaceIsReadable,
+              UIApplication.shared.isProtectedDataAvailable, pdfVisit.visible, !minimized, !textOnly,
+              let owner = pdfDeskOwner(), owner.generation == account.generation, controller?.ready == true,
+              controller?.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+              !library.current.archived else { return nil }
+        let scope = TutorPDFQuestion.Scope(identity: sendIdentity(readSendAccess().target),
+                                           canvas: library.canvasID, directory: library.current.directory,
+                                           visit: pdfVisit.id, deskVisit: owner.visit)
+        return scope.permitsCustomProvider ? scope : nil
+    }
+
+    private func observePDFDesk(_ active: Bool) {
+        pdfVisit.observe(active)
+        guard !active else { return }
+        pdfReview = nil
+        if request.pending?.pdfQuestion != nil { cancel() }
+        if let pdf = pdfQuestion {
+            if !message.tutorTrim.isEmpty {
+                request.restoreRetry(TutorInput(text: message).forPDFQuestion(pdf))
+                message = ""
+            }
+            pdfQuestion = nil
+        }
+    }
+
+    private func suspendScopedPDFQuestion() {
+        guard pdfReview != nil || activePDFQuestion != nil else { return }
+        observePDFDesk(false)
+    }
+
+    private func openPDFQuestion() {
+        guard !request.isRunning, activePDFQuestion == nil, pdfReview == nil, conversations.ticket == nil, request.retry == nil,
+              !dictation.active, !textOnly, !showCapture, !attachments.picking, attachments.photo == nil, !attachments.showingPages,
+              focus == nil, attachments.item == nil, attachments.pages.isEmpty, edit == nil, !explicitWeb else { return }
+        // An explicit new selection is the only path that may resume after local protection loss.
+        observePDFDesk(pdfDeskOwner()?.generation == account.generation && !minimized)
+        guard let scope = pdfQuestionScope() else {
+            errorText = String(localized: "单页 PDF 问答目前只支持已配置的自定义图像模型。", table: "TutorSinglePDF")
+            return
+        }
+        let items = blocks().filter { $0.kind == .pdf }
+        let counts = Dictionary(grouping: items, by: \.id)
+        let unique = items.filter { counts[$0.id]?.count == 1 }
+        guard !unique.isEmpty else {
+            errorText = String(localized: "本画板没有可选择的 PDF。", table: "TutorSinglePDF")
+            return
+        }
+        pdfReview = TutorPDFReviewEntry(scope: scope, files: unique)
+    }
+
+    private func sendPDFQuestion(_ input: TutorInput, fromComposer: Bool) {
+        guard !request.isRunning, !dictation.active, let pinned = input.pdfQuestion,
+              !input.text.tutorTrim.isEmpty, edit == nil, pdfReview == nil, !showCapture, !attachments.picking,
+              attachments.photo == nil, !attachments.showingPages, focus == nil, attachments.item == nil, attachments.pages.isEmpty, !explicitWeb,
+              (fromComposer ? pdfQuestion == pinned : request.retry?.id == input.id) else { return }
+        guard pinned.isCurrent(pdfQuestionScope(), blocks: blocks()) else {
+            errorText = String(localized: "选中的 PDF 或问答范围已改变，请重新选页。", table: "TutorSinglePDF")
+            return
+        }
+        let route: TutorRoute
+        let profile: TutorProfile
+        do {
+            route = try TutorRoute(account: account)
+            guard let receiver = route.personal,
+                  pinned.scope.identity.target == .relay(receiver.id, receiver.base),
+                  pinned.scope.identity.scope == route.scope, pinned.scope.identity.generation == route.generation else {
+                throw CloudFailure.identity
+            }
+            profile = receiver
+        } catch {
+            errorText = error.localizedDescription
+            return
+        }
+        guard request.begin(input) else { return }
+        if fromComposer { message = ""; pdfQuestion = nil }
+        start("正在查看资料") {
+            guard let ownTask = request.id else { throw CancellationError() }
+            let validate: @MainActor () throws -> Void = {
+                try Task.checkCancellation()
+                guard request.id == ownTask, request.pending?.id == input.id, edit == nil,
+                      pinned.isCurrent(pdfQuestionScope(), blocks: blocks()) else { throw CloudFailure.identity }
+                try route.check(account)
+            }
+            try validate()
+            let body = try pinned.preview.body(question: input.question, language: Tutor.language)
+            let authorized = try await route.approve(body, naming: false, account: account, currentSource: validate)
+            let verify: @MainActor () throws -> Void = {
+                try validate()
+                try authorized()
+            }
+            try verify()
+            let response = try await TutorProvider.respond(profile, naming: false, body: body,
+                                                          verify: verify, update: { _ in })
+            try verify()
+            // No catalog refs were sent on this route; untrusted model citation tokens cannot name a local source.
+            let answer = response.answer.replacingOccurrences(of: #"\[\[cite:[0-9]+:[0-9]+\]\]"#,
+                                                              with: "", options: .regularExpression).tutorTrim
+            guard response.proposal == nil, !answer.isEmpty, answer.utf16.count <= 64_000 else { throw TutorError() }
+            let leaf = pinned.preview.leaf
+            // The one shipped leaf is provenance, not a promise of a model inline citation.
+            let origin = TutorReference(blockID: leaf.document.id, page: leaf.page - 1,
+                                        label: String(localized: "本次发送的页面 · \(leaf.caption)", table: "TutorSinglePDF"))
+            let turn = TutorTurn(id: input.id, question: input.question, answer: answer, sources: [], output: nil,
+                                 references: [origin], providerID: "pdf-leaf:" + route.providerID, excludeFromPractice: true)
+            finish(turn)
         }
     }
 
@@ -1852,5 +2082,110 @@ struct AssistantPanel: View {
                 break
             }
         }
+    }
+}
+
+private struct TutorPDFReviewEntry: Identifiable {
+    let id = UUID()
+    let scope: TutorPDFQuestion.Scope
+    let files: [BoardBlock]
+}
+
+@MainActor private struct TutorPDFLeafReview: View {
+    let entry: TutorPDFReviewEntry
+    let current: () -> TutorPDFQuestion.Scope?
+    let blocks: () -> [BoardBlock]
+    let use: (TutorSources.PDFLeafPreview) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: String?
+    @State private var page = 1
+    @State private var error = ""
+    @State private var preview: TutorSources.PDFLeafPreview?
+    @State private var loading: Review?
+    private struct Review: Identifiable {
+        let id = UUID()
+        let leaf: TutorSources.PDFLeaf
+    }
+
+    private var file: BoardBlock? { entry.files.first { $0.id == selected } }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("只发送问题和这一页 PDF，不会写入试卷。", tableName: "TutorSinglePDF")
+                    if case .relay(_, let endpoint) = entry.scope.identity.target {
+                        Text("本页将发送给：\(endpoint.absoluteString)", tableName: "TutorSinglePDF").font(.caption)
+                    }
+                    Picker(selection: Binding(get: { selected }, set: { next in
+                        selected = next
+                        page = 1
+                        resetReview()
+                    })) {
+                        Text("选择画板上的 PDF", tableName: "TutorSinglePDF").tag(String?.none)
+                        ForEach(Array(entry.files.enumerated()), id: \.element.id) { index, item in
+                            Text(verbatim: String(index + 1) + " · " + TutorSources.displayName(item)).tag(Optional(item.id))
+                        }
+                    } label: { Text("画板 PDF 文件", tableName: "TutorSinglePDF") }
+                    .accessibilityIdentifier("chat-pdf-file")
+                    if let file {
+                        Stepper(value: Binding(get: { page }, set: { next in
+                            page = next
+                            resetReview()
+                        }), in: 1...max(1, Documents.pageCount(file))) {
+                            Text("PDF 第 \(page) 页", tableName: "TutorSinglePDF")
+                        }.accessibilityIdentifier("chat-pdf-page")
+                        Button {
+                            error = ""
+                            preview = nil
+                            loading = Review(leaf: TutorSources.PDFLeaf(document: file, page: page))
+                        } label: { Text("预览此页", tableName: "TutorSinglePDF") }
+                        .disabled(loading != nil).accessibilityIdentifier("chat-pdf-preview")
+                    }
+                    if loading != nil {
+                        ProgressView { Text("正在准备单页 PDF 预览", tableName: "TutorSinglePDF") }
+                    }
+                    if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red) }
+                    if let preview, let comma = preview.image.firstIndex(of: ","),
+                       let bytes = Data(base64Encoded: String(preview.image[preview.image.index(after: comma)...])),
+                       let image = UIImage(data: bytes) {
+                        Text(verbatim: preview.leaf.caption).font(.headline)
+                        Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(Text(verbatim: preview.leaf.caption))
+                        Button {
+                            guard stillCurrent(preview.leaf) else {
+                                error = String(localized: "选中的 PDF 或问答范围已改变，请重新选页。", table: "TutorSinglePDF")
+                                return
+                            }
+                            use(preview)
+                            dismiss()
+                        } label: { Text("使用此页", tableName: "TutorSinglePDF") }
+                        .accessibilityIdentifier("chat-pdf-use")
+                    }
+                }.padding()
+            }
+            .navigationTitle(Text("只问一页 PDF", tableName: "TutorSinglePDF")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }
+        .task(id: loading?.id) {
+            guard let request = loading else { return }
+            defer { if loading?.id == request.id { loading = nil } }
+            do {
+                let exact = try await TutorSources.PDFLeafPreview.prepare(request.leaf) {
+                    loading?.id == request.id && stillCurrent(request.leaf)
+                }
+                guard loading?.id == request.id, !Task.isCancelled else { return }
+                preview = exact
+            } catch {
+                guard loading?.id == request.id, !Task.isCancelled else { return }
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func resetReview() { loading = nil; preview = nil; error = "" }
+
+    private func stillCurrent(_ leaf: TutorSources.PDFLeaf) -> Bool {
+        current() == entry.scope && selected == leaf.document.id &&
+            page == leaf.page && leaf.isCurrent(in: blocks())
     }
 }

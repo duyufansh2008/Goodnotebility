@@ -707,7 +707,8 @@ struct TutorRoute {
         scope == TutorVault.scope(subject: account.subject, personal: account.inAccountWorkspace)
     }
 
-    @MainActor func approve(_ body: TutorJSON, naming: Bool, account: CloudAccount) async throws -> @MainActor () throws -> Void {
+    @MainActor func approve(_ body: TutorJSON, naming: Bool, account: CloudAccount,
+                            currentSource: (@MainActor () throws -> Void)? = nil) async throws -> @MainActor () throws -> Void {
         let data = TutorDisclosure.content(body, naming: naming)
         let receiver = disclosureReceiver
         let label = personal?.base.absoluteString ?? "miles.bar → To-Tokens"
@@ -715,6 +716,7 @@ struct TutorRoute {
         let validate: @MainActor () throws -> Void = {
             try self.check(account)
             guard permissions.epoch(self.scope) == epoch else { throw CancellationError() }
+            try currentSource?()
         }
         if personal == nil && !naming {
             // Verify the managed provider without sending content or credentials

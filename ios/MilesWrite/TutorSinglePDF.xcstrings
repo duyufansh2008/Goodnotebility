@@ -1,0 +1,312 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "只问一页 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask About One PDF Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只問一頁 PDF"
+          }
+        }
+      }
+    },
+    "只发送问题和这一页 PDF，不会写入试卷。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only your question and this PDF page are sent. Nothing is written on the paper."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只會傳送問題及這一頁 PDF，不會寫入試卷。"
+          }
+        }
+      }
+    },
+    "本页将发送给：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page will be sent to: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此頁將傳送給：%@"
+          }
+        }
+      }
+    },
+    "移除单页 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove PDF Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除單頁 PDF"
+          }
+        }
+      }
+    },
+    "输入这一页的问题": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask a question about this page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入這一頁的問題"
+          }
+        }
+      }
+    },
+    "正在处理单页 PDF 问答…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Processing this PDF-page question…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在處理單頁 PDF 問答…"
+          }
+        }
+      }
+    },
+    "画板 PDF 文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDFs on This Board"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板上的 PDF 檔案"
+          }
+        }
+      }
+    },
+    "选择画板上的 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a PDF on This Board"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇畫板上的 PDF"
+          }
+        }
+      }
+    },
+    "PDF 第 %lld 页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF Page %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 第 %lld 頁"
+          }
+        }
+      }
+    },
+    "预览此页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview This Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預覽此頁"
+          }
+        }
+      }
+    },
+    "正在准备单页 PDF 预览": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing the PDF page preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在準備單頁 PDF 預覽"
+          }
+        }
+      }
+    },
+    "使用此页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use This Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用此頁"
+          }
+        }
+      }
+    },
+    "选中的 PDF 或问答范围已改变，请重新选页。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected PDF or question scope changed. Choose the page again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選 PDF 或問答範圍已變更，請重新選頁。"
+          }
+        }
+      }
+    },
+    "单页 PDF 问答目前只支持已配置的自定义图像模型。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asking about a single PDF page currently requires a configured custom model that accepts images."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "單頁 PDF 問答目前須先設定支援圖片的自訂模型。"
+          }
+        }
+      }
+    },
+    "本画板没有可选择的 PDF。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no PDFs to choose on this board."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個畫板沒有可選取的 PDF。"
+          }
+        }
+      }
+    },
+    "原页已失效。可复制问题后重新选页。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original page selection is no longer valid. You can copy the question and choose a page again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原先選取的頁面已失效。你可以複製問題，再重新選頁。"
+          }
+        }
+      }
+    },
+    "%@ · PDF 第 %lld 页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · PDF Page %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · PDF 第 %lld 頁"
+          }
+        }
+      }
+    },
+    "本次发送的页面 · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page sent with this question · %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隨本次問題傳送的頁面 · %@"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
