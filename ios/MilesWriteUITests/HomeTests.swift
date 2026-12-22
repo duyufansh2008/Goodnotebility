@@ -37,6 +37,14 @@ final class HomeTests: XCTestCase {
         attachPreview(app, "Account in settings")
         close.tap()
         XCTAssertTrue(create.becomesHittable(within: 6))
+        // Intro resumes the active document. A blank paged notebook can
+        // replace zoom with paper tools, depending on the previous test.
+        createInfiniteWhiteboard(in: app)
+        let home = app.buttons["go-home"].firstMatch
+        XCTAssertTrue(home.becomesHittable(within: 10))
+        let whiteboard = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
+        home.tap()
+        XCTAssertTrue(create.becomesHittable(within: 8))
         let intro = app.buttons["library-intro"].firstMatch
         XCTAssertTrue(intro.appears(within: 5))
         intro.tap()
@@ -68,7 +76,12 @@ final class HomeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(pencil.frame.height, 44)
         XCTAssertGreaterThanOrEqual(microphone.frame.height, 44)
         XCTAssertEqual(pencil.frame.midX, microphone.frame.midX, accuracy: 2)
-        XCTAssertFalse(app.buttons["view-zoom"].firstMatch.frame.intersects(app.buttons["redo-action"].firstMatch.frame))
+        XCTAssertTrue(home.hasValue(whiteboard.uuidString, within: 5))
+        let zoom = app.buttons["view-zoom"].firstMatch
+        let redo = app.buttons["redo-action"].firstMatch
+        XCTAssertTrue(zoom.appears(within: 5))
+        XCTAssertTrue(redo.appears(within: 5))
+        XCTAssertFalse(zoom.frame.intersects(redo.frame))
         attachPreview(app, "Home to local canvas")
         app.buttons["go-home"].firstMatch.tap()
         XCTAssertTrue(create.becomesHittable(within: 8))

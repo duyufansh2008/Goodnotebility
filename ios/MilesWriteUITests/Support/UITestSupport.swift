@@ -2,6 +2,18 @@ import XCTest
 
 extension XCTestCase {
     @MainActor
+    func createInfiniteWhiteboard(in app: XCUIApplication) {
+        let more = app.buttons["library-create-more"].firstMatch
+        XCTAssertTrue(more.becomesHittable(within: 15))
+        more.tap()
+        // Some UIKit menu presentations expose the action label, not its ID.
+        let whiteboard = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+            "library-create-whiteboard", "新建无限白板")).firstMatch
+        XCTAssertTrue(whiteboard.becomesHittable(within: 10), app.debugDescription)
+        whiteboard.tap()
+    }
+
+    @MainActor
     func attachPreview(_ app: XCUIApplication, _ name: String) {
         guard ProcessInfo.processInfo.environment["MILESWRITE_PREVIEWS"] == "1" else { return }
         let image = XCTAttachment(screenshot: app.screenshot())
