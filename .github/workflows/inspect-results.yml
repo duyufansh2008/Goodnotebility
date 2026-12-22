@@ -73,6 +73,13 @@ jobs:
                       if not records[sig]:
                           print("字段", sig, "所在用例", node["nodeIdentifier"] if any(c.endswith("/" + node["nodeIdentifier"].removesuffix("()")) for c in cases) else "未知")
                       records[sig] += 1
+                      if "sourceLocation" in child:
+                          import re
+                          loc = child["sourceLocation"]
+                          print("位置", type(loc).__name__, sorted(loc) if isinstance(loc,dict) else "",
+                                "文件引用", isinstance(loc,str) and loc.startswith("file:"),
+                                "字段模式", re.sub("[a-zA-Z0-9_%-]+","x",loc)[:180] if isinstance(loc,str) else "",
+                                "源文件", re.findall(r"/([a-zA-Z0-9_]+\.swift)",str(loc)))
               for child in node.get("children", []):
                   walk(child)
           tree = json.loads(subprocess.check_output(['xcrun','xcresulttool','get','test-results','tests','--path',str(result)]))
