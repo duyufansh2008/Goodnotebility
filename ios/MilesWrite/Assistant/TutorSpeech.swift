@@ -1,0 +1,78 @@
+import AVFoundation
+import SwiftUI
+
+/// Speech is local and opt-in. Only the view's actor owns playback and UI state.
+@MainActor
+final class TutorSpeech: ObservableObject {
+    private struct Playback {
+        let token: UUID
+        let utterance: AVSpeechUtterance
+        // The synthesizer's delegate reference is weak.
+        let delegate: TutorSpeechDelegate
+    }
+
+    @Published private(set) var current: UUID?
+    private var synthesizer: AVSpeechSynthesizer?
+    private var active: Playback?
+
+    func read(_ text: String, id: UUID) {
+        stop()
+        let voice = synthesizer ?? AVSpeechSynthesizer()
+        synthesizer = voice
+        let utterance = AVSpeechUtterance(string: text)
+        let language = Tutor.language == "en" ? "en-US" : (Tutor.language == "zh-Hant" ? "zh-TW" : "zh-CN")
+        utterance.voice = AVSpeechSynthesisVoice(language: language)
+        let token = UUID()
+        let delegate = TutorSpeechDelegate(utterance: ObjectIdentifier(utterance)) { [weak self] in
+            self?.completed(token)
+        }
+        active = Playback(token: token, utterance: utterance, delegate: delegate)
+        voice.delegate = delegate
+        current = id
+        voice.speak(utterance)
+    }
+
+    func stop() {
+        resetPlayback()
+        synthesizer?.stopSpeaking(at: .immediate)
+    }
+
+    private func completed(_ token: UUID) {
+        // A callback queued before a stop/restart must not clear the new utterance,
+        // even when the user starts reading the very same answer again.
+        guard active?.token == token else { return }
+        resetPlayback()
+    }
+
+    private func resetPlayback() {
+        synthesizer?.delegate = nil
+        active = nil
+        current = nil
+    }
+}
+
+/// AVFoundation can call its Sendable delegate off the main actor. The
+/// callback checks identity where the utterance is alive, then sends only the
+/// immutable completion closure. It never transfers an AVFoundation object.
+private final class TutorSpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
+    private let utterance: ObjectIdentifier
+    private let completion: @MainActor @Sendable () -> Void
+
+    init(utterance: ObjectIdentifier, completion: @escaping @MainActor @Sendable () -> Void) {
+        self.utterance = utterance
+        self.completion = completion
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        completed(utterance)
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        completed(utterance)
+    }
+
+    private func completed(_ utterance: AVSpeechUtterance) {
+        guard ObjectIdentifier(utterance) == self.utterance else { return }
+        Task { @MainActor [completion] in completion() }
+    }
+}
