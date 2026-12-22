@@ -173,28 +173,63 @@ def device_env():
 
 
 class TestProgress:
-    """Display observed XCTest results only. The original log and xcresult remain authoritative."""
+    """Display observed XCTest activity. The original log and xcresult remain authoritative."""
+    EVENT = re.compile(r"Test Case '-\[(MilesWrite(?:UI)?Tests)\.([A-Za-z_]\w*) (test\w+)\]' "
+                       r"(started|failed \([0-9]+(?:\.[0-9]+)? seconds?\))\.", re.ASCII)
+    MISSED_ANIMATION = re.compile(
+        rb"    t = +[0-9]+\.[0-9]{2}s App animations complete notification not received, will attempt to continue\.")
+
     def __init__(self, cases, start):
         self.cases = cases
         self.ui = {case for case in cases if case.startswith(UI)}
         self.results = {}
         self.partial = {}
-        self.start = self.last_print = start
+        self.start = self.last_print = self.observed_at = start
         self.last_output = None
+        self.current = None
+        self.missed = 0
+
+    def complete_lines(self, data, channel):
+        # Never join streams or stitch a truncated line to a later suffix.
+        prefix = self.partial.get(channel, b"")
+        if prefix is None:
+            _, newline, data = data.partition(b"\n")
+            if not newline:
+                return
+            prefix = b""
+        *lines, tail = (prefix + data).split(b"\n")
+        self.partial[channel] = tail if len(tail) <= 1024 else None
+        for raw in lines:
+            if len(raw) <= 1024:
+                yield raw.removesuffix(b"\r")
+
+    def observe(self, raw, now):
+        if not raw.startswith(b"Test Case "):
+            if self.current and self.MISSED_ANIMATION.fullmatch(raw):
+                self.missed += 1
+            return
+        line = raw.decode(errors="replace")
+        match = CASE.fullmatch(line) or self.EVENT.fullmatch(line)
+        if not match:
+            return
+        case = "/".join(match.group(1, 2, 3))
+        state = match[4]
+        if state == "started":
+            # XCTest runs serially. A repeated start must not reset the observed wait.
+            if case != self.current:
+                self.current = case if case in self.ui and case not in self.results else None
+                self.observed_at, self.missed = now, 0
+            return
+        if case == self.current:
+            self.current = None
+        if state in ("passed", "skipped") and case in self.cases:
+            self.results[case] = state
 
     def update(self, data, now, channel=None):
         if data:
             self.last_output = now
-            *lines, tail = (self.partial.get(channel, b"") + data).split(b"\n")
-            self.partial[channel] = tail[:1024]
-            for raw in lines:
-                if not raw.startswith(b"Test Case "):
-                    continue
-                match = CASE.fullmatch(raw.rstrip(b"\r").decode(errors="replace"))
-                if match:
-                    case = "/".join(match.group(1, 2, 3))
-                    if case in self.cases:
-                        self.results[case] = match.group(4)
+            for raw in self.complete_lines(data, channel):
+                self.observe(raw, now)
         if now - self.last_print < 20:
             return
         self.last_print = now
@@ -203,6 +238,9 @@ class TestProgress:
         skipped = len(self.results) - len(passed)
         activity = ("尚未收到测试输出" if self.last_output is None else
                     f"距上次测试输出 {int(now - self.last_output)} 秒")
+        if self.current:
+            activity += (f" · 当前界面用例 {self.current} · 已观察 {int(now - self.observed_at)} 秒"
+                         f" · 未收到动画完成通知 {self.missed} 次")
         print(f"iPad 测试已运行 {minutes} 分 {seconds:02d} 秒 · "
               f"单元通过 {len(passed - self.ui)}/{len(self.cases) - len(self.ui)} · "
               f"界面通过 {len(passed & self.ui)}/{len(self.ui)} · 跳过 {skipped} 项 · {activity}",

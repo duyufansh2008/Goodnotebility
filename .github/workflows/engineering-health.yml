@@ -10,6 +10,10 @@ on:
         description: 可选，空格分隔的原生作业编号，用于区分作业和界面测试并行
         type: string
         required: false
+      conflicts:
+        description: 在临时 Git 对象库回放基线与当前样本的主线同步
+        type: boolean
+        default: false
       timings:
         description: 附加当前样本的独立模拟器排队时间和构建统计
         type: boolean
@@ -57,6 +61,7 @@ jobs:
           BASE: ${{ inputs.baseline }}
           JOBS: ${{ inputs.compare_jobs }}
           TIMINGS: ${{ inputs.timings }}
+          CONFLICTS: ${{ inputs.conflicts }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -64,10 +69,13 @@ jobs:
           git rev-list --first-parent "$GITHUB_SHA" | grep -Fx "$BASE"
           out="$RUNNER_TEMP/engineering-health-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           mkdir "$out"
-          python3 -B tools/agents/health.py --github --base "$BASE" --replay-to "$GITHUB_SHA" --json > "$out/baseline.json"
+          python3 -B ios/ci/check-test-plans.py --sources > "$out/xctest-sources.json"
+          history=(--json)
+          if [[ "$CONFLICTS" == true ]]; then history+=(--conflicts); fi
+          python3 -B tools/agents/health.py --github --base "$BASE" --replay-to "$GITHUB_SHA" "${history[@]}" > "$out/baseline.json"
           mode=--github
           if [[ "$TIMINGS" == true ]]; then mode=--jobs; fi
-          python3 -B tools/agents/health.py "$mode" --base "$GITHUB_SHA" --json > "$out/current.json"
+          python3 -B tools/agents/health.py "$mode" --base "$GITHUB_SHA" "${history[@]}" > "$out/current.json"
           if [[ -n "$JOBS" ]]; then
             [[ "$JOBS" =~ ^[1-9][0-9]*(\ [1-9][0-9]*)*$ ]]
             read -r -a list <<< "$JOBS"
@@ -89,6 +97,11 @@ jobs:
                       print(f"- 原样本同时改用独立日志的估算 {count['replay_independent_notes']} / {count['pairs']}")
               else:
                   print(f"- {label} 缺少生命周期记录")
+          for label, group in [("基线", old), ("当前", new)]:
+              if replay := group.get("replay"):
+                  print(f"- {label}可回放 {replay['inspected']} 个分支，"
+                        f"直接同步主线 {replay['syncs']} 次，重算出现冲突 {len(replay['conflicts'])} 次，"
+                        f"其中仅涉及日志 {replay['notes_only']} 次，缺少历史 {len(replay['unavailable'])} 个分支。")
           print("当前与原始样本可能交叠。路径交叉不能推断实际合并冲突或开发耗时。")
           PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

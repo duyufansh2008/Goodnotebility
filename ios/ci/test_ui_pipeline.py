@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import native_slot as slot
 import offline_gate as gate
 import parallel_gate as runner
 import ui_priority as priority
@@ -81,6 +82,61 @@ class UIPipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner.combine([({UI}, passed(1)), part], {UI, UNIT})
 
+    def test_stop_offering_only_after_same_attempt_listener_and_skipped_peer(self):
+        env = dict(GITHUB_RUN_ID="21", GITHUB_RUN_ATTEMPT="2", PR_HEAD_SHA="a" * 40)
+        ready = dict(name="ui-ready", run_id=21, run_attempt=2, head_sha=env["PR_HEAD_SHA"],
+                     status="completed", conclusion="success")
+        peer = dict(ready, name="ui-peer", conclusion="skipped")
+        with patch.dict(os.environ, env), patch.object(split, "report"), \
+                patch.object(split.subprocess, "check_output") as query:
+            query.return_value = json.dumps(dict(total_count=2, jobs=[ready, peer]))
+            self.assertTrue(split.listener_ended())
+            endpoint = f"repos/{gate.REPO}/actions/runs/21/attempts/2/jobs?per_page=100"
+            query.assert_called_once_with(["gh", "api", endpoint], timeout=8)
+            for jobs in ([ready], [ready, ready, peer], [dict(ready, run_id=22), peer],
+                         [dict(ready, run_attempt=1), peer], [ready, dict(peer, head_sha="b" * 40)],
+                         [dict(ready, conclusion="failure"), peer], [dict(ready, status="in_progress"), peer],
+                         [ready, dict(peer, conclusion="success")], [ready, dict(peer, status="queued")]):
+                query.return_value = json.dumps(dict(total_count=len(jobs), jobs=jobs))
+                self.assertFalse(split.listener_ended())
+            query.side_effect = [json.dumps(dict(total_count=3, jobs=[ready, peer])), "{", OSError()]
+            for _ in range(3):
+                self.assertFalse(split.listener_ended())
+
+    def test_ended_listener_preserves_priority_and_runs_all_remaining_cases_together(self):
+        cases = {UI, UNIT, SETTINGS, priority.SHELF}
+        env = dict(MILES_UI_SPLIT="true", MILES_UI_LISTENER_ENDED="true")
+        with patch.dict(os.environ, env, clear=True), patch.object(split, "exchange") as exchange, \
+                patch.object(priority, "indexes", return_value=[self.root / "previous"]), \
+                patch.object(priority, "select", return_value={UI}), \
+                patch.object(runner, "inventory", return_value=cases), \
+                patch.object(runner, "stage", side_effect=[(0, passed(1)), (0, passed(3))]) as stage:
+            self.assertEqual(runner.run(self.root, self.root / "Test.xcresult", [SKIP], [], Mock(), Mock()), 0)
+            exchange.assert_not_called()
+            first, rest = stage.call_args_list
+            self.assertEqual(first.args[5], {UI})
+            self.assertEqual(rest.args[5], cases - {UI})
+            self.assertEqual(rest.args[4], [SKIP, "-skip-testing:" + UI])
+            self.assertEqual(json.loads((self.root / "summary.json").read_text()), passed(4))
+
+    def test_peer_probe_does_not_claim_the_offer_or_follow_indirect_paths(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        with patch.object(split, "exchange", return_value=alias), self.assertRaises(ValueError):
+            split.peer_expired()
+        with patch.object(split, "exchange", return_value=self.root), patch.object(split, "report"):
+            split.atomic(self.root / "offer.json", {})
+            self.assertFalse(split.peer_expired())
+            self.assertTrue(split.take(self.root, "local"))
+            self.assertTrue(split.peer_expired())
+            (self.root / "offer.json").symlink_to(self.root / "local.json")
+            with self.assertRaises(ValueError):
+                split.peer_expired()
+            (self.root / "offer.json").unlink()
+            split.atomic(self.root / "offer.json", {"claim_until": 0})
+            self.assertTrue(split.peer_expired())
+            self.assertTrue((self.root / "offer.json").is_file())
+
     def test_paper_tap_does_not_start_an_isolated_cold_shard(self):
         cases = gate.inventory()
         peer = split.peer_cases(cases)
@@ -151,6 +207,100 @@ class UIPipeline(unittest.TestCase):
         split.atomic(self.root / "offer.json", {})
         self.assertIsNone(split.collect((self.root, {}), {SETTINGS}, self.log, print))
         self.assertFalse(split.take(self.root, "peer"))
+
+    def listen(self, statuses, publish_at=None):
+        elapsed = 0
+        replies = Mock(side_effect=statuses)
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def query(args, **kwargs):
+            self.assertEqual(args[2], f"repos/{gate.REPO}/actions/runs/21/attempts/2/jobs")
+            if elapsed == publish_at:
+                split.atomic(self.root / "offer.json", {"claim_until": elapsed + 10})
+            return replies()
+
+        env = dict(GITHUB_RUN_ID="21", GITHUB_RUN_ATTEMPT="2", GITHUB_OUTPUT=str(self.log))
+        with patch.dict(os.environ, env), patch.object(split, "exchange", return_value=self.root), \
+                patch.object(split, "report"), patch.object(split, "time") as clock, \
+                patch.object(split.subprocess, "check_output", query):
+            clock.monotonic.side_effect = lambda: elapsed
+            clock.sleep.side_effect = advance
+            with patch.object(split, "ROOT", self.root):
+                split.wait_for_offer()
+        return elapsed
+
+    def test_queued_primary_yields_listener_and_keeps_unclaimed_methods(self):
+        self.assertEqual(self.listen(["queued", "pending", "waiting", "queued"]), 60)
+        self.assertFalse(self.log.exists())
+        split.atomic(self.root / "offer.json", {})
+        self.assertIsNone(split.collect((self.root, {}), {SETTINGS}, self.log, print))
+        self.assertFalse(split.take(self.root, "peer"))
+
+    def test_missing_or_ambiguous_status_resets_queue_timer(self):
+        for unknown in ("", "queued\npending", OSError()):
+            with self.subTest(unknown=unknown):
+                self.assertEqual(self.listen(["queued"] * 3 + [unknown] + ["queued"] * 4), 140)
+                self.assertFalse(self.log.exists())
+
+    def test_running_primary_keeps_listener_until_completion_or_timeout(self):
+        self.assertEqual(self.listen(["queued"] * 3 + ["in_progress"] + ["pending"] * 4 + ["completed"]), 160)
+        self.assertEqual(self.listen(["in_progress"] * 75), 25 * 60)
+        self.assertFalse(self.log.exists())
+
+    def test_running_primary_publishes_offer_after_queue_grace(self):
+        self.assertEqual(self.listen(["queued"] * 2 + ["in_progress"] * 3, publish_at=80), 82)
+        self.assertEqual(self.log.read_text(), "available=true\n")
+
+    def test_local_offer_takes_precedence_over_delayed_queue_status(self):
+        self.assertEqual(self.listen(["queued"] * 4, publish_at=60), 60)
+        self.assertEqual(self.log.read_text(), "available=true\n")
+        self.assertTrue((self.root / "offer.json").is_file())
+
+    def test_busy_offer_expires_without_scheduling_an_empty_peer(self):
+        split.atomic(self.root / "offer.json", {"claim_until": 4})
+        with slot.lock_file(self.root, "admission") as held:
+            self.assertTrue(slot.take(held))
+            self.assertEqual(self.listen([]), 4)
+            self.assertFalse(self.log.exists())
+            self.assertTrue(slot.admission_busy(self.root))
+        self.assertFalse(slot.admission_busy(self.root))
+        self.assertTrue(split.take(self.root, "local"))
+
+    def test_slot_clears_while_offer_is_still_open(self):
+        split.atomic(self.root / "offer.json", {"claim_until": 10})
+        with patch.object(split, "admission_busy", side_effect=[True, True, False]):
+            self.assertEqual(self.listen([]), 4)
+        self.assertEqual(self.log.read_text(), "available=true\n")
+        self.assertTrue(split.take(self.root, "peer"))
+
+    def test_withdrawal_during_slot_probe_does_not_schedule_a_peer(self):
+        offer = self.root / "offer.json"
+        split.atomic(offer, {})
+        for busy in (False, True):
+            def withdraw(_root):
+                offer.rename(self.root / "local.json")
+                return busy
+            with patch.object(split, "admission_busy", side_effect=withdraw):
+                self.assertEqual(self.listen([]), 2 if busy else 0)
+            self.assertFalse(self.log.exists())
+            (self.root / "local.json").rename(offer)
+
+    def test_probe_never_creates_or_follows_an_admission_file(self):
+        link = self.root / "admission"
+        self.assertFalse(slot.admission_busy(self.root))
+        self.assertFalse(link.exists())
+        with slot.lock_file(self.root, "other") as held:
+            self.assertTrue(slot.take(held))
+            link.symlink_to(self.root / "other")
+            self.assertFalse(slot.admission_busy(self.root))
+
+    def test_expired_offer_cannot_start_peer(self):
+        split.atomic(self.root / "offer.json", {"claim_until": 0})
+        self.assertEqual(self.listen([]), 0)
+        self.assertFalse(self.log.exists())
 
     def test_peer_is_bound_to_exact_attempt_selection_and_recorded_xctest(self):
         manifest = dict(identity="same", methods=[SETTINGS])

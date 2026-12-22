@@ -172,31 +172,3 @@ enum ClassroomExport {
         try manager.moveItem(at: temp, to: file)
     }
 }
-
-extension WritingDesk {
-    func exportLesson() {
-        guard board.ready, !busy, !board.voice.capturing, !account.workspaceLocked else { return }
-        let name = book.name
-        let stem = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
-        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let file = folder.appending(path: String(stem.prefix(50)) + ".html")
-        let session = DeskShareSession(url: file, ownedDirectory: folder)
-        let scene = board.scene, workspace = library.workspace
-        busy = true
-        Task {
-            defer { busy = false }
-            do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-                var handedOff = false
-                defer { if !handedOff { session.discardOwnedDirectory() } }
-                try await Task.detached(priority: .userInitiated) {
-                    try ClassroomExport.write(scene, name: name, to: file)
-                }.value
-                guard !Task.isCancelled, book.id == library.current.id, workspace == library.workspace,
-                      !account.workspaceLocked, panel == nil else { return }
-                try showDeskShare(session)
-                handedOff = true
-            } catch { board.issue = error.localizedDescription }
-        }
-    }
-}

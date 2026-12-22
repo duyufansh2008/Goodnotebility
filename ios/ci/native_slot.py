@@ -31,6 +31,32 @@ def lock_file(root, name):
     return os.fdopen(fd, "r+b")
 
 
+def admission_busy(root):
+    """A hint for the listener only. Never create a lock or grant a slot."""
+    try:
+        if root.resolve(strict=True) != root:
+            return False
+        directory = root.stat()
+        if directory.st_uid != os.getuid() or stat.S_IMODE(directory.st_mode) != 0o700:
+            return False
+        fd = os.open(root / "admission", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                return False
+            # The second native job holds this exclusive lock until it exits
+            # or becomes primary. Drop our read probe immediately on close.
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        finally:
+            os.close(fd)
+    except (OSError, RuntimeError):
+        pass  # On uncertainty retain normal peer scheduling and admission.
+    return False
+
+
 def take(file):
     try:
         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -167,9 +193,13 @@ def main(suite):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)
+    if suite == "ui-peer":
+        from ui_split import peer_expired
     with lock_file(ROOT, "admission") as start, lock_file(ROOT, "primary") as primary:
         began = time.monotonic()
         while True:
+            if suite == "ui-peer" and peer_expired():
+                return 0
             role = admit(start, primary)
             if role:
                 break
