@@ -17,13 +17,17 @@ extension HomeTests {
             create.tap()
             let home = app.buttons["go-home"].firstMatch
             XCTAssertTrue(home.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            let opened = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
             home.tap()
-            XCTAssertTrue(home.waitForNonExistence(timeout: 10))
+            // The shelf overlays the mounted editor. Verify the destination
+            // and the exact notebook, independent of its background controls.
+            XCTAssertTrue(create.becomesHittable(within: 10))
             let newIdentifier = NSPredicate(format: "NOT (identifier IN %@)", argumentArray: [existing as NSArray])
             let created = boards.matching(newIdentifier).firstMatch
             XCTAssertTrue(created.becomesHittable(within: 10))
             let id = String(created.identifier.dropFirst(prefix.count))
-            _ = try XCTUnwrap(UUID(uuidString: id))
+            let listed = try XCTUnwrap(UUID(uuidString: id))
+            XCTAssertEqual(listed, opened)
             return id
         }
 
