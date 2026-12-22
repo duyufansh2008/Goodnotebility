@@ -16,6 +16,8 @@ import parallel_gate as parallel
 A, B, C, D, TREE = (letter * 40 for letter in "abcde")
 UNIT = "MilesWriteTests/BoardTests/testFirstOpenThenSaveAndReopen"
 UI = "MilesWriteUITests/HomeTests/testOpen"
+UI_START = b"Test Case '-[MilesWriteUITests.HomeTests testOpen]' started.\r\n"
+MISSED = b"    t =    84.58s App animations complete notification not received, will attempt to continue.\r\n"
 LIVE_SKIP = "-skip-testing:" + gate.LIVE
 REFLOW = ("2026-12-22 00:47:19.323361+0800 MilesWrite[44273:13700683] [TextTransform] "
           "Invalid reflowable tokens count: result tokens:1 reflowable tokens:0")
@@ -169,6 +171,59 @@ class Gates(unittest.TestCase):
                 self.assertTrue(call.kwargs["flush"])
                 self.assertNotIn("private fixture", call.args[0])
                 self.assertNotIn("Test Case", call.args[0])
+
+    def test_progress_reports_only_selected_ui_activity_at_existing_intervals(self):
+        progress = parallel.TestProgress({UNIT, UI}, 0)
+        with patch("builtins.print") as output:
+            progress.update(UI_START[:25], 1, "out")
+            progress.update(UI_START[25:] + MISSED, 2, "err")
+            progress.update(b"", 20)
+            self.assertNotIn("当前界面用例", output.call_args.args[0])
+            progress.update(UI_START[25:], 22, "out")
+            progress.update(MISSED[:40], 23, "err")
+            progress.update(MISSED[40:] + b"private " + MISSED, 24, "out")
+            progress.update(MISSED[40:] + MISSED[:-2] + b" private\n", 25, "err")
+            progress.update(UI_START, 30, "out")
+            progress.update(b"", 40)
+            self.assertIn(f"当前界面用例 {UI} · 已观察 18 秒 · 未收到动画完成通知 1 次", output.call_args.args[0])
+            progress.update(MISSED + line(UI).encode() + b"\r", 52, "out")
+            progress.update(b"", 60)
+            self.assertIn("已观察 38 秒 · 未收到动画完成通知 2 次", output.call_args.args[0])
+            self.assertFalse(progress.results)
+            progress.update(b"\n", 61, "out")
+            progress.update(b"", 80)
+            self.assertEqual(output.call_count, 4)
+            self.assertIn("界面通过 1/1", output.call_args.args[0])
+            self.assertNotIn("当前界面用例", output.call_args.args[0])
+            for call in output.call_args_list:
+                message = call.args[0]
+                for text in ("private", "Test Case", "App animations", "84.58s"):
+                    self.assertNotIn(text, message)
+                self.assertIsNone(gate.CASE.fullmatch(message))
+
+    def test_progress_resets_after_failure_and_never_emits_unselected_or_malformed_events(self):
+        progress = parallel.TestProgress({UNIT, UI}, 0)
+        with patch("builtins.print") as output:
+            progress.update(UI_START + MISSED + line(UI, "failed").encode() + b"\n", 2)
+            progress.update(b"", 20)
+            self.assertNotIn("当前界面用例", output.call_args.args[0])
+            self.assertFalse(progress.results)
+            progress.update(UI_START, 21)
+            progress.update(b"", 40)
+            self.assertIn("已观察 19 秒 · 未收到动画完成通知 0 次", output.call_args.args[0])
+            progress.update(UI_START.replace(b"testOpen", b"testPrivate") + MISSED, 41)
+            progress.update(b"prefix" + UI_START + UI_START[:-2] + b"suffix\n", 42)
+            progress.update(b"x" * 2048, 43)
+            progress.update(UI_START[:15], 44)
+            progress.update(UI_START[15:] + MISSED, 45)
+            progress.update(b"", 60)
+            message = output.call_args.args[0]
+            self.assertNotIn("当前界面用例", message)
+            self.assertNotIn("testPrivate", message)
+            self.assertNotIn("未收到动画完成通知", message)
+            progress.update(UI_START + MISSED.replace(b"84.58s", b"private"), 61)
+            progress.update(b"", 80)
+            self.assertIn(f"当前界面用例 {UI} · 已观察 19 秒 · 未收到动画完成通知 0 次", output.call_args.args[0])
 
     def test_progress_does_not_hide_split_errors_or_change_the_exit_code(self):
         with tempfile.TemporaryDirectory() as directory, patch("subprocess.Popen") as spawn, \
