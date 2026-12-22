@@ -7,6 +7,7 @@ IOS = Path(__file__).resolve().parents[1] / "MilesWrite"
 CANVAS = (IOS / "Canvas" / "CanvasController.swift").read_text()
 STORE = (IOS / "Storage" / "PagedOpening.swift").read_text()
 APP = (IOS / "App" / "MilesWriteApp.swift").read_text()
+PRESENTATION = (IOS / "App" / "DeskPresentation.swift").read_text()
 CONTROLS = (IOS / "Canvas" / "DeskControls.swift").read_text()
 EXTRA_READS = int(re.search(r"struct CompleteReadBudget \{\s*private var retries = (\d+)", STORE)[1])
 
@@ -66,7 +67,8 @@ class OpeningRetry(unittest.TestCase):
         self.assertIn("!requiresReadRetry, !canvas.bounds.isEmpty", CANVAS)
         self.assertIn("error is BoardStore.SaveConflict ? .openingChanged : .unreadable", CANVAS)
         self.assertIn("if board.status == .unreadable, book.store.hasPrevious", CONTROLS)
-        self.assertIn("if board.canHandleQueuedOpen { load(url) }", APP)
+        self.assertRegex(APP, r"SingleEditor\s*\{\s*mainDesk\b")
+        self.assertIn("if board.canHandleQueuedOpen { load(url) }", PRESENTATION)
         self.assertIn("ready || (!openingReadOnly && status == .unreadable)", CANVAS)
 
 

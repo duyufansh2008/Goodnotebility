@@ -1,0 +1,297 @@
+import PencilKit
+import SwiftUI
+
+extension WritingDesk {
+    func closePopups() {
+        board.finishCanvasText()
+        board.palette = false
+        filesOpen = false
+    }
+
+    func moveToolbar(to edge: ToolbarEdge) {
+        closePopups()
+        withAnimation(reduceMotion || lowPower ? nil : .snappy(duration: 0.32)) {
+            toolbarEdge = edge
+        }
+    }
+
+    func dockHandle(_ layout: DeskLayout) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary)
+            .rotationEffect(.degrees(layout.edge.horizontal ? 90 : 0))
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("writing-desk"))
+                .updating($toolbarDrag) { value, state, _ in state = value }
+                .onEnded { moveToolbar(to: layout.nearest(to: $0.location)) })
+            .onChange(of: toolbarDrag != nil) { _, active in if active { closePopups() } }
+            .accessibilityElement()
+            .accessibilityLabel("移动工具栏")
+            .accessibilityValue(Text(layout.edge.name))
+            .accessibilityHint("拖到屏幕边缘，或选择停靠方向")
+            .accessibilityIdentifier("toolbar-handle")
+            .accessibilityActions {
+                ForEach(ToolbarEdge.allCases, id: \.self) { edge in
+                    Button { moveToolbar(to: edge) } label: { Text(edge.name) }
+                }
+            }
+    }
+
+    @ViewBuilder func toolbar(_ layout: DeskLayout) -> some View {
+        if let drag = toolbarDrag {
+            let target = DeskLayout(safe: layout.safe, edge: layout.nearest(to: drag.location),
+                                    paged: board.pages != nil, focused: board.isFocused)
+            Capsule().fill(Color.accentColor.opacity(0.12))
+                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
+                .frame(width: target.dock.width, height: target.dock.height)
+                .position(x: target.dock.midX, y: target.dock.midY)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        let horizontal = layout.edge.horizontal
+        let stack = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        let translation = toolbarDrag?.translation ?? .zero
+        let frame = layout.dock
+        let x = min(layout.safe.maxX - frame.width / 2, max(layout.safe.minX + frame.width / 2, frame.midX + translation.width))
+        let y = min(layout.safe.maxY - frame.height / 2, max(layout.safe.minY + frame.height / 2, frame.midY + translation.height))
+        stack {
+            dockHandle(layout)
+            if layout.scrolls {
+                ScrollView(horizontal ? .horizontal : .vertical) { toolButtons(step: layout.step) }
+                    .scrollIndicatorsFlash(onAppear: true)
+            } else {
+                toolButtons(step: layout.step)
+            }
+        }
+        .padding(4)
+        .frame(width: frame.width, height: frame.height)
+        .clipShape(Capsule())
+        .deskMaterial()
+        .shadow(color: .black.opacity(toolbarDrag == nil ? 0 : 0.14), radius: 10, y: 4)
+        .animation(reduceMotion || lowPower ? nil : .snappy(duration: 0.2), value: board.instrument)
+        .position(x: x, y: y)
+        .animation(reduceMotion || lowPower ? nil : .snappy(duration: 0.28), value: toolbarDrag == nil)
+    }
+
+    var brushSlot: Int {
+        switch board.instrument {
+        case .pen: board.tools.style == "毛笔" ? 0 : board.tools.style == "单线" ? 1 : 2
+        case .marker: 3
+        case .eraser: 4
+        case .text: 5
+        case .lasso: 6
+        case .move: 10
+        }
+    }
+
+    func penButton(_ name: String, _ label: LocalizedStringKey, style: String,
+                           slot: Int, step: CGFloat) -> some View {
+        dockButton(name, label, step, !filesOpen && brushSlot == slot) {
+            filesOpen = false
+            if board.instrument == .pen && board.tools.style == style {
+                board.palette.toggle()
+            } else {
+                board.palette = false
+                board.tools.style = style
+                if board.instrument != .pen { board.instrument = .pen }
+            }
+        }
+        .accessibilityHint(brushSlot == slot ? Text("再次点按可调颜色、粗细与手指书写") : Text("选中这支笔"))
+    }
+
+    func toolButtons(step: CGFloat) -> some View {
+        let stack = toolbarEdge.horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        return stack {
+            penButton("fountain", "钢笔", style: "毛笔", slot: 0, step: step)
+            penButton("ballpoint", "单线笔", style: "单线", slot: 1, step: step)
+            penButton("pencil", "铅笔", style: "铅笔", slot: 2, step: step)
+            ForEach([Instrument.marker, .eraser, .text, .lasso], id: \.self) { tool in
+                dockButton(tool.web, LocalizedStringKey(tool.rawValue), step, !filesOpen && tool == board.instrument) {
+                    filesOpen = false
+                    if tool == board.instrument {
+                        if tool != .lasso { board.palette.toggle() }
+                    } else { board.instrument = tool }
+                }
+            }
+            Button {
+                closePopups()
+                graphLaunch = GraphLaunch()
+            } label: {
+                Image(systemName:"chart.xyaxis.line").font(.system(size:21,weight:.medium))
+                    .frame(width:toolbarEdge.horizontal ? step : 48,height:toolbarEdge.horizontal ? 48 : step)
+                    .contentShape(Rectangle())
+            }.accessibilityLabel("数学").accessibilityIdentifier("graph-tool").disabled(!board.ready)
+            #if DEBUG && targetEnvironment(simulator)
+            .accessibilityValue(Text(verbatim: String(board.blocks.filter { $0.mathArchive != nil }.count)))
+            #endif
+            dockButton("file", "文件", step, filesOpen) {
+                board.palette = false
+                filesOpen.toggle()
+            }
+            RecordButton(voice: board.voice, step: step, horizontal: toolbarEdge.horizontal, closePopups: closePopups)
+            dockButton("select", "选择", step, !filesOpen && board.instrument == .move) {
+                closePopups()
+                board.instrument = .move
+            }.overlay(alignment: toolbarEdge.horizontal ? .leading : .top) {
+                Rectangle().fill(.secondary.opacity(0.4))
+                    .frame(width: toolbarEdge.horizontal ? 0.5 : 24, height: toolbarEdge.horizontal ? 24 : 0.5)
+                    .allowsHitTesting(false)
+            }
+            dockButton("search", "画布助教", step, tutorUI.visible && !tutorUI.collapsed) {
+                closePopups()
+                if tutorUI.visible && !tutorUI.collapsed { collapseTutor() }
+                else { showTutor(auto:false) }
+            }
+            dockButton("settings", "设置", step, false) { closePopups(); accountSettings = false; showSettings = true }
+        }
+    }
+
+    func dockButton(_ name: String, _ label: LocalizedStringKey, _ step: CGFloat,
+                            _ active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ToolbarGlyph(name: name, active: active).frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step).contentShape(Rectangle())
+                .background {
+                    if active && name == "search" { Lens() }
+                    else if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
+                }
+        }.accessibilityLabel(Text(label)).accessibilityIdentifier("tool-" + name)
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
+    func pencilWheel(_ point: CGPoint, size: CGSize) -> some View {
+        let p = CGPoint(x: min(size.width - 110, max(110, point.x - board.canvas.bounds.minX)),
+                        y: min(size.height - 110, max(110, point.y - board.canvas.bounds.minY)))
+        let items: [Instrument] = [.pen, .marker, .eraser, .lasso, .move, .text]
+        return ZStack {
+            Button { board.pencilMenu = nil } label: { Color.clear.contentShape(Rectangle()) }
+                .accessibilityHidden(true)
+            ZStack {
+                Circle().fill(.clear).frame(width: 202, height: 202).deskMaterial()
+                ForEach(Array(items.enumerated()), id: \.element) { i, tool in
+                    let angle = CGFloat(i) * .pi / 3 - .pi / 2
+                    let selected = tool == board.instrument
+                    Button {
+                        board.pencilMenu = nil
+                        if tool == board.instrument { board.palette = tool != .move && tool != .lasso }
+                        else { board.instrument = tool }
+                        board.cursor.confirmShape(at: point)
+                    } label: {
+                        DeskIcon(tool.web).frame(width: 50, height: 50)
+                            .background(selected ? Color.accentColor.opacity(0.22) : .clear, in: Circle())
+                            .overlay(alignment: .topTrailing) {
+                                if selected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .background(Color(uiColor: .systemBackground), in: Circle())
+                                        .accessibilityHidden(true)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }.accessibilityLabel(Text(LocalizedStringKey(tool.rawValue)))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .offset(x: 69 * cos(angle), y: 69 * sin(angle))
+                }
+                Button { board.undo(); board.pencilMenu = nil } label: { icon("arrow.uturn.backward") }
+                    .accessibilityLabel("撤销").modifier(InkHistoryAvailability(ink: board.inkControls, action: .undo))
+                Button { board.pencilMenu = nil } label: { icon("xmark").deskMaterial() }
+                    .accessibilityLabel("关闭").accessibilityIdentifier("pencil-wheel-close")
+                    .keyboardShortcut(.cancelAction)
+                    // Keep the 44pt target outside the tool slots, within the 110pt edge clearance.
+                    .offset(x: 84, y: 84)
+            }.buttonStyle(.plain).position(p)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { board.pencilMenu = nil }
+    }
+    var collapsedToolShortcuts: some View {
+        ForEach(Instrument.allCases, id: \.self) { tool in
+            Button(LocalizedStringKey(tool.rawValue)) { selectCollapsedTool(tool) }
+                .keyboardShortcut(key(tool), modifiers: [])
+        }
+        .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private func selectCollapsedTool(_ tool: Instrument) {
+        guard permitsCollapsedTutorToolKeys, let window = board.viewIfLoaded?.window,
+              board.canvas.window === window else { return }
+        // Check only the window physically hosting this canvas. Never query UIApplication,
+        // activate a scene, or ask a responder to surrender/become first responder.
+        let presented = window.rootViewController?.presentedViewController != nil || board.presentedViewController != nil
+        let active = window.isKeyWindow && !window.isHidden && window.windowScene?.activationState == .foregroundActive
+        guard TutorCanvasShortcutScope.mayHandleKey(activeWindow: active, presentedSurface: presented,
+                  recordingSurface: board.voice.settings || board.voice.expanded || !board.voice.error.isEmpty,
+                  competingInput: Self.hasCompetingTutorKeyResponder(in: window, canvas: board.canvas)) else { return }
+        board.instrument = tool
+    }
+
+    private static func hasCompetingTutorKeyResponder(in view: UIView, canvas: UIView) -> Bool {
+        if view.isFirstResponder {
+            if view is any UIKeyInput || view is any UITextInput { return true }
+            return view !== canvas && view !== canvas.window && !view.isDescendant(of: canvas)
+        }
+        return view.subviews.contains { hasCompetingTutorKeyResponder(in: $0, canvas: canvas) }
+    }
+
+    var deskShortcuts: some View {
+        Group {
+            ForEach(Instrument.allCases, id: \.self) { tool in
+                Button(LocalizedStringKey(tool.rawValue)) { closePopups(); board.instrument = tool }
+                    .keyboardShortcut(key(tool), modifiers: [])
+            }
+            Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
+            if board.pencilMenu == nil {
+                Button("取消选择") {
+                    if let staged {
+                        if staged.kind == .pdf { clearPDFImportOffer(staged.id) }
+                        else { self.staged = nil }
+                    } else if let pages = imports.pages { cancelPDFPageInsertion(pages.selection.id) }
+                    else if filesOpen || board.palette { closePopups() }
+                    else { board.selected = nil; board.instrument = .pen }
+                }.keyboardShortcut(.escape, modifiers: [])
+            }
+            if board.instrument == .move {
+                Button("上一个对象") { selectNeighbor(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
+                Button("下一个对象") { selectNeighbor(1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                if let item = board.activeBlock {
+                    Button("打开或编辑") { openBlock() }.keyboardShortcut(.return, modifiers: [])
+                    Button("移除") { board.change(item.id, to: nil) }.keyboardShortcut(.delete, modifiers: [])
+                }
+            }
+        }
+        .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private func key(_ tool: Instrument) -> KeyEquivalent {
+        switch tool {
+        case .pen: "p"
+        case .eraser: "e"
+        case .marker: "h"
+        case .text: "t"
+        case .lasso: "l"
+        case .move: "v"
+        }
+    }
+
+    private func selectNeighbor(_ offset: Int) {
+        let items = board.blocks
+        guard !items.isEmpty else { return }
+        let index = items.firstIndex(where: { $0.id == board.selected }) ?? (offset > 0 ? -1 : 0)
+        let item = items[(index + offset + items.count) % items.count]
+        board.selected = item.id
+        if !item.isVisible(in: board.visible) {
+            board.go(to: item.focusCenter)
+        }
+    }
+}
+
+struct Lens: View {
+    var body: some View {
+        if #available(iOS 26, *) {
+            Color.clear.glassEffect(.regular.tint(.blue.opacity(0.18)).interactive(), in: .capsule)
+                .overlay(Capsule().strokeBorder(.white.opacity(0.72), lineWidth: 1))
+                .overlay(Capsule().strokeBorder(.blue.opacity(0.18), lineWidth: 5).blur(radius: 4).clipShape(Capsule()))
+        } else {
+            Capsule().fill(.blue.opacity(0.18)).overlay(Capsule().stroke(.white.opacity(0.8)))
+        }
+    }
+}
