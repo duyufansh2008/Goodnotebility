@@ -101,6 +101,16 @@ class InterleavedEvidence(unittest.TestCase):
         self.assertEqual(self.raw.read_bytes(), mixed.encode())
         self.assertEqual(self.log.read_bytes(), ("前置\n" + block + REFLOW + "\r\n").encode())
 
+    def test_runtime_warning_can_reference_source_but_not_contain_an_outcome(self):
+        location = dict(filePath="/tmp/RecordingNavigation.swift", lineNumber=274)
+        node = dict(nodeType="Runtime Warning", name="Audio session", sourceLocation=location)
+        self.assertTrue(parallel.valid_notice(node, "Runtime Warning"))
+        for invalid in (dict(node, result="Failed"), dict(node, nodeType="Repetition"),
+                        dict(node, sourceLocation=None), dict(node, sourceLocation=dict(location, lineNumber=True)),
+                        dict(node, sourceLocation=dict(location, result="Failed"))):
+            self.assertFalse(parallel.valid_notice(invalid, "Runtime Warning"))
+        self.assertFalse(parallel.valid_notice(dict(node, nodeType="Skip Message"), "Skip Message"))
+
     def test_multiline_diagnostic_needs_intact_pairs_and_complete_method_evidence(self):
         middle = "Test Case '-[MilesWriteUITests.HomeTests testOpen]' started.\n" + line(UI) + "\n"
         mixed = REFLOW[:4] + line(UNIT) + "\n" + middle + REFLOW[4:] + "\n"

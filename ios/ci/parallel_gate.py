@@ -116,6 +116,20 @@ def interruptions(log):
                 previous = line
 
 
+def valid_notice(notice, kind):
+    """A runtime warning may carry a source reference, never a test result."""
+    if (not isinstance(notice, dict) or notice.get("nodeType") != kind
+            or not isinstance(notice.get("name"), str) or not notice["name"]):
+        return False
+    if set(notice) == {"nodeType", "name"}:
+        return True
+    location = notice.get("sourceLocation")
+    return (kind == "Runtime Warning" and set(notice) == {"nodeType", "name", "sourceLocation"}
+            and isinstance(location, dict) and set(location) == {"filePath", "lineNumber"}
+            and isinstance(location["filePath"], str) and location["filePath"].endswith(".swift")
+            and type(location["lineNumber"]) is int and location["lineNumber"] > 0)
+
+
 def verify_methods(result, cases, skipped):
     """Cross-check the entire mixed UI/unit stage, including the allowed probe, in the same bundle."""
     from test_shards import SELECTOR, unique
@@ -148,8 +162,7 @@ def verify_methods(result, cases, skipped):
                     "xcresult method, status or repetition differs from XCTest log")
             notices = node.get("children", [])
             kind = "Skip Message" if status == "Skipped" else "Runtime Warning"
-            require(isinstance(notices, list) and all(isinstance(n, dict) and set(n) == {"nodeType", "name"}
-                    and n["nodeType"] == kind and isinstance(n["name"], str) and n["name"] for n in notices)
+            require(isinstance(notices, list) and all(valid_notice(n, kind) for n in notices)
                     and (status != "Skipped" or len(notices) == 1), "unexpected xcresult case children")
             observed.add(case)
 
