@@ -1,105 +1,11 @@
 import AuthenticationServices
-import CryptoKit
 import GoogleSignIn
-import Security
 import SwiftUI
-
-enum CloudFailure: LocalizedError {
-    case service(String), invalid, exceeded, identity, conflict, transient, unmappable
-    var errorDescription: String? {
-        switch self {
-        case .service(let message): return NSLocalizedString(message, comment: "")
-        case .invalid: return String(localized: "无法验证服务器响应", table: "Sync")
-        case .exceeded: return String(localized: "资料超过本机处理范围，请在网页中分批导出", table: "Sync")
-        case .identity: return String(localized: "账号已变更，请重新打开", table: "Sync")
-        case .conflict: return String(localized: "云端记录已变化，上传已暂停。请核对远端版本，本机编辑已保留。", table: "Sync")
-        case .transient: return String(localized: "Google Drive 暂不可用，请稍后重试。", table: "Sync")
-        case .unmappable: return String(localized: "此画板有无法安全对应的笔迹或文档。请另存本机副本，原云端画板不会被修改。", table: "Sync")
-        }
-    }
-}
-
-// Reject redirects on requests that can carry authenticated data.
-final class CloudTransport: NSObject, URLSessionTaskDelegate {
-    // URLSession's request timeout is an idle timeout. A response that
-    // trickles in can keep resetting it. Bound each exchange independently
-    // and cancel the actual request before reporting failure to the caller.
-    static func send(_ request: URLRequest, session: URLSession, deadline: Duration) async throws -> (Data, URLResponse) {
-        try Task.checkCancellation()
-        return try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
-            group.addTask { try await session.data(for: request) }
-            group.addTask {
-                try await Task.sleep(for: deadline)
-                throw URLError(.timedOut)
-            }
-            defer { group.cancelAll() }
-            guard let result = try await group.next() else { throw CancellationError() }
-            return result
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest,
-                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
-struct CloudLogin: Sendable {
-    let state: String
-    let verifier: String
-    static let endpoint = URL(string: "https://miles.bar/write/api/auth/google/ios")!
-
-    private static func encode(_ bytes: Data) -> String {
-        bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
-
-    private static func secret() throws -> String {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, 32, &bytes) == errSecSuccess else {
-            throw CloudFailure.invalid
-        }
-        return encode(Data(bytes))
-    }
-
-    init() throws {
-        state = try Self.secret()
-        verifier = try Self.secret()
-    }
-
-    var start: URL {
-        let challenge = Self.encode(Data(SHA256.hash(data: Data(verifier.utf8))))
-        return Self.endpoint.appending(queryItems: [
-            URLQueryItem(name: "state", value: state), URLQueryItem(name: "challenge", value: challenge)
-        ])
-    }
-
-    func exchange(_ callback: URL) throws -> [String: String] {
-        let parts = URLComponents(url: callback, resolvingAgainstBaseURL: false)
-        let query = parts?.queryItems ?? []
-        guard callback.scheme == "mileswrite", callback.host == "oauth", callback.port == nil,
-              callback.user == nil, callback.password == nil, callback.path == "/complete",
-              callback.fragment == nil, query.count == 2,
-              query.first(where: { $0.name == "state" })?.value == state,
-              let code = query.first(where: { $0.name == "code" })?.value,
-              code.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
-            throw CloudFailure.service(String(localized: "Google 授权未完成，请重新登录", table: "Sync"))
-        }
-        return ["code": code, "state": state, "verifier": verifier]
-    }
-}
 
 @MainActor
 final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
-    private struct Identity: Decodable {
-        var subject: String?
-        var role: String?
-        var drive: Bool?
-        var notability: Bool?
-        var expires: Int64?
-    }
+    private typealias Identity = CloudLogin.Identity
+
     @Published private(set) var subject = ""
     @Published private(set) var workspaceLocked = false
     @Published private(set) var visitingGuest = false
@@ -233,28 +139,14 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     func request(_ path: String, method: String = "GET", body: [String: String]? = nil, payload: Data? = nil) async throws -> Data {
         guard !usesApple else { throw CloudFailure.identity }
-        guard let url = URL(string: "https://miles.bar/write/api/" + path),
-              url.host == "miles.bar", url.path.hasPrefix("/write/api/") else { throw CloudFailure.invalid }
         let started = generation
-        var request = URLRequest(url: url)
-        request.httpMethod = method
-        request.setValue("https://miles.bar", forHTTPHeaderField: "Origin")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if nativeLogin != nil {
-            request.httpShouldHandleCookies = false
-        } else if !subject.isEmpty { request.setValue(subject, forHTTPHeaderField: "X-Write-Subject") }
-        if let body { request.httpBody = try JSONEncoder().encode(body) }
-        if let payload { request.httpBody = payload }
-        if request.httpBody != nil {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
+        let (request, timeout) = try CloudTransport.prepare(path: path, method: method, body: body, payload: payload,
+                                                            native: nativeLogin != nil, subject: subject,
+                                                            controlTimeout: controlTimeout)
         let data: Data, response: URLResponse
-        if ["session", "drive-token", "notability-token", "admin-session", "auth/google/ios", "account/delete"].contains(path) {
-            let timeout = path == "session" ? min(controlTimeout, .seconds(8)) : controlTimeout
-            request.timeoutInterval = path == "session" ? 8 : 20
+        if let timeout {
             (data, response) = try await CloudTransport.send(request, session: session, deadline: timeout)
         } else {
-            // Journal requests may contain large documents.
             (data, response) = try await session.data(for: request)
         }
         try Task.checkCancellation()
@@ -283,7 +175,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     private func clear() {
-        if !subject.isEmpty { UserDefaults.standard.removeObject(forKey: preferenceKey) }
+        if !subject.isEmpty { UserDefaults.standard.removeObject(forKey: syncScope.preferenceKey) }
         generation &+= 1
         sessionExpiry = 0
         stopBackup()
@@ -300,14 +192,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     private func accept(_ identity: Identity) throws {
-        let next = identity.subject ?? ""
-        let appleOwner = nativeApple.map { $0.subject == next } ?? false
-        guard appleOwner || next.isEmpty || next.range(of: "^[a-zA-Z0-9_-]{1,128}$", options: .regularExpression) != nil else {
-            throw CloudFailure.invalid
-        }
+        let next = try identity.validatedSubject(appleSubject: nativeApple?.subject)
         let changedUser = next != subject
         let switched = changedUser || (identity.drive ?? false) != drive || (identity.expires ?? 0) != sessionExpiry
-        if changedUser && !subject.isEmpty { UserDefaults.standard.removeObject(forKey: preferenceKey) }
+        if changedUser && !subject.isEmpty { UserDefaults.standard.removeObject(forKey: syncScope.preferenceKey) }
         if switched {
             generation &+= 1
             stopBackup()
@@ -503,9 +391,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             } else { _ = try await request("drive-token", method: "DELETE") }
         }
         catch { startAutomaticSync(); throw error }
-        UserDefaults.standard.set(false, forKey: syncKey(.boards))
-        UserDefaults.standard.set(false, forKey: syncKey(.settings))
-        UserDefaults.standard.removeObject(forKey: preferenceKey)
+        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.boards))
+        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.settings))
+        UserDefaults.standard.removeObject(forKey: syncScope.preferenceKey)
         generation &+= 1
         drive = false
     }
@@ -540,8 +428,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         // Drop local authentication and explicit network authorizations for this workspace.
         let scope = TutorVault.scope(subject: owner, personal: true)
         TutorPermissions.shared.revoke(scope)
-        UserDefaults.standard.set(false, forKey: syncKey(.boards))
-        UserDefaults.standard.set(false, forKey: syncKey(.settings))
+        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.boards))
+        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.settings))
         if nativeLogin != nil { NativeGoogle.clear(); nativeLogin = nil }
         let cookies = session.configuration.httpCookieStorage
         for cookie in cookies?.cookies(for: CloudLogin.endpoint) ?? [] where cookie.name == "write_session" {
@@ -583,24 +471,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     // These blockers have MainActor setters. Native canvas gestures exposed only
     // through Source.mayReload still use the existing bounded retry interval.
     private var reloadBlocked: Bool { editingSuspended || accountPanelVisible || working }
-    private var reloadWaiters = [UUID: AsyncStream<Void>.Continuation]()
+    private let reloadSignals = DriveReloadSignals()
 
     private func wakeReloadIfUnblocked() {
-        guard !reloadWaiters.isEmpty, !reloadBlocked else { return }
-        for wake in reloadWaiters.values { wake.finish() }
-    }
-
-    private func waitForReloadSignal() async throws {
-        try Task.checkCancellation()
-        // No suspension between the predicate and registration. A release before
-        // the iterator starts is recorded by finish(), and cancellation wakes it.
-        guard reloadBlocked else { return }
-        let id = UUID()
-        let (stream, wake) = AsyncStream<Void>.makeStream()
-        reloadWaiters[id] = wake
-        defer { reloadWaiters[id] = nil }
-        for await _ in stream {}
-        try Task.checkCancellation()
+        reloadSignals.wakeIfAllowed(blocked: reloadBlocked)
     }
 
     private struct Source {
@@ -617,18 +491,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private var monitor: Task<Void, Never>?
     private var shelfTask: Task<Void, Never>?
     private var preferenceTask: Task<Void, Never>?
-    private var shelfCursor: String?
-    private var inspections = ShelfInspection()
     // A recent shared change feed can replace the two independent idle
     // polls. After failure or foregrounding, fall back to direct checks.
-    private var feedGeneration: UInt64 = 0
-    private var lastFeed: ContinuousClock.Instant?
-    private var cleanActiveID: String?
-    private var cleanPreferences = false
-    private var feedIsFresh: Bool {
-        guard allBoards, let lastFeed else { return false }
-        return lastFeed.duration(to: .now) < .seconds(35)
-    }
+    private var changeFeed = DriveChangeFeed()
+    private var feedIsFresh: Bool { allBoards && changeFeed.isFresh }
     private let snapshots = DriveSnapshotWorker()
     private var backgroundBoard: UUID?
     @Published private(set) var shelfIssue = ""
@@ -645,82 +511,56 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     var hasSource: Bool { inAccountWorkspace && source != nil && source?.id == library?.current.id }
     var sourceTitle: String { source?.title ?? "" }
 
-    enum SyncKind: String {
-        case boards, settings
-    }
-
-    private func syncKey(_ kind: SyncKind) -> String {
-        "Drive.sync." + kind.rawValue + "." + Library.key(subject)
+    private var syncScope: DriveSyncScope {
+        DriveSyncScope(subject: subject, sessionExpiry: sessionExpiry, stateDirectory: stateDirectory)
     }
 
     func isEnabled(_ kind: SyncKind) -> Bool {
         guard inAccountWorkspace, drive else { return false }
-        let setting = UserDefaults.standard.object(forKey: syncKey(kind)) as? Bool
+        let setting = UserDefaults.standard.object(forKey: syncScope.syncKey(kind)) as? Bool
         if let setting { return setting }
         // Keep existing, explicitly approved notebooks syncing after upgrade.
         // Turning this switch off also suspends those associations.
         return kind == .boards && (library?.books.contains {
-            !$0.archived && hasLegacyConsent(for: $0.id)
+            !$0.archived && syncScope.hasLegacyConsent(for: $0.id)
         } ?? false)
     }
 
     var allBoards: Bool {
-        inAccountWorkspace && drive && UserDefaults.standard.bool(forKey: syncKey(.boards))
+        inAccountWorkspace && drive && UserDefaults.standard.bool(forKey: syncScope.syncKey(.boards))
     }
 
     func setSync(_ kind: SyncKind, enabled: Bool) {
         guard inAccountWorkspace, drive else { return }
         objectWillChange.send()
-        UserDefaults.standard.set(enabled, forKey: syncKey(kind))
+        UserDefaults.standard.set(enabled, forKey: syncScope.syncKey(kind))
         switch kind {
         case .boards:
             stopActiveBackup()
             stopShelf()
         case .settings:
             stopPreferences()
-            if !enabled { UserDefaults.standard.removeObject(forKey: preferenceKey) }
+            if !enabled { UserDefaults.standard.removeObject(forKey: syncScope.preferenceKey) }
         }
         startAutomaticSync()
     }
 
-    private func hasLegacyConsent(for id: UUID) -> Bool {
-        sessionExpiry > 0 && UserDefaults.standard.data(forKey: consentKey(id)) == consent(for: id)
-    }
-
-    private func exclusionKey(_ id: UUID) -> String {
-        "Drive.deleted." + Library.key(subject) + "." + id.uuidString
-    }
-
-    // A consent only belongs to this Google login and notebook. Signing in
-    // again cannot resume upload of edits made under another user's session.
-    static func consent(subject: String, expires: Int64, id: UUID) -> Data {
-        Data(SHA256.hash(data: Data("\(subject):\(expires):\(id)".utf8)))
-    }
-
-    // A prior one-way backup opt-in is not approval to install remote edits.
-    private func consentKey(_ id: UUID) -> String { "Drive.bidirectional." + id.uuidString }
     var canResume: Bool {
         guard !backupEnabled, let url = checkpointURL,
-              let data = try? Data(contentsOf: url), let checkpoint = try? Self.validated(data) else { return false }
+              let data = try? Data(contentsOf: url), let checkpoint = try? DriveSyncRecords.validated(data) else { return false }
         return checkpoint.versions != nil && checkpoint.cursor != nil
     }
 
     func resumeSync() {
         guard canResume, let source else { return }
-        UserDefaults.standard.removeObject(forKey: exclusionKey(source.id))
-        UserDefaults.standard.set(consent(for: source.id), forKey: consentKey(source.id))
+        UserDefaults.standard.removeObject(forKey: syncScope.exclusionKey(source.id))
+        UserDefaults.standard.set(syncScope.consent(for: source.id), forKey: syncScope.consentKey(source.id))
         restoreBackup()
-    }
-    private func consent(for id: UUID) -> Data { Self.consent(subject: subject, expires: sessionExpiry, id: id) }
-
-    private func checkpointURL(for id: UUID) -> URL {
-        let identity = Library.key(subject)
-        return stateDirectory.appending(path: "Drive-\(identity)-\(id).plist")
     }
 
     private var checkpointURL: URL? {
         guard hasSource, let source, drive, sessionExpiry > 0 else { return nil }
-        return checkpointURL(for: source.id)
+        return syncScope.checkpointURL(for: source.id)
     }
 
     func configureSync(id: UUID, title: String, library: Library, save: @escaping () -> Bool,
@@ -763,17 +603,15 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         visitingGuest = guest && !subject.isEmpty
         workspaceLocked = false
         startAutomaticSync()
-        if inAccountWorkspace, !backupEnabled, !UserDefaults.standard.bool(forKey: guestHintKey),
+        if inAccountWorkspace, !backupEnabled, !UserDefaults.standard.bool(forKey: syncScope.guestHintKey),
            (try? library.guestCandidates().isEmpty) == false {
             backupMessage = String(localized: "点按选择要复制到账号的游客画板", table: "Sync")
         }
     }
 
-    private var guestHintKey: String { "GuestCopy.hint." + Library.key(subject) }
-
     func dismissGuestHint() {
         guard inAccountWorkspace else { return }
-        UserDefaults.standard.set(true, forKey: guestHintKey)
+        UserDefaults.standard.set(true, forKey: syncScope.guestHintKey)
         if !backupEnabled { backupMessage = "" }
     }
 
@@ -803,7 +641,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         monitor?.cancel()
         task = nil
         monitor = nil
-        cleanActiveID = nil
+        changeFeed.invalidateActive()
         syncPaused = false
         dirty = false
         backupEnabled = false
@@ -823,9 +661,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     private func restoreBackup() {
         guard let source, let url = checkpointURL, source.id != backgroundBoard,
-              !UserDefaults.standard.bool(forKey: exclusionKey(source.id)) else { return }
+              !UserDefaults.standard.bool(forKey: syncScope.exclusionKey(source.id)) else { return }
         let defaults = UserDefaults.standard
-        let legacy = defaults.object(forKey: syncKey(.boards)) == nil && hasLegacyConsent(for: source.id)
+        let legacy = defaults.object(forKey: syncScope.syncKey(.boards)) == nil && syncScope.hasLegacyConsent(for: source.id)
         let exists = FileManager.default.fileExists(atPath: url.path)
         guard (legacy && exists) || allBoards else { return }
         if !exists {
@@ -841,7 +679,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 guard let self, self.backupEnabled else { return }
                 if UIApplication.shared.applicationState == .active, self.task == nil, !self.working, self.remoteBoard == nil {
-                    if self.feedIsFresh && self.cleanActiveID != nil && !self.dirty { continue }
+                    if self.feedIsFresh && self.changeFeed.cleanActiveID != nil && !self.dirty { continue }
                     do { try await LocalWorkScheduler.shared.checkpoint(.shelf) } catch { return }
                     if UIApplication.shared.applicationState == .active { self.pollActiveBackup() }
                 }
@@ -852,9 +690,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     private func stopShelf() {
         shelfTask?.cancel()
         shelfTask = nil
-        shelfCursor = nil
-        lastFeed = nil
-        inspections = ShelfInspection()
+        changeFeed.stopShelf()
         backgroundBoard = nil
         shelfIssue = ""
     }
@@ -882,18 +718,13 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         defer { BoardSignposts.end("Drive changes", interval) }
         guard let library else { return }
         let client = try await driveClient(interactive: false)
-        let previousCursor = shelfCursor
+        let previousCursor = changeFeed.cursor
         var feed: (changes: CloudArchive, cursor: String)?
         var issue: String
         do {
             let (changes, cursor) = try await client.changes(after: previousCursor)
             try Task.checkCancellation()
-            feedGeneration &+= 1
-            let affected = changes.affectedIDs
-            if previousCursor == nil || cleanActiveID.map(affected.contains) == true { cleanActiveID = nil }
-            if previousCursor == nil || changes.preferencesChanged { cleanPreferences = false }
-            lastFeed = .now
-            inspections.advance(changed: affected, current: library.current.id)
+            changeFeed.observe(changes, after: previousCursor, current: library.current.id)
             feed = (changes, cursor)
             issue = try await discoverRemoteBoards(in: library, client: client, incremental: changes, cursor: cursor)
         } catch {
@@ -902,19 +733,19 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             // invalid remote board must not stall unrelated local sync.
             issue = error.localizedDescription
             // No successful feed means no proof that other boards are clean.
-            if feed == nil { lastFeed = nil; inspections = ShelfInspection() }
+            if feed == nil { changeFeed.invalidate() }
         }
         try Task.checkCancellation()
         if !backupEnabled { restoreBackup() }
         for book in library.books where !book.archived {
             try Task.checkCancellation()
             let current = library.current.id
-            guard book.id != current, !UserDefaults.standard.bool(forKey: exclusionKey(book.id)),
+            guard book.id != current, !UserDefaults.standard.bool(forKey: syncScope.exclusionKey(book.id)),
                   FileManager.default.fileExists(atPath: book.store.url.path) else { continue }
             do {
-                let url = checkpointURL(for: book.id)
+                let url = syncScope.checkpointURL(for: book.id)
                 let version = try BoardFileVersion(book)
-                if inspections.canSkip(book, local: version, checkpoint: try BoardFileVersion.File.optional(url)) { continue }
+                if changeFeed.inspections.canSkip(book, local: version, checkpoint: try BoardFileVersion.File.optional(url)) { continue }
                 try await LocalWorkScheduler.shared.checkpoint(.shelf)
                 guard library.current.id != book.id, library.books.contains(book) else { continue }
                 backgroundBoard = book.id
@@ -939,7 +770,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                                       cursor: String) async throws -> String {
         try Task.checkCancellation()
         var issue = ""
-        if shelfCursor == nil || (!incremental.boardIDs.isEmpty && !incremental.boardIDs.isSubset(of: linkedBoards(in: library))) {
+        if changeFeed.cursor == nil || (!incremental.boardIDs.isEmpty && !incremental.boardIDs.isSubset(of: linkedBoards(in: library))) {
             // Read the cursor before listing so writes during discovery are
             // checked by both the next shelf scan and the new board workers.
             let index = try await client.recoveryIndex()
@@ -948,9 +779,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                 do {
                     try Task.checkCancellation()
                     guard let files = index[id], let copy = try await client.recoveryCopy(id: id, files: files) else { continue }
-                    let scene = try await Self.decode(copy.data)
+                    let scene = try await DriveSyncRecords.decode(copy.data)
                     let native = try WebBoard.export(scene, visible: .zero)
-                    let checkpoint = try await Self.makeLink(copy, native: native, cursor: cursor)
+                    let checkpoint = try await DriveSyncRecords.makeLink(copy, native: native, cursor: cursor)
                     try Task.checkCancellation()
                     _ = try importRemote(scene, title: copy.title, checkpoint: checkpoint, into: library)
                 } catch {
@@ -960,29 +791,29 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             }
         }
         try Task.checkCancellation()
-        if issue.isEmpty { shelfCursor = cursor }
+        if issue.isEmpty { changeFeed.cursor = cursor }
         return issue
     }
 
     func handoffKey(_ id: UUID) -> String? {
         guard inAccountWorkspace, drive,
-              let data = try? Data(contentsOf: checkpointURL(for: id)),
-              let record = try? Self.validated(data), record.cursor != nil else { return nil }
+              let data = try? Data(contentsOf: syncScope.checkpointURL(for: id)),
+              let record = try? DriveSyncRecords.validated(data), record.cursor != nil else { return nil }
         return Library.key(subject + "|" + record.board)
     }
 
     private func linkedBoards(in library: Library) -> Set<String> {
         Set(library.books.compactMap { book in
-            guard let data = try? Data(contentsOf: checkpointURL(for: book.id)) else { return nil }
-            return (try? Self.validated(data))?.board
+            guard let data = try? Data(contentsOf: syncScope.checkpointURL(for: book.id)) else { return nil }
+            return (try? DriveSyncRecords.validated(data))?.board
         })
     }
 
     private func syncInactive(_ book: Notebook, library: Library, client: CloudDrive, local: BoardFileVersion,
                               previousCursor: String?, feed: (changes: CloudArchive, cursor: String)?) async throws {
-        let url = checkpointURL(for: book.id)
+        let url = syncScope.checkpointURL(for: book.id)
         let exists = FileManager.default.fileExists(atPath: url.path)
-        var checkpoint = exists ? try Self.validated(Data(contentsOf: url)) : CloudCheckpoint()
+        var checkpoint = exists ? try DriveSyncRecords.validated(Data(contentsOf: url)) : CloudCheckpoint()
         func available() -> Bool {
             !Task.isCancelled && library.current.id != book.id && library.books.contains(book)
         }
@@ -997,7 +828,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard available(), try BoardFileVersion(book) == local else { return }
         if changes.deleted {
             try library.snapshotHistory(reason: "removed", book: book)
-            UserDefaults.standard.set(true, forKey: exclusionKey(book.id))
+            UserDefaults.standard.set(true, forKey: syncScope.exclusionKey(book.id))
             return
         }
         checkpoint.pending.subtract(changes.acknowledged)
@@ -1027,7 +858,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     let original = try book.store.load()
                     if original.drawing.strokes.isEmpty && original.blocks.isEmpty { return }
                 }
-                (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
+                (checkpoint, packs) = try await DriveSyncRecords.prepare(checkpoint, book.name, snapshot)
             }
             // This is a local inspection marker, not a new clock or receipt.
             // The existing empty pending set and a fresh pull are required.
@@ -1037,20 +868,18 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         if needsExport || oldCursor != checkpoint.cursor || !changes.acknowledged.isEmpty {
             try write(checkpoint, url: url)
         }
-        try await upload(packs, checkpoint: checkpoint, client: client) { saved in
+        try await DriveSyncRecords.upload(packs, checkpoint: checkpoint, client: client, persist: { saved in
             guard available() else { throw CancellationError() }
             try self.write(saved, url: url)
-        }
+        })
         guard available(), feed != nil, try BoardFileVersion(book) == local else { return }
-        inspections.remember(book, board: checkpoint.board, local: local, checkpoint: try BoardFileVersion.File(url))
+        changeFeed.inspections.remember(book, board: checkpoint.board, local: local, checkpoint: try BoardFileVersion.File(url))
     }
-
-    private var preferenceKey: String { "Drive.settings.snapshot." + Library.key(subject) }
 
     private func stopPreferences() {
         preferenceTask?.cancel()
         preferenceTask = nil
-        cleanPreferences = false
+        changeFeed.invalidatePreferences()
         preferenceIssue = ""
     }
 
@@ -1075,14 +904,14 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     }
 
     private func syncPreferences() async throws {
-        let key = preferenceKey
+        let key = syncScope.preferenceKey
         let local = DrivePreferences()
         let previous = UserDefaults.standard.data(forKey: key).flatMap {
             try? JSONDecoder().decode(DrivePreferences.self, from: $0)
         }
-        if feedIsFresh && cleanPreferences && local == previous { return }
-        cleanPreferences = false
-        let stamp = feedGeneration
+        if feedIsFresh && changeFeed.cleanPreferences && local == previous { return }
+        changeFeed.invalidatePreferences()
+        let stamp = changeFeed.generation
         let client = try await driveClient(interactive: false)
         let remote = try await client.preferences()
         try Task.checkCancellation()
@@ -1101,33 +930,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         try Task.checkCancellation()
         // A settings change made during upload remains different from the
         // confirmed snapshot and will be published on the next pass.
-        cleanPreferences = stamp == feedGeneration
+        changeFeed.confirmPreferences(observed: stamp)
         if confirmed != previous {
             UserDefaults.standard.set(try JSONEncoder().encode(confirmed), forKey: key)
         }
-    }
-
-    @discardableResult
-    private func upload(_ packs: [Data], checkpoint original: CloudCheckpoint, client: CloudDrive,
-                        showProgress: Bool = false, persist: (CloudCheckpoint) throws -> Void) async throws -> CloudCheckpoint {
-        var checkpoint = original
-        for (index, pack) in packs.enumerated() {
-            try Task.checkCancellation()
-            let label = String(localized: "正在同步到 Drive · \(index + 1) / \(packs.count)")
-            if showProgress { backupMessage = label }
-            let keys = try await Self.receipts(in: pack, board: checkpoint.board)
-            try await client.upload([pack]) { percent in
-                if showProgress && !Task.isCancelled { self.backupMessage = label + " · \(percent)%" }
-            }
-            try Task.checkCancellation()
-            checkpoint.pending.subtract(keys)
-            // Large attachments should never have to be sent again. Batch
-            // small receipts to avoid rewriting the index after each stroke.
-            if checkpoint.pending.isEmpty || pack.count >= 96 * 1024 || (index + 1) % 16 == 0 {
-                try persist(checkpoint)
-            }
-        }
-        return checkpoint
     }
 
     private func write(_ checkpoint: CloudCheckpoint, url: URL) throws {
@@ -1147,14 +953,14 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         do {
             if enabled {
                 try persist(CloudCheckpoint(), url: url)
-                UserDefaults.standard.removeObject(forKey: exclusionKey(source.id))
-                UserDefaults.standard.set(consent(for: source.id), forKey: consentKey(source.id))
+                UserDefaults.standard.removeObject(forKey: syncScope.exclusionKey(source.id))
+                UserDefaults.standard.set(syncScope.consent(for: source.id), forKey: syncScope.consentKey(source.id))
                 restoreBackup()
             } else {
-                UserDefaults.standard.removeObject(forKey: consentKey(source.id))
+                UserDefaults.standard.removeObject(forKey: syncScope.consentKey(source.id))
                 stopActiveBackup()
                 if allBoards {
-                    UserDefaults.standard.set(true, forKey: exclusionKey(source.id))
+                    UserDefaults.standard.set(true, forKey: syncScope.exclusionKey(source.id))
                 } else {
                     try FileManager.default.removeItem(at: url)
                 }
@@ -1172,9 +978,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         let (_, cursor) = try await client.changes(after: nil)
         let copy = try await client.archive(only: id).copy(id: id)
         // Use a native round trip so simply opening the copy is never an edit.
-        let scene = try await Self.decode(copy.data)
+        let scene = try await DriveSyncRecords.decode(copy.data)
         let snapshot = try WebBoard.export(scene, visible: .zero)
-        var checkpoint = try await Self.makeLink(copy, native: snapshot, cursor: cursor)
+        var checkpoint = try await DriveSyncRecords.makeLink(copy, native: snapshot, cursor: cursor)
         checkpoint.cursor = try await client.checkedCursor(checkpoint)
         try Task.checkCancellation()
         guard generation == started, active == checkpointURL, remoteBoard == id,
@@ -1183,9 +989,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         // Keep the old local board and its history, with only the new copy
         // allowed to sync to this cloud ID.
         let defaults = UserDefaults.standard
-        defaults.set(true, forKey: exclusionKey(source.id))
-        defaults.removeObject(forKey: consentKey(source.id))
-        defaults.set(consent(for: item.id), forKey: consentKey(item.id))
+        defaults.set(true, forKey: syncScope.exclusionKey(source.id))
+        defaults.removeObject(forKey: syncScope.consentKey(source.id))
+        defaults.set(syncScope.consent(for: item.id), forKey: syncScope.consentKey(item.id))
         stopActiveBackup()
         message = String(localized: "已另存到“我的画板”。打开新副本即可同步，原画板已保留。", table: "Sync")
     }
@@ -1206,7 +1012,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     private func importRemote(_ scene: Board, title: String, checkpoint: CloudCheckpoint, into library: Library) throws -> Notebook {
         let id = UUID()
-        let url = checkpointURL(for: id)
+        let url = syncScope.checkpointURL(for: id)
         // Publish the association before the library index. A failed import
         // leaves no unlinked copy that a subsequent scan could duplicate.
         try write(checkpoint, url: url)
@@ -1217,23 +1023,12 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
     }
 
-    private nonisolated static func decode(_ data: Data) async throws -> Board {
-        // PencilKit quantizes serialized points. Hash the same values that
-        // the reopened notebook will produce, not the pre-save doubles.
-        let scene = try WebBoard.read(data, viewport: .zero)
-        return try BoardStore.decode(BoardStore.encode(scene))
-    }
-
-    private nonisolated static func makeLink(_ copy: CloudCopy, native: Data, cursor: String) async throws -> CloudCheckpoint {
-        try CloudCheckpoint.linked(copy, native: native, cursor: cursor)
-    }
-
     func removeCloudBoard() async throws {
         guard let url = checkpointURL, let library, let source, source.id == library.current.id,
               backupEnabled, remoteBoard == nil, task == nil, source.save() else {
             throw CloudFailure.service(String(localized: "请先保存并完成同步，再删除云端画板。", table: "Sync"))
         }
-        let checkpoint = try Self.validated(Data(contentsOf: url))
+        let checkpoint = try DriveSyncRecords.validated(Data(contentsOf: url))
         let deletion = try checkpoint.tombstone()
         var preview = checkpoint
         let changes = try CloudArchive.delta(title: source.title, board: source.export(), checkpoint: &preview)
@@ -1347,14 +1142,14 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         firstEdit = .now
                     }
                     guard self.checkpointURL == url, self.backupEnabled else { return }
-                    self.cleanActiveID = nil
+                    self.changeFeed.invalidateActive()
                     if export && !immediate && source.savedView != nil {
                         try await LocalWorkScheduler.shared.checkpoint(.shelf)
                         try Task.checkCancellation()
                     }
                     self.syncing = true
                     let stored = try Data(contentsOf: url)
-                    var checkpoint = try Self.validated(stored)
+                    var checkpoint = try DriveSyncRecords.validated(stored)
                     let previousCursor = checkpoint.cursor
                     let previousVersion = checkpoint.exportedVersion
                     checking = checkpoint.board
@@ -1362,7 +1157,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                     let client = try await self.driveClient(interactive: false)
                     try Task.checkCancellation()
                     self.backupMessage = String(localized: "正在检查 Drive 更改…", table: "Sync")
-                    let stamp = self.feedGeneration
+                    let stamp = self.changeFeed.generation
                     let changes = try await client.changesSince(checkpoint)
                     try Task.checkCancellation()
                     guard self.checkpointURL == url else { return }
@@ -1386,8 +1181,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                             self.syncing = false
                             self.backupMessage = String(localized: "有远端更改，结束编辑后合并")
                             while self.reloadBlocked || !source.mayReload() {
-                                if self.reloadBlocked { try await self.waitForReloadSignal() }
-                                else { try await Task.sleep(for: self.retryInterval) }
+                                if self.reloadBlocked {
+                                    try await self.reloadSignals.wait { self.reloadBlocked }
+                                } else { try await Task.sleep(for: self.retryInterval) }
                                 try Task.checkCancellation()
                                 if self.checkpointURL != url { return }
                             }
@@ -1425,7 +1221,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                                     delay = 2
                                     continue
                                 }
-                                (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
+                                (checkpoint, packs) = try await DriveSyncRecords.prepare(checkpoint, book.name, snapshot)
                             }
                             checkpoint.exportedVersion = version
                         }
@@ -1433,7 +1229,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         // With no durable file stamp, validate the source on
                         // every pass rather than certify a read-only poll.
                         let snapshot = try source.export()
-                        (checkpoint, packs) = try await Self.prepare(checkpoint, book.name, snapshot)
+                        (checkpoint, packs) = try await DriveSyncRecords.prepare(checkpoint, book.name, snapshot)
                         checkpoint.exportedVersion = nil
                     }
                     // Preparation can suspend. Don't send a superseded revision.
@@ -1457,7 +1253,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         !changes.acknowledged.isEmpty {
                         try self.persist(checkpoint, url: url)
                     }
-                    let receipt = try await self.upload(packs, checkpoint: checkpoint, client: client, showProgress: true) { saved in
+                    let receipt = try await DriveSyncRecords.upload(
+                        packs, checkpoint: checkpoint, client: client,
+                        progress: { self.backupMessage = $0 }
+                    ) { saved in
                         try self.persist(saved, url: url)
                     }
                     delay = 2
@@ -1471,7 +1270,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         self.backupMessage = String(localized: "等待同步", table: "Sync")
                         continue
                     }
-                    if stamp == self.feedGeneration { self.cleanActiveID = receipt.board }
+                    self.changeFeed.confirmActive(receipt.board, observed: stamp)
                     self.backupMessage = String(localized: "已同步到 Drive")
                 } catch {
                     if Task.isCancelled { return }
@@ -1535,28 +1334,5 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         try persist(next, url: url)
         self.source = nil
         backupMessage = String(localized: "已合并远端修改，原件可从历史版本恢复", table: "Sync")
-    }
-
-    private static func validated(_ data: Data) throws -> CloudCheckpoint {
-        let checkpoint = try PropertyListDecoder().decode(CloudCheckpoint.self, from: data)
-        guard (checkpoint.board == "home" || UUID(uuidString: checkpoint.board) != nil),
-              UUID(uuidString: checkpoint.writer) != nil,
-              (0..<9_007_199_254_740_990).contains(checkpoint.clock),
-              checkpoint.clock == 0 || checkpoint.cursor != nil else { throw CloudFailure.invalid }
-        return checkpoint
-    }
-
-    // Decoding the receipt keys still scans an entire attachment. Keep
-    // this scan off the main actor so the user can cancel during it.
-    private nonisolated static func receipts(in pack: Data, board: String) async throws -> Set<String> {
-        try Task.checkCancellation()
-        return try CloudCheckpoint.keys(in: pack, board: board)
-    }
-
-    private nonisolated static func prepare(_ original: CloudCheckpoint, _ title: String,
-                                            _ snapshot: Data) async throws -> (CloudCheckpoint, [Data]) {
-        var checkpoint = original
-        let packs = try CloudArchive.delta(title: title, board: snapshot, checkpoint: &checkpoint)
-        return (checkpoint, packs)
     }
 }
