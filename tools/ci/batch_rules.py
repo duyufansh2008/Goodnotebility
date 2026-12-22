@@ -15,7 +15,8 @@ RISK = re.compile(r"storage|sync/|account|auth|backup|migrat|archive|recover|res
                   r"save|store|vault|privacy|keychain|serializ|codec|cloud|drive|format|isolation|"
                   r"documents/|inkmodel|boardmodel|workspace|session|database|"
                   r"/(?:CanvasSaving|CanvasReader|EditorScenes|DeskLifecycle|StudyAccess|"
-                  r"DeskSystemActions|SystemPreferences)\.swift$", re.I)
+                  r"DeskSystemActions|SystemPreferences|StudyIntents|WritingDesk|DeskSharing|"
+                  r"DeskNavigation|DeskQuestionPlayback|TutorAttachments|TutorHistory)\.swift$", re.I)
 
 
 def policy(paths):

@@ -17,22 +17,27 @@ UNIT = "MilesWriteTests"
 UI = "MilesWriteUITests"
 # Conservative directory-level dependency closure, including cross-feature readers.
 DOMAINS = {
-    "App": ("BoardTests", "SettingsTests", "HomeTests"),
-    "Assistant": ("AssistantTests", "NativeServicesTests", "TutorContextTests",
+    "App": ("BoardTests", "SettingsTests", "HomeTests", "TutorRevealDraftTests"),
+    "Canvas": ("BoardTests", "DocsTests", "PencilTests", "InteropTests", "DeskLifetimeTests",
+               "SettingsTests", "HomeTests", "WritingTests", "SettingsNavigationTests",
+               "InkModelTests", "WebInkTests", "AssistantTests", "AssistantSessionTests", "TutorRevealDraftTests"),
+    "Assistant": ("AssistantTests", "AssistantSessionTests", "NativeServicesTests", "TutorContextTests",
                   "TutorPracticeTests", "TutorSourcesTests", "TutorStudioTests",
-                  "SettingsNavigationTests"),
-    "Ink": ("InkModelTests", "PencilTests", "BoardTests", "WebInkTests", "WritingTests"),
-    "Documents": ("DocsTests", "InteropTests", "BoardTests", "TutorSourcesTests",
+                  "SettingsNavigationTests", "TutorRevealDraftTests"),
+    "Ink": ("InkModelTests", "PencilTests", "BoardTests", "WebInkTests", "WritingTests", "TutorRevealDraftTests"),
+    "Documents": ("DocsTests", "DeskLifetimeTests", "InteropTests", "BoardTests", "TutorSourcesTests",
                   "SettingsNavigationTests"),
     "Journal": ("JournalTests", "SettingsTests", "SettingsNavigationTests", "NativeServicesTests"),
     "Settings": ("SettingsTests", "SettingsNavigationTests", "WritingTests"),
-    "Sync": ("CloudTests", "DriveV2ReplayTests", "ICloudAutoBackupTests",
+    "Sync": ("CloudTests", "CloudSessionTests", "DriveV2ReplayTests", "ICloudAutoBackupTests",
              "NativeServicesTests", "NotebookMirrorTests", "InteropTests"),
     "Search": ("SearchTests", "BoardTests", "NativeServicesTests"),
 }
-UI_SUITES = {"SettingsNavigationTests", "WritingTests", "HomeTests"}
+UI_SUITES = {"SettingsNavigationTests", "WritingTests", "HomeTests", "TutorRevealDraftTests"}
 KNOWN = {f"{UI if name in UI_SUITES else UNIT}/{name}"
-         for group in DOMAINS.values() for name in group} | {f"{UI}/HomeTests"}
+         for group in DOMAINS.values() for name in group} | {
+             f"{UNIT}/StorageTransactionTests", f"{UNIT}/LocalizationTests",
+         }
 # The sparse pilot contains only ios/ci. Match the same data paths as pr_scope.
 NATIVE_NOTE = re.compile(r"changes/(ios|development)/[a-f0-9]{32}\.md")
 DOCS = {"CHANGELOG.md", "ios/CHANGELOG.md", "README.md", "ios/README.md",

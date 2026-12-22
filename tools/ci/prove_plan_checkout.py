@@ -16,10 +16,10 @@ HELPERS = {
     "check-test-plans.py": "3fc1962f69e5595d223f2f84462f9ac3a61acb62",
     # Imported by pr_tests; full matrix planning never calls its project reader.
     "native_membership.py": "61e5f79f8416f334d76e59055b6b99de452d945e",
-    "pr_impact.py": "00db06c0ff8ea7f97b2f0c76f01ade788e8d9b36",
+    "pr_impact.py": "54e14112af449c8a760ac1aee5b6846900222bc1",
     # Existing namesake of a standard module; do not silently trust changed code.
     "profile.py": "13854000cc10ef17101fad3c1f817eb7836d2327",
-    "pr_tests.py": "2f6ad4e50311d67205d21d8c94f8a7daa35ab6d0",
+    "pr_tests.py": "7711a97b68ef3525cd27e5dca74fa584db8ed9e1",
     "shard_schedule.py": "6aaf86db80e4ea4db3a63ba7dae452a829d895a3",
     "sim_products.py": "51a8db2f6f77f906f2f1ea2615736bcab3b27749",
     "split_pilot.py": "436c79e5be5c553e93c2fdd61f70c6f7474d65c5",
