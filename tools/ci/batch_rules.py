@@ -19,10 +19,14 @@ RISK = re.compile(r"storage|sync/|account|auth|backup|migrat|archive|recover|res
                   r"DeskNavigation|DeskQuestionPlayback|TutorAttachments|TutorHistory)\.swift$", re.I)
 
 
+def native_input(path):
+    return bool(SWIFT.fullmatch(path) or STRINGS.fullmatch(path))
+
+
 def policy(paths):
     # Keep fragments in the tree and collision checks. Only legacy logs may overlap.
     files = {p for p in paths if p not in NOTES and not NATIVE_NOTE.fullmatch(p)}
-    if not files or not all(SWIFT.fullmatch(p) or STRINGS.fullmatch(p) for p in files):
+    if not files or not all(native_input(p) for p in files):
         return "direct"
     if len(files) > 10 or any(RISK.search(p) for p in files):
         return "full"
@@ -36,12 +40,18 @@ def urgent(title, ref, labels):
 
 
 def route(pr, diff, enabled):
-    if pr["base"]["ref"] != "main" or not enabled:
+    if pr["base"]["ref"] != "main":
         return "direct"
-    if pr["draft"]:
+    if enabled and pr["draft"]:
         return "draft"
     if not diff or urgent(pr["title"], pr["head"]["ref"], [item["name"] for item in pr["labels"]]):
         return "full"
+    # A mixed diff is never allowed into the queue, including backlog.
+    # It still needs the full gate when its native changes require one.
+    if policy(path for _, path in diff if native_input(path)) == "full":
+        return "full"
+    if not enabled:
+        return "direct"
     result = policy(path for _, path in diff)
     if result == "batch" and any(status == "D" for status, _ in diff):
         return "full"

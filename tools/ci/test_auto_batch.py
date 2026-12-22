@@ -72,6 +72,25 @@ class AutomaticTests(unittest.TestCase):
                      "ios/MilesWrite/App/X.swift\n", "ios/MilesWrite/App/X.mm"]:
             self.assertEqual(batch_rules.policy([path, changes[0][1]]), "direct")
 
+    def test_mixed_scopes_preserve_full_verification_without_queue_admission(self):
+        pr = dict(draft=False, title="更新说明", base={"ref": "main"}, head={"ref": "feature/docs"}, labels=[])
+        for sources in (["ios/MilesWrite/Sync/CloudDrive.swift"],
+                        ["ios/MilesWriteUITests/HomeTests/ShelfRecovery.swift"],
+                        ["ios/MilesWrite/Backup.xcstrings"],
+                        [f"ios/MilesWrite/Canvas/Tool{n}.swift" for n in range(11)]):
+            for other in ("docs/testing.md", "README.md", "tools/ci/batch_rules.py"):
+                with self.subTest(sources=sources, other=other):
+                    paths = sources + [other]
+                    self.assertEqual(batch_rules.policy(paths), "direct")
+                    diff = [("M", path) for path in paths]
+                    for enabled in (True, False):
+                        self.assertEqual(batch_rules.route(pr, diff, enabled), "full")
+                    self.assertEqual(batch_rules.route(dict(pr, draft=True), diff, True), "draft")
+        ordinary = [("M", "ios/MilesWrite/Canvas/DeskLayout.swift")]
+        self.assertEqual(batch_rules.route(pr, ordinary + [("M", "docs/testing.md")], True), "direct")
+        self.assertEqual(batch_rules.route(pr, ordinary, False), "direct")
+        self.assertEqual(batch_rules.route(dict(pr, labels=[{"name": "ios-solo"}]), ordinary, False), "full")
+
     def test_validation_follows_persistence_and_permissions_after_moves(self):
         for stem in ("Canvas/CanvasSaving", "Canvas/CanvasReader", "App/EditorScenes", "App/DeskLifecycle",
                      "App/StudyAccess", "App/DeskSystemActions", "Settings/SystemPreferences",
@@ -140,6 +159,10 @@ class AutomaticTests(unittest.TestCase):
                       dict(path="ios/MilesWrite/Storage/BoardStore.swift", changeType="MODIFIED")]))
         record = backlog.eligible(pr, "a"*40, "f"*40)
         self.assertTrue(record["solo"])
+        mixed = dict(pr["files"], nodes=pr["files"]["nodes"] + [
+            dict(path="tools/ci/batch_rules.py", changeType="MODIFIED")])
+        with self.assertRaisesRegex(ValueError, "范围涉及脚本"):
+            backlog.eligible(dict(pr, files=mixed), "a"*40, "f"*40)
         for changed in [None, dict(pr, isDraft=True), dict(pr, headRepository=None),
                         dict(pr, headRepository=dict(pr["headRepository"], databaseId=123)),
                         dict(pr, headRefOid="c"*40), dict(pr, reviewDecision="CHANGES_REQUESTED")]:
