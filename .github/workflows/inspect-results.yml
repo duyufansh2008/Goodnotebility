@@ -46,7 +46,7 @@ jobs:
           GIT_CONFIG_VALUE_1: '!gh auth git-credential'
           GH_TOKEN: ${{ github.token }}
         with:
-          ref: 0d474afa24535375edac44c2cd7090d7d5247fe3
+          ref: bb738d99edf81cd2cafa6a02a179d3de1c2bfb40
           path: updated
           persist-credentials: false
       - name: 按原始主线清单核对实际归档，保留失败状态
@@ -76,7 +76,7 @@ jobs:
                       if "sourceLocation" in child:
                           import re
                           loc = child["sourceLocation"]
-                          print("位置", type(loc).__name__, sorted(loc) if isinstance(loc,dict) else "",
+                          print("位置", type(loc).__name__, {k:type(v).__name__ for k,v in loc.items()} if isinstance(loc,dict) else "",
                                 "文件引用", isinstance(loc,str) and loc.startswith("file:"),
                                 "字段模式", re.sub("[a-zA-Z0-9_%-]+","x",loc)[:180] if isinstance(loc,str) else "",
                                 "源文件", re.findall(r"/([a-zA-Z0-9_]+\.swift)",str(loc)))
