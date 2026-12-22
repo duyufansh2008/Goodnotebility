@@ -63,7 +63,7 @@ extension WritingDesk {
                     }
                     try Task.checkCancellation()
                     guard expected == backupContext, !account.workspaceLocked else { return }
-                    board.issue = String(localized: "备份已写入所选位置。若选择了 iCloud Drive，请在「文件」中查看上传状态。") + "\n" + destination.lastPathComponent
+                    board.issue = String(localized: "备份已写入所选位置。若选择了 iCloud Drive，请在「文件」中查看上传状态。", table: "Backup") + "\n" + destination.lastPathComponent
                 } else {
                     let copy = try await NotebookBackup.background {
                         try NotebookBackup.withGrant(url) { try NotebookBackup.read(url) }

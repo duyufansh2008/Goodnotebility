@@ -22,7 +22,7 @@ extension CanvasController {
         else {
             button = UIButton(type: .system)
             button.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal)
-            button.accessibilityLabel = String(localized: "展开题目")
+            button.accessibilityLabel = String(localized: "展开题目", table: "Questions")
             button.accessibilityIdentifier = "expand-" + id
             button.backgroundColor = UIColor.secondarySystemGroupedBackground.withAlphaComponent(0.94)
             button.layer.cornerRadius = 15

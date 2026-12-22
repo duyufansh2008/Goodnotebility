@@ -1,6 +1,73 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "从 iPad 的窗口列表切回原窗口继续书写。想在这里继续时，请先确认原窗口已保存，再关闭它。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to the original window from the iPad window list to keep writing. To write here instead, make sure your work is saved before closing the original window."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 iPad 的視窗列表切回原視窗繼續書寫。想在這裡繼續時，請先確認原視窗已儲存，再關閉它。"
+          }
+        }
+      }
+    },
+    "此快捷指令无法打开画板。请在当前空间重新选择已授权的画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This shortcut can’t open the notebook. Choose a permitted notebook in the current workspace."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此捷徑無法打開畫板。請在目前空間重新選擇已授權的畫板。"
+          }
+        }
+      }
+    },
+    "当前空间中找不到此画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This board is unavailable in the current workspace."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前空間中找不到此畫板。"
+          }
+        }
+      }
+    },
+    "请先在这台设备同步对应画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync this board on this device first."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先在這台裝置同步對應畫板。"
+          }
+        }
+      }
+    },
     "新建笔记本": {
       "extractionState": "manual",
       "localizations": {

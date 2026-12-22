@@ -44,7 +44,7 @@ extension WritingDesk {
             case .capacity:
                 // Leave the take as it is. An existing checkpoint failure still takes precedence.
                 board.issue = board.status == .failed ? board.saveFailure.guidance :
-                    String(localized: "画板对象已满，录音尚未结束。请先腾出一个对象位置，或在工具栏点「结束录音」，再决定是否离开。")
+                    String(localized: "画板对象已满，录音尚未结束。请先腾出一个对象位置，或在工具栏点「结束录音」，再决定是否离开。", table: "Recording")
                 return false
             }
         })

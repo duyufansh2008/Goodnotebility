@@ -254,7 +254,7 @@ struct AssistantPanel: View {
                     guard hasActiveBoard,
                           value.id == thread.id, (try? TutorRoute(account: account).providerID) == provider else { return }
                     do { try conversations.updateNotes(value, boardID: boardID) }
-                    catch { errorText = String(localized: "本机对话未能保存，请检查可用空间。") }
+                    catch { errorText = String(localized: "本机对话未能保存，请检查可用空间。", table: "Assistant") }
                 }
             }
         }
@@ -371,7 +371,7 @@ struct AssistantPanel: View {
                 conversations.select(TutorThread())
                 send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")), canvasRequest: true)
             }
-        } catch { errorText = String(localized: "无法读取此画板的对话，原记录已保留。") }
+        } catch { errorText = String(localized: "无法读取此画板的对话，原记录已保留。", table: "Assistant") }
     }
 
     private func leaveConversation() {
@@ -803,7 +803,7 @@ struct AssistantPanel: View {
     private func finish(_ turn: TutorTurn) {
         request.complete(turn.id)
         do { try conversations.append(turn, boardID: boardID) }
-        catch { errorText = String(localized: "本机对话未能保存，请检查可用空间。") }
+        catch { errorText = String(localized: "本机对话未能保存，请检查可用空间。", table: "Assistant") }
     }
 
     private var transcript: some View {
@@ -1269,7 +1269,7 @@ struct AssistantPanel: View {
             if let result = try TutorEdit.consume(&edit, proposal: proposal, confirmed: confirmed, current: blocks()) {
                 apply(result)
             }
-        } catch { errorText = String(localized: "画板内容已变化，未应用修改。") }
+        } catch { errorText = String(localized: "画板内容已变化，未应用修改。", table: "Assistant") }
     }
 
     private func cancel() {

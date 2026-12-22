@@ -171,7 +171,7 @@ extension CanvasController {
     func applyPageListAction(_ action: PageListAction) -> Bool {
         guard canEditPages, !committingNotebookEdit, let before = pages else { return false }
         if case .insertAfter = action, before.sheets.count >= NotePages.limit {
-            issue = String(localized: "页数或对象数量超过上限。")
+            issue = String(localized: "页数或对象数量超过上限。", table: "Canvas")
             return false
         }
         if inlineText != nil {
@@ -287,7 +287,7 @@ extension CanvasController {
                              replacing pages: NotePages, explicitFocus: Bool = false) -> Bool {
         guard !updated.isEmpty, updated.count <= NotePages.limit, blocks.count + additions.count <= 10_000,
               Set(updated.map(\.id)).count == updated.count else {
-            issue = String(localized: "页数或对象数量超过上限。")
+            issue = String(localized: "页数或对象数量超过上限。", table: "Canvas")
             return false
         }
         captureNativeChanges()

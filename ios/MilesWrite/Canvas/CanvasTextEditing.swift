@@ -125,7 +125,7 @@ extension CanvasController {
         }
         let page = pages.map { $0.frame($0.index(point.y)) }
         guard page?.contains(point) != false else { return }
-        guard blocks.count < 10_000 else { issue = String(localized: "页数或对象数量超过上限。"); return }
+        guard blocks.count < 10_000 else { issue = String(localized: "页数或对象数量超过上限。", table: "Canvas"); return }
         let width = min(page?.width ?? 544, max(96, min(544, (page?.maxX ?? visible.maxX) - point.x)))
         let size = tools.textSize ?? 20
         let height = max(32, ceil(UIFont.systemFont(ofSize: size).lineHeight) + 12)
@@ -161,7 +161,7 @@ extension CanvasController {
         input.smartDashesType = .no
         input.smartInsertDeleteType = .no
         input.accessibilityIdentifier = "canvas-editor"
-        input.accessibilityLabel = String(localized: "编辑画布文字")
+        input.accessibilityLabel = String(localized: "编辑画布文字", table: "Canvas")
         input.delegate = s.rich
         input.text = block.text
         s.rich.decorate(input, size: block.size, color: s.editorInk)
@@ -374,11 +374,11 @@ extension CanvasController {
                 if sameLayout || measure(next) <= next.frame.height { fits = true; break }
             }
             guard fits else {
-                reject(page == nil ? String(localized: "内容超过画板支持的范围") :
-                           String(localized: "本次输入无法完整放在这一页，已保留之前的文字。请分段输入或使用无限画布。"))
+                reject(page == nil ? String(localized: "内容超过画板支持的范围", table: "Canvas") :
+                           String(localized: "本次输入无法完整放在这一页，已保留之前的文字。请分段输入或使用无限画布。", table: "Canvas"))
                 return
             }
-            guard next.valid else { reject(String(localized: "内容超过画板支持的范围")); return }
+            guard next.valid else { reject(String(localized: "内容超过画板支持的范围", table: "Canvas")); return }
         }
         s.draft = next
         s.usesSeedEditor = value == base.text

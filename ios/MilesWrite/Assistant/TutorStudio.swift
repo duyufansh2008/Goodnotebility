@@ -138,7 +138,7 @@ enum TutorHandout {
 extension CanvasController {
     func addHandout(_ items: [BoardBlock], beside anchor: CGRect?, within paper: CGRect? = nil) throws {
         guard ready, !isFocused, items.allSatisfy({ item in !blocks.contains(where: { $0.id == item.id }) }) else {
-            throw TutorError("请回到原画板再加入讲义。")
+            throw TutorError("请回到原画板再加入讲义。", table: "Assistant")
         }
         let near = anchor.map { CGPoint(x: $0.maxX + 28, y: $0.minY) }
             ?? CGPoint(x: visible.minX + 30, y: visible.minY + 30)

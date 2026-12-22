@@ -96,13 +96,13 @@ extension WritingDesk {
               library.books.contains(where: { $0.id == item.id && $0.directory == item.directory && !$0.archived }),
               item.directory == owner.directory else { return }
         guard let files = try? item.store.journalFiles() else {
-            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。", table: "Recording")
             return
         }
         let sameLoaded = item.id == book.id && board.ready
         let liveSource = sameLoaded ? QuestionPlaybackLiveSource.capture(target, board: board) : nil
         if sameLoaded && target.pageCoordinates && liveSource == nil {
-            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。", table: "Recording")
             return
         }
         questionUI.departure = .init(notebook: item, destination: target, card: card, cover: cover,
@@ -130,7 +130,7 @@ extension WritingDesk {
             return
         }
         if !board.voice.chooseQuestionPlayback(nonce: offer.id, option: option, scope: scope) {
-            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+            board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。", table: "Recording")
         }
     }
 }
@@ -185,7 +185,7 @@ struct QuestionPlaybackChoices<Fallback: View>: View {
     }
 
     private var title: some View {
-        Text("选择这道题的录音").font(.headline).accessibilityAddTraits(.isHeader)
+        Text("选择这道题的录音", tableName: "Recording").font(.headline).accessibilityAddTraits(.isHeader)
     }
 
     private func cancel(_ nonce: UUID) -> some View {

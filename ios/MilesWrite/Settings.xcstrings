@@ -1,6 +1,74 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "当前签名未启用共享容器，小组件只能打开画板库。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This signature lacks the shared container. The widget can only open the library."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前簽署未啟用共享容器，小工具只能打開畫板庫。"
+          }
+        }
+      }
+    },
+    "接力只传递画板标识和查看位置。两台设备需先同步同一画板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handoff sends only the board ID and viewing position. Sync the board on both devices first."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接力只傳遞畫板識別碼和檢視位置。兩台裝置需先同步相同畫板。"
+          }
+        }
+      }
+    },
+    "仅将本画板的部分文字和已识别笔迹加入系统搜索，不含录音。系统搜索可能显示这些内容。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spotlight can display excerpts from this board, including recognized handwriting. Recordings are excluded."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只將本畫板的部分文字和已辨識筆跡加入系統搜尋，不含錄音。系統搜尋可能顯示這些內容。"
+          }
+        }
+      }
+    },
+    "点按系统搜索结果会打开整本笔记。要找具体位置，可在打开后点「在本笔记中查找」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System search opens the whole notebook. To locate a passage, tap “Search This Notebook” after opening it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按系統搜尋結果會打開整本筆記。要找具體位置，可在打開後點「在本筆記中尋找」。"
+          }
+        }
+      }
+    },
     "此安装渠道暂不支持联网检查更新。": {
       "extractionState": "manual",
       "localizations": {

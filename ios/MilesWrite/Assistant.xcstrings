@@ -1,6 +1,91 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "请回到原画板再加入讲义。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to the original board before adding the handout."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請回到原畫板再加入講義。"
+          }
+        }
+      }
+    },
+    "无法读取此画板的对话，原记录已保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open conversations for this board. Your history is safe."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取此畫板的對話，已保留原有紀錄。"
+          }
+        }
+      }
+    },
+    "本机对话未能保存，请检查可用空间。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save this conversation on your device. Check your available storage."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法將對話儲存到本機，請檢查可用空間。"
+          }
+        }
+      }
+    },
+    "画板内容已变化，未应用修改。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The board has changed. The edit wasn’t applied."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板內容已變更，未套用修改。"
+          }
+        }
+      }
+    },
+    "请先退出专注模式或结束当前笔迹操作。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish writing or leave Focus before applying."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先退出專注模式或結束目前筆跡操作。"
+          }
+        }
+      }
+    },
     "发送范围已变化。请查看当前范围后再发送。": {
       "extractionState": "manual",
       "localizations": {

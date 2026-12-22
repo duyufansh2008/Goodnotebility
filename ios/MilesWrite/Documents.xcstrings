@@ -1,6 +1,159 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert individual pages to write on each page. To share the original from the reader, keep the complete handout."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按頁插入可逐頁書寫。若要從閱讀器分享原件，請保留整份講義。"
+          }
+        }
+      }
+    },
+    "加密 PDF 仅保留整份讲义，不会拆页。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encrypted PDFs are kept as complete handouts and aren’t split into pages."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加密 PDF 僅保留整份講義，不會拆頁。"
+          }
+        }
+      }
+    },
+    "无限画布没有整本 PDF。请先选择要导出的文档，或使用「保存可编辑备份」保存画布、「分享当前画面（图片）」保存当前视图。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An infinite canvas has no notebook PDF. Select a document to export, save an editable backup, or share the current view as an image."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無限畫布沒有整本 PDF。請先選擇要匯出的文件，或儲存可編輯備份、將目前畫面分享為圖片。"
+          }
+        }
+      }
+    },
+    "文件含画板预览、文字、全部录音和文稿。任何拿到文件的人都能在电脑浏览器中离线查看和回听。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file includes a board preview, text, all recordings and transcripts. Anyone with the file can view and play them offline in a desktop browser."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檔案含畫板預覽、文字、全部錄音和文稿。任何拿到檔案的人都能在電腦瀏覽器中離線檢視和回聽。"
+          }
+        }
+      }
+    },
+    "PDF 还未放入笔记。请完成当前操作后再试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The PDF hasn’t been placed. Finish your current action and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 還沒放進筆記。請完成目前的操作後再試。"
+          }
+        }
+      }
+    },
+    "内容还未放入笔记。请完成当前操作后再试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This item hasn’t been placed. Finish your current action and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "內容還沒放進筆記。請完成目前的操作後再試。"
+          }
+        }
+      }
+    },
+    "这次导入未完成。请在当前笔记重新选择文件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The import didn’t finish. Select the file again in the current note."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次匯入未完成。請在目前的筆記重新選擇檔案。"
+          }
+        }
+      }
+    },
+    "支持的文档可从文件或剪贴板导入。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import supported documents from Files or the clipboard."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可從「檔案」或剪貼板匯入支援的文件。"
+          }
+        }
+      }
+    },
+    "此设备不支持文档扫描": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device doesn’t support document scanning."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置不支援文件掃描"
+          }
+        }
+      }
+    },
     "批注还没保存。请点保存重试。": {
       "localizations": {
         "en": {

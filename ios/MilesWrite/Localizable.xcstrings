@@ -1,70 +1,6 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
-    "等这一笔完成后再试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try again after the current stroke finishes."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等這一筆完成後再試。"
-          }
-        }
-      }
-    },
-    "当前音频操作结束后再试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try again after the current audio operation finishes."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目前的音訊操作結束後再試。"
-          }
-        }
-      }
-    },
-    "等当前手势完成后再试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try again after the current gesture finishes."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等目前手勢完成後再試。"
-          }
-        }
-      }
-    },
-    "等当前笔记操作完成后再试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try again after the current notebook action finishes."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等目前筆記操作完成後再試。"
-          }
-        }
-      }
-    },
     "保留草稿并返回": {
       "localizations": {
         "en": {
@@ -77,70 +13,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "保留草稿並返回"
-          }
-        }
-      }
-    },
-    "本机空间不足。请保留当前笔记，腾出空间后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This device is out of space. Keep this notebook open, free up space, then retry."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本機空間不足。請保留目前的筆記，騰出空間後重試。"
-          }
-        }
-      }
-    },
-    "目前无法写入这个位置。请保留当前笔记，恢复写入权限后重试。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This location cannot be written to right now. Keep this notebook open and retry when write access is available."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目前無法寫入這個位置。請保留目前的筆記，恢復寫入權限後重試。"
-          }
-        }
-      }
-    },
-    "原件已更改，未覆盖原件。请把当前修改另存为副本。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The original changed and was not overwritten. Save your current edits as a separate copy."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原件已更改，沒有被覆蓋。請將目前修改另存為副本。"
-          }
-        }
-      }
-    },
-    "修改还没有保存。请不要退出应用，可以重试或另存副本。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your edits have not been saved. Keep the app open and retry or save a separate copy."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "修改尚未儲存。請不要退出 App，可以重試或另存副本。"
           }
         }
       }
@@ -189,38 +61,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "另存副本並打開"
-          }
-        }
-      }
-    },
-    "请先结束正在进行的编辑、手势或录音，再另存副本。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Finish the current edit, gesture, or recording before saving a copy."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請先結束進行中的編輯、手勢或錄音，再另存副本。"
-          }
-        }
-      }
-    },
-    "未能保存副本。请保留当前笔记，不要退出应用。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The copy could not be saved. Keep this notebook and the app open."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未能儲存副本。請保留目前的筆記，不要退出 App。"
           }
         }
       }
@@ -429,23 +269,6 @@
         }
       }
     },
-    "本次输入无法完整放在这一页，已保留之前的文字。请分段输入或使用无限画布。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This edit will not fit on the page. Your previous text is unchanged. Split it into smaller sections or use an infinite canvas."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本次輸入無法完整放在這一頁，已保留之前的文字。請分段輸入或使用無限畫布。"
-          }
-        }
-      }
-    },
     "Apple 本机 · 可通过 miles.bar 查询公开资料，仅发送这次输入的文字。": {
       "extractionState": "manual",
       "localizations": {
@@ -459,23 +282,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Apple 本機 · 可透過 miles.bar 查詢公開資料，僅傳送這次輸入的文字。"
-          }
-        }
-      }
-    },
-    "选区太大，请缩小圈选后再收录。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The selection is too large. Select a smaller area and try again."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "選取範圍太大，請縮小圈選後再收錄。"
           }
         }
       }
@@ -599,23 +405,6 @@
         }
       }
     },
-    "按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insert individual pages to write on each page. To share the original from the reader, keep the complete handout."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按頁插入可逐頁書寫。若要從閱讀器分享原件，請保留整份講義。"
-          }
-        }
-      }
-    },
     "此 PDF 不能拆页，但可以保留整份讲义。": {
       "extractionState": "manual",
       "localizations": {
@@ -629,23 +418,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "這份 PDF 不能拆頁，但可以保留整份講義。"
-          }
-        }
-      }
-    },
-    "加密 PDF 仅保留整份讲义，不会拆页。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Encrypted PDFs are kept as complete handouts and aren’t split into pages."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "加密 PDF 僅保留整份講義，不會拆頁。"
           }
         }
       }
@@ -1007,23 +779,6 @@
         }
       }
     },
-    "无限画布没有整本 PDF。请先选择要导出的文档，或使用「保存可编辑备份」保存画布、「分享当前画面（图片）」保存当前视图。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "An infinite canvas has no notebook PDF. Select a document to export, save an editable backup, or share the current view as an image."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "無限畫布沒有整本 PDF。請先選擇要匯出的文件，或儲存可編輯備份、將目前畫面分享為圖片。"
-          }
-        }
-      }
-    },
     "请选择可编辑的笔记备份（.mwpk 或 .mileswrite）。原笔记不会被覆盖。": {
       "extractionState": "manual",
       "localizations": {
@@ -1241,40 +996,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "編輯後收進題目本"
-          }
-        }
-      }
-    },
-    "再次点按可调颜色、粗细与手指书写": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap again for color, width, and finger writing options."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再次點按可調整顏色、粗幼與手指書寫。"
-          }
-        }
-      }
-    },
-    "选中这支笔": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select this pen."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "選取這支筆。"
           }
         }
       }
@@ -1598,23 +1319,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "匯入舊版 .mileswrite 備份"
-          }
-        }
-      }
-    },
-    "请选择旧版 .mileswrite 备份。原笔记不会被覆盖。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a legacy .mileswrite backup. The original notebook will not be overwritten."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請選擇舊版 .mileswrite 備份。原筆記不會被覆寫。"
           }
         }
       }
@@ -2652,23 +2356,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "返回原處"
-          }
-        }
-      }
-    },
-    "展开题目": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Expand Problem"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "展開題目"
           }
         }
       }
@@ -4199,23 +3886,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "畫板已超出儲存上限"
-          }
-        }
-      }
-    },
-    "画板对象已满，录音尚未结束。请先腾出一个对象位置，或在工具栏点「结束录音」，再决定是否离开。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This notebook is at its object limit, and the recording hasn’t ended. Free one object slot, or tap Stop Recording in the toolbar before deciding whether to leave."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "畫板物件已滿，錄音尚未結束。請先騰出一個物件位置，或在工具列點「結束錄音」，再決定是否離開。"
           }
         }
       }
@@ -5971,22 +5641,6 @@
         }
       }
     },
-    "从 iPad 的窗口列表切回原窗口继续书写。想在这里继续时，请先确认原窗口已保存，再关闭它。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch to the original window from the iPad window list to keep writing. To write here instead, make sure your work is saved before closing the original window."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "從 iPad 的視窗列表切回原視窗繼續書寫。想在這裡繼續時，請先確認原視窗已儲存，再關閉它。"
-          }
-        }
-      }
-    },
     "可在此窗口继续书写": {
       "localizations": {
         "en": {
@@ -6156,23 +5810,6 @@
         }
       }
     },
-    "选择这道题的录音": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a recording for this question"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "選擇這道題的錄音"
-          }
-        }
-      }
-    },
     "画板第 %lld 段 · %@": {
       "extractionState": "manual",
       "localizations": {
@@ -6186,40 +5823,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "畫板第 %lld 段 · %@"
-          }
-        }
-      }
-    },
-    "录音或位置已变化，请从题卡重新回听。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The recording or its location changed. Return to the question card and try again."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "錄音或位置已變更，請從題卡重新回聽。"
-          }
-        }
-      }
-    },
-    "无法确定对应录音，已定位到原题。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not identify one recording. Showing the original question."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "無法確定對應錄音，已定位到原題。"
           }
         }
       }
@@ -6543,23 +6146,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "選定的畫板"
-          }
-        }
-      }
-    },
-    "此快捷指令无法打开画板。请在当前空间重新选择已授权的画板。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This shortcut can’t open the notebook. Choose a permitted notebook in the current workspace."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此捷徑無法打開畫板。請在目前空間重新選擇已授權的畫板。"
           }
         }
       }
@@ -8769,23 +8355,6 @@
         }
       }
     },
-    "请回到原画板再加入讲义。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Return to the original board before adding the handout."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請回到原畫板再加入講義。"
-          }
-        }
-      }
-    },
     "添加函数图": {
       "extractionState": "manual",
       "localizations": {
@@ -9823,22 +9392,6 @@
         }
       }
     },
-    "表格没有保存。可以先复制当前编辑的内容。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The table wasn’t saved. You can copy your edits from here."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "表格未儲存。你可以先複製目前編輯的內容。"
-          }
-        }
-      }
-    },
     "表格对齐": {
       "extractionState": "manual",
       "localizations": {
@@ -10281,23 +9834,6 @@
         }
       }
     },
-    "当前签名未启用共享容器，小组件只能打开画板库。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This signature lacks the shared container. The widget can only open the library."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目前簽署未啟用共享容器，小工具只能打開畫板庫。"
-          }
-        }
-      }
-    },
     "接力打开已同步的画板": {
       "extractionState": "manual",
       "localizations": {
@@ -10311,57 +9847,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "接力打開已同步的畫板"
-          }
-        }
-      }
-    },
-    "接力只传递画板标识和查看位置。两台设备需先同步同一画板。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Handoff sends only the board ID and viewing position. Sync the board on both devices first."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "接力只傳遞畫板識別碼和檢視位置。兩台裝置需先同步相同畫板。"
-          }
-        }
-      }
-    },
-    "当前空间中找不到此画板。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This board is unavailable in the current workspace."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目前空間中找不到此畫板。"
-          }
-        }
-      }
-    },
-    "请先在这台设备同步对应画板。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sync this board on this device first."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請先在這台裝置同步對應畫板。"
           }
         }
       }
@@ -10396,23 +9881,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "匯出 HTML 檔案"
-          }
-        }
-      }
-    },
-    "文件含画板预览、文字、全部录音和文稿。任何拿到文件的人都能在电脑浏览器中离线查看和回听。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The file includes a board preview, text, all recordings and transcripts. Anyone with the file can view and play them offline in a desktop browser."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "檔案含畫板預覽、文字、全部錄音和文稿。任何拿到檔案的人都能在電腦瀏覽器中離線檢視和回聽。"
           }
         }
       }
@@ -10706,40 +10174,6 @@
         }
       }
     },
-    "移动工具栏": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move toolbar"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移動工具列"
-          }
-        }
-      }
-    },
-    "拖到屏幕边缘，或选择停靠方向": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drag to a screen edge or choose a docking position."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拖到螢幕邊緣，或選擇停靠方向"
-          }
-        }
-      }
-    },
     "录音转写或内存紧张时暂停识别。仍可搜索已有文字。": {
       "extractionState": "manual",
       "localizations": {
@@ -10753,22 +10187,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "錄音轉寫或記憶體不足時暫停辨識。仍可搜尋既有文字。"
-          }
-        }
-      }
-    },
-    "请先完成当前录音或转写，再打开另一段录音。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Finish the current recording or transcription before opening another recording."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請先完成目前的錄音或轉寫，再開啟另一段錄音。"
           }
         }
       }
@@ -14258,74 +13676,6 @@
         }
       }
     },
-    "PDF 还未放入笔记。请完成当前操作后再试。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The PDF hasn’t been placed. Finish your current action and try again."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "PDF 還沒放進筆記。請完成目前的操作後再試。"
-          }
-        }
-      }
-    },
-    "内容还未放入笔记。请完成当前操作后再试。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This item hasn’t been placed. Finish your current action and try again."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "內容還沒放進筆記。請完成目前的操作後再試。"
-          }
-        }
-      }
-    },
-    "这次没有打开备份。请等当前操作结束，再从「文件」重试。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The backup wasn’t opened. Wait for the current task to finish, then try again from Files."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這次未開啟備份。請等目前操作結束，再從「檔案」重試。"
-          }
-        }
-      }
-    },
-    "这次导入未完成。请在当前笔记重新选择文件。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The import didn’t finish. Select the file again in the current note."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "這次匯入未完成。請在目前的筆記重新選擇檔案。"
-          }
-        }
-      }
-    },
     "正在生成整本 PDF…": {
       "extractionState": "manual",
       "localizations": {
@@ -15856,23 +15206,6 @@
         }
       }
     },
-    "编辑画布文字": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edit canvas text"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "編輯畫布文字"
-          }
-        }
-      }
-    },
     "选择": {
       "extractionState": "manual",
       "localizations": {
@@ -15903,23 +15236,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "縮放"
-          }
-        }
-      }
-    },
-    "支持的文档可从文件或剪贴板导入。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import supported documents from Files or the clipboard."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可從「檔案」或剪貼板匯入支援的文件。"
           }
         }
       }
@@ -16128,23 +15444,6 @@
         }
       }
     },
-    "无法读取此画板的对话，原记录已保留。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t open conversations for this board. Your history is safe."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "無法讀取此畫板的對話，已保留原有紀錄。"
-          }
-        }
-      }
-    },
     "浏览历史对话": {
       "extractionState": "manual",
       "localizations": {
@@ -16175,23 +15474,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "匯出對話"
-          }
-        }
-      }
-    },
-    "本机对话未能保存，请检查可用空间。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t save this conversation on your device. Check your available storage."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "無法將對話儲存到本機，請檢查可用空間。"
           }
         }
       }
@@ -16362,23 +15644,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "照片"
-          }
-        }
-      }
-    },
-    "画板内容已变化，未应用修改。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The board has changed. The edit wasn’t applied."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "畫板內容已變更，未套用修改。"
           }
         }
       }
@@ -16685,57 +15950,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "橡皮擦"
-          }
-        }
-      }
-    },
-    "书写画板": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Writing canvas"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "書寫畫板"
-          }
-        }
-      }
-    },
-    "内容超过画板支持的范围": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The content exceeds this board’s limits."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "內容超出畫板支援的範圍"
-          }
-        }
-      }
-    },
-    "无法保存超出限制的对象": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This object exceeds the size limit and can’t be saved."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "物件超出限制，無法儲存"
           }
         }
       }
@@ -19817,40 +19031,6 @@
         }
       }
     },
-    "直尺已打开": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ruler on"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "直尺已打開"
-          }
-        }
-      }
-    },
-    "直尺已关闭": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ruler off"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "直尺已關閉"
-          }
-        }
-      }
-    },
     "专注": {
       "extractionState": "manual",
       "localizations": {
@@ -20786,23 +19966,6 @@
         }
       }
     },
-    "仅将本画板的部分文字和已识别笔迹加入系统搜索，不含录音。系统搜索可能显示这些内容。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spotlight can display excerpts from this board, including recognized handwriting. Recordings are excluded."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只將本畫板的部分文字和已辨識筆跡加入系統搜尋，不含錄音。系統搜尋可能顯示這些內容。"
-          }
-        }
-      }
-    },
     "使用译文": {
       "extractionState": "manual",
       "localizations": {
@@ -21003,23 +20166,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "最近系統報告 · CPU 時間 / 邏輯寫入"
-          }
-        }
-      }
-    },
-    "此设备不支持文档扫描": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This device doesn’t support document scanning."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此裝置不支援文件掃描"
           }
         }
       }
@@ -21615,23 +20761,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "刪除此頁及頁內內容？"
-          }
-        }
-      }
-    },
-    "页数或对象数量超过上限。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page or object limit exceeded."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "頁數或物件數量超過上限。"
           }
         }
       }
@@ -22467,23 +21596,6 @@
         }
       }
     },
-    "请先退出专注模式或结束当前笔迹操作。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Finish writing or leave Focus before applying."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請先退出專注模式或結束目前筆跡操作。"
-          }
-        }
-      }
-    },
     "课堂学习": {
       "extractionState": "manual",
       "localizations": {
@@ -23096,23 +22208,6 @@
         }
       }
     },
-    "备份已写入所选位置。若选择了 iCloud Drive，请在「文件」中查看上传状态。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Backup written to the selected location. If you chose iCloud Drive, check its upload status in Files."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "備份已寫入所選位置。若選擇了 iCloud Drive，請在「檔案」中查看上載狀態。"
-          }
-        }
-      }
-    },
     "接收方：%@\n资料：%@\n仅在你使用这些功能时发送。可在「AI 模型」撤回。": {
       "localizations": {
         "en": {
@@ -23673,40 +22768,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "繼續錄音會留在目前的筆記，不會中斷本次錄音。"
-          }
-        }
-      }
-    },
-    "点按系统搜索结果会打开整本笔记。要找具体位置，可在打开后点「在本笔记中查找」。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "System search opens the whole notebook. To locate a passage, tap “Search This Notebook” after opening it."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點按系統搜尋結果會打開整本筆記。要找具體位置，可在打開後點「在本筆記中尋找」。"
-          }
-        }
-      }
-    },
-    "已打开整本笔记": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opened the whole notebook"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已打開整本筆記"
           }
         }
       }

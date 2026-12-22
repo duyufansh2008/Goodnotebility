@@ -515,7 +515,7 @@ struct NativeRichEditor: UIViewRepresentable {
         view.smartDashesType = .no
         view.smartInsertDeleteType = .no
         view.accessibilityIdentifier = "canvas-editor"
-        view.accessibilityLabel = String(localized: "编辑画布文字")
+        view.accessibilityLabel = String(localized: "编辑画布文字", table: "Canvas")
         view.delegate = context.coordinator
         view.text = text
         context.coordinator.mount(view)

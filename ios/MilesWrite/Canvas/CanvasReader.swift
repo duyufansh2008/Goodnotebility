@@ -145,7 +145,7 @@ extension CanvasController {
                     current.updatePDFFrame()
                 }
                 try Documents.restorePageInk(&current, drawing: &drawing)
-                guard current.valid else { issue = String(localized: "无法保存超出限制的对象"); return }
+                guard current.valid else { issue = String(localized: "无法保存超出限制的对象", table: "Canvas"); return }
                 change(current.id, to: current, drawing: drawing)
                 reader.snapshot = input
             } else { current = before }

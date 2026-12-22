@@ -871,7 +871,7 @@ final class RecordingSession: ObservableObject {
         cancelQuestionPlayback()
         guard item.recording != nil else { return false }
         guard !capturing, !preparing, busy.isEmpty || itemID == item.id else {
-            board?.issue = String(localized: "请先完成当前录音或转写，再打开另一段录音。")
+            board?.issue = String(localized: "请先完成当前录音或转写，再打开另一段录音。", table: "Recording")
             return false
         }
         if itemID != item.id { open(item) }

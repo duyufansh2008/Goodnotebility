@@ -537,6 +537,90 @@
           }
         }
       }
+    },
+    "选择这道题的录音": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a recording for this question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇這道題的錄音"
+          }
+        }
+      }
+    },
+    "录音或位置已变化，请从题卡重新回听。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording or its location changed. Return to the question card and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音或位置已變更，請從題卡重新回聽。"
+          }
+        }
+      }
+    },
+    "无法确定对应录音，已定位到原题。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not identify one recording. Showing the original question."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確定對應錄音，已定位到原題。"
+          }
+        }
+      }
+    },
+    "请先完成当前录音或转写，再打开另一段录音。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish the current recording or transcription before opening another recording."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先完成目前的錄音或轉寫，再開啟另一段錄音。"
+          }
+        }
+      }
+    },
+    "画板对象已满，录音尚未结束。请先腾出一个对象位置，或在工具栏点「结束录音」，再决定是否离开。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This notebook is at its object limit, and the recording hasn’t ended. Free one object slot, or tap Stop Recording in the toolbar before deciding whether to leave."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板物件已滿，錄音尚未結束。請先騰出一個物件位置，或在工具列點「結束錄音」，再決定是否離開。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

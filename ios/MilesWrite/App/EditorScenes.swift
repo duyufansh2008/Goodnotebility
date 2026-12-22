@@ -161,7 +161,7 @@ struct SingleEditor<Content: View>: View {
             ContentUnavailableView {
                 Label("画板正在另一个窗口中编辑", systemImage: "rectangle.on.rectangle")
             } description: {
-                Text("从 iPad 的窗口列表切回原窗口继续书写。想在这里继续时，请先确认原窗口已保存，再关闭它。")
+                Text("从 iPad 的窗口列表切回原窗口继续书写。想在这里继续时，请先确认原窗口已保存，再关闭它。", tableName: "Library")
             }
         } else {
             ContentUnavailableView {

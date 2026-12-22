@@ -122,7 +122,7 @@ extension WritingDesk {
                 } else if acceptsQuestionPlayback {
                     self.destination = nil
                     guard review.stillAddresses(destination.value, notebook: book, board: board) else {
-                        board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。")
+                        board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。", table: "Recording")
                         return
                     }
                     navigate(destination.value, questionPlayback: review.scope)

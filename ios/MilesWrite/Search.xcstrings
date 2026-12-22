@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "已打开整本笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened the whole notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已打開整本筆記"
+          }
+        }
+      }
+    },
     "手写识别未开启，未查找手写笔迹。": {
       "extractionState": "manual",
       "localizations": {
