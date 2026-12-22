@@ -101,6 +101,10 @@ extension WritingDesk {
                               }, controller: board, pdfDeskOwner: {
                                   guard tutorUI.visible, !tutorUI.collapsed, let generation = inlineSheetOwnerGeneration else { return nil }
                                   return TutorPDFQuestion.DeskOwner(generation: generation, visit: tutorUI.pdfDeskVisit)
+                              }, openPDFPlacement: { request in
+                                  openTutorPDFPlacement(source: request.source, leaf: request.leaf,
+                                                        acceptedAnswer: request.literalAnswer,
+                                                        stillShowsAcceptedAnswer: request.stillShowsAcceptedAnswer)
                               }, collapse: { collapseTutor() },
                               expand: layout.work.width >= 720 ? { tutorWide.toggle() } : nil,
                               expanded: tutorWide, minimized:tutorUI.collapsed,

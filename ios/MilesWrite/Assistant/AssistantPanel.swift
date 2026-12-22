@@ -20,6 +20,14 @@ struct TutorCanvasShortcutScope: Equatable {
     }
 }
 
+/// Input to the one native preview. This does not grant placement or write permission.
+struct TutorPDFPlacementRequest {
+    let source: BoardBlock
+    let leaf: Int
+    let literalAnswer: String
+    let stillShowsAcceptedAnswer: @MainActor () -> Bool
+}
+
 struct AssistantPanel: View {
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
@@ -46,6 +54,7 @@ struct AssistantPanel: View {
     var openGraph: ((GraphLaunch) -> Void)? = nil
     var controller: CanvasController? = nil
     var pdfDeskOwner: @MainActor () -> TutorPDFQuestion.DeskOwner? = { nil }
+    var openPDFPlacement: (@MainActor (TutorPDFPlacementRequest) -> Bool)? = nil
     var collapse: (() -> Void)? = nil
     var expand: (() -> Void)? = nil
     var expanded = false
@@ -112,6 +121,66 @@ struct AssistantPanel: View {
     @State private var pdfReview: TutorPDFReviewEntry?
     @State private var pdfQuestion: TutorPDFQuestion?
     @State private var pdfVisit = TutorPDFQuestion.Visit()
+
+    /// A live answer fact only. It cannot authorize PDF writes and never comes from the transcript.
+    struct AcceptedPDFLeafOrigin: Equatable {
+        let threadID: UUID
+        let turnID: UUID
+        let attemptID: UUID
+        let source: TutorSources.PDFLeaf.OriginIdentity
+        let answer: TutorSources.PDFOriginBytes
+
+        fileprivate init(threadID: UUID, turnID: UUID, attemptID: UUID,
+                         source: TutorSources.PDFLeaf.OriginIdentity, answer: TutorSources.PDFOriginBytes) {
+            self.threadID = threadID
+            self.turnID = turnID
+            self.attemptID = attemptID
+            self.source = source
+            self.answer = answer
+        }
+    }
+
+    private struct PDFOriginCustody: Equatable {
+        let board: TutorHistoryTicket.Scope
+        let canvas: String
+        let panelVisit: UUID
+        let deskVisit: UUID
+        let configurationRevision: String?
+        let permissionEpoch: String?
+    }
+
+    private final class PDFOriginWindow {
+        weak var value: UIWindow?
+
+        init(_ window: UIWindow) { value = window }
+    }
+
+    private struct PDFPlacementStamp {
+        let editor: ObjectIdentifier
+        let revision: Int
+        let index: Int
+        let frame: CGRect
+    }
+
+    private struct PDFOriginRecord {
+        let origin: AcceptedPDFLeafOrigin
+        let custody: PDFOriginCustody
+        let window: PDFOriginWindow
+        let expires: TimeInterval
+        let placement: PDFPlacementStamp?
+    }
+    @State private var acceptedPDFOrigin: PDFOriginRecord?
+    @State private var pdfOriginPendingAttempt: UUID?
+    @State private var pdfOriginPreparation: Task<Void, Never>?
+    @State private var pdfPlacementOpenAttempt: UUID?
+
+    private func retirePDFOrigin() {
+        pdfPlacementOpenAttempt = nil
+        acceptedPDFOrigin = nil
+        pdfOriginPendingAttempt = nil
+        pdfOriginPreparation?.cancel()
+        pdfOriginPreparation = nil
+    }
     @State private var textOnly = false
     @State private var relayEnabled = false
     @State private var sendAccess = TutorSendPlan.Access()
@@ -310,6 +379,7 @@ struct AssistantPanel: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: TutorPermissions.revoked)) { change in
             guard (change.object as? String) == providerScope else { return }
+            retirePDFOrigin()
             explicitWeb = false
             if request.pending?.publicLookup != nil || (provider == .custom && request.isRunning) {
                 cancel()
@@ -818,7 +888,7 @@ struct AssistantPanel: View {
                         .accessibilityIdentifier("chat-preferences")
                     Button("个人记忆", systemImage: "person.crop.circle") {
                         do { memoryKey = try TutorRoute(account: account).memoryKey }
-                        catch { errorText = error.localizedDescription; modelSettings = true }
+                        catch { errorText = error.localizedDescription; retirePDFOrigin(); modelSettings = true }
                     }
                 }
                 .labelStyle(.titleAndIcon)
@@ -858,6 +928,7 @@ struct AssistantPanel: View {
 
     private func select(_ item: TutorThread) {
         guard canChangeConversation else { return }
+        retirePDFOrigin()
         copyReceipt = nil
         clearPreview()
         receipt = nil
@@ -890,7 +961,7 @@ struct AssistantPanel: View {
                             }.disabled(!ready)
                         }
                         if !appleSelected && destination.isEmpty {
-                            Button("设置 AI 接口和模型") { modelSettings = true }
+                            Button("设置 AI 接口和模型") { retirePDFOrigin(); modelSettings = true }
                         }
                         Text(LocalizedStringKey(appleSelected
                             ? "仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。"
@@ -905,6 +976,16 @@ struct AssistantPanel: View {
                             GroupBox("预览修改") { Text(turn.answer).textSelection(.enabled) }
                         } else if turn.publicEvidence != nil || turn.providerID == "relay-web-v1" {
                             Text(verbatim: turn.answer).textSelection(.enabled)
+                        } else if let literal = offeredPDFPlacementAnswer(turn) {
+                            Text(verbatim: literal).textSelection(.enabled)
+                            Button {
+                                previewPDFPlacement(turn, literal: literal)
+                            } label: {
+                                Label(String(localized: "预览写入这一页", table: "TutorSinglePDF"),
+                                      systemImage: "pencil.and.outline").frame(minHeight: 44)
+                            }
+                            .disabled(pdfPlacementOpenAttempt != nil)
+                            .accessibilityIdentifier("chat-pdf-preview-placement")
                         } else { TutorAnswer(text: turn.answer) }
                         if let block = turn.output {
                             if block.kind == .sheet {
@@ -1389,6 +1470,7 @@ struct AssistantPanel: View {
     }
 
     private func cancel() {
+        retirePDFOrigin()
         attachments.photo = nil
         if let restored = request.cancel(hasDraft: !message.isEmpty || !attachments.pages.isEmpty) {
             message = restored.text
@@ -1398,6 +1480,7 @@ struct AssistantPanel: View {
 
     private func start(_ title: String, action: @escaping @MainActor () async throws -> Void) {
         guard !request.isRunning, let scope = activeScope else { return }
+        retirePDFOrigin()
         errorText = ""
         request.start(title, active: { activeScope == scope }, action: action) { error in
             errorText = error.localizedDescription
@@ -1479,6 +1562,7 @@ struct AssistantPanel: View {
     private func observePDFDesk(_ active: Bool) {
         pdfVisit.observe(active)
         guard !active else { return }
+        retirePDFOrigin()
         pdfReview = nil
         if request.pending?.pdfQuestion != nil { cancel() }
         if let pdf = pdfQuestion {
@@ -1491,7 +1575,8 @@ struct AssistantPanel: View {
     }
 
     private func suspendScopedPDFQuestion() {
-        guard pdfReview != nil || activePDFQuestion != nil else { return }
+        guard pdfReview != nil || activePDFQuestion != nil || acceptedPDFOrigin != nil ||
+                pdfOriginPendingAttempt != nil else { return }
         observePDFDesk(false)
     }
 
@@ -1513,6 +1598,173 @@ struct AssistantPanel: View {
             return
         }
         pdfReview = TutorPDFReviewEntry(scope: scope, files: unique)
+    }
+
+    private func pdfOriginScene() -> (PDFOriginCustody, UIWindow)? {
+        guard let boardScope = activeScope, library.workspaceIsReadable, pdfVisit.visible, !minimized,
+              !modelSettings, conversations.ticket == nil, !library.current.archived,
+              UIApplication.shared.isProtectedDataAvailable,
+              let owner = pdfDeskOwner(), owner.generation == account.generation,
+              let controller, controller.ready, let window = controller.viewIfLoaded?.window,
+              controller.canvas.window === window, window.isKeyWindow,
+              window.windowScene?.activationState == .foregroundActive else { return nil }
+        let scope = providerScope
+        let custody = PDFOriginCustody(board: boardScope, canvas: library.canvasID, panelVisit: pdfVisit.id,
+                                      deskVisit: owner.visit, configurationRevision: TutorModelChoice.revision(scope),
+                                      permissionEpoch: TutorPermissions.shared.epoch(scope))
+        return (custody, window)
+    }
+
+    private func showsPDFOrigin(_ record: PDFOriginRecord, threadID: UUID, turnID: UUID) -> Bool {
+        guard !request.isRunning, activePDFQuestion == nil, pdfReview == nil, !showCapture,
+              !attachments.picking, attachments.photo == nil, !attachments.showingPages,
+              let (custody, window) = pdfOriginScene(),
+              custody == record.custody, record.window.value === window,
+              ProcessInfo.processInfo.systemUptime < record.expires,
+              threadID == record.origin.threadID, threadID == thread.id, turnID == record.origin.turnID,
+              let last = thread.turns.last, last.id == turnID else { return false }
+        return TutorSources.PDFOriginBytes(Data(last.answer.utf8)) == record.origin.answer
+    }
+
+    /// Resolve only on an explicit local action, never while laying out a bubble.
+    /// The caller still owns native visibility/placement and must obtain a new local confirmation.
+    func resolveLiveOrigin(threadID: UUID, turnID: UUID, visibleBlockID: String,
+                           physicalPage: Int) async -> AcceptedPDFLeafOrigin? {
+        guard !Task.isCancelled, let record = acceptedPDFOrigin,
+              record.origin.source.blockID == visibleBlockID, record.origin.source.physicalPage == physicalPage,
+              showsPDFOrigin(record, threadID: threadID, turnID: turnID) else { return nil }
+        let matches = blocks().filter { $0.id == visibleBlockID }
+        guard matches.count == 1, let document = matches.first,
+              (0..<Int.max).contains(physicalPage) else { return nil }
+        let leaf = TutorSources.PDFLeaf(document: document, page: physicalPage + 1)
+        guard let actual = try? await leaf.originIdentity(), actual == record.origin.source, !Task.isCancelled,
+              acceptedPDFOrigin?.origin == record.origin, leaf.isCurrent(in: blocks()),
+              showsPDFOrigin(record, threadID: threadID, turnID: turnID) else { return nil }
+        return record.origin
+    }
+
+    /// The native preview can compare the same answer again synchronously. This does not
+    /// certify current PDF bytes or selection: that separate check belongs to the Canvas commit.
+    func stillShowsAcceptedAnswer(_ origin: AcceptedPDFLeafOrigin) -> Bool {
+        guard let record = acceptedPDFOrigin, origin == record.origin else { return false }
+        return showsPDFOrigin(record, threadID: origin.threadID, turnID: origin.turnID)
+    }
+
+    // Only the verbatim presentation below participates; the standard Markdown,
+    // interactive cards and ordinary Tutor answers remain untouched.
+    private static func literalPDFPlacementAnswer(_ text: String) -> String? {
+        guard !text.isEmpty, text.utf8.count <= 1_024,
+              text.unicodeScalars.allSatisfy({ $0.value == 10 || !CharacterSet.controlCharacters.contains($0) }),
+              text.rangeOfCharacter(from: CharacterSet(charactersIn: "*_~`#$[]<>\\")) == nil,
+              !text.localizedStandardContains("https:"), !text.localizedStandardContains("http:") else { return nil }
+        let markupList = #"^[ \t]*(?:[-+][ \t]|[0-9]+[.)][ \t])"#
+        return text.split(separator: "\n").contains { $0.range(of: markupList, options: .regularExpression) != nil } ? nil : text
+    }
+
+    private func placementStamp(for leaf: TutorSources.PDFLeaf) -> PDFPlacementStamp? {
+        guard let editor = controller, !editor.isFocused,
+              let index = editor.blocks.firstIndex(where: { $0.id == leaf.document.id }),
+              leaf.isCurrent(in: editor.blocks), leaf.document.page == leaf.page - 1,
+              leaf.document.rotation == 0, let frame = PDFPageStrip.currentPlacement(in: leaf.document)?.page,
+              !frame.isEmpty, !frame.isInfinite,
+              [frame.minX, frame.minY, frame.maxX, frame.maxY].allSatisfy(\.isFinite),
+              !editor.blocks.dropFirst(index + 1).contains(where: { item in
+                  (item.kind == .pdf && item.pdfSizes != nil) || item.canvasBounds.intersects(frame)
+              }) else { return nil }
+        return PDFPlacementStamp(editor: ObjectIdentifier(editor), revision: editor.contentRevision,
+                                 index: index, frame: frame)
+    }
+
+    private func placementSource(_ record: PDFOriginRecord, checkingInk: Bool = false) -> BoardBlock? {
+        guard let stamp = record.placement, let editor = controller, ObjectIdentifier(editor) == stamp.editor,
+              editor.contentRevision == stamp.revision, editor.savedContentRevision == stamp.revision,
+              editor.status == .saved, !editor.isFocused, !editor.inkBusy,
+              (!checkingInk || !editor.hasUnreportedInk),
+              editor.visible.intersects(stamp.frame), editor.blocks.indices.contains(stamp.index) else { return nil }
+        // Reuse the unique slot verified at this exact revision for SwiftUI layout;
+        // the tapped resolver separately rechecks uniqueness and original bytes.
+        let source = editor.blocks[stamp.index]
+        guard source.id == record.origin.source.blockID, source.kind == .pdf,
+              source.page == record.origin.source.physicalPage else { return nil }
+        return source
+    }
+
+    private func offeredPDFPlacementAnswer(_ turn: TutorTurn) -> String? {
+        guard openPDFPlacement != nil, !UIAccessibility.isVoiceOverRunning, let record = acceptedPDFOrigin,
+              record.origin.turnID == turn.id, let literal = Self.literalPDFPlacementAnswer(turn.answer),
+              showsPDFOrigin(record, threadID: thread.id, turnID: turn.id),
+              placementSource(record) != nil else { return nil }
+        return literal
+    }
+
+    private func previewPDFPlacement(_ turn: TutorTurn, literal: String) {
+        // A fast viewport change can arrive after a rendered button. Read the real
+        // editor again at tap, after hashing and before calling the only native host.
+        guard pdfPlacementOpenAttempt == nil, let opening = openPDFPlacement,
+              let record = acceptedPDFOrigin,
+              let eligible = offeredPDFPlacementAnswer(turn), eligible.utf8.elementsEqual(literal.utf8),
+              placementSource(record, checkingInk: true) != nil else { return }
+        let openingID = UUID()
+        pdfPlacementOpenAttempt = openingID
+        let origin = record.origin
+        Task { @MainActor in
+            defer { if pdfPlacementOpenAttempt == openingID { pdfPlacementOpenAttempt = nil } }
+            guard let resolved = await resolveLiveOrigin(threadID: origin.threadID, turnID: origin.turnID,
+                                                         visibleBlockID: origin.source.blockID,
+                                                         physicalPage: origin.source.physicalPage),
+                  resolved == origin, pdfPlacementOpenAttempt == openingID,
+                  let eligible = offeredPDFPlacementAnswer(turn), eligible.utf8.elementsEqual(literal.utf8),
+                  let source = placementSource(record, checkingInk: true) else { return }
+            let opened = opening(TutorPDFPlacementRequest(source: source, leaf: origin.source.physicalPage,
+                literalAnswer: literal, stillShowsAcceptedAnswer: {
+                    guard stillShowsAcceptedAnswer(origin), let current = thread.turns.last,
+                          let visibleLiteral = Self.literalPDFPlacementAnswer(current.answer)
+                    else { return false }
+                    return visibleLiteral.utf8.elementsEqual(literal.utf8)
+                }))
+            if !opened && stillShowsAcceptedAnswer(origin) {
+                errorText = String(localized: "暂时无法打开写入预览。答案仍保留。", table: "TutorSinglePDF")
+            }
+        }
+    }
+
+    private func preparePDFOrigin(_ turn: TutorTurn, leaf: TutorSources.PDFLeaf, attempt: UUID,
+                                  threadID: UUID, admitted: (PDFOriginCustody, PDFOriginWindow)?) {
+        guard let (custody, admittedWindow) = admitted, let (current, window) = pdfOriginScene(),
+              custody == current, admittedWindow.value === window, request.id == attempt,
+              thread.id == threadID, thread.turns.last?.id == turn.id else { return }
+        let archive = TutorThread.location(boardID)
+        pdfOriginPendingAttempt = attempt
+
+        // This optional local work neither holds the request open nor delays/discards the answer.
+        // It owns its own retireable attempt, separate from the reused input/turn ID.
+        pdfOriginPreparation = Task { @MainActor in
+            defer {
+                if pdfOriginPendingAttempt == attempt {
+                    pdfOriginPendingAttempt = nil
+                    pdfOriginPreparation = nil
+                }
+            }
+            func stillAdmitted() -> Bool {
+                guard !Task.isCancelled, pdfOriginPendingAttempt == attempt,
+                      (request.id == nil || request.id == attempt), request.pending == nil,
+                      thread.id == threadID, let last = thread.turns.last, last.id == turn.id,
+                      last.answer.utf8.elementsEqual(turn.answer.utf8),
+                      thread.turns.lazy.filter({ $0.id == turn.id }).count == 1,
+                      let (current, window) = pdfOriginScene(), custody == current,
+                      admittedWindow.value === window, leaf.isCurrent(in: blocks()) else { return false }
+                return true
+            }
+            guard stillAdmitted(), let source = try? await leaf.originIdentity(), stillAdmitted(),
+                  await TutorSources.PDFLeaf.archiveContains(turn, source: source, at: archive),
+                  stillAdmitted() else { return }
+            let accepted = AcceptedPDFLeafOrigin(threadID: threadID, turnID: turn.id, attemptID: attempt,
+                                                source: source, answer: TutorSources.PDFOriginBytes(Data(turn.answer.utf8)))
+            let placement = openPDFPlacement != nil && Self.literalPDFPlacementAnswer(turn.answer) != nil
+                ? placementStamp(for: leaf) : nil
+            acceptedPDFOrigin = PDFOriginRecord(origin: accepted, custody: custody, window: admittedWindow,
+                                               expires: ProcessInfo.processInfo.systemUptime + 600, placement: placement)
+        }
     }
 
     private func sendPDFQuestion(_ input: TutorInput, fromComposer: Bool) {
@@ -1542,6 +1794,7 @@ struct AssistantPanel: View {
         if fromComposer { message = ""; pdfQuestion = nil }
         start("正在查看资料") {
             guard let ownTask = request.id else { throw CancellationError() }
+            let admitted = pdfOriginScene().map { ($0.0, PDFOriginWindow($0.1)) }
             let validate: @MainActor () throws -> Void = {
                 try Task.checkCancellation()
                 guard request.id == ownTask, request.pending?.id == input.id, edit == nil,
@@ -1569,7 +1822,15 @@ struct AssistantPanel: View {
                                         label: String(localized: "本次发送的页面 · \(leaf.caption)", table: "TutorSinglePDF"))
             let turn = TutorTurn(id: input.id, question: input.question, answer: answer, sources: [], output: nil,
                                  references: [origin], providerID: "pdf-leaf:" + route.providerID, excludeFromPractice: true)
-            finish(turn)
+            request.complete(turn.id)
+            do { try conversations.append(turn, boardID: boardID) }
+            catch {
+                errorText = String(localized: "本机对话未能保存，请检查可用空间。", table: "Assistant")
+                return
+            }
+            // Preserve the original terminal timing: verify/complete/append all run
+            // synchronously. A failed append can leave a visible memory row, but cannot schedule proof.
+            preparePDFOrigin(turn, leaf: leaf, attempt: ownTask, threadID: pinned.scope.identity.thread, admitted: admitted)
         }
     }
 
@@ -1753,7 +2014,7 @@ struct AssistantPanel: View {
             // No recipient was configured; there is no request to retry. Keep the composer
             // intact so the user can review a fresh scope after choosing a recipient.
             errorText = error.localizedDescription
-            if !account.workspaceLocked { modelSettings = true }
+            if !account.workspaceLocked { retirePDFOrigin(); modelSettings = true }
             return
         }
         let connected = route.personal.map { TutorSendPlan.Target.relay($0.id, $0.base) } ?? .managed
