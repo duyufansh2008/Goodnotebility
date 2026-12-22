@@ -702,7 +702,7 @@ struct AssistantPanel: View {
                 Button(action: openCapture) {
                     HStack(spacing:6) {
                         if displaysPicture {
-                            if let preview = preview ?? focus?.selectionImage {
+                            if let preview = canvasCapture?.image ?? focus?.selectionImage {
                                 Image(uiImage:preview).resizable().scaledToFill().frame(width:36,height:28)
                                     .clipShape(RoundedRectangle(cornerRadius:6)).accessibilityHidden(true)
                             } else {
