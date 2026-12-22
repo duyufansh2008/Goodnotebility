@@ -64,6 +64,21 @@ jobs:
           flags = shlex.split(raw.read_text(errors='replace').splitlines()[1])
           assert [x for x in flags if x.startswith(('-only-testing:', '-skip-testing:'))] == ['-skip-testing:' + gate.LIVE]
           summary = json.loads(subprocess.check_output(['xcrun','xcresulttool','get','test-results','summary','--path',str(result)]))
+          from collections import Counter
+          records = Counter()
+          def walk(node):
+              if node.get("nodeType") == "Test Case" and node.get("children"):
+                  for child in node["children"]:
+                      sig = child.get("nodeType"), tuple(sorted(child)), child.get("result"), bool(child.get("name"))
+                      if not records[sig]:
+                          print("字段", sig, "所在用例", node["nodeIdentifier"] if any(c.endswith("/" + node["nodeIdentifier"].removesuffix("()")) for c in cases) else "未知")
+                      records[sig] += 1
+              for child in node.get("children", []):
+                  walk(child)
+          tree = json.loads(subprocess.check_output(['xcrun','xcresulttool','get','test-results','tests','--path',str(result)]))
+          for root in tree['testNodes']:
+              walk(root)
+          print("条目", records, flush=True)
           with tempfile.TemporaryDirectory() as tmp:
               lane = Path(tmp) / raw.name
               shutil.copyfile(raw, lane)
