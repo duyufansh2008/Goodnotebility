@@ -88,6 +88,46 @@ class InterleavedEvidence(unittest.TestCase):
         self.assertEqual(output.getvalue(), self.log.read_text())
         self.assertEqual(gate.validate(totals, output.getvalue().splitlines(), cases), [gate.WIDGET])
 
+    def test_timestamp_interrupted_by_a_buffer_of_complete_tests(self):
+        # An observed main log had four additional tests before the rest of the timestamp.
+        cases = [UNIT] + [UNIT + str(i) for i in range(4)]
+        block = line(UNIT) + "\n" + "".join(
+            line(case).split(" passed")[0] + " started.\r\n" + line(case) + "\n" for case in cases[1:])
+        mixed = "前置\n" + REFLOW[:4] + block + REFLOW[4:] + "\r\n"
+        self.log.write_bytes(mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(*cases))) as get:
+            parallel.validate_log(self.log, summary(5), set(cases), lambda _: None, self.bundle)
+        get.assert_called_once()
+        self.assertEqual(self.raw.read_bytes(), mixed.encode())
+        self.assertEqual(self.log.read_bytes(), ("前置\n" + block + REFLOW + "\r\n").encode())
+
+    def test_runtime_warning_can_reference_source_but_not_contain_an_outcome(self):
+        location = dict(filePath="/tmp/RecordingNavigation.swift", lineNumber=274)
+        node = dict(nodeType="Runtime Warning", name="Audio session", sourceLocation=location)
+        self.assertTrue(parallel.valid_notice(node, "Runtime Warning"))
+        for invalid in (dict(node, result="Failed"), dict(node, nodeType="Repetition"),
+                        dict(node, sourceLocation=None), dict(node, sourceLocation=dict(location, lineNumber=True)),
+                        dict(node, sourceLocation=dict(location, result="Failed"))):
+            self.assertFalse(parallel.valid_notice(invalid, "Runtime Warning"))
+        self.assertFalse(parallel.valid_notice(dict(node, nodeType="Skip Message"), "Skip Message"))
+
+    def test_multiline_diagnostic_needs_intact_pairs_and_complete_method_evidence(self):
+        middle = "Test Case '-[MilesWriteUITests.HomeTests testOpen]' started.\n" + line(UI) + "\n"
+        mixed = REFLOW[:4] + line(UNIT) + "\n" + middle + REFLOW[4:] + "\n"
+        for raw in (mixed.replace("TextTransform", "Noise"), mixed.replace("testOpen", "testOther", 1),
+                    mixed.replace("started.", "failed."), mixed.replace(" started.", " started.\nother"),
+                    mixed.replace(middle, middle * 33), mixed.rstrip("\n"), mixed.replace("2026", "junk")):
+            self.log.write_bytes(raw.encode())
+            with self.subTest(raw=raw[:120]), patch("subprocess.check_output") as get, self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(2), {UNIT, UI}, print, self.bundle)
+            get.assert_not_called()
+            self.assertEqual(self.log.read_bytes(), raw.encode())
+        self.log.write_bytes(mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UNIT))), self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(2), {UNIT, UI}, print, self.bundle)
+        self.assertEqual(self.log.read_bytes(), mixed.encode())
+        self.assertFalse(self.raw.exists())
+
     def test_corruption_extra_records_and_new_skips_still_fail_before_querying_methods(self):
         for raw in (self.mixed.replace("TextTransform", "OtherWarning"), self.mixed.replace("tokens:0", ""),
                     self.mixed.replace("Reop", "Re"), self.mixed.replace("passed", "skipped"),
