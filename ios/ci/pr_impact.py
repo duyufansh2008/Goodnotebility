@@ -6,7 +6,10 @@ by merely living next to a reviewed file. Cross-domain edits always use full.
 
 # Stems of existing files reviewed for this route (not glob patterns).
 SOURCES = {
-    "App": frozenset(("HomeCopy", "HomeView", "ShelfThumbnail")),
+    "App": frozenset(("HomeCopy", "HomeView", "ShelfThumbnail", "ShelfNavigation", "ShelfInventory", "PersonalShelf")),
+    # Only layout and local controls. Shared state, native delegates, file
+    # ownership, permission handling and editor lifetimes stay on full.
+    "Canvas": frozenset(("DeskLayout", "DeskToolbar")),
     "Assistant": frozenset((
         "AssistantBlocks AssistantInteractive AssistantPanel AssistantService "
         "AssistantTools AssistantWorkbook OnDeviceTutor QuestionBoard QuestionIntake "
@@ -14,7 +17,8 @@ SOURCES = {
         "TutorDelivery TutorDiagramLayout TutorDictation TutorDraft TutorFrame "
         "TutorIntent TutorLesson TutorMemory TutorMistakes TutorModelSettings TutorNib "
         "TutorPhotos TutorPlot TutorPractice TutorPreview TutorRelayWeb TutorSources "
-        "TutorStudio TutorStudyPlan TutorStyle TutorWeb"
+        "TutorStudio TutorStudyPlan TutorStyle TutorWeb "
+        "TutorReplyFeedback TutorRequestState TutorSpeech"
     ).split()),
     "Ink": frozenset((
         "BrushPalette EquationSheet GraphDrawing GraphExpression GraphSketch "
@@ -37,6 +41,7 @@ SOURCES = {
     ).split()),
     "Search": frozenset((
         "DigitalInkReader Handwriting InkPreferences OCRManagedPacks SearchIndex "
+        "SearchResults SearchMatching SearchContent SearchResources SearchInkLines "
         "SearchModel SearchPaddle SearchStore SearchView SemanticSearch"
     ).split()),
 }
@@ -44,6 +49,17 @@ SOURCES = {
 # (suite, Swift type defined in the source and used in an existing XCTest).
 # The offline contract checks these witnesses in source and in test bodies.
 WITNESSES = {
+    "App/ShelfNavigation": (("SettingsTests", "ShelfNavigation"),),
+    "App/ShelfInventory": (
+        ("BoardTests", "ShelfCategoryLabels"),
+        ("SettingsTests", "ShelfInventory"),
+    ),
+    "Canvas/DeskLayout": (
+        ("SettingsTests", "DeskLayout"),
+    ),
+    "Assistant/TutorRequestState": (
+        ("AssistantSessionTests", "TutorRequestState"),
+    ),
     "Assistant/AssistantBlocks": (
         ("DocsTests", "TutorTextRenderer"),
     ),

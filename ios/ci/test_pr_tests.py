@@ -113,6 +113,28 @@ class PRRouting(unittest.TestCase):
         self.assertIn("MilesWriteTests/CloudTests", groups)
         self.assertEqual(groups, sorted(set(groups)))
 
+    def test_moved_sources_keep_dependencies_and_integrity_boundaries(self):
+        for path in ("App/DeskLifecycle", "App/DeskSystemActions", "App/EditorScenes", "App/WritingDesk",
+                     "App/StudyIntents", "Canvas/CanvasReader", "Canvas/CanvasSaving", "Canvas/CanvasInkInput",
+                     "Canvas/DeskNavigation", "Storage/Library", "Storage/PagedOpening", "Storage/BoardArchive",
+                     "Documents/ReaderMarkupSave", "Documents/DeskSharing", "Documents/DeskPDFExport",
+                     "Assistant/TutorHistory", "Assistant/TutorAttachments", "Sync/DriveSyncScope",
+                     "Sync/CloudTransport", "Sync/CloudLogin", "Settings/SystemPreferences"):
+            source = f"ios/MilesWrite/{path}.swift"
+            with self.subTest(path=path):
+                self.assertTrue((CI.parents[1] / source).is_file())
+                self.assertIsNone(route.select([source]))
+        layout = "ios/MilesWrite/Canvas/DeskLayout.swift"
+        selectors = route.select([layout, "ios/MilesWriteTests/SettingsTests/WindowAndToolbar.swift"])
+        self.assertTrue({f"{route.UI}/{s}" for s in route.UI_SUITES} <= set(selectors))
+        self.assertIn("MilesWriteTests/SettingsTests", selectors)
+        self.assertIsNone(route.select([layout, AI]))
+        for name in ("AssistantSessionTests", "CloudSessionTests", "StorageTransactionTests",
+                     "LocalizationTests", "DeskLifetimeTests"):
+            source = f"ios/MilesWriteTests/{name}.swift"
+            self.assertTrue((CI.parents[1] / source).is_file())
+            self.assertEqual(route.select([source]), [f"MilesWriteTests/{name}"])
+
     def test_fail_closed(self):
         for other in ["ios/ci/test.sh", ".github/workflows/ios.yml", "ios/NoteOCR/Package.swift",
                       "ios/MilesWrite/Canvas/CanvasController.swift", "ios/MilesWrite/Storage/BoardStore.swift",
@@ -131,7 +153,12 @@ class PRRouting(unittest.TestCase):
 
     def test_shared_ui_helpers_and_journal(self):
         ui = sorted("MilesWriteUITests/" + name for name in route.UI_SUITES)
-        home, settings, writing = ["ios/" + suite + ".swift" for suite in ui]
+        home, settings, writing = [f"ios/{route.UI}/{suite}.swift" for suite in
+                                   ("HomeTests", "SettingsNavigationTests", "WritingTests")]
+        reveal = f"{route.UI}/TutorRevealDraftTests"
+        self.assertEqual(route.select([f"ios/{reveal}.swift"]), [reveal])
+        for product in ("App/HomeView", "Ink/InkModel", "Canvas/DeskToolbar", "Assistant/AssistantPanel"):
+            self.assertIn(reveal, route.select([f"ios/MilesWrite/{product}.swift"]))
         self.assertEqual(route.select([home]), ui)
         self.assertEqual(route.select([settings, writing]), ui)
         self.assertEqual(route.select([writing]), ["MilesWriteUITests/WritingTests"])

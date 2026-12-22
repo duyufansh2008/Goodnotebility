@@ -74,7 +74,9 @@ class AutomaticTests(unittest.TestCase):
 
     def test_validation_follows_persistence_and_permissions_after_moves(self):
         for stem in ("Canvas/CanvasSaving", "Canvas/CanvasReader", "App/EditorScenes", "App/DeskLifecycle",
-                     "App/StudyAccess", "App/DeskSystemActions", "Settings/SystemPreferences"):
+                     "App/StudyAccess", "App/DeskSystemActions", "Settings/SystemPreferences",
+                     "App/StudyIntents", "App/WritingDesk", "Canvas/DeskNavigation", "Documents/DeskSharing",
+                     "Assistant/DeskQuestionPlayback", "Assistant/TutorAttachments", "Assistant/TutorHistory"):
             self.assertEqual(batch_rules.policy([f"ios/MilesWrite/{stem}.swift"]), "full")
         self.assertEqual(batch_rules.policy(["ios/MilesWrite/Canvas/DeskLayout.swift"]), "batch")
 
