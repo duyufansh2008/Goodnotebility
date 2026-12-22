@@ -7,6 +7,7 @@ struct TutorReplyFeedback: View {
     let request: TutorRequestState
     let copiedTurn: UUID?
     let canCopy: @MainActor (TutorInput) -> Bool
+    let canRetry: @MainActor (TutorInput) -> Bool
     let copied: @MainActor (UUID) -> Void
     let resend: @MainActor (TutorInput) -> Void
     let discarded: @MainActor () -> Void
@@ -17,7 +18,7 @@ struct TutorReplyFeedback: View {
                 Text(verbatim: outgoing.question).textSelection(.enabled)
                     .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
                     .accessibilityIdentifier("chat-outgoing")
-                if !outgoing.pages.isEmpty {
+                if !outgoing.pages.isEmpty || outgoing.pdfQuestion != nil {
                     Label(outgoing.name, systemImage: "paperclip").font(.caption).foregroundStyle(.secondary)
                 }
                 if request.retry != nil && !request.isRunning {
@@ -32,14 +33,19 @@ struct TutorReplyFeedback: View {
                                 copied(outgoing.id)
                             }
                         }
-                        Button("重试", systemImage: "arrow.clockwise") {
-                            resend(outgoing)
-                        }.accessibilityIdentifier("chat-retry")
+                        if canRetry(outgoing) {
+                            Button("重试", systemImage: "arrow.clockwise") {
+                                guard canRetry(outgoing) else { return }
+                                resend(outgoing)
+                            }.accessibilityIdentifier("chat-retry")
+                        } else {
+                            Text("原页已失效。可复制问题后重新选页。", tableName: "TutorSinglePDF").font(.caption)
+                        }
                     }.buttonStyle(.bordered).controlSize(.small)
                 }
             }.frame(maxWidth: .infinity, alignment: .trailing)
         }
-        if !request.interrupted.isEmpty, let retry = request.retry {
+        if !request.interrupted.isEmpty, let retry = request.retry, retry.pdfQuestion == nil {
             GroupBox("未完成的回答") {
                 TutorMarkdown(source: request.interrupted, streaming: true)
                 Button("继续回答") {
@@ -51,8 +57,9 @@ struct TutorReplyFeedback: View {
         if !request.status.isEmpty {
             HStack {
                 ProgressView().accessibilityHidden(true)
-                Text(LocalizedStringKey(request.status)).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("chat-progress")
+                let label = request.pending?.pdfQuestion != nil ? Text("正在处理单页 PDF 问答…", tableName: "TutorSinglePDF")
+                    : Text(LocalizedStringKey(request.status))
+                label.foregroundStyle(.secondary).accessibilityIdentifier("chat-progress")
             }
         }
     }

@@ -98,6 +98,49 @@ enum TutorSources {
         return pages
     }
 
+    struct PDFLeaf: Equatable {
+        let document: BoardBlock
+        let page: Int
+
+        func isCurrent(in blocks: [BoardBlock]) -> Bool {
+            guard document.kind == .pdf, page > 0 else { return false }
+            let matches = blocks.filter { $0.id == document.id }
+            return matches.count == 1 && matches.first == document
+        }
+
+        var caption: String {
+            let title = TutorSources.displayName(document)
+            return String(localized: "\(title) · PDF 第 \(page) 页", table: "TutorSinglePDF")
+        }
+    }
+
+    struct PDFLeafPreview: Equatable {
+        let leaf: PDFLeaf
+        let image: String
+
+        private init(leaf: PDFLeaf, image: String) {
+            self.leaf = leaf
+            self.image = image
+        }
+
+        @MainActor
+        static func prepare(_ leaf: PDFLeaf, current: @MainActor () -> Bool) async throws -> Self {
+            guard current() else { throw TutorError(String(localized: "选中的 PDF 或问答范围已改变，请重新选页。", table: "TutorSinglePDF")) }
+            let detail = try await TutorSources.preparedPage(leaf.document, page: leaf.page)
+            try Task.checkCancellation()
+            guard current() else { throw TutorError(String(localized: "选中的 PDF 或问答范围已改变，请重新选页。", table: "TutorSinglePDF")) }
+            return Self(leaf: leaf, image: detail.image)
+        }
+
+        // Construct from an allowlist: never merge a normal composer request into this body.
+        func body(question: String, language: String) throws -> TutorJSON {
+            guard !question.tutorTrim.isEmpty, image.hasPrefix("data:image/jpeg;base64,") else { throw TutorError() }
+            return ["question": question.tutorTrim.tutorLimit(2000), "language": language,
+                    "nativeTutor": 2, "intent": "explain", "canvasActions": false,
+                    "omitCapture": true, "pages": [image]]
+        }
+    }
+
     /// A single page, including only its own annotations. Rendering and JPEG encoding
     /// stay on the cooperative executor in the live asynchronous inspection path.
     static func pageDetail(_ item: BoardBlock, page: Int, imageBudget: Int? = nil) throws -> (text: String?, image: String) {
