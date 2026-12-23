@@ -942,7 +942,7 @@ private struct QuestionEditor: View {
             }
             .confirmationDialog("删除题目？", isPresented: $deleting, titleVisibility: .visible) {
                 Button("删除题目", role: .destructive) { commit(nil, nil) }
-            } message: { Text("题目和复习记录将被移除，白板上的笔迹会保留。") }
+            } message: { Text("题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。") }
         }
     }
 }
