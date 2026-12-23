@@ -153,6 +153,48 @@ struct RecordingError: LocalizedError {
     var errorDescription: String? { NSLocalizedString(message, comment: "") }
 }
 
+/// Classifies recording write failures with the same rules as canvas saves, so
+/// a full disk or read-only location always produces an actionable message
+/// instead of a system error description. Explicit RecordingError text already
+/// carries a user-facing explanation and is kept verbatim.
+enum RecordingFailure: Equatable {
+    case space, access, conflict, other
+
+    init(_ error: Error) {
+        if error is BoardStore.SaveConflict { self = .conflict; return }
+        var value = error as NSError
+        for _ in 0..<4 {
+            if value.domain == NSCocoaErrorDomain {
+                switch CocoaError.Code(rawValue: value.code) {
+                case .fileWriteOutOfSpace: self = .space; return
+                case .fileWriteNoPermission, .fileWriteVolumeReadOnly: self = .access; return
+                default: break
+                }
+            } else if value.domain == NSPOSIXErrorDomain {
+                if value.code == Int(ENOSPC) { self = .space; return }
+                if [Int(EACCES), Int(EPERM), Int(EROFS)].contains(value.code) { self = .access; return }
+            }
+            guard let next = value.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+            value = next
+        }
+        self = .other
+    }
+
+    var guidance: String {
+        switch self {
+        case .space: return String(localized: "本机空间不足。请保留当前笔记，腾出空间后重试。", table: "Recording")
+        case .access: return String(localized: "目前无法写入录音文件。请恢复文件写入权限后重试。", table: "Recording")
+        case .conflict: return String(localized: "原件已更改，未覆盖原件。请把当前修改另存为副本。", table: "Recording")
+        case .other: return String(localized: "录音操作没有完成。请不要退出应用，稍后重试。", table: "Recording")
+        }
+    }
+
+    static func message(_ error: Error) -> String {
+        if let recording = error as? RecordingError { return recording.localizedDescription }
+        return RecordingFailure(error).guidance
+    }
+}
+
 /// Transfer only a newly allocated deep copy to the one capture-queue block.
 /// The tap-owned buffer never escapes and no PCM copy is read or mutated on
 /// the producer after enqueueing. AVAudioFormat is immutable.
@@ -253,7 +295,7 @@ final class AudioCapture: @unchecked Sendable {
             }
             let enqueued = QueuedRecordingPCM.enqueueCopy(of: buffer, format: format, on: self.queue) { copy in
                 defer { self.pending.signal() }
-                do { try self.consume(copy) } catch { self.fail(error.localizedDescription) }
+                do { try self.consume(copy) } catch { self.fail(RecordingFailure.message(error)) }
             }
             if !enqueued {
                 self.pending.signal()

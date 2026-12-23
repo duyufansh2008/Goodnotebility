@@ -287,6 +287,18 @@ final class RecordingSession: ObservableObject {
     @Published var caption = ""
     @Published var busy = ""
     @Published var error = ""
+
+    /// A stopped take that was not written into the notebook. The draft stays
+    /// on disk and the departure flow must offer a stay/leave choice instead of
+    /// silently moving to another notebook, where the old error would vanish.
+    struct CommitFailure: Equatable {
+        let take: String
+        let book: UUID?
+        let message: String
+        let keptDraft: Bool
+    }
+    @Published private(set) var commitFailure: CommitFailure?
+    private var bookID: UUID?
     @Published var expanded = false
     @Published var tab = 0
     @Published var settings = false
@@ -440,6 +452,7 @@ final class RecordingSession: ObservableObject {
 
     func connect(_ owner: CanvasController, store: BoardStore) {
         board = owner
+        bookID = store.bookID
         LocalWorkScheduler.shared.register(self)
         anchor = store.url.appendingPathExtension("voice")
         transcriptionURL = store.url.appendingPathExtension("audio").appending(path: "transcription.plist")
@@ -515,6 +528,36 @@ final class RecordingSession: ObservableObject {
         recognize(.files(Array(recording.clips.dropFirst(job.firstClip))), appendOffset: offset)
     }
 
+    var pendingDraftFailure: CommitFailure? {
+        guard let failure = commitFailure, failure.keptDraft else { return nil }
+        return failure
+    }
+
+    func clearCommitFailure(_ take: String) {
+        if commitFailure?.take == take { commitFailure = nil }
+    }
+
+    func reconcileCommitFailure() {
+        guard let failure = commitFailure, let board, board.status == .saved,
+              board.allBlocks.contains(where: { $0.recording?.take == failure.take }) else { return }
+        clearCommitFailure(failure.take)
+        if let anchor {
+            let count = (try? AudioCapture.clips(in: anchor).count) ?? 0
+            try? Self.retireDraft(anchor, complete: count)
+        }
+    }
+
+    private func failCommit(_ message: String, keptDraft: Bool, take: String? = nil) {
+        let id = take ?? targetID
+        guard !id.isEmpty else { return }
+        commitFailure = CommitFailure(take: id, book: bookID, message: message, keptDraft: keptDraft)
+    }
+
+    private func draftFolderExists() -> Bool {
+        guard let anchor else { return false }
+        return FileManager.default.fileExists(atPath: anchor.path)
+    }
+
     func recover() {
         guard let board, board.ready, let anchor, !locked else { return }
         defer { resumeTranscription() }
@@ -527,13 +570,18 @@ final class RecordingSession: ObservableObject {
             ink = draft.ink; marks = draft.marks; peaks = draft.peaks
             if board.allBlocks.contains(where: { $0.recording?.take == targetID }) {
                 if board.status == .saved {
+                    clearCommitFailure(targetID)
                     try Self.retireDraft(anchor, complete: AudioCapture.clips(in: anchor).count)
                 }
                 else { self.error = String(localized: "请先保存画板，再开始录音。") }
                 return
             }
             try commit(recovery: true)
-        } catch { self.error = String(localized: "录音草稿恢复失败，文件已保留。 ") + error.localizedDescription }
+        } catch {
+            let message = String(localized: "录音草稿恢复失败，文件已保留。 ") + RecordingFailure.message(error)
+            self.error = message
+            failCommit(message, keptDraft: draftFolderExists())
+        }
     }
 
     func begin(append: Bool = false) {
@@ -574,7 +622,7 @@ final class RecordingSession: ObservableObject {
         angle = 0
         durationBefore = old?.recording?.duration ?? 0
         previousPartial = old?.recording?.partial ?? false
-        marks = []; peaks = []; ink = [:]; elapsed = 0; caption = ""; error = ""
+        marks = []; peaks = []; ink = [:]; elapsed = 0; caption = ""; error = ""; commitFailure = nil
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
@@ -617,7 +665,7 @@ final class RecordingSession: ObservableObject {
             if (try? AudioCapture.clips(in: anchor).isEmpty) == true {
                 _ = try? Self.retireDraft(anchor, complete: 0)
             }
-            self.error = error.localizedDescription
+            self.error = RecordingFailure.message(error)
         }
     }
 
@@ -632,7 +680,7 @@ final class RecordingSession: ObservableObject {
             if paused { try AVAudioSession.sharedInstance().setActive(true); try audio.resume(); captureStarted = Date() }
             else { audio.pause(); try? checkpoint() }
             paused.toggle()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = RecordingFailure.message(error) }
     }
 
     func interrupt() {
@@ -649,6 +697,7 @@ final class RecordingSession: ObservableObject {
 
     func finish() {
         guard capturing else { return }
+        let finishedTake = targetID
         audio?.stop(); audio = nil
         capturing = false; paused = false
         board?.showRecordingDraft(nil)
@@ -658,7 +707,18 @@ final class RecordingSession: ObservableObject {
             try commit(recovery: false)
             if live && speech != nil && itemID != nil { busy = String(localized: "正在完成转写…") }
             else if itemID == nil { cancelTask() }
-        } catch { self.error = String(localized: "录音未能写入画板，草稿已保留。 ") + error.localizedDescription }
+        } catch {
+            let written = board?.status == .saved &&
+                board?.allBlocks.contains(where: { $0.recording?.take == finishedTake }) == true
+            if written {
+                clearCommitFailure(finishedTake)
+                self.error = String(localized: "录音已保存到画板，但临时草稿未能清理。", table: "Recording")
+            } else {
+                let message = String(localized: "录音未能写入画板，草稿已保留。 ") + RecordingFailure.message(error)
+                self.error = message
+                failCommit(message, keptDraft: draftFolderExists(), take: finishedTake)
+            }
+        }
     }
 
     // A failed finalization must not block another session or discard the last container.
@@ -693,7 +753,13 @@ final class RecordingSession: ObservableObject {
         let clips = try AudioCapture.clips(in: anchor)
         guard !clips.isEmpty else {
             let unfinished = try Self.retireDraft(anchor, complete: 0)
-            error = unfinished ? String(localized: "录音未完成封装，原始草稿已单独保留。") : String(localized: "没有可恢复的完整音频片段。")
+            let message = unfinished ? String(localized: "录音未完成封装，原始草稿已单独保留。")
+                : String(localized: "没有可恢复的完整音频片段。")
+            error = message
+            if !recovery {
+                if unfinished { failCommit(message, keptDraft: true) }
+                else { clearCommitFailure(targetID) }
+            }
             return
         }
         var item = board.blocks.first(where: { $0.id == appendID }) ?? BoardBlock(id: targetID, kind: .recording,
@@ -727,8 +793,24 @@ final class RecordingSession: ObservableObject {
         guard item.valid, board.allBlocks.count < 10000 || appendID == item.id else { throw RecordingError("画板已超出存储上限") }
         board.change(item.id, to: item)
         board.save()
-        if board.status == .saved { try Self.retireDraft(anchor, complete: clips.count) }
-        else { error = String(localized: "本机保存失败，录音草稿仍保留。请检查剩余空间。") }
+        if board.status == .saved {
+            clearCommitFailure(targetID)
+            do { try Self.retireDraft(anchor, complete: clips.count) }
+            catch {
+                error = String(localized: "录音已保存到画板，但临时草稿未能清理。", table: "Recording")
+            }
+        } else {
+            let failure: RecordingFailure
+            switch board.saveFailure {
+            case .space: failure = .space
+            case .access: failure = .access
+            case .conflict: failure = .conflict
+            case .other: failure = .other
+            }
+            let message = String(localized: "录音未能写入画板，草稿已保留。 ") + failure.guidance
+            error = message
+            failCommit(message, keptDraft: true)
+        }
         itemID = item.id; elapsed = offset
         invalidateInk()
         if recovery && board.status == .saved { error = String(localized: "已恢复上次中断前的完整片段。") }

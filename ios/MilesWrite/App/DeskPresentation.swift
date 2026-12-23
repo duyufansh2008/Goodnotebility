@@ -220,5 +220,23 @@ extension WritingDesk {
             .alert("未能完成操作", isPresented: issuePresented) {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
+            .alert(String(localized: "录音草稿仍保留", table: "Recording"), isPresented: Binding(
+                get: { recordingDraftDeparture != nil }, set: { if !$0 { recordingDraftDeparture = nil } }
+            ), presenting: recordingDraftDeparture) { departure in
+                Button(String(localized: "留在本笔记", table: "Recording"), role: .cancel) { recordingDraftDeparture = nil }
+                Button(String(localized: "仍然离开", table: "Recording"), role: .destructive) {
+                    recordingDraftDeparture = nil
+                    departure.leave()
+                }
+            } message: { departure in
+                Text(departure.message)
+            }
+            .alert(String(localized: "录音草稿仍保留", table: "Recording"), isPresented: Binding(
+                get: { library.recordingDraftNotice != nil }, set: { if !$0 { library.recordingDraftNotice = nil } }
+            ), presenting: library.recordingDraftNotice) { notice in
+                Button("知道了") { library.recordingDraftNotice = nil }
+            } message: { notice in
+                Text(notice.message)
+            }
     }
 }

@@ -301,11 +301,16 @@ extension BoardTests {
         }
         let failed = launch()
         XCTAssertEqual(failed.status, .failed)
+        XCTAssertEqual(failed.voice.commitFailure?.book, store.bookID)
+        XCTAssertEqual(failed.voice.pendingDraftFailure?.take, id)
+        XCTAssertTrue(failed.voice.error.hasSuffix(RecordingFailure.space.guidance))
+        XCTAssertFalse(failed.voice.error.contains("No space left on device"))
         XCTAssertEqual(try store.load().blocks.first?.recording?.clips.count, 1)
         XCTAssertEqual(try Data(contentsOf: url), clip.audio)
         store.beforeWrite = nil
         let retry = launch()
         XCTAssertEqual(retry.status, .saved)
+        XCTAssertNil(retry.voice.pendingDraftFailure)
         XCTAssertFalse(fm.fileExists(atPath: folder.path))
         // Recreate the exact crash window after writing and before retiring the draft.
         try publishDraft()
@@ -319,5 +324,105 @@ extension BoardTests {
         XCTAssertEqual(recording.clips.map(\.audio), [clip.audio, clip.audio])
         XCTAssertEqual(recording.marks, [clip.duration + 0.2])
         XCTAssertEqual(recording.ink["fixture"], clip.duration + 0.1)
+    }
+
+    func testRecordingFailureClassifiesStorageErrorsWithoutRawSystemText() {
+        let raw = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC),
+                          userInfo: [NSLocalizedDescriptionKey: "No space left on device"])
+        XCTAssertEqual(RecordingFailure(raw), .space)
+        XCTAssertEqual(RecordingFailure(CocoaError(.fileWriteOutOfSpace)), .space)
+        let nested = NSError(domain: NSCocoaErrorDomain, code: CocoaError.Code.fileWriteUnknown.rawValue,
+                             userInfo: [NSUnderlyingErrorKey: raw])
+        XCTAssertEqual(RecordingFailure(nested), .space)
+        XCTAssertEqual(RecordingFailure(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))), .access)
+        XCTAssertEqual(RecordingFailure(NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))), .access)
+        XCTAssertEqual(RecordingFailure(NSError(domain: NSPOSIXErrorDomain, code: Int(EROFS))), .access)
+        XCTAssertEqual(RecordingFailure(CocoaError(.fileWriteNoPermission)), .access)
+        XCTAssertEqual(RecordingFailure(CocoaError(.fileWriteVolumeReadOnly)), .access)
+        XCTAssertEqual(RecordingFailure(BoardStore.SaveConflict()), .conflict)
+        XCTAssertEqual(RecordingFailure(CocoaError(.fileReadCorruptFile)), .other)
+        XCTAssertEqual(RecordingFailure.message(raw), RecordingFailure.space.guidance)
+        XCTAssertFalse(RecordingFailure.message(raw).contains("No space left on device"))
+        let guidance = [RecordingFailure.space, .access, .conflict, .other].map(\.guidance)
+        XCTAssertEqual(Set(guidance).count, 4)
+        XCTAssertTrue(guidance.allSatisfy { !$0.isEmpty })
+        let explicit = RecordingError("画板已超出存储上限")
+        XCTAssertEqual(RecordingFailure.message(explicit), explicit.localizedDescription)
+    }
+
+    @MainActor
+    func testRecordingCommitFailureSurvivesDepartureAndRecoversOnce() throws {
+        let fm = FileManager.default
+        let folder = store.url.appendingPathExtension("voice")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "00000.m4a")
+        do {
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000]
+            let writer = try AVAudioFile(forWriting: url, settings: settings)
+            let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: 22050))
+            pcm.frameLength = pcm.frameCapacity
+            let samples = try XCTUnwrap(pcm.floatChannelData)[0]
+            for i in 0..<Int(pcm.frameLength) { samples[i] = 0.1 * sin(Float(i) * 0.0627) }
+            try writer.write(from: pcm)
+        }
+        let clip = try XCTUnwrap(AudioCapture.clips(in: folder).first)
+        try store.save(Board())
+        let baseline = try store.journalFiles()
+        let id = UUID().uuidString
+        let manifestURL = folder.appending(path: "draft.plist")
+        let invalid = RecordingSession.Draft(id: id, append: nil, point: .zero,
+            ink: [String(repeating: "k", count: 129): 0.1], marks: [], peaks: [],
+            placement: nil, angle: nil)
+        let invalidManifest = try PropertyListEncoder().encode(invalid)
+        try invalidManifest.write(to: manifestURL, options: .atomic)
+
+        let editor = openBoard()
+        if !editor.ready { editor.restore() }
+        XCTAssertTrue(editor.ready)
+        editor.voice.recover()
+        editor.voice.cancelTask()
+        XCTAssertEqual(editor.status, .saved)
+        XCTAssertEqual(try store.journalFiles(), baseline)
+        XCTAssertEqual(editor.voice.commitFailure?.take, id)
+        XCTAssertEqual(editor.voice.commitFailure?.book, store.bookID)
+        XCTAssertEqual(editor.voice.pendingDraftFailure?.keptDraft, true)
+        XCTAssertTrue(editor.voice.error.hasSuffix(RecordingError("录音数据需要检查").localizedDescription))
+        XCTAssertEqual(try Data(contentsOf: url), clip.audio)
+        XCTAssertEqual(try Data(contentsOf: manifestURL), invalidManifest)
+
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let library = Library(root: root)
+        let book = library.current
+        library.noteRecordingDraft(take: id, failure: editor.voice.error, book: book)
+        XCTAssertEqual(library.recordingDraftNotice?.take, id)
+        XCTAssertEqual(library.recordingDraftNotice?.book, book.id)
+        XCTAssertEqual(library.recordingDraftNotice?.workspace, library.workspace)
+        XCTAssertTrue(library.recordingDraftNotice?.message.contains(book.name) == true)
+        let foreign = Notebook(id: UUID(), name: "Other", filename: UUID().uuidString + ".mwpk",
+                               directory: root.appending(path: "elsewhere"))
+        library.noteRecordingDraft(take: "other", failure: "ignored", book: foreign)
+        XCTAssertEqual(library.recordingDraftNotice?.take, id)
+        library.recordingDraftNotice = nil
+        editor.voice.clearCommitFailure(id)
+        XCTAssertNil(editor.voice.pendingDraftFailure)
+        XCTAssertTrue(fm.fileExists(atPath: manifestURL.path))
+
+        let valid = RecordingSession.Draft(id: id, append: nil, point: .zero, ink: [:], marks: [], peaks: [],
+                                           placement: nil, angle: nil)
+        try PropertyListEncoder().encode(valid).write(to: manifestURL, options: .atomic)
+        let retry = openBoard()
+        if !retry.ready { retry.restore() }
+        retry.voice.cancelTask()
+        XCTAssertEqual(retry.status, .saved)
+        XCTAssertNil(retry.voice.pendingDraftFailure)
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        XCTAssertEqual(try store.load().blocks.compactMap { $0.recording?.take }, [id])
+        XCTAssertEqual(try store.load().blocks.first?.recording?.clips.map(\.audio), [clip.audio])
+        let reopened = openBoard()
+        if !reopened.ready { reopened.restore() }
+        reopened.voice.cancelTask()
+        XCTAssertEqual(try store.load().blocks.compactMap { $0.recording?.take }, [id])
     }
 }

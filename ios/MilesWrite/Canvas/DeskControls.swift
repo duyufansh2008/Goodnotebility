@@ -108,10 +108,14 @@ extension WritingDesk {
     @ViewBuilder private func navigationControls(_ layout: DeskLayout) -> some View {
         HStack(spacing: 8) {
             Button {
-                let saved = saveCurrentBeforeNotebookDeparture(closeMenus: closePopups)
-                if let next = TutorPDFQuestion.DeskOwner.newVisit(succeeded: saved, leavesDesk: true) {
-                    tutorUI.pdfDeskVisit = next
+                let leave: @MainActor () -> Void = {
+                    if let next = TutorPDFQuestion.DeskOwner.newVisit(succeeded: true, leavesDesk: true) {
+                        tutorUI.pdfDeskVisit = next
+                    }
                     showLibrary = true
+                }
+                if saveCurrentBeforeNotebookDeparture(closeMenus: closePopups, explicitLeave: leave) {
+                    leave()
                 }
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
@@ -227,8 +231,7 @@ extension WritingDesk {
             ForEach(library.books.filter { !$0.archived }) { other in
                 Button {
                     let leavesNotebook = other.id != book.id || other.directory != book.directory
-                    let saved = leavesNotebook ? saveCurrentBeforeNotebookDeparture(to: other) : saveCurrent()
-                    if saved {
+                    let leave: @MainActor () -> Void = {
                         let departingTutor = tutorUI
                         perform {
                             try library.open(other)
@@ -236,6 +239,11 @@ extension WritingDesk {
                                 departingTutor.pdfDeskVisit = next
                             }
                         }
+                    }
+                    if leavesNotebook {
+                        if saveCurrentBeforeNotebookDeparture(to: other, explicitLeave: leave) { leave() }
+                    } else if saveCurrent() {
+                        leave()
                     }
                 } label: {
                     if other.id == book.id { Label(other.name, systemImage: "checkmark") }

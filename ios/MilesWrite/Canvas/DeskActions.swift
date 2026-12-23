@@ -2,6 +2,18 @@ import SwiftUI
 import PencilKit
 import PDFKit
 
+struct RecordingDraftDeparture: Identifiable {
+    let id: String
+    let message: String
+    let leave: @MainActor () -> Void
+
+    init(id: String, message: String, leave: @escaping @MainActor () -> Void) {
+        self.id = id
+        self.message = message
+        self.leave = leave
+    }
+}
+
 struct RecordingNotebookLeaveIntent: Equatable {
     let book: UUID
     let directory: URL
@@ -23,13 +35,14 @@ extension WritingDesk {
         do { try action() } catch { board.issue = error.localizedDescription }
     }
 
-    func saveCurrentBeforeNotebookDeparture(to destination: Notebook? = nil, closeMenus: () -> Void = {}) -> Bool {
+    func saveCurrentBeforeNotebookDeparture(to destination: Notebook? = nil, closeMenus: () -> Void = {},
+                                            explicitLeave: (@MainActor () -> Void)? = nil) -> Bool {
         let ordinary = !book.store.practiceLayout
         let take = ordinary ? board.voice.activeTakeForControls : nil
         let intent = take.flatMap { recordingLeaveIntent(for: $0, to: destination) }
         guard !ordinary || !board.voice.capturing || intent != nil else { return false }
         closeMenus()
-        return saveCurrent(beforeFinishingRecording: {
+        let saved = saveCurrent(beforeFinishingRecording: {
             guard ordinary else { return true }
             guard let take else { return !board.voice.capturing }
             guard let intent, let current = recordingLeaveIntent(for: take, to: destination) else { return false }
@@ -48,6 +61,25 @@ extension WritingDesk {
                 return false
             }
         })
+        guard saved else { return false }
+        guard ordinary, let failure = board.voice.pendingDraftFailure else { return true }
+        // The notebook body is saved, but the just-stopped take and its draft
+        // were not written. Stay here until the user chooses to leave.
+        if let explicitLeave {
+            let message = String(format: String(localized: "录音草稿仍保留在「%@」。%@ 可以留在本笔记处理，或仍然离开；之后重新打开本笔记即可恢复草稿。", table: "Recording"),
+                                 book.name, failure.message)
+            // The departure prompt carries the failure message; suppress the
+            // recording panel's generic alert so only this choice is shown.
+            board.voice.error = ""
+            recordingDraftDeparture = RecordingDraftDeparture(id: failure.take, message: message) { [library, book, board] in
+                library.noteRecordingDraft(take: failure.take, message: failure.message, book: book)
+                board.voice.clearCommitFailure(failure.take)
+                explicitLeave()
+            }
+        } else {
+            board.issue = failure.message
+        }
+        return false
     }
 
     private func recordingLeaveIntent(for take: String, to destination: Notebook?) -> RecordingNotebookLeaveIntent? {
@@ -85,6 +117,7 @@ extension WritingDesk {
             return false
         }
         if prior != board.savedContentRevision { account.didSave() }
+        board.voice.reconcileCommitFailure()
         return true
     }
 

@@ -45,7 +45,13 @@ extension WritingDesk {
         }
         .background { RecordingPanel(voice: board.voice, account: account) }
         .onChange(of: showLibrary) { _, showing in
-            if showing { board.voice.leave() }
+            if showing {
+                board.voice.leave()
+                if let failure = board.voice.pendingDraftFailure {
+                    library.noteRecordingDraft(take: failure.take, message: failure.message, book: book)
+                    board.voice.error = ""
+                }
+            }
             else { board.voice.recover() }
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
@@ -53,6 +59,9 @@ extension WritingDesk {
             liveNavigation = nil
             board.finishCanvasText()
             board.voice.leave()
+            if let failure = board.voice.pendingDraftFailure {
+                library.noteRecordingDraft(take: failure.take, message: failure.message, book: book)
+            }
             cancelFileBackup()
             cancelNotebookPDFExport()
             // A compact system file sheet can cover the editor; accepting its result is not leaving the note.

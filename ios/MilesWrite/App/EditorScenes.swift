@@ -65,6 +65,7 @@ extension MilesWriteApp {
                 NotebookWindowWorkset.shared.reset()
                 NotebookChangeSet.Ledger.shared.reset()
                 iCloudBackup.bind(library, account: account)
+                if account.workspaceLocked { library.recordingDraftNotice = nil }
             }
             .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged).receive(on: RunLoop.main)) { _ in
                 iCloudBackup.didChangeAppleAccount()
@@ -83,6 +84,7 @@ extension MilesWriteApp {
                 OfflineMaintenance.cancel()
                 target = nil
                 studyReturn = nil
+                library.recordingDraftNotice = nil
                 showLibrary = true
             }
             .alert("画板目录", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {

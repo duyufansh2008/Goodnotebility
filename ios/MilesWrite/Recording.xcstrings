@@ -621,6 +621,176 @@
           }
         }
       }
+    },
+    "本机空间不足。请保留当前笔记，腾出空间后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is out of space. Keep this notebook open, free up space, then retry."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機空間不足。請保留目前的筆記，騰出空間後重試。"
+          }
+        }
+      }
+    },
+    "目前无法写入录音文件。请恢复文件写入权限后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording file can’t be written right now. Restore file write access, then retry."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前無法寫入錄音檔案。請恢復檔案寫入權限後重試。"
+          }
+        }
+      }
+    },
+    "原件已更改，未覆盖原件。请把当前修改另存为副本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original changed and was not overwritten. Save your current edits as a separate copy."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原件已更改，沒有被覆蓋。請將目前修改另存為副本。"
+          }
+        }
+      }
+    },
+    "录音操作没有完成。请不要退出应用，稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording action didn’t finish. Keep the app open and try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音操作沒有完成。請不要結束 App，稍後重試。"
+          }
+        }
+      }
+    },
+    "录音已保存到画板，但临时草稿未能清理。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording was saved to the board, but its temporary draft couldn’t be cleaned up."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音已儲存到畫板，但暫存草稿未能清理。"
+          }
+        }
+      }
+    },
+    "录音草稿仍保留在「%@」。%@ 重新打开该笔记即可恢复。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording draft is still kept in “%@”. %@ Reopen that note to recover it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音草稿仍保留在「%@」。%@ 重新開啟該筆記即可復原。"
+          }
+        }
+      }
+    },
+    "录音草稿仍保留在「%@」。%@ 可以留在本笔记处理，或仍然离开；之后重新打开本笔记即可恢复草稿。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording draft is still kept in “%@”. %@ You can stay in this note to resolve it, or leave anyway; reopen this note later to recover the draft."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音草稿仍保留在「%@」。%@ 可以留在本筆記處理，或仍然離開；之後重新開啟本筆記即可復原草稿。"
+          }
+        }
+      }
+    },
+    "录音草稿仍保留": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording draft still kept"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音草稿仍保留"
+          }
+        }
+      }
+    },
+    "留在本笔记": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stay in this note"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留在本筆記"
+          }
+        }
+      }
+    },
+    "仍然离开": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave anyway"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仍然離開"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

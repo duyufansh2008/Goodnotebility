@@ -25,6 +25,7 @@ struct WritingDesk: View {
 
     @State var showQuestions = false
     @State var liveNavigation: LiveRecordingNavigation?
+    @State var recordingDraftDeparture: RecordingDraftDeparture?
     var activeRecordingScene: Bool { phase == .active && !account.workspaceLocked && UIApplication.shared.isProtectedDataAvailable }
 
     @Environment(\.accessibilityReduceMotion) var reduceMotion
