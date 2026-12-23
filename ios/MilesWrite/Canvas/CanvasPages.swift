@@ -204,7 +204,7 @@ extension CanvasController {
         next.sheets.append(.init(pattern: next.pattern(next.sheets.count)))
         setPageLayout(next)
         constrainPages()
-        changed()
+        changed(.content(scope: .all))
     }
 
     func promoteReserveIfNeeded() {
@@ -234,7 +234,7 @@ extension CanvasController {
             let source = drawing.strokes
             let changedInk = Array(source.prefix(first)) + source.dropFirst(first).compactMap { pages.bounded($0) }
             install(PKDrawing(strokes: changedInk))
-            changed()
+            changed(.ink(appendable: false))
             updateHistory()
         }
         let spare = pages.frame(pages.sheets.count)
@@ -260,7 +260,7 @@ extension CanvasController {
         setContents(state.blocks, drawing: state.drawing)
         go(to: state.center, animated: false)
         showPageTools = state.drawing.strokes.isEmpty && state.blocks.isEmpty
-        changed()
+        changed(.content(scope: .all))
         updateHistory()
     }
 

@@ -456,7 +456,7 @@ extension CanvasController {
               !canvas.drawing.strokes.contains(where: { rect.intersects($0.renderBounds) }) else { return }
         next.sheets.removeLast()
         setPageLayout(next) // the same blank surface remains available as the virtual sheet
-        changed()
+        changed(.content(scope: .all))
     }
 
     private func restoreTypingEdit(id: String, block: BoardBlock?, page: CanvasTextPromotion?) {
@@ -466,7 +466,7 @@ extension CanvasController {
             // Redo recreates the same automatically promoted page identity.
             next.sheets.append(page.sheet)
             setPageLayout(next)
-            changed()
+            changed(.content(scope: .all))
         }
         change(id, to: block, inlineCheckpoint: true)
         if block == nil, let page { removeTypingPageIfEmpty(page) }
