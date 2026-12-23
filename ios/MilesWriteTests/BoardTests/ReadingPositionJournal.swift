@@ -46,6 +46,7 @@ extension BoardTests {
                 }
             }
         }
+        store.bookID = UUID()
         let board = openBoard()
         if !board.ready { board.restore() }
         XCTAssertTrue(board.ready)
@@ -108,6 +109,7 @@ extension BoardTests {
         store.beforeWrite = { point in
             if case .checkpoint = point { writes.withLock { $0 += 1 } }
         }
+        store.bookID = UUID()
         let board = openBoard()
         if !board.ready { board.restore() }
         board.canvasViewDidBeginUsingTool(board.canvas)
@@ -217,9 +219,8 @@ extension BoardTests {
         defer { restoreReadingFlag(original) }
 
         try store.save(Board(blocks: [longPDF()]))
-        let board = openBoard()
-        if !board.ready { board.restore() }
         let attempts = OSAllocatedUnfairLock(initialState: 0)
+        // BoardStore is a value type: install the interruption point before opening the board.
         store.beforeWrite = { point in
             guard case .journal = point else { return }
             let fail = attempts.withLock { value -> Bool in
@@ -228,6 +229,8 @@ extension BoardTests {
             }
             if fail { throw CocoaError(.fileWriteOutOfSpace) }
         }
+        let board = openBoard()
+        if !board.ready { board.restore() }
         var item = try XCTUnwrap(board.blocks.first)
         item.page = 7
         board.apply(item, centerNew: false)
