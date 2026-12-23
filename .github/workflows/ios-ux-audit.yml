@@ -1,0 +1,58 @@
+name: UX visual audit capture
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '45'
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
+jobs:
+  capture:
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref_type == 'branch' && github.ref != 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          persist-credentials: false
+      - name: 准备模拟器缓存
+        run: bash tools/ci/mac-cache.sh simulator
+      - name: 在临时 iPad 上采集只读界面截图
+        id: capture
+        run: ios/ci/test.sh ux-audit
+      - name: 保存截图与结果包
+        if: always() && steps.capture.outputs.dir != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ux-visual-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.capture.outputs.dir }}/VisualAudit/
+            ${{ steps.capture.outputs.dir }}/summary.json
+            ${{ steps.capture.outputs.dir }}/xcodebuild.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: 回收本次作业产生的临时文件
+        if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup

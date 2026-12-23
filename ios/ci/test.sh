@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 
 # No implicit branch-dependent test selection when reproducing a run locally.
 suite=${1:-full}
-case "$suite" in changed|smoke|full|preview|ocr|focused|ui-peer) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr|focused]" >&2; exit 2;; esac
+case "$suite" in changed|smoke|full|preview|ocr|focused|ui-peer|ux-audit) ;; *) echo "Usage: $0 [changed|smoke|full|preview|ocr|focused|ux-audit]" >&2; exit 2;; esac
 if [[ ${MILES_SIM_POOL:-} == true && -n ${MILES_SIMULATOR_CACHE:-} && ${MILES_GATE_HELD:-} != 1 ]]; then
   exec python3 -B ci/native_slot.py "$suite"
 fi
@@ -60,6 +60,13 @@ checks=()
 count=0
 live_ocr=MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse
 case "$suite" in
+ui-peer)
+  checks=()
+  ;;
+ux-audit)
+  # Read-only visual evidence on disposable simulator data. Never part of a merge gate.
+  checks=("-only-testing:MilesWriteUITests/VisualAuditTests")
+  ;;
 focused)
   while IFS= read -r group; do checks+=("-only-testing:$group"); done < "$out/focus.txt"
   [[ ${#checks[@]} -gt 0 ]] || exit 1
@@ -156,4 +163,8 @@ if [[ "$suite" == preview ]]; then
   if [[ -f "$dir/Documents/interop-fixture.mileswrite" ]]; then
     cp "$dir/Documents/interop-fixture.mileswrite" "$out/"
   fi
+fi
+
+if [[ "$suite" == ux-audit ]]; then
+  xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/VisualAudit"
 fi
