@@ -20,6 +20,9 @@ SERVER_WEB_INPUTS = frozenset({
     "src/text/canvas-math.ts", "src/text/canvas-math-renderer.ts",
     "src/text/math-syntax.ts", "src/text/rich-text.ts",
 })
+# Device dependencies and packaging inputs. Changes here must compile the
+# unsigned device build, which runs ios/ci/package.sh itself, so none of these
+# paths may enter MAINTENANCE or the maintenance fast path.
 DEVICE_FILES = {"ios/Podfile", "ios/Podfile.lock", "ios/ci/device-mode.sh", "ios/ci/sign.sh",
                 "ios/ci/archive-store.sh", "ios/ci/package.sh"}
 STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios/ci/check-ink-model.ts",
@@ -79,6 +82,8 @@ def maintenance_only(diff):
     found = False
     for status, path in diff or []:
         if status not in ("A", "M") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
+            return False
+        if path in DEVICE_FILES:
             return False
         if (path in {"CHANGELOG.md", "AGENTS.md", "README.md", "ios/AGENTS.md", ".github/PULL_REQUEST_TEMPLATE.md"}
                 or (path.startswith("docs/") and path.endswith(".md")) or NATIVE_NOTE.fullmatch(path)):
