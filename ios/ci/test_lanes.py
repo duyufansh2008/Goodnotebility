@@ -6,7 +6,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import failure_summary
 from xctest_sources import source_map
 
 CI = Path(__file__).resolve().parent
@@ -22,7 +24,7 @@ class TestLanes(unittest.TestCase):
         shutil.copy2(CI / "test.sh", ci)
         shutil.copy2(CI / "smoke-tests.txt", ci)
         shutil.copy2(CI / "full-test-evidence.py", ci)
-        for script in ("parallel_gate.py", "offline_gate.py", "sim_products.py"):
+        for script in ("parallel_gate.py", "offline_gate.py", "sim_products.py", "failure_summary.py"):
             shutil.copy2(CI / script, ci)
         # Replace only the Xcode project inventory. Run the real selection and log validation.
         (ci / "test_shards.py").write_text("""
@@ -47,7 +49,8 @@ def read_json(path):
         self.stub("git", '''printf '%s\\n' "$COMMIT"''')
         self.stub("xcrun", '''case "$1 $2" in
 "simctl list") printf '%s\\n' '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-17-9":[{"name":"iPad","udid":"old"}],"com.apple.CoreSimulator.SimRuntime.iOS-17-10":[{"name":"iPad","udid":"preferred"}]}}';;
-"xcresulttool get") passed=${PASSES:-2}; skipped=${SKIPPED:-0}
+"xcresulttool get") if [ -n "${FAILURE_COUNTS:-}" ]; then echo "$FAILURE_COUNTS"; exit 0; fi
+    passed=${PASSES:-2}; skipped=${SKIPPED:-0}
     printf '{"result":"Passed","failedTests":0,"expectedFailures":0,"passedTests":%s,"skippedTests":%s,"totalTestCount":%s}\\n' "$passed" "$skipped" "$((passed+skipped))";;
 *) echo "unexpected: $*" >&2; exit 9;;
 esac''')
@@ -89,6 +92,63 @@ exit "${BUILD_EXIT:-0}"''')
         self.assertEqual(run.returncode, 65)
         out = self.output.read_text().splitlines()[-1].removeprefix("dir=")
         self.assertIn("build evidence", (self.root / out / "xcodebuild.log").read_text())
+
+    def test_failed_xctest_preserves_first_assertion_and_counts_without_values(self):
+        summary = self.root / "report"
+        self.stub("xcodebuild", '''while [ "$1" != -resultBundlePath ]; do shift; done
+mkdir "$2"
+printf '%s\\n' "$TEST_LOG"
+exit 65''')
+        counts = dict(passedTests=8, failedTests=1, skippedTests=0)
+        log = ("CHHapticPattern.mm:509 patternForKey:error:\n"
+               "/private/scratch/Reading.swift:65: error: -[MilesWriteTests.BoardTests testPage] : "
+               "XCTUnwrap failed: private-value\n"
+               "Reading.swift:70: error: -[MilesWriteTests.BoardTests testPage] : XCTAssertEqual failed\n")
+        run = self.lane("full", TEST_LOG=log, GITHUB_STEP_SUMMARY=str(summary),
+                        FAILURE_COUNTS=json.dumps(dict(counts, testFailures=["private-value"])))
+        self.assertEqual(run.returncode, 65, run.stdout)
+        out = self.root / self.output.read_text().strip().removeprefix("dir=")
+        raw = (out / "failure-summary.json").read_text()
+        first = "Reading.swift:65 MilesWriteTests.BoardTests testPage XCTUnwrap"
+        self.assertEqual(json.loads(raw), dict(suite="full", phase="编译与执行", exitCode=65, firstFailure=first,
+                                               bundles={"Test.xcresult": counts}))
+        self.assertIn(first, summary.read_text())
+        self.assertIn("失败 1 项", summary.read_text())
+        self.assertNotIn("private", raw + summary.read_text())
+        self.assertFalse((out / "full-test-evidence.json").exists())
+
+    def test_failed_stages_keep_identifiers_even_with_unreadable_bundles(self):
+        for name, log in (("Priority", "priority"), ("Test", "lane-0"), ("Settings", "settings"), ("Peer", "peer")):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp, \
+                    patch.dict(os.environ, GITHUB_STEP_SUMMARY=""), \
+                    patch.object(subprocess, "check_output", side_effect=subprocess.TimeoutExpired("xcrun", 5)):
+                out = Path(tmp)
+                (out / (name + ".xcresult")).mkdir()
+                (out / (log + ".log")).write_text(self.ui.replace(" passed ", " failed "))
+                failure_summary.report(out, "full", "编译与执行", 65)
+                data = json.loads((out / "failure-summary.json").read_text())
+                self.assertEqual(data["firstFailure"], "MilesWriteUITests.HomeTests testOpen")
+                self.assertEqual(data["bundles"], {name + ".xcresult": None})
+
+    def test_compiler_and_selection_failures_do_not_require_a_bundle(self):
+        run = self.lane("full", TEST_LOG="/tmp/CanvasSaving.swift:103:28: error: example", BUILD_EXIT="65")
+        self.assertEqual(run.returncode, 65)
+        out = self.root / self.output.read_text().strip().removeprefix("dir=")
+        record = json.loads((out / "failure-summary.json").read_text())
+        self.assertEqual(record["firstFailure"], "CanvasSaving.swift:103:28")
+        self.assertEqual(record["bundles"], {})
+        (self.root / "ios/ci/pr_tests.py").write_text("raise SystemExit(4)\n")
+        self.assertEqual(self.lane("changed").returncode, 4)
+        out = self.root / self.output.read_text().splitlines()[-1].removeprefix("dir=")
+        record = json.loads((out / "failure-summary.json").read_text())
+        self.assertIsNone(record["firstFailure"])
+        self.assertEqual(record["phase"], "选择测试")
+
+    def test_diagnostic_failure_preserves_original_exit_code(self):
+        (self.root / "ios/ci/failure_summary.py").write_text("raise SystemExit(3)\n")
+        run = self.lane("full", BUILD_EXIT="65")
+        self.assertEqual(run.returncode, 65)
+        self.assertIn("无法生成失败摘要", run.stdout)
 
     def test_full_evidence_requires_observed_passes_from_both_targets(self):
         for log in [self.unit, self.ui, self.unit + "\n" + self.ui.replace(" passed ", " skipped "),
@@ -150,6 +210,7 @@ sys.exit(int(os.environ["BUILD_EXIT"]))
             self.assertIn("-skip-testing:MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse", args)
             evidence = self.root / self.output.read_text().splitlines()[-1].removeprefix("dir=")
             self.assertEqual((evidence / "full-test-evidence.json").exists(), status == 0)
+            self.assertEqual((evidence / "failure-summary.json").exists(), status != 0)
 
     def test_live_ocr_not_part_of_the_release_gate(self):
         test = "testLivePaddleModelsAndVerifiedCacheReuse"
