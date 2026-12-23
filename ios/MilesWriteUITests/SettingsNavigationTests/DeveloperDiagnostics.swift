@@ -58,10 +58,12 @@ extension SettingsNavigationTests {
             reveal(performanceToggle, in: content)
             let expected = on ? "1" : "0"
             if performanceToggle.value as? String == expected { return }
-            // Tap the trailing switch itself instead of the row's text label.
-            performanceToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.5)).tap()
+            // The accessible frame spans the entire row, while the switch
+            // stays at its trailing edge regardless of the sheet width.
+            let edge = performanceToggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            edge.withOffset(CGVector(dx: -22, dy: 0)).tap()
             XCTAssertTrue(performanceToggle.hasValue(expected, within: 6),
-                          "Diagnostics toggle did not become \(expected).")
+                          "Diagnostics toggle expected \(expected), observed \(performanceToggle.debugDescription).")
         }
 
         let create = button("library-create")
