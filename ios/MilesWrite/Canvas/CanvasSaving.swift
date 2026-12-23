@@ -69,8 +69,8 @@ final class CanvasAutosave {
 extension CanvasController {
     /// Rollback switch: when disabled, reading position changes take the
     /// original full-checkpoint path without touching stored data.
-    static let lightweightReadingPositionKey = "lightweightReadingPosition"
-    static var lightweightReadingPositionEnabled: Bool {
+    nonisolated static let lightweightReadingPositionKey = "lightweightReadingPosition"
+    nonisolated static var lightweightReadingPositionEnabled: Bool {
         UserDefaults.standard.object(forKey: lightweightReadingPositionKey) as? Bool ?? true
     }
 
@@ -100,7 +100,7 @@ extension CanvasController {
             case .navigation(let scope):
                 return (false, false, true, scope, true)
             case .readingPage:
-                guard Self.lightweightReadingPositionEnabled else {
+                guard CanvasController.lightweightReadingPositionEnabled else {
                     return (false, false, true, .all, true)
                 }
                 return (true, false, true, .readingPage, false)
@@ -108,7 +108,7 @@ extension CanvasController {
         }
     }
 
-    static func continuousPages(in blocks: [BoardBlock]) -> [String: Int] {
+    nonisolated static func continuousPages(in blocks: [BoardBlock]) -> [String: Int] {
         var pages = [String: Int]()
         for block in blocks where block.continuousPDF { pages[block.id] = block.page }
         return pages
