@@ -1,6 +1,9 @@
 import Foundation
 import Darwin
 import PencilKit
+#if DEBUG
+import os
+#endif
 
 struct BoardStore {
     let url: URL
@@ -14,6 +17,17 @@ struct BoardStore {
     // Instance-scoped interruption point. No global state or production fault switch.
     enum WritePoint: Sendable { case checkpoint, journal }
     var beforeWrite: (@Sendable (WritePoint) throws -> Void)?
+
+    // Opt-in per test store. Count complete Data.write calls, including a staged
+    // checkpoint that loses the final CAS. Only receipted commits count as saves.
+    // No paths, notebook IDs, content or filesystem traffic estimates.
+    struct SaveMetrics: Codable, Sendable {
+        var checkpoints = 0, journals = 0, reusedInkArchives = 0
+        var encodedBytes = 0, writtenBytes = 0, recoveryPointerBytes = 0
+        var snapshots = 0
+        var mainPreparationMS = 0.0, writerQueueMS = 0.0, writerMS = 0.0, callbackQueueMS = 0.0
+    }
+    var saveMeter: OSAllocatedUnfairLock<SaveMetrics>?
     #endif
     #if DEBUG && targetEnvironment(simulator)
     var verifiedLocalAudioReadProbe: Recording.Clip.VerifiedLocalReadProbe?
@@ -171,13 +185,23 @@ struct BoardStore {
     }
 
     func commitJournal(_ update: JournalUpdate) throws -> JournalFiles {
-        try withWriter {
+        #if DEBUG
+        saveMeter?.withLock { $0.encodedBytes += update.bytes.count }
+        #endif
+        return try withWriter {
             try requireJournalFiles(update.expected)
             #if DEBUG
             try beforeWrite?(.journal)
             #endif
             try update.bytes.write(to: journal, options: [.atomic, .completeFileProtectionUnlessOpen])
-            return try journalFiles()
+            #if DEBUG
+            saveMeter?.withLock { $0.writtenBytes += update.bytes.count }
+            #endif
+            let files = try journalFiles()
+            #if DEBUG
+            saveMeter?.withLock { $0.journals += 1 }
+            #endif
+            return files
         }
     }
 
@@ -231,6 +255,7 @@ struct BoardStore {
         let data = try encodeCheckpoint(board, baseline: base,
                                         shared: sharePDF && bookID != nil && !practiceLayout ? sharedRoot : nil, opening: opening)
         #if DEBUG
+        saveMeter?.withLock { $0.encodedBytes += data.count }
         try beforeWrite?(.checkpoint)
         #endif
         let files = try publishCheckpoint(data, expected: expected)
@@ -254,6 +279,9 @@ struct BoardStore {
             stagingDirectory = directory
             let file = directory.appendingPathComponent("checkpoint")
             try bytes.write(to: file, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+            #if DEBUG
+            saveMeter?.withLock { $0.writtenBytes += bytes.count }
+            #endif
             largeFile = file
         }
         return try withWriter {
@@ -271,6 +299,9 @@ struct BoardStore {
                 }
             } else {
                 try bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+                #if DEBUG
+                saveMeter?.withLock { $0.writtenBytes += bytes.count }
+                #endif
             }
             if let predecessor {
                 // Only advance rollback history after the live checkpoint commits.
@@ -284,7 +315,11 @@ struct BoardStore {
             // An old journal that survives process termination cannot apply to
             // the new checkpoint UUID (or to a standalone remote snapshot).
             if before.suffix != nil { try? FileManager.default.removeItem(at: journal) }
-            return try journalFiles()
+            let files = try journalFiles()
+            #if DEBUG
+            saveMeter?.withLock { $0.checkpoints += 1 }
+            #endif
+            return files
         }
     }
 
@@ -321,6 +356,9 @@ struct BoardStore {
         let pointer = recoveryPointer.appendingPathExtension("stage")
         try unlinkRecoveryFile(pointer)
         try Data([slot | (hasJournal ? 2 : 0)]).write(to: pointer, options: [.atomic, .completeFileProtectionUnlessOpen])
+        #if DEBUG
+        saveMeter?.withLock { $0.recoveryPointerBytes += 1 }
+        #endif
         return (pointer, old.map { recoveryBase($0.slot) } ?? previousURL)
     }
 

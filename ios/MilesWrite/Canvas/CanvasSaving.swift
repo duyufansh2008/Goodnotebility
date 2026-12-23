@@ -234,6 +234,9 @@ extension CanvasController {
 
     private func writeSnapshot() {
         guard !committingNotebookEdit else { return }
+        #if DEBUG
+        let preparing = store.saveMeter.map { _ in ProcessInfo.processInfo.systemUptime }
+        #endif
         captureNativeChanges()
         // A new edit schedules its own save. Do not start a second writer.
         guard autosave.firstDirty == nil else { return }
@@ -276,6 +279,9 @@ extension CanvasController {
             : scene
         let preparation = ProcessInfo.processInfo.systemUptime - start
         BoardSignposts.end("Prepare autosave", prepare)
+        #if DEBUG
+        let enqueued = preparing.map { _ in ProcessInfo.processInfo.systemUptime }
+        #endif
         sequence.writer.async { [weak self] in
             let interval = BoardSignposts.begin("Autosave")
             defer { BoardSignposts.end("Autosave", interval) }
@@ -334,6 +340,18 @@ extension CanvasController {
             }
             let elapsed = ProcessInfo.processInfo.systemUptime - started
             DispatchQueue.main.async { [weak self] in
+                #if DEBUG
+                if let preparing, let enqueued, let meter = destination.saveMeter {
+                    let callback = ProcessInfo.processInfo.systemUptime
+                    meter.withLock {
+                        $0.snapshots += 1
+                        $0.mainPreparationMS += (enqueued - preparing) * 1000
+                        $0.writerQueueMS += (started - enqueued) * 1000
+                        $0.writerMS += elapsed * 1000
+                        $0.callbackQueueMS += (callback - started - elapsed) * 1000
+                    }
+                }
+                #endif
                 guard let self, self.autosave.snapshotInFlight == current else { return }
                 if case let .success(commit) = result {
                     if commit.checkpoint {

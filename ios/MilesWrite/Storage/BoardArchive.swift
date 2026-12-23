@@ -1,6 +1,9 @@
 import Foundation
 import CryptoKit
 import PencilKit
+#if DEBUG
+import os
+#endif
 
 // The private plist schema is shared by local checkpoints, journal tails and
 // portable snapshots. Only local reads can resolve workspace attachments.
@@ -321,6 +324,9 @@ extension BoardStore {
             // A stale receipt is a conflict, never a reason to overwrite the new tail.
             guard archive.url == url, archive.bookID == bookID, archive.base == base,
                   let expected, archive.files == expected else { throw SaveConflict() }
+            #if DEBUG
+            saveMeter?.withLock { $0.reusedInkArchives += 1 }
+            #endif
             file = archive.file
             file.zoom = zoom
             file.center = center
