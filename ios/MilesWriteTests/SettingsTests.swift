@@ -142,7 +142,7 @@ final class SettingsTests: XCTestCase {
                 XCTAssertNotEqual(locale.localizedString(forKey: chapter.instructions, value: "NOT_TRANSLATED", table: "Settings"),
                                   "NOT_TRANSLATED", "\(code) tutorial \(chapter.rawValue)")
             }
-            XCTAssertNotEqual(locale.localizedString(forKey: deletion, value: "NOT_TRANSLATED"), "NOT_TRANSLATED")
+            XCTAssertNotEqual(locale.localizedString(forKey: deletion, value: "NOT_TRANSLATED", table: nil), "NOT_TRANSLATED")
         }
     }
 

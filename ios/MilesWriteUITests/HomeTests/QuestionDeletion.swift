@@ -14,11 +14,14 @@ extension HomeTests {
         XCTAssertTrue(add.becomesHittable(within: 10))
         add.tap()
         let field = app.descendants(matching: .any)["questions-prompt"].firstMatch
-        XCTAssertTrue(field.appears(within: 8))
+        XCTAssertTrue(field.becomesHittable(within: 8))
         let question = "Delete \(Int.random(in: 100000...999999))"
         field.tap()
         field.typeText(question)
-        app.buttons["questions-save"].firstMatch.tap()
+        let save = app.buttons["questions-save"].firstMatch
+        XCTAssertTrue(save.becomesHittable(within: 8))
+        XCTAssertTrue(save.becomesEnabled(within: 8))
+        save.tap()
         XCTAssertTrue(add.becomesHittable(within: 8))
         let grid = app.buttons["紧凑网格"].firstMatch
         if grid.exists && grid.isHittable { grid.tap() }
@@ -29,6 +32,7 @@ extension HomeTests {
         XCTAssertTrue(close.becomesHittable(within: 8))
         let delete = app.buttons["删除题目"].firstMatch
         XCTAssertTrue(delete.becomesHittable(within: 6))
+        XCTAssertTrue(delete.becomesEnabled(within: 6))
         delete.tap()
         let alert = app.alerts["删除题目？"]
         XCTAssertTrue(alert.appears(within: 6))
@@ -38,5 +42,6 @@ extension HomeTests {
         XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
         XCTAssertTrue(close.exists)
         close.tap()
+        XCTAssertTrue(card.becomesHittable(within: 8), "Cancel preserves the exact question.")
     }
 }
