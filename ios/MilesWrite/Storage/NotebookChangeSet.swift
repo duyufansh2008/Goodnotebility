@@ -86,12 +86,13 @@ struct NotebookChangeSet: Sendable {
     }
 
     enum Scope: Equatable, Sendable {
-        case all, viewport, appendedInk(Region), textObjects(Region)
+        case all, viewport, readingPage, appendedInk(Region), textObjects(Region)
 
         func adding(_ other: Self) -> Self {
             switch (self, other) {
             case (.viewport, _): return other
             case (_, .viewport): return self
+            case (.readingPage, .readingPage): return .readingPage
             case let (.textObjects(a), .textObjects(b)): return a.union(b).map(Self.textObjects) ?? .all
             case let (.appendedInk(a), .appendedInk(b)): return a.union(b).map(Self.appendedInk) ?? .all
             default: return .all
