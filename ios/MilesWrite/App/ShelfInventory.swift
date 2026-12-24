@@ -71,7 +71,11 @@ struct ShelfCategoryLabels {
         if filter.isEmpty {
             return Caption(name: uncategorized, source: hasCollision ? copy.shelfCategorySystem : nil)
         }
-        let isCollision = hasCollision && Self.matches(filter, uncategorized, locale: locale)
+        // A user can name a course after the entire shelf or its All filter.
+        // Mark only that custom entry. Never rename or remap the category.
+        let isCollision = (hasCollision && Self.matches(filter, uncategorized, locale: locale))
+            || Self.matches(filter, copy.shelfAll, locale: locale)
+            || Self.matches(filter, copy.boards, locale: locale)
         return Caption(name: filter, source: isCollision ? copy.shelfCategoryCustom : nil)
     }
 

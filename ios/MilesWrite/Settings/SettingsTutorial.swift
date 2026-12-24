@@ -253,7 +253,7 @@ struct SettingsTutorial: View {
                         dismiss()
                     } else { advance(1) }
                 } label: {
-                    Text(settingText(current == .keep ? (firstVisit ? "去我的画板" : "完成") : "下一步"))
+                    Text(settingText(current == .keep ? (firstVisit ? "前往书架" : "完成") : "下一步"))
                         .font(.headline).frame(minHeight: 36).padding(.horizontal, 10)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                     .accessibilityIdentifier("tutorial-next")

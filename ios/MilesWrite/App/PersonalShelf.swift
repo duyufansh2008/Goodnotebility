@@ -275,6 +275,7 @@ struct PersonalShelf: View {
             .font(compact ? .title.bold() : .largeTitle.bold())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: title.spokenName))
+            .accessibilityIdentifier("library-heading")
             .accessibilityAddTraits(.isHeader)
         // Measure the actual category and localized actions together. Neither a
         // long class name nor a wider font should squeeze the primary action.
@@ -417,7 +418,7 @@ struct PersonalShelf: View {
                 Divider().padding(.vertical, 4)
                 Text("画板分类").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
-                sidebarRow(nil, title: labels.caption(for: nil, defaultName: String(localized: "全部")), count: inventory.total)
+                sidebarRow(nil, title: labels.caption(for: nil, defaultName: copy.shelfAll), count: inventory.total)
                 ForEach(inventory.categories, id: \.self) { category in
                     sidebarRow(category, title: labels.caption(for: category, defaultName: ""), count: inventory.counts[category] ?? 0)
                 }
@@ -453,7 +454,7 @@ struct PersonalShelf: View {
     private func filters(_ inventory: ShelfInventory, labels: ShelfCategoryLabels) -> some View {
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                filterButton(nil, labels.caption(for: nil, defaultName: String(localized: "全部")), inventory.total)
+                filterButton(nil, labels.caption(for: nil, defaultName: copy.shelfAll), inventory.total)
                 ForEach(inventory.categories, id: \.self) { value in
                     filterButton(value, labels.caption(for: value, defaultName: ""), inventory.counts[value] ?? 0)
                 }

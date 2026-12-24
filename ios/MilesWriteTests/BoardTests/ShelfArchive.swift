@@ -174,6 +174,27 @@ extension BoardTests {
         }
     }
 
+    func testCustomCourseNamedAllOrLibraryIsDistinctFromTheShelfInEachLanguage() {
+        for (language, copy, all, title) in [("zh-Hans", HomeCopy.simplified, "全部", "书架"),
+                                             ("zh-Hant", HomeCopy.traditional, "全部", "書架"),
+                                             ("en", HomeCopy.english, "ＡＬＬ", "library")] {
+            let a = Notebook(id: UUID(), name: "A", filename: "a.mwpk", category: all)
+            let b = Notebook(id: UUID(), name: "B", filename: "b.mwpk", category: title)
+            let inventory = ShelfInventory([a, b], selected: nil)
+            let labels = ShelfCategoryLabels(inventory, copy: copy, locale: Locale(identifier: language))
+            XCTAssertEqual(inventory.total, 2)
+            for book in [a, b] {
+                let custom = labels.caption(for: book.category, defaultName: copy.boards)
+                XCTAssertEqual(custom.name, book.category)
+                XCTAssertEqual(custom.source, copy.shelfCategoryCustom)
+                XCTAssertNotEqual(custom.spokenName, copy.shelfAll)
+                XCTAssertNotEqual(custom.spokenName, copy.boards)
+                XCTAssertEqual(ShelfInventory([a, b], selected: book.category).visibleIDs, [book.id])
+            }
+            XCTAssertNil(labels.caption(for: nil, defaultName: copy.shelfAll).source)
+        }
+    }
+
     @MainActor
     func testShelfRenameDoesNotSwitchOrReviveAnotherBoard() throws {
         let root = store.url.deletingLastPathComponent()

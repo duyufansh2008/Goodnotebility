@@ -993,7 +993,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         defaults.removeObject(forKey: syncScope.consentKey(source.id))
         defaults.set(syncScope.consent(for: item.id), forKey: syncScope.consentKey(item.id))
         stopActiveBackup()
-        message = String(localized: "已另存到“我的画板”。打开新副本即可同步，原画板已保留。", table: "Sync")
+        message = String(localized: "已在书架另存副本。打开新副本即可同步，原画板已保留。", table: "Sync")
     }
 
     /// Only a deliberate future per-notebook opt-in can send a restored
