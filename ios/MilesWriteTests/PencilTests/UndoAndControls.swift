@@ -224,9 +224,26 @@ extension PencilTests {
         let below = BoardBlock(kind: .text, frame: frame.offsetBy(dx: -260, dy: 0), text: "Below")
         let above = BoardBlock(kind: .text, frame: frame.offsetBy(dx: 260, dy: 0), text: "Above")
         let hidden = mark(above.focusCenter, PKInk(.pen, color: .black), seed: 11)
-        try store.save(Board(drawing: PKDrawing(strokes: [hidden]), center: old.focusCenter, blocks: [below, old, above]))
+        var previous = below
+        previous.text = "Before focus"
+        try store.save(Board(drawing: PKDrawing(strokes: [hidden]), center: old.focusCenter, blocks: [previous, old, above]))
+        // PencilKit can discard the random seed of a non-textured pen when
+        // archiving. Check visible ink and its order after every transition.
+        func assertInk(_ drawing: PKDrawing, edited: Bool = true,
+                       file: StaticString = #filePath, line: UInt = #line) {
+            let starts = drawing.strokes.compactMap { stroke in
+                stroke.path.first?.location.applying(stroke.transform)
+            }
+            XCTAssertEqual(drawing.strokes.count, edited ? 2 : 1, file: file, line: line)
+            XCTAssertEqual(starts, edited ? [above.focusCenter, old.focusCenter] : [above.focusCenter],
+                           file: file, line: line)
+            XCTAssertEqual(drawing.strokes.map { $0.ink.color.inkHex },
+                           edited ? ["#000000", "#0000FF"] : ["#000000"], file: file, line: line)
+        }
         let board = makeBoard(store.url)
         XCTAssertTrue(board.ready)
+        board.change(previous.id, to: below)
+        if board.history.groupingLevel == 1 { board.history.endUndoGrouping() }
         board.enterFocus(old)
         XCTAssertTrue(board.isFocused)
         XCTAssertTrue(board.drawing.strokes.isEmpty)
@@ -236,33 +253,44 @@ extension PencilTests {
         XCTAssertEqual(board.status, .saved)
         let saved = try store.load()
         XCTAssertEqual(saved.blocks, [below, edited, above])
-        XCTAssertEqual(saved.drawing.strokes.map(\.randomSeed), [11, 12])
+        assertInk(saved.drawing)
 
         // One Remove event exits focus and deletes the edited picture.
         board.change(old.id, to: nil)
         XCTAssertFalse(board.isFocused)
         XCTAssertEqual(board.blocks, [below, above])
         board.save()
-        XCTAssertEqual(try store.load().blocks, [below, above])
+        let removed = try store.load()
+        XCTAssertEqual(removed.blocks, [below, above])
+        assertInk(removed.drawing)
         board.undo()
         XCTAssertFalse(board.isFocused)
         XCTAssertEqual(board.blocks, saved.blocks)
-        XCTAssertEqual(board.drawing.strokes.map(\.randomSeed), [11, 12])
+        assertInk(board.drawing)
         board.undo()
         XCTAssertEqual(board.blocks, [below, old, above])
-        XCTAssertEqual(board.drawing.strokes.map(\.randomSeed), [11])
+        assertInk(board.drawing, edited: false)
+        XCTAssertTrue(board.history.canUndo)
+        board.undo()
+        XCTAssertEqual(board.blocks, [previous, old, above])
+        assertInk(board.drawing, edited: false)
         XCTAssertFalse(board.history.canUndo)
         board.redo()
+        XCTAssertEqual(board.blocks, [below, old, above])
+        assertInk(board.drawing, edited: false)
+        board.redo()
         XCTAssertEqual(board.blocks, saved.blocks)
+        assertInk(board.drawing)
         board.redo()
         XCTAssertEqual(board.blocks, [below, above])
+        assertInk(board.drawing)
         board.undo()
         board.save()
         XCTAssertEqual(board.status, .saved)
         let reopened = makeBoard(store.url)
         XCTAssertTrue(reopened.ready)
         XCTAssertEqual(reopened.blocks, saved.blocks)
-        XCTAssertEqual(reopened.drawing.strokes.map(\.randomSeed), [11, 12])
+        assertInk(reopened.drawing)
         if #available(iOS 26, *) {
             let layer = try XCTUnwrap(reopened.blocks.first { $0.id == old.id }?.milesPaper)
             XCTAssertEqual(try PaperMarkup(dataRepresentation: layer).bounds, bounds)
