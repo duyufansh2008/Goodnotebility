@@ -28,7 +28,7 @@ extension HomeTests {
                 XCTAssertEqual(create.frame.height, 44, accuracy: 1, "The standard-size new notebook title must fit on one line.")
             }
             var targets = [CGRect]()
-            for name in ["intro", "search", "settings", "create", "create-more", "account"] {
+            for name in ["intro", "search", "settings", "create", "create-more", "account", "questions"] {
                 let button = app.buttons["library-\(name)"].firstMatch
                 XCTAssertTrue(button.becomesHittable(within: 5), name)
                 XCTAssertFalse(button.label.isEmpty, name)
@@ -41,6 +41,30 @@ extension HomeTests {
             }
 
             let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+            let current = cards.matching(NSPredicate(format: "label == %@", "Geometry")).firstMatch
+            XCTAssertTrue(current.becomesHittable(within: 5))
+            XCTAssertTrue(current.isSelected)
+            let original = try XCTUnwrap(UUID(uuidString: String(current.identifier.dropFirst("library-board-".count))))
+            let more = app.buttons["library-category-\(original)"].firstMatch
+            XCTAssertTrue(more.becomesHittable(within: 5))
+            for target in [current, more] {
+                XCTAssertTrue(bounds.insetBy(dx: -1, dy: -1).contains(target.frame),
+                              "The current notebook and its menu must fit on the first screen.")
+                XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+                XCTAssertFalse(targets.contains { $0.intersects(target.frame.insetBy(dx: 1, dy: 1)) })
+                targets.append(target.frame)
+            }
+            current.tap()
+            let home = app.buttons["go-home"].firstMatch
+            XCTAssertTrue(home.becomesHittable(within: 10))
+            XCTAssertTrue(home.hasValue(original.uuidString, within: 5))
+            XCTAssertTrue(app.buttons["note-page-count"].firstMatch.becomesHittable(within: 8))
+            home.tap()
+            XCTAssertTrue(create.becomesHittable(within: 8))
+            XCTAssertTrue(current.becomesHittable(within: 5))
+            XCTAssertTrue(current.isSelected)
+
             var initialIDs = Set(cards.allElementsBoundByIndex.map(\.identifier))
             // The single-column grid may not have materialized its second card.
             if initialIDs.count < 2 {
@@ -55,7 +79,6 @@ extension HomeTests {
             } else {
                 create.tap()
             }
-            let home = app.buttons["go-home"].firstMatch
             XCTAssertTrue(home.becomesHittable(within: 10))
             let id = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
             XCTAssertFalse(initialIDs.contains("library-board-\(id)"))
