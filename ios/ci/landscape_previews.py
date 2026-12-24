@@ -6,6 +6,10 @@ import sys
 
 CASES = {
     "writing": {
+        "WritingTests/testLandscapeLassoResizesAtTheActionBarAndUndoRestoresTheInk":
+            ("SyntheticLasso", ["lower", "smaller"]),
+        "WritingTests/testLandscapeTableKeepsTheLastRowAboveTheKeyboardAfterReopening":
+            ("SyntheticTable", ["opened", "typing"]),
         "WritingTests/testLandscapeHandoutRecoversAnOffscreenPreviewAndReopensBothPages":
             ("SyntheticPlacement", ["before-turn", "landscape", "placed"]),
         "WritingTests/testLandscapeBlankPageRecoversAfterTheFirstWriteFails":
@@ -34,6 +38,8 @@ CASES = {
             ("SyntheticSettings", ["compact", "accessible"]),
     },
     "home": {
+        "HomeTests/testLandscapeAnswerRemainsWritableAcrossNarrowReopenAndClearUndo":
+            ("SyntheticAnswer", ["wide", "left", "right", "reopen"]),
         "HomeTests/testLandscapeGridOpensTheSavedQuestionAtBothTextSizes":
             ("SyntheticGrid", ["wide", "accessible"]),
         "HomeTests/testLandscapeShelfOpensTheSelectedNotebookAndReturnsToItsCategory":
