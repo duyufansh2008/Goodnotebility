@@ -564,7 +564,7 @@ struct TutorCardReview: View {
     var sourceTitle: ((QuestionSource) -> String)?
 
     @State private var revealed = false
-    @State private var scratch = PKCanvasView()
+    @State private var scratch = QuestionAnswerCanvas()
     @State private var scratchViewport = QuestionScratchViewport()
     @State private var clearedInk: QuestionReviewInkClear?
     @State private var input = QuestionReviewInput()
@@ -798,7 +798,7 @@ struct TutorCardReview: View {
                 Button("清空手写解答", role: .destructive) { replaceReviewInk() }
                     .accessibilityIdentifier("question-review-clear-ink")
                     .disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft ||
-                              (!inkPending && scratch.drawing.strokes.isEmpty))
+                              (!inkPending && scratch.answer.strokes.isEmpty))
             }
             if inputStillFinishing {
                 Label("请先完成当前输入，再试一次。", systemImage: "pencil.and.outline").font(.footnote)
@@ -831,13 +831,13 @@ struct TutorCardReview: View {
               let ticket = draftTicket, ticket.route == draftRoute, ticket.access.isAllowed else { return }
         guard input.canFinishInk else { inputStillFinishing = true; return }
         if restoring {
-            guard let drawing = clearedInk?.restore(over: scratch.drawing, ticket: ticket) else { return }
+            guard let drawing = clearedInk?.restore(over: scratch.answer, ticket: ticket) else { return }
             clearedInk = nil
-            scratch.drawing = drawing
+            scratch.answer = drawing
         } else {
-            guard let undo = QuestionReviewInkClear(drawing: scratch.drawing, ticket: ticket) else { return }
+            guard let undo = QuestionReviewInkClear(drawing: scratch.answer, ticket: ticket) else { return }
             clearedInk = undo
-            scratch.drawing = PKDrawing()
+            scratch.answer = PKDrawing()
         }
         scratchViewport.fit(scratch)
         inkPending = false
@@ -845,7 +845,7 @@ struct TutorCardReview: View {
     }
 
     private func snapshotDraft() -> QuestionReviewDraft {
-        .init(answer: attempt, ink: scratch.drawing.strokes.isEmpty ? nil : scratch.drawing.dataRepresentation())
+        .init(answer: attempt, ink: scratch.draftInk)
     }
 
     private func loadDraft() async {
@@ -871,11 +871,10 @@ struct TutorCardReview: View {
                 return
             }
             let initial = stored ?? QuestionReviewDraft(answer: "", ink: nil)
-            let drawing = try initial.ink.map { try PKDrawing(data: $0) } ?? PKDrawing()
+            try scratch.openDraft(initial.ink)
             confirmedDraft = initial
             lastEnqueued = initial
             attempt = initial.answer
-            scratch.drawing = drawing
             scratchViewport.fit(scratch)
             draftTicket = ticket
             draftLoaded = true
@@ -887,7 +886,7 @@ struct TutorCardReview: View {
 
     private func draftEdited() {
         guard draftLoaded, mayUseDraft, draftTicket != nil, !leavingDraft, !requestingGrade else { return }
-        if clearedInk != nil, input.canFinishInk, !scratch.drawing.strokes.isEmpty { clearedInk = nil }
+        if clearedInk != nil, input.canFinishInk, !scratch.answer.strokes.isEmpty { clearedInk = nil }
         if input.canCheckpoint { inputStillFinishing = false }
         draftDelay?.cancel()
         draftDelay = Task {
@@ -938,7 +937,7 @@ struct TutorCardReview: View {
         keyboardComposing = false
         inkPending = false
         attempt = ""
-        scratch.drawing = PKDrawing()
+        scratch.answer = PKDrawing()
         scratchViewport.fit(scratch)
         confirmedDraft = nil
         lastEnqueued = nil
@@ -1192,6 +1191,53 @@ private struct QuestionReviewAnswer: UIViewRepresentable {
     }
 }
 
+// Form may not have attached or sized the answer row when the draft arrives.
+// Keep the original bytes available to a text-only edit or early departure.
+// Only transfer ownership to PencilKit on the first in-window layout.
+@MainActor
+final class QuestionAnswerCanvas: PKCanvasView {
+    private var opening: (bytes: Data, ink: PKDrawing)?
+    private(set) var installingDraft = false
+
+    func openDraft(_ bytes: Data?) throws {
+        guard let bytes else { answer = PKDrawing(); return }
+        opening = (bytes, try PKDrawing(data: bytes))
+        setNeedsLayout()
+    }
+
+    var draftInk: Data? {
+        if let opening { return opening.bytes }
+        return drawing.strokes.isEmpty ? nil : drawing.dataRepresentation()
+    }
+
+    var answer: PKDrawing {
+        get { opening?.ink ?? drawing }
+        set {
+            // A clear, undo or workspace redaction supersedes any queued opening.
+            opening = nil
+            drawing = newValue
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if opening != nil { setNeedsLayout() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let opening, window != nil, !bounds.isEmpty else { return }
+        installingDraft = true
+        answer = opening.ink
+        accessibilityValue = String(drawing.strokes.count)
+        installingDraft = false
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        opening == nil && super.point(inside: point, with: event)
+    }
+}
+
 // Review drafts store unscaled PencilKit coordinates. Fit the scrollable
 // area on resize and drawing replacement, never transform the saved strokes.
 @MainActor
@@ -1200,10 +1246,10 @@ struct QuestionScratchViewport {
     private(set) var canMoveLeft = false
     private(set) var canMoveRight = false
 
-    mutating func fit(_ canvas: PKCanvasView, to proposed: CGSize? = nil) {
+    mutating func fit(_ canvas: QuestionAnswerCanvas, to proposed: CGSize? = nil) {
         if let proposed, proposed.width > 0, proposed.height > 0 { size = proposed }
         guard size.width > 0 else { return }
-        let ink = canvas.drawing.bounds
+        let ink = canvas.answer.bounds
         let end = ink.isNull || !ink.maxX.isFinite ? 0 : ceil(ink.maxX)
         let width = end > size.width ? end + 8 : size.width
         var x = min(max(0, canvas.contentOffset.x), width - size.width)
@@ -1278,6 +1324,7 @@ private struct QuestionScratch: UIViewRepresentable {
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            guard (canvasView as? QuestionAnswerCanvas)?.installingDraft != true else { return }
             let count = canvasView.drawing.strokes.count
             canvasView.accessibilityValue = String(count)
             // Touch-up is not the final PencilKit drawing update.
