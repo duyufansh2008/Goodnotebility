@@ -74,14 +74,17 @@ extension DocsTests {
         defer { video.pause(); reference.pause() }
         XCTAssertTrue(surface.start(video, for: try XCTUnwrap(surface.requestPlay())))
         try await waitForPlayback(video, past: 0.25)
+        XCTAssertTrue(peer.start(reference, for: try XCTUnwrap(peer.requestPlay())))
+        try await waitForPlayback(reference, past: 0.35)
+        XCTAssertGreaterThan(video.rate, 0)
         first.setVideoVisible(false)
         let stopped = video.currentTime().seconds
         XCTAssertGreaterThan(stopped, 0)
         XCTAssertEqual(video.rate, 0)
         XCTAssertNil(surface.requestPlay())
         // Observe another player's progress instead of assuming startup time.
-        XCTAssertTrue(peer.start(reference, for: try XCTUnwrap(peer.requestPlay())))
-        try await waitForPlayback(reference, past: 0.35)
+        let peerTime = reference.currentTime().seconds
+        try await waitForPlayback(reference, past: peerTime + 0.25)
         XCTAssertEqual(video.currentTime().seconds, stopped, accuracy: 0.05)
         first.setVideoVisible(true)
         let position = reference.currentTime().seconds
@@ -107,6 +110,9 @@ extension DocsTests {
         canvas.setVideoVisible(true)
         let candidate = AVPlayer()
         XCTAssertFalse(first.start(candidate, for: old))
+        let beforeInactivity = try XCTUnwrap(first.requestPlay())
+        first.cancel(beforeInactivity)
+        XCTAssertFalse(first.start(candidate, for: beforeInactivity))
         let beforeSwitch = try XCTUnwrap(first.requestPlay())
         let next = canvas.mountVideo()
         XCTAssertNil(first.requestPlay())

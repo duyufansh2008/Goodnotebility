@@ -26,6 +26,10 @@ final class CanvasVideoPlayback {
         return request
     }
 
+    func cancel(_ request: UUID?) {
+        if pending == request { pending = nil }
+    }
+
     func start(_ player: AVPlayer, for request: UUID) -> Bool {
         guard visible, request == pending else { return false }
         pending = nil
@@ -70,7 +74,10 @@ struct BoardVideoPlayer: View {
         }
         .task(id: loading) {
             guard let request = loading else { return }
-            defer { if loading == request { loading = nil } }
+            defer {
+                playback.cancel(request)
+                if loading == request { loading = nil }
+            }
             do {
                 let url = try await Documents.videoFile(block)
                 defer { if file != url { try? FileManager.default.removeItem(at: url) } }
@@ -78,6 +85,7 @@ struct BoardVideoPlayer: View {
                 let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
                 guard try await asset.load(.isPlayable) else { throw DocumentError.unsupported }
                 try Task.checkCancellation()
+                guard phase == .active, loading == request else { return }
                 let video = AVPlayer(playerItem: AVPlayerItem(asset: asset))
                 guard playback.start(video, for: request) else { return }
                 file = url
@@ -86,8 +94,14 @@ struct BoardVideoPlayer: View {
                 if !Task.isCancelled { failed = true }
             }
         }
-        .onChange(of: phase) { _, phase in if phase != .active { player?.pause() } }
+        .onChange(of: phase) { _, phase in
+            guard phase != .active else { return }
+            playback.cancel(loading)
+            loading = nil
+            player?.pause()
+        }
         .onDisappear {
+            playback.cancel(loading)
             player?.pause()
             player?.replaceCurrentItem(with: nil)
             player = nil
