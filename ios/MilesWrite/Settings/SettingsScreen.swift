@@ -13,23 +13,9 @@ extension WritingDesk {
                        open: { target in panel = target },
                        showBoard: { showLibrary = false },
                        suggest: nameFromContent)
-    }
-}
-
-private enum PreferencePage: String, CaseIterable {
-    case paper = "纸张", writing = "书写", search = "识别与搜索", boards = "画板"
-    case voice = "录音", performance = "性能", account = "账户", about = "关于"
-    var symbol: String {
-        switch self {
-        case .writing: return "pencil.tip"
-        case .voice: return "waveform"
-        case .about: return "info.circle"
-        case .paper: return "circle.lefthalf.filled"
-        case .performance: return "gauge.with.dots.needle.67percent"
-        case .boards: return "book.closed"
-        case .search: return "magnifyingglass"
-        case .account: return "person"
-        }
+            #if DEBUG && targetEnvironment(simulator)
+            .modifier(StudySettingsWindowFixture())
+            #endif
     }
 }
 
@@ -154,22 +140,25 @@ private struct NativeSettings: View {
 
     var body: some View {
         GeometryReader { space in
-            let wide = space.size.width >= 720 && !typeSize.isAccessibilitySize
-            let margin: CGFloat = wide ? 36 : 16
-            VStack(spacing: wide ? 22 : 14) {
-                header.disabled(account.workspaceLocked)
-                if wide {
-                    HStack(alignment: .top, spacing: min(28, space.size.width * 0.03)) {
-                        sideNavigation
-                        sectionContent
-                    }
-                } else {
-                    topNavigation
+            let wide = typeSize <= .accessibility2 && space.size.width >= (typeSize.isAccessibilitySize ? 1000 : 720)
+            let margin: CGFloat = wide ? 28 : 16
+            let availableWidth = max(44, space.size.width - 2 * margin)
+            let layout = wide
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 26))
+                : AnyLayout(VStackLayout(spacing: 12))
+            VStack(spacing: wide ? 22 : 8) {
+                header(compact: !wide).disabled(account.workspaceLocked)
+                // Keep the same detail view (including unsent fields and sheets)
+                // when a split window crosses the sidebar threshold.
+                layout {
+                    StudySettingsNavigation(selection: section, sidebar: wide, availableWidth: availableWidth,
+                                            accent: accent, ink: ink, lowPower: lowPower, select: selectPage)
+                        .disabled(account.working || account.workspaceLocked)
                     sectionContent
                 }
             }
-            .padding(.top, wide ? 34 : 16)
-            .frame(maxWidth: 980, maxHeight: .infinity, alignment: .top)
+            .padding(.top, wide ? 28 : 12)
+            .frame(maxWidth: typeSize.isAccessibilitySize ? 1072 : 950, maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, margin)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .font(.body)
@@ -234,7 +223,12 @@ private struct NativeSettings: View {
         } message: { Text(error) }
     }
 
-    private var header: some View {
+    private func selectPage(_ page: PreferencePage) {
+        guard !account.working, !account.workspaceLocked else { return }
+        section = page
+    }
+
+    private func header(compact: Bool) -> some View {
         HStack(spacing: 10) {
             Button {
                 guard save() else { error = board.issue ?? settingText("保存失败"); return }
@@ -246,62 +240,16 @@ private struct NativeSettings: View {
             }
             .accessibilityLabel(settingText("返回"))
             .accessibilityIdentifier("settings-close")
-            Text(settingText("设置")).font(.title.bold()).accessibilityAddTraits(.isHeader)
-            Spacer()
+            Text(settingText("设置"))
+                .font(compact ? .title2.bold() : .title.bold())
+                .layoutPriority(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if compact {
+                SettingsCategoryMenu(selection: section, select: selectPage)
+                    .disabled(account.working || account.workspaceLocked)
+            }
         }.buttonStyle(.plain)
-    }
-
-    private var sideNavigation: some View {
-        ScrollView {
-            VStack(spacing: 4) {
-                ForEach(PreferencePage.allCases, id: \.self) { page in
-                    pageButton(page, expanded: true)
-                }
-            }.padding(6)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 200)
-    }
-
-    private var topNavigation: some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal) {
-                HStack(spacing: 5) {
-                    ForEach(PreferencePage.allCases, id: \.self) { page in
-                        pageButton(page, expanded: false).id(page)
-                    }
-                }
-                .padding(.horizontal, 4).padding(.vertical, 4)
-            }
-            .scrollIndicators(.hidden)
-            .onChange(of: section, initial: true) { _, page in
-                withAnimation(reduceMotion || lowPower ? nil : .easeOut(duration: 0.24)) { reader.scrollTo(page, anchor: .center) }
-            }
-        }
-    }
-
-    private func pageButton(_ page: PreferencePage, expanded: Bool) -> some View {
-        let selected = page == section
-        return Button {
-            withAnimation(reduceMotion || lowPower ? nil : .easeOut(duration: 0.18)) { section = page }
-        } label: {
-            HStack(spacing: 10) {
-                if expanded { Image(systemName: page.symbol).frame(width: 19) }
-                Text(settingText(page.rawValue)).font(.subheadline.weight(selected ? .semibold : .medium))
-                if expanded { Spacer(minLength: 8) }
-            }
-            .padding(.horizontal, expanded ? 15 : 13)
-            .frame(minHeight: 44)
-            .foregroundStyle(selected ? accent : ink)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: expanded ? 15 : 23)
-                        .fill(accent.opacity(dark ? 0.19 : 0.11))
-                }
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-            .disabled(account.working || account.workspaceLocked)
-            .accessibilityIdentifier("settings-page-" + page.symbol)
     }
 
     private var sectionContent: some View {
@@ -316,6 +264,13 @@ private struct NativeSettings: View {
                 case .boards: boardSettings
                 case .search: searchSettings
                 case .account:
+                    if !account.workspaceLocked {
+                        if account.subject.isEmpty {
+                            note("在下方「这台设备」查看本机历史版本。要保存独立副本，请在笔记的文件面板点「保存可编辑备份」。")
+                        } else if CloudAccount.cloudAccountsEnabled {
+                            note("点账户旁的「…」查看本机历史版本。要保存独立副本，请在笔记的文件面板点「保存可编辑备份」。")
+                        }
+                    }
                     AccountPanel(account: account, library: library)
                 }
             }

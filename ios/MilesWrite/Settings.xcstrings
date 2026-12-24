@@ -1650,6 +1650,159 @@
         }
       }
     },
+    "学习工具": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study tools"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "學習工具"
+          }
+        }
+      }
+    },
+    "笔记与数据": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notebooks & data"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記與資料"
+          }
+        }
+      }
+    },
+    "应用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "應用程式"
+          }
+        }
+      }
+    },
+    "设置分类": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings Categories"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定分類"
+          }
+        }
+      }
+    },
+    "账户与备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account & Backups"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳戶與備份"
+          }
+        }
+      }
+    },
+    "画板与助教": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Boards & Tutor"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板與助教"
+          }
+        }
+      }
+    },
+    "关于与帮助": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About & Help"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關於與說明"
+          }
+        }
+      }
+    },
+    "在下方「这台设备」查看本机历史版本。要保存独立副本，请在笔记的文件面板点「保存可编辑备份」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find local versions under This Device below. To keep a separate copy, choose Save Editable Backup in the notebook’s Files panel."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在下方「這部裝置」查看本機歷史版本。若要儲存獨立副本，請在筆記的檔案面板點「儲存可編輯備份」。"
+          }
+        }
+      }
+    },
+    "点账户旁的「…」查看本机历史版本。要保存独立副本，请在笔记的文件面板点「保存可编辑备份」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap … next to your account to see local versions. To keep a separate copy, choose Save Editable Backup in the notebook’s Files panel."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點帳戶旁的「…」查看本機歷史版本。若要儲存獨立副本，請在筆記的檔案面板點「儲存可編輯備份」。"
+          }
+        }
+      }
+    },
     "识别与搜索": {
       "extractionState": "manual",
       "localizations": {
