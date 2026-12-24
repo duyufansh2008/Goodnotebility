@@ -34,6 +34,21 @@ final class TutorConversations {
         if let first = history.first { current = first }
     }
 
+    func freezeOrdinary(_ draft: TutorInput, plan: TutorSendPlan, source: TutorInput.FirstQuestionSource?) -> TutorInput {
+        var outgoing = draft.withoutWebSearch().frozenForRetry(plan)
+        if history.isEmpty, current.turns.isEmpty, current.id == plan.identity.thread,
+           !plan.pinned, plan.selection == nil, case .ordinary = plan.mode {
+            outgoing.firstQuestionSource = source
+        }
+        return outgoing
+    }
+
+    func restoreFirstQuestion(_ retry: TutorInput?, identity: (UUID) -> TutorSendPlan.Identity) {
+        guard history.isEmpty, current.turns.isEmpty, let retry, retry.firstQuestionSource != nil,
+              let owner = retry.frozenPlan?.identity, identity(owner.thread) == owner else { return }
+        current = TutorThread(id: owner.thread)
+    }
+
     func select(_ item: TutorThread) {
         current = item
     }

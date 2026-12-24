@@ -401,6 +401,7 @@ struct AssistantPanel: View {
                     attachments.restore(draft)
                     contextRequested = draft.forbidsWebSearch
                 }
+                conversations.restoreFirstQuestion(cached.routedRetry) { sendIdentity(sendAccess.target, threadID: $0) }
                 request.restoreRetry(cached.routedRetry)
             }
             // drawHierarchy(afterScreenUpdates: true) forces another
@@ -1154,11 +1155,17 @@ struct AssistantPanel: View {
         return owner.permitsLocalQuestionRecovery(in: sendIdentity(sendAccess.target))
     }
 
-    private func sendIdentity(_ target: TutorSendPlan.Target) -> TutorSendPlan.Identity {
+    private func sendIdentity(_ target: TutorSendPlan.Target, threadID: UUID? = nil) -> TutorSendPlan.Identity {
         let scope = providerScope
-        return .init(workspace: library.workspace, book: library.current.id, thread: thread.id, board: boardID,
+        return .init(workspace: library.workspace, book: library.current.id, thread: threadID ?? thread.id, board: boardID,
                      scope: scope, generation: account.generation, revision: TutorModelChoice.revision(scope),
                      permissionEpoch: TutorPermissions.shared.epoch(scope), target: target)
+    }
+
+    private func questionSource(_ plan: TutorSendPlan) -> TutorInput.FirstQuestionSource? {
+        guard let controller, controller.ready else { return nil }
+        return .init(canvas: library.canvasID, revision: controller.contentRevision,
+                     viewport: plan.fields.contains(.picture) ? viewport() : nil)
     }
 
     private var composerInput: TutorInput {
@@ -1448,7 +1455,7 @@ struct AssistantPanel: View {
                 return
             }
         }
-        if let frozen = outgoing.frozenPlan, frozen != current {
+        guard outgoing.permitsRetry(current, source: questionSource(current)) else {
             errorText = String(localized: "发送范围已变化。请查看当前范围后再发送。", table: "Assistant")
             return
         }
@@ -1742,7 +1749,7 @@ struct AssistantPanel: View {
         }
         let fields = sendPlan.fields
         // A retry of an ordinary turn is never reclassified as public.
-        let outgoing = draft.withoutWebSearch().frozenForRetry(sendPlan)
+        let outgoing = conversations.freezeOrdinary(draft, plan: sendPlan, source: questionSource(sendPlan))
         if !fields.contains(.picture) && !outgoing.pages.isEmpty {
             errorText = String(localized: "请关闭仅文字模式后再发送附件", table: "Assistant")
             return
@@ -1807,6 +1814,7 @@ struct AssistantPanel: View {
             try route.check(account)
             guard sendIdentity(sendPlan.identity.target) == sendPlan.identity,
                   request.pending?.id == outgoing.id, hasActiveBoard,
+                  draft.permitsRetry(sendPlan, source: questionSource(sendPlan)),
                   focus?.id == sendPlan.selection, selectedID == object,
                   !workspaceSearch || inspect else { throw CloudFailure.identity }
         }

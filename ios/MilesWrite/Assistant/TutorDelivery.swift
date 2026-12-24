@@ -69,6 +69,15 @@ struct TutorInput: Identifiable, Equatable {
     var previousAnswer = ""
     var publicLookup: TutorLookupIntent? = nil
     var frozenPlan: TutorSendPlan? = nil
+
+    // A failed first question has no history row to reopen. Keep only the identity of
+    // its source material, never a second copy of the canvas or a persisted blank row.
+    struct FirstQuestionSource: Equatable {
+        let canvas: String
+        let revision: Int
+        let viewport: CGRect?
+    }
+    var firstQuestionSource: FirstQuestionSource? = nil
     var forbidsWebSearch = false
     var pdfQuestion: TutorPDFQuestion? = nil
     var keepsRetryMode: Bool { publicLookup != nil || forbidsWebSearch || pdfQuestion != nil }
@@ -78,6 +87,7 @@ struct TutorInput: Identifiable, Equatable {
         input.pdfQuestion = question
         input.publicLookup = nil
         input.frozenPlan = nil
+        input.firstQuestionSource = nil
         input.previousAnswer = ""
         input.forbidsWebSearch = true
         input.name = question.preview.leaf.caption
@@ -98,6 +108,11 @@ struct TutorInput: Identifiable, Equatable {
         var input = self
         input.frozenPlan = plan
         return input
+    }
+
+    func permitsRetry(_ plan: TutorSendPlan, source: FirstQuestionSource?) -> Bool {
+        guard let frozenPlan else { return true }
+        return frozenPlan == plan && (firstQuestionSource == nil || firstQuestionSource == source)
     }
 
     func withoutWebSearch() -> Self {
