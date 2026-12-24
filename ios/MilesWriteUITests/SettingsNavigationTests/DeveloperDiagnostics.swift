@@ -2,6 +2,80 @@ import XCTest
 
 extension SettingsNavigationTests {
     @MainActor
+    private func openSettingsPage(_ symbol: String, in app: XCUIApplication) -> XCUIElement {
+        let page = app.buttons["settings-page-" + symbol].firstMatch
+        XCTAssertTrue(page.appears(within: 10), "Missing settings page: \(symbol)")
+        if !page.isHittable {
+            let strip = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
+            for _ in 0..<5 where !page.isHittable && strip.exists { strip.swipeLeft() }
+            for _ in 0..<10 where !page.isHittable && strip.exists { strip.swipeRight() }
+        }
+        XCTAssertTrue(page.becomesHittable(within: 8), "Settings page is not reachable: \(symbol)")
+        page.tap()
+        let content = app.scrollViews["settings-content-" + symbol].firstMatch
+        XCTAssertTrue(content.becomesHittable(within: 10), "Missing settings content: \(symbol)")
+        return content
+    }
+
+    @MainActor
+    func testPencilGuidanceAndTemporaryHoverPausePreserveTheChosenPreference() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launch()
+        for id in ["library-create", "tool-settings"] {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(button.becomesHittable(within: 12), id)
+            button.tap()
+        }
+        let writing = openSettingsPage("pencil.tip", in: app)
+        XCTAssertTrue(writing.staticTexts["Apple Pencil"].firstMatch.appears(within: 8))
+        XCTAssertTrue(writing.switches["finger-input"].firstMatch.exists)
+        XCTAssertTrue(writing.switches["停笔整形"].firstMatch.exists)
+        for label in ["双击笔身", "挤压笔身"] {
+            let button = writing.buttons[label].firstMatch
+            XCTAssertTrue(button.becomesHittable(within: 8), label)
+            XCTAssertFalse(try XCTUnwrap(button.value as? String).isEmpty, label)
+        }
+        attachPreview(app, "Pencil gestures")
+        let performance = openSettingsPage("gauge.with.dots.needle.67percent", in: app)
+        let power = performance.switches["省电模式"].firstMatch
+        let hover = performance.switches["悬停笔尖"].firstMatch
+        let explanation = performance.staticTexts["省电模式已暂停笔尖悬停。关闭省电模式后，悬停会恢复原来的设置。"].firstMatch
+        func set(_ control: XCUIElement, _ value: String) {
+            XCTAssertTrue(control.becomesHittable(within: 8))
+            XCTAssertTrue(control.isEnabled)
+            if control.value as? String != value {
+                control.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                    .withOffset(CGVector(dx: -22, dy: 0)).tap()
+            }
+            XCTAssertTrue(control.hasValue(value, within: 6))
+        }
+        XCTAssertTrue(power.becomesHittable(within: 8))
+        let wasLow = try XCTUnwrap(power.value as? String)
+        set(power, "0")
+        XCTAssertTrue(hover.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        let original = try XCTUnwrap(hover.value as? String)
+        for choice in ["1", "0"] {
+            set(hover, choice)
+            set(power, "1")
+            XCTAssertTrue(hover.wait(for: \.isEnabled, toEqual: false, timeout: 6))
+            XCTAssertTrue(hover.hasValue("0", within: 6))
+            XCTAssertTrue(explanation.appears(within: 6))
+            if choice == "1" { attachPreview(app, "Hover paused") }
+            set(power, "0")
+            XCTAssertTrue(hover.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+            XCTAssertTrue(hover.hasValue(choice, within: 6))
+            XCTAssertTrue(explanation.waitForNonExistence(timeout: 6))
+        }
+        set(hover, original)
+        set(power, wasLow)
+    }
+
+    @MainActor
     func testPerformanceDiagnosticsLiveUnderAboutDeveloperOptions() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -15,18 +89,7 @@ extension SettingsNavigationTests {
             attachPreview(app, name)
         }
         func openPage(_ symbol: String) -> XCUIElement {
-            let page = button("settings-page-" + symbol)
-            XCTAssertTrue(page.appears(within: 10), "Missing settings page: \(symbol)")
-            if !page.isHittable {
-                let strip = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
-                for _ in 0..<5 where !page.isHittable && strip.exists { strip.swipeLeft() }
-                for _ in 0..<10 where !page.isHittable && strip.exists { strip.swipeRight() }
-            }
-            XCTAssertTrue(page.becomesHittable(within: 8), "Settings page is not reachable: \(symbol)")
-            page.tap()
-            let content = app.scrollViews["settings-content-" + symbol].firstMatch
-            XCTAssertTrue(content.becomesHittable(within: 10), "Missing settings content: \(symbol)")
-            return content
+            openSettingsPage(symbol, in: app)
         }
         func reveal(_ element: XCUIElement, in content: XCUIElement,
                     file: StaticString = #filePath, line: UInt = #line) {

@@ -12095,23 +12095,6 @@
         }
       }
     },
-    "双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Double-tap and squeeze follow your system settings. Available actions depend on your Apple Pencil and iPad models."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點兩下和擠壓會依系統偏好設定執行，具體功能取決於 Apple Pencil 和 iPad 機型。"
-          }
-        }
-      }
-    },
     "双页": {
       "extractionState": "manual",
       "localizations": {
