@@ -1467,18 +1467,18 @@
         }
       }
     },
-    "退出登录会结束当前会话。断开 Google Drive 会停止同步。验证当前 Google 账户并提交删除后，自动同步将关闭，应用会请求服务器清除会话和已存授权。请在删除后核对 Google 授权。本机笔记和 Google Drive 文件会保留。": {
+    "退出登录会结束当前会话。断开 Google Drive 会停止同步。验证当前 Google 账户并提交删除后，Google Drive 自动同步将关闭，应用会请求服务器清除会话和已存授权。请在删除后核对 Google 授权。本机笔记和 Google Drive 文件会保留。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Signing out ends this session. Disconnecting Google Drive stops sync. Verifying this Google account and submitting deletion turns off automatic sync and requests removal of server sessions and saved grants. Check Google access after deletion. Your local notes and Google Drive files are kept."
+            "value": "Signing out ends this session. Disconnecting Google Drive stops sync. Verifying this Google account and submitting deletion turns off automatic Google Drive sync and requests removal of server sessions and saved grants. Check Google access after deletion. Your local notes and Google Drive files are kept."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "登出會結束目前的工作階段。中斷 Google Drive 連線會停止同步。驗證目前的 Google 帳戶並提交刪除後，自動同步將關閉，應用程式會要求伺服器清除工作階段和已儲存的授權。請在刪除後核對 Google 授權。本機筆記和 Google 雲端硬碟檔案會保留。"
+            "value": "登出會結束目前的工作階段。中斷 Google Drive 連線會停止同步。驗證目前的 Google 帳戶並提交刪除後，Google Drive 自動同步將關閉，應用程式會要求伺服器清除工作階段和已儲存的授權。請在刪除後核對 Google 授權。本機筆記和 Google 雲端硬碟檔案會保留。"
           }
         }
       }
@@ -1515,18 +1515,18 @@
         }
       }
     },
-    "无法确认账户是否已删除。提交时已关闭自动同步，本机笔记已保留。请检查网络和 Google 连接。若仍需删除，请在账户中重新验证并重试。": {
+    "无法确认账户是否已删除。提交时已关闭 Google Drive 自动同步，本机笔记已保留。请检查网络和 Google 连接。若仍需删除，请在账户中重新验证并重试。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "We could not confirm account deletion. Automatic sync was turned off when you submitted the request. Your local notes were kept. Check your network and Google connections. If you still want to delete the account, verify it again in Account and retry."
+            "value": "We could not confirm account deletion. Automatic Google Drive sync was turned off when you submitted the request. Your local notes were kept. Check your network and Google connections. If you still want to delete the account, verify it again in Account and retry."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法確認帳戶是否已刪除。提交時已關閉自動同步，本機筆記已保留。請檢查網路和 Google 連線。若仍需刪除，請在帳戶中重新驗證並重試。"
+            "value": "無法確認帳戶是否已刪除。提交時已關閉 Google Drive 自動同步，本機筆記已保留。請檢查網路和 Google 連線。若仍需刪除，請在帳戶中重新驗證並重試。"
           }
         }
       }

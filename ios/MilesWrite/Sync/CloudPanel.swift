@@ -108,7 +108,7 @@ struct AccountPanel: View {
                 if target.usesApple {
                     Text("删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。", tableName: "Sync")
                 } else {
-                    Text("退出登录会结束当前会话。断开 Google Drive 会停止同步。验证当前 Google 账户并提交删除后，自动同步将关闭，应用会请求服务器清除会话和已存授权。请在删除后核对 Google 授权。本机笔记和 Google Drive 文件会保留。", tableName: "Sync")
+                    Text("退出登录会结束当前会话。断开 Google Drive 会停止同步。验证当前 Google 账户并提交删除后，Google Drive 自动同步将关闭，应用会请求服务器清除会话和已存授权。请在删除后核对 Google 授权。本机笔记和 Google Drive 文件会保留。", tableName: "Sync")
                 }
             }
         .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
@@ -717,7 +717,7 @@ struct GoogleDeletionNotice: View {
             case .accepted:
                 Text("Google 已受理撤销授权的请求，生效可能需要一点时间。其他设备可能需要重新连接。", tableName: "Sync")
             case .unknownOutcome:
-                Text("无法确认账户是否已删除。提交时已关闭自动同步，本机笔记已保留。请检查网络和 Google 连接。若仍需删除，请在账户中重新验证并重试。", tableName: "Sync")
+                Text("无法确认账户是否已删除。提交时已关闭 Google Drive 自动同步，本机笔记已保留。请检查网络和 Google 连接。若仍需删除，请在账户中重新验证并重试。", tableName: "Sync")
             case .unconfirmed:
                 Text("无法确认 Google 授权是否已撤销。请检查刚验证的账户。若你没有重新授权且仍与 Goodnotebility 相连，可手动移除连接。", tableName: "Sync")
             }

@@ -57,6 +57,75 @@ extension CloudTests {
         XCTAssertNotNil(CloudLogin.GoogleDeletion.unknownOutcome.reviewURL)
     }
 
+    #if DEBUG
+    @MainActor
+    func testCancellingDeletionKeepsSyncButLostReplyStopsWorkersRestartedDuringVerification() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let library = Library(root: root)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.protocolClasses = [DriveSessionStub.self]
+        let account = CloudAccount(configuration: config, stateDirectory: root)
+        let scope = DriveSyncScope(subject: "drive-unittest", sessionExpiry: 1, stateDirectory: root)
+        let defaults = UserDefaults.standard
+        let keys = [scope.syncKey(.boards), scope.syncKey(.settings)]
+        let prior = keys.map { defaults.object(forKey: $0) }
+        defer {
+            account.deletionSheetForTesting = nil
+            account.session.invalidateAndCancel()
+            for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) }
+            DriveSessionStub.update(nil, offline: false)
+            try? FileManager.default.removeItem(at: root)
+        }
+        DriveSessionStub.update(nil, offline: true)
+        scope.disableAutomaticSync()
+        account.configureSync(id: library.current.id, title: "guest", library: library, save: { true }) { Data() }
+        try await account.admin("fixture", "mock")
+        XCTAssertEqual(account.subject, scope.subject)
+        let notebook = library.current
+        var board = Board()
+        board.blocks = [BoardBlock(id: "kept", kind: .text, title: "fixture", text: "local note")]
+        try notebook.store.save(board)
+        account.configureSync(id: notebook.id, title: notebook.name, library: library, save: { true }) { Data() }
+        account.setSync(.boards, enabled: true)
+        account.setSync(.settings, enabled: true)
+        let generation = account.generation
+        account.deletionSheetForTesting = { _ in throw CancellationError() }
+        do {
+            try await account.deleteGoogleAccount(expected: scope.subject, generation: generation)
+            XCTFail("Cancellation must stop before the deletion request")
+        } catch is CancellationError {}
+        XCTAssertTrue(account.isEnabled(.boards))
+        XCTAssertTrue(account.isEnabled(.settings))
+        XCTAssertTrue(account.backupEnabled)
+        XCTAssertNil(account.googleDeletion)
+
+        account.deletionSheetForTesting = { [weak account] start in
+            let account = try XCTUnwrap(account)
+            XCTAssertFalse(account.backupEnabled)
+            account.didSave()
+            XCTAssertTrue(account.backupEnabled)
+            let query = URLComponents(url: start, resolvingAgainstBaseURL: false)?.queryItems
+            let state = try XCTUnwrap(query?.first { $0.name == "state" }?.value)
+            return try XCTUnwrap(URL(string: "mileswrite://oauth/complete")).appending(queryItems: [
+                URLQueryItem(name: "state", value: state),
+                URLQueryItem(name: "code", value: String(repeating: "a", count: 43))
+            ])
+        }
+        // The stub intercepts every URL and fails the deletion POST without a response.
+        try await account.deleteGoogleAccount(expected: scope.subject, generation: generation)
+        XCTAssertEqual(account.googleDeletion, .unknownOutcome)
+        XCTAssertEqual(account.subject, scope.subject)
+        XCTAssertEqual(library.current.id, notebook.id)
+        XCTAssertEqual(try notebook.store.load().blocks.first?.text, "local note")
+        XCTAssertFalse(account.isEnabled(.boards))
+        XCTAssertFalse(account.isEnabled(.settings))
+        account.didSave()
+        XCTAssertFalse(account.backupEnabled)
+        XCTAssertFalse(account.syncing)
+    }
+    #endif
+
     @MainActor
     func testDeletionNoticeFitsNarrowSettingsWithEnlargedText() {
         for language in ["zh-Hans", "zh-Hant", "en"] {

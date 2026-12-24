@@ -403,6 +403,19 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         drive = false
     }
 
+    #if DEBUG
+    // Replace only the system sheet in offline tests. The callback, identity
+    // checks, one-time proof and HTTP request use the normal deletion path.
+    var deletionSheetForTesting: (@MainActor (URL) throws -> URL)?
+    #endif
+
+    private func deletionResponse(to url: URL, attempt: CloudBrowserAuthorization) async throws -> URL {
+        #if DEBUG
+        if let deletionSheetForTesting { return try deletionSheetForTesting(url) }
+        #endif
+        return try await browserResponse(to: url, attempt: attempt)
+    }
+
     // Only after a destructive confirmation, then re-verify the same Google
     // identity using a single-purpose browser flow. The app never asks for a password.
     func deleteGoogleAccount(expected owner: String, generation started: UInt64) async throws {
@@ -418,7 +431,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             browser = nil
             if generation == started { startAutomaticSync() }
         }
-        let response = try await browserResponse(to: url, attempt: attempt)
+        let response = try await deletionResponse(to: url, attempt: attempt)
         try Task.checkCancellation()
         guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
         var proof = try login.exchange(response)
