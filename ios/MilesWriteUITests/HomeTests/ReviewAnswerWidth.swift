@@ -44,9 +44,11 @@ extension HomeTests {
             app.launchEnvironment["MW_UI_OPENING_MODE"] = strokes == 0 ? "hold" : "reopen"
             app.launchEnvironment["MW_UI_NARROW_ANSWER"] = narrow ? question : nil
             app.launch()
-            device.orientation = .landscapeLeft
             XCTAssertTrue(button("library-board-" + book).appears(within: 12))
-            XCTAssertGreaterThan(window.frame.width, window.frame.height)
+            let initial = window.frame.size
+            let wide = CGSize(width: max(initial.width, initial.height), height: min(initial.width, initial.height))
+            device.orientation = .landscapeLeft
+            XCTAssertTrue(window.wait(for: \.frame.size, toEqual: wide, timeout: 8))
             tap(button("library-questions"))
             if strokes == 0 {
                 tap(button("questions-add"))
