@@ -717,7 +717,7 @@ struct GoogleDeletionNotice: View {
             case .accepted:
                 Text("Google 已受理撤销授权的请求，生效可能需要一点时间。其他设备可能需要重新连接。", tableName: "Sync")
             case .unknownOutcome:
-                Text("无法确认账户是否已删除。自动同步已关闭，本机笔记已保留。请检查网络和 Google 连接。若仍需删除，请在账户中重新验证并重试。", tableName: "Sync")
+                Text("无法确认账户是否已删除。提交时已关闭自动同步，本机笔记已保留。请检查网络和 Google 连接。若仍需删除，请在账户中重新验证并重试。", tableName: "Sync")
             case .unconfirmed:
                 Text("无法确认 Google 授权是否已撤销。请检查刚验证的账户。若你没有重新授权且仍与 Goodnotebility 相连，可手动移除连接。", tableName: "Sync")
             }

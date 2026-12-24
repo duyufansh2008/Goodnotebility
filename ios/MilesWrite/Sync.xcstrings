@@ -1515,18 +1515,18 @@
         }
       }
     },
-    "无法确认账户是否已删除。自动同步已关闭，本机笔记已保留。请检查网络和 Google 连接。若仍需删除，请在账户中重新验证并重试。": {
+    "无法确认账户是否已删除。提交时已关闭自动同步，本机笔记已保留。请检查网络和 Google 连接。若仍需删除，请在账户中重新验证并重试。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "We could not confirm account deletion. Automatic sync is off and your local notes are safe. Check your network and Google connections. If you still want to delete the account, verify it again in Account and retry."
+            "value": "We could not confirm account deletion. Automatic sync was turned off when you submitted the request. Your local notes were kept. Check your network and Google connections. If you still want to delete the account, verify it again in Account and retry."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法確認帳戶是否已刪除。自動同步已關閉，本機筆記已保留。請檢查網路和 Google 連線。若仍需刪除，請在帳戶中重新驗證並重試。"
+            "value": "無法確認帳戶是否已刪除。提交時已關閉自動同步，本機筆記已保留。請檢查網路和 Google 連線。若仍需刪除，請在帳戶中重新驗證並重試。"
           }
         }
       }

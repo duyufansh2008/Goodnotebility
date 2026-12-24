@@ -427,6 +427,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         // uploads before submitting, including legacy per-notebook opt-ins.
         // Cancelling the browser before this point leaves both choices intact.
         syncScope.disableAutomaticSync()
+        // A save while the browser was open may have resumed the workers.
+        stopBackup()
         let result: CloudLogin.GoogleDeletion
         do {
             let data = try await request("account/delete", method: "POST", body: proof)
