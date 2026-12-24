@@ -108,7 +108,7 @@ struct InlineSheet: View {
     // default four columns, five rows and a formula. Keep the history buttons
     // reachable above it while the desk resizes around the docked keyboard.
     static func editorFrame(block: CGRect, viewport: CGRect, zoom: CGFloat, work: CGRect) -> CGRect {
-        let top = min(56, max(0, work.height - 210))
+        let top = min(work.width < 248 ? 108 : 56, max(0, work.height - 160))
         let width = max(1, min(work.width, max(710, block.width * zoom)))
         let height = max(1, min(work.height - top, max(420, block.height * zoom)))
         let x = (block.midX - viewport.minX) * zoom - width / 2

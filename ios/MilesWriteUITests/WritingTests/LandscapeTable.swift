@@ -68,6 +68,9 @@ extension WritingTests {
         XCTAssertTrue(last.hasValue("87", within: 6))
         capture("typing")
         let keyboard = app.keyboards.firstMatch
+        #if targetEnvironment(simulator)
+        XCTAssertTrue(keyboard.appears(within: 6))
+        #endif
         for element in [last, done, cancel] {
             XCTAssertTrue(element.isHittable)
             XCTAssertTrue(window.frame.contains(element.frame))
