@@ -17,7 +17,11 @@ private extension ToolSettings {
         switch style {
         case "毛笔": "钢笔"
         case "单线": "单线笔"
-        default: "铅笔"
+        case "铅笔": "铅笔"
+        case "蜡笔": "蜡笔"
+        case "水彩": "水彩"
+        case "芦苇笔": "芦苇笔"
+        default: "笔"
         }
     }
 }
@@ -142,8 +146,9 @@ extension WritingDesk {
             ForEach(colors.prefix(count), id: \.self) { swatch in
                 let hex = swatch.hex(for: tool)
                 let selected = board.instrument == tool && board.tools.inkHex(for: tool).lowercased() == hex
-                let name = tool == .pen ? board.tools.penLabel : tool.deskLabel
-                let title = Text("\(Text(name)) · \(Text(swatch.label))", tableName: "Canvas")
+                let name = tool == .text ? Text("新文字", tableName: "Canvas")
+                    : Text(tool == .pen ? board.tools.penLabel : tool.deskLabel)
+                let title = Text("\(name) · \(Text(swatch.label))", tableName: "Canvas")
                 Button {
                     guard board.ready, !board.inkBusy else { return }
                     filesOpen = false
