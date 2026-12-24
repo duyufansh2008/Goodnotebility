@@ -12,6 +12,8 @@ CASES = {
     "settings": {
         "SettingsNavigationTests/testLandscapeSettingsReturnToTheSameNotebook":
             ("SyntheticSettings", ["wide"]),
+        "SettingsNavigationTests/testCompactSettingsIndexAndDirectWritingTabReturnToTheSameNotebook":
+            ("SyntheticSettings", ["compact", "accessible"]),
     },
     "home": {
         "HomeTests/testLandscapeShelfOpensTheSelectedNotebookAndReturnsToItsCategory":
