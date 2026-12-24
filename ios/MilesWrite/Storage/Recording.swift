@@ -10,6 +10,10 @@ struct Recording: Codable, Equatable {
         let duration: Double
         let audio: Data
         let digest: String
+
+        static func hasContainerHeader(_ data: Data) -> Bool {
+            data.count > 12 && data.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8)
+        }
         private enum Keys: CodingKey { case duration, audio, file }
         static let folderKey = CodingUserInfoKey(rawValue: "bar.miles.recordingFolder")!
         #if DEBUG && targetEnvironment(simulator)
@@ -103,6 +107,7 @@ struct Recording: Codable, Equatable {
     var partial = false
     var locked = false
     var duration: Double { clips.reduce(0) { $0 + $1.duration } }
+    static let bookmarkLimit = 10_000
     var fitsClipLimits: Bool {
         clips.count <= 2048 && clips.reduce(0, { $0 + $1.audio.count }) <= 512 * 1024 * 1024
     }
@@ -110,8 +115,8 @@ struct Recording: Codable, Equatable {
         let length = duration
         let inRange: (Double) -> Bool = { (0...length).contains($0) }
         guard !clips.isEmpty, fitsClipLimits, length.isFinite, (0...86400).contains(length),
-              clips.allSatisfy({ $0.duration > 0 && $0.audio.count > 12 && $0.audio[4..<8].elementsEqual("ftyp".utf8) }),
-              peaks.count <= 1_000_000, ink.count <= 500_000, marks.count <= 10000,
+              clips.allSatisfy({ $0.duration > 0 && Clip.hasContainerHeader($0.audio) }),
+              peaks.count <= 1_000_000, ink.count <= 500_000, marks.count <= Self.bookmarkLimit,
               ink.allSatisfy({ $0.key.utf8.count <= 128 && inRange($0.value) }),
               marks.allSatisfy(inRange) else { return false }
         for rows in [transcript, summary] {
@@ -337,16 +342,28 @@ final class AudioCapture: @unchecked Sendable {
 
         // After capture drains, compare the exact writers. Cold recovery
         // records the regular files it found, then rechecks before removal.
-        func checkSegments(recovery: Bool = false) throws {
+        func checkSegments(recovery: Bool = false) throws -> [String: BoardFileVersion.File] {
             try check()
+            var versions = [String: BoardFileVersion.File]()
             let expected = state.withLock { $0.segments }
             let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension == "m4a" }
+                .filter { $0.pathExtension.lowercased() == "m4a" }
             guard recovery || urls.count == expected.count else { throw collision() }
             for url in urls {
-                if recovery { try register(url) }
-                else if try regularFile(url) != expected[url.lastPathComponent] { throw collision() }
+                let name = url.lastPathComponent
+                let number = try regularFile(url)
+                if recovery { state.withLock { $0.segments[name] = number } }
+                else if number != expected[name] { throw collision() }
+                let version = try BoardFileVersion.File(url)
+                guard version.inode == number else { throw collision() }
+                versions[name] = version
             }
+            // Every writer since the original recording format has numbered
+            // from zero. Sorting alone would silently concatenate across a gap.
+            if recovery && !urls.indices.allSatisfy({ versions[AudioCapture.segmentName($0)] != nil }) {
+                throw collision()
+            }
+            return versions
         }
 
         func collision() -> CocoaError {
@@ -370,10 +387,12 @@ final class AudioCapture: @unchecked Sendable {
         return try DraftFiles(directory)
     }
 
+    private static func segmentName(_ index: Int) -> String { String(format: "%05d.m4a", index) }
+
     static func newSegment(in draft: DraftFiles, index: Int) throws -> AVAudioFile {
         try draft.check()
         let directory = draft.directory
-        let url = directory.appendingPathComponent(String(format: "%05d.m4a", index))
+        let url = directory.appendingPathComponent(segmentName(index))
         // AVAudioFile overwrites an existing name. Never reopen an old segment.
         guard try BoardFileVersion.File.optional(url) == nil else { throw draft.collision() }
         let writer = try AVAudioFile(forWriting: url, settings: [
@@ -480,7 +499,7 @@ final class AudioCapture: @unchecked Sendable {
         queue.sync { file = nil; speech?.finish(); speech = nil; outputScratch.reset() }
     }
 
-    static func clips(in folder: URL) throws -> [Recording.Clip] {
+    static func clips(in folder: URL, draft: DraftFiles? = nil) throws -> [Recording.Clip] {
         let urls = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "m4a" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         var result = [Recording.Clip]()
@@ -488,6 +507,14 @@ final class AudioCapture: @unchecked Sendable {
             // Keep read errors retryable. Only a readable but unfinished final
             // container may be set aside while recovering the earlier clips.
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            // A torn middle container cannot be skipped without changing
+            // the timeline. Preserve the entire take for separate export.
+            if let draft, url != urls.last {
+                // The ftyp signature alone can survive a truncated first box.
+                // Zero and one are special sizes, leave them to the decoder.
+                let size = data.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+                guard Recording.Clip.hasContainerHeader(data), size <= data.count else { throw draft.collision() }
+            }
             // A terminated app can leave the last AAC container unfinished.
             guard let file = try? AVAudioFile(forReading: url), file.length > 0 else {
                 if url == urls.last { break }

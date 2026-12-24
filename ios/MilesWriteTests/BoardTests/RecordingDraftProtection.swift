@@ -264,7 +264,7 @@ extension BoardTests {
     }
 
     @MainActor
-    private func checkReplacementDuringRecovery(replaceManifest: Bool) throws {
+    private func checkReplacementDuringRecovery(replaceManifest: Bool, appendInPlace: Bool = false) throws {
         try store.save(Board())
         let files = try AudioCapture.createDraft(at: store.url.appendingPathExtension("voice"))
         let manifest = files.directory.appending(path: "draft.plist")
@@ -280,6 +280,9 @@ extension BoardTests {
             later.id = "second"
             replacement = try PropertyListEncoder().encode(later)
             target = manifest
+        } else if appendInPlace {
+            target = files.directory.appending(path: "00000.m4a")
+            replacement = clip.audio + Data([0x77])
         } else {
             let other = try AudioCapture.createDraft(at: store.url.appendingPathExtension("other"))
             try writeTone(to: AudioCapture.newSegment(in: other, index: 0), index: 1)
@@ -287,7 +290,16 @@ extension BoardTests {
             XCTAssertNotEqual(replacement, clip.audio)
             target = files.directory.appending(path: "00000.m4a")
         }
-        store.beforeWrite = { _ in try replacement.write(to: target, options: .atomic) }
+        store.beforeWrite = { _ in
+            if appendInPlace {
+                let file = try FileHandle(forWritingTo: target)
+                defer { try? file.close() }
+                try file.seekToEnd()
+                try file.write(contentsOf: Data([0x77]))
+            } else {
+                try replacement.write(to: target, options: .atomic)
+            }
+        }
         let editor = openBoard()
         if !editor.ready { editor.restore() }
         editor.voice.cancelTask()
@@ -307,6 +319,11 @@ extension BoardTests {
     @MainActor
     func testRecoveryDoesNotRetireAReplacementSegmentPublishedDuringSave() throws {
         try checkReplacementDuringRecovery(replaceManifest: false)
+    }
+
+    @MainActor
+    func testRecoveryKeepsAudioAppendedToTheSameFileWhileSavingTheBoard() throws {
+        try checkReplacementDuringRecovery(replaceManifest: false, appendInPlace: true)
     }
 
     @MainActor
@@ -379,6 +396,72 @@ extension BoardTests {
         let portable = try BoardStore.readBackup(NotebookBackup.archive(persisted))
         XCTAssertEqual(portable.blocks, [original])
         return portable
+    }
+
+    @MainActor
+    private func checkAppendSource(replacement: (Recording, Recording.Clip, String) -> Recording,
+                                   alreadySaved: Bool = false) throws {
+        let source = try AudioCapture.createDraft(at: store.url.appendingPathExtension("audio"))
+        for index in 0..<2 {
+            try writeTone(to: AudioCapture.newSegment(in: source, index: index), index: index)
+        }
+        let samples = try AudioCapture.clips(in: source.directory)
+        let first = try XCTUnwrap(samples.first)
+        let second = try XCTUnwrap(samples.last)
+        XCTAssertNotEqual(first.digest, second.digest)
+        let original = Recording(clips: [first], take: "earlier")
+        let block = BoardBlock(id: "lecture", kind: .recording, recording: original)
+        try store.save(Board(blocks: [block]))
+        let writer = openBoard()
+        if !writer.ready { writer.restore() }
+        try writer.voice.stageCaptureForTesting(bytes: second.audio, append: block.id)
+        let take = try XCTUnwrap(writer.voice.activeTakeForControls)
+        let folder = store.url.appendingPathExtension("voice")
+        let draft = try PropertyListDecoder().decode(RecordingSession.Draft.self,
+            from: Data(contentsOf: folder.appending(path: "draft.plist")))
+        XCTAssertEqual(try XCTUnwrap(draft.source), RecordingSession.AppendSource(original))
+
+        // Simulate a cold reopen after a revision with the same block ID was
+        // published, leaving the original draft and segment in place.
+        var newer = replacement(original, second, take)
+        newer.summary = [.init(time: 0, text: "preserve my summary")]
+        var changed = block
+        changed.recording = newer
+        try store.save(Board(blocks: [changed]))
+        let receipt = try store.journalFiles()
+        let reader = openBoard()
+        if !reader.ready { reader.restore() }
+        reader.voice.cancelTask()
+        reader.voice.recover()
+        XCTAssertTrue(reader.ready)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertEqual(reader.allBlocks, [changed])
+        XCTAssertEqual(try store.load().blocks, [changed])
+        XCTAssertEqual(try store.journalFiles(), receipt)
+        let preserved = try reader.voice.interruptedFiles.map { try Data(contentsOf: $0) }
+        XCTAssertEqual(preserved, alreadySaved ? [] : [second.audio])
+    }
+
+    @MainActor
+    func testAppendRefusesOtherAudioUnderSameBlockAndTake() throws {
+        try checkAppendSource { original, other, _ in Recording(clips: [other], take: original.take) }
+    }
+
+    @MainActor
+    func testAppendRefusesAnotherTakeWithIdenticalAudio() throws {
+        try checkAppendSource { original, _, _ in Recording(clips: original.clips, take: "replacement") }
+    }
+
+    @MainActor
+    func testInterruptedAppendCleanupCannotMatchJustTheSuffix() throws {
+        try checkAppendSource { _, other, take in Recording(clips: [other, other], take: take) }
+    }
+
+    @MainActor
+    func testCompletedAppendCleansUpOnceAfterAnEditToTheSummary() throws {
+        try checkAppendSource(replacement: { original, other, take in
+            Recording(clips: original.clips + [other], take: take)
+        }, alreadySaved: true)
     }
 
     @MainActor
@@ -493,6 +576,79 @@ extension BoardTests {
     @MainActor
     func testAppendDraftCannotAttachAudioToANonRecordingBlock() throws {
         _ = try checkOldDraft(take: "later", append: "text") { _ in BoardBlock(id: "text", kind: .text, text: "keep") }
+    }
+
+    @MainActor
+    private func checkUnusableDraft(take: String = "draft", second: String = "00001.m4a",
+                                    damagedFirst: Data? = nil) throws {
+        let original = BoardBlock(kind: .text, text: "Keep the lesson")
+        try store.save(Board(blocks: [original]))
+        let baseline = try store.journalFiles()
+        let folder = store.url.appendingPathExtension("voice")
+        let files = try AudioCapture.createDraft(at: folder)
+        let manifest = RecordingSession.Draft(id: take, append: nil, point: .zero, ink: [:],
+                                               marks: [], peaks: [], placement: nil, angle: nil)
+        let metadata = try PropertyListEncoder().encode(manifest)
+        try metadata.write(to: folder.appending(path: "draft.plist"))
+        for index in 0..<2 {
+            try writeTone(to: AudioCapture.newSegment(in: files, index: index), index: index)
+        }
+        let first = folder.appending(path: "00000.m4a")
+        if let damagedFirst { try damagedFirst.write(to: first) }
+        if second != "00001.m4a" {
+            try FileManager.default.moveItem(at: folder.appending(path: "00001.m4a"), to: folder.appending(path: second))
+        }
+        let originals = try [first, folder.appending(path: second)].map { try Data(contentsOf: $0) }
+        XCTAssertTrue(Recording.Clip.hasContainerHeader(originals[1]))
+        XCTAssertNotEqual(originals[0], originals[1])
+
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        XCTAssertTrue(board.ready)
+        XCTAssertFalse(board.voice.locked)
+        XCTAssertEqual(board.allBlocks, [original])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        let exported = board.voice.interruptedFiles
+        XCTAssertEqual(exported.map(\.lastPathComponent), ["00000.m4a", second])
+        XCTAssertEqual(try exported.map { try Data(contentsOf: $0) }, originals)
+        let isolated = try XCTUnwrap(exported.first).deletingLastPathComponent()
+        XCTAssertEqual(try Data(contentsOf: isolated.appending(path: "draft.plist")), metadata)
+
+        board.voice.recover()
+        XCTAssertEqual(try store.journalFiles(), baseline)
+        let backup = try BoardStore.readBackup(NotebookBackup.archive(store.load()))
+        XCTAssertEqual(backup.blocks, [original])
+        let next = try board.voice.claimDraft()
+        try writeTone(to: AudioCapture.newSegment(in: next, index: 0), index: 0)
+        XCTAssertEqual(try AudioCapture.clips(in: folder).count, 1)
+        XCTAssertEqual(try board.voice.interruptedFiles.map { try Data(contentsOf: $0) }, originals)
+    }
+
+    @MainActor
+    func testColdRecoveryNeverSplicesClipsAcrossAMissingSegment() throws {
+        try checkUnusableDraft(second: "00002.m4a")
+    }
+
+    @MainActor
+    func testColdRecoveryPreservesUnexpectedAudioOutsideTheNumberedSequence() throws {
+        try checkUnusableDraft(second: "extra.M4A")
+    }
+
+    @MainActor
+    func testColdRecoveryKeepsEveryClipWhenANonfinalContainerIsDamaged() throws {
+        try checkUnusableDraft(damagedFirst: Data("damaged".utf8))
+    }
+
+    @MainActor
+    func testColdRecoveryPreservesAnIncompleteMiddleBoxEvenWithItsSignature() throws {
+        let torn = Data([0, 0, 0, 32]) + Data("ftypM4A  ".utf8)
+        XCTAssertTrue(Recording.Clip.hasContainerHeader(torn))
+        try checkUnusableDraft(damagedFirst: torn)
+    }
+
+    @MainActor
+    func testColdRecoveryReleasesAnEmptyTakeIdentifierWithoutLosingAudio() throws {
+        try checkUnusableDraft(take: "")
     }
 
     @MainActor

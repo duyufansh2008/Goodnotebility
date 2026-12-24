@@ -2,6 +2,7 @@ import SwiftUI
 import Combine
 import Observation
 import AVFoundation
+import CryptoKit
 import PencilKit
 
 /// Only index the recorded groups on the current revision. Several surviving
@@ -324,6 +325,8 @@ final class RecordingSession: ObservableObject {
     private var microphoneRequest = RecordingWorkSlot()
     private var targetID = ""
     private var appendID: String?
+    private var appendSource: AppendSource?
+    private var previousBookmarks = 0
     private var durationBefore = 0.0
     private var captureStarted = Date.distantFuture
     private var previousPartial = false
@@ -496,6 +499,29 @@ final class RecordingSession: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
 
+    // A block ID survives replacement and sync. Bind new append drafts to the
+    // ordered audio timeline, without persisting audio or rehashing it at each
+    // checkpoint. Editing marks or fixing a transcript can still unblock retry.
+    struct AppendSource: Codable, Equatable {
+        let take: String?
+        let timeline: Data
+
+        init(_ recording: Recording) {
+            take = recording.take
+            timeline = Self.fingerprint(recording.clips[...])
+        }
+
+        static func fingerprint(_ clips: ArraySlice<Recording.Clip>) -> Data {
+            var hash = SHA256()
+            for clip in clips {
+                // Fixed-width digest followed by the exact playback duration.
+                hash.update(data: Data(clip.digest.utf8))
+                withUnsafeBytes(of: clip.duration.bitPattern.bigEndian) { hash.update(bufferPointer: $0) }
+            }
+            return Data(hash.finalize())
+        }
+    }
+
     // Only committed clips and the small timing manifest survive a crash.
     struct Draft: Codable {
         var id: String
@@ -506,12 +532,15 @@ final class RecordingSession: ObservableObject {
         var peaks: [UInt8]
         var placement: CGRect?
         var angle: CGFloat?
+        var source: AppendSource? = nil
     }
 
-    func claimDraft() throws -> AudioCapture.DraftFiles {
+    func claimDraft(continuing recording: Recording? = nil) throws -> AudioCapture.DraftFiles {
         guard let anchor, !capturing, draftFiles == nil else { throw CocoaError(.fileWriteNoPermission) }
         let files = try AudioCapture.createDraft(at: anchor)
         draftFiles = files
+        appendSource = recording.map(AppendSource.init)
+        previousBookmarks = recording?.marks.count ?? 0
         targetID = UUID().uuidString
         manifestVersion = nil
         return files
@@ -526,7 +555,8 @@ final class RecordingSession: ObservableObject {
     }
 
     private func checkpoint() throws {
-        let draft = Draft(id: targetID, append: appendID, point: startPoint, ink: ink, marks: marks, peaks: peaks, placement: placement, angle: angle)
+        let draft = Draft(id: targetID, append: appendID, point: startPoint, ink: ink, marks: marks, peaks: peaks,
+                          placement: placement, angle: angle, source: appendSource)
         let bytes = try PropertyListEncoder().encode(draft)
         let url = try checkedManifest()
         try bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
@@ -594,7 +624,7 @@ final class RecordingSession: ObservableObject {
         do {
             let files = try AudioCapture.DraftFiles(anchor)
             recoveryFiles = files
-            try files.checkSegments(recovery: true)
+            let segments = try files.checkSegments(recovery: true)
             let manifest = anchor.appending(path: "draft.plist")
             let data: Data
             let version: BoardFileVersion.File
@@ -608,12 +638,15 @@ final class RecordingSession: ObservableObject {
                 throw files.collision()
             }
             guard try BoardFileVersion.File.optional(manifest) == version,
-                  let draft = try? PropertyListDecoder().decode(Draft.self, from: data) else { throw files.collision() }
+                  let draft = try? PropertyListDecoder().decode(Draft.self, from: data),
+                  !draft.id.isEmpty, draft.append?.isEmpty != true,
+                  draft.source == nil || draft.append != nil else { throw files.collision() }
             recoveryTake = draft.id
             targetID = draft.id; startPoint = draft.point; appendID = draft.append
+            appendSource = draft.source
             placement = draft.placement; angle = draft.angle ?? 0
             ink = draft.ink; marks = draft.marks; peaks = draft.peaks
-            _ = try commit(files: files, recovering: version)
+            _ = try commit(files: files, segments: segments, recovering: version)
         } catch {
             let isolated = recoveryFiles.flatMap { Self.isolateConflict($0) }
             let message = isolated ?? String(localized: "录音草稿恢复失败，文件已保留。 ") + RecordingFailure.message(error)
@@ -662,7 +695,8 @@ final class RecordingSession: ObservableObject {
     // A synthetic take uses the same finalizer without a microphone or permission prompt.
     func stageCaptureForTesting(bytes: Data, append: String? = nil) throws {
         guard !locked, let board, board.ready else { throw CocoaError(.fileWriteUnknown) }
-        let files = try claimDraft()
+        let original = board.allBlocks.first { $0.id == append }?.recording
+        let files = try claimDraft(continuing: original)
         defer { if !capturing { draftFiles = nil } }
         close()
         marks = []; ink = [:]; peaks = []; error = ""; commitFailure = nil
@@ -692,7 +726,7 @@ final class RecordingSession: ObservableObject {
         previousPartial = old?.recording?.partial ?? false
         marks = []; peaks = []; ink = [:]; elapsed = 0; caption = ""; error = ""; commitFailure = nil
         do {
-            let files = try claimDraft()
+            let files = try claimDraft(continuing: old?.recording)
             let token = targetID
             try checkpoint()
             let session = AVAudioSession.sharedInstance()
@@ -792,10 +826,10 @@ final class RecordingSession: ObservableObject {
             // but never rewrite or import a replaced or conflicted draft.
             guard let draftFiles else { throw CocoaError(.fileWriteNoPermission) }
             _ = try checkedManifest()
-            try draftFiles.checkSegments()
+            let segments = try draftFiles.checkSegments()
             try? checkpoint()
             _ = try checkedManifest()
-            let accepted = try commit(files: draftFiles)
+            let accepted = try commit(files: draftFiles, segments: segments)
             if live && speech != nil && itemID != nil { busy = String(localized: "正在完成转写…") }
             else if itemID == nil { stopTask() }
             return accepted
@@ -855,7 +889,7 @@ final class RecordingSession: ObservableObject {
         }
         guard matches(directory, .typeDirectory),
               let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
-        let audio = files.filter { $0.pathExtension == "m4a" && matches($0, .typeRegular) }
+        let audio = files.filter { $0.pathExtension.lowercased() == "m4a" && matches($0, .typeRegular) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         // Ordinary interrupted takes already committed their complete prefix.
         // For conflicts (including older marker-only folders), offer every regular clip.
@@ -883,16 +917,27 @@ final class RecordingSession: ObservableObject {
         String(localized: "部分录音未完成。原始片段已留在这本笔记中。长按录音按钮，打开「录音设置」中的「中断的原始录音」尝试导出。", table: "Recording")
     }
 
-    private func commit(files: AudioCapture.DraftFiles, recovering version: BoardFileVersion.File? = nil) throws -> Bool {
+    private func commit(files: AudioCapture.DraftFiles, segments: [String: BoardFileVersion.File],
+                        recovering version: BoardFileVersion.File? = nil) throws -> Bool {
         guard let board, board.ready, let anchor, files.directory == anchor, !targetID.isEmpty
         else { throw CocoaError(.fileWriteUnknown) }
         let recovery = version != nil
-        func retire(complete: Int) throws -> Bool {
-            try files.checkSegments()
+        func verifySnapshot() throws {
+            // A late append keeps the same inode. Retire only the exact
+            // segment versions that were present before reading the audio.
+            guard try files.checkSegments() == segments else { throw files.collision() }
             if let version {
                 guard try BoardFileVersion.File.optional(anchor.appending(path: "draft.plist")) == version
                 else { throw files.collision() }
             } else { _ = try checkedManifest() }
+        }
+        func readClips() throws -> [Recording.Clip] {
+            let clips = try AudioCapture.clips(in: anchor, draft: files)
+            try verifySnapshot()
+            return clips
+        }
+        func retire(complete: Int) throws -> Bool {
+            try verifySnapshot()
             return try Self.retireDraft(anchor, complete: complete)
         }
         // A save may have succeeded even if another draft appeared while it
@@ -924,17 +969,26 @@ final class RecordingSession: ObservableObject {
                     error = String(localized: "请先保存画板，再开始录音。")
                     return false
                 }
-                let clips = try AudioCapture.clips(in: anchor)
+                let clips = try readClips()
                 guard saved.clips.suffix(clips.count).map(\.digest) == clips.map(\.digest)
                 else { throw files.collision() }
+                // After a successful append the saved take is the new one,
+                // but the prefix must still belong to the original timeline.
+                if let appendSource {
+                    guard appendSource.timeline == AppendSource.fingerprint(saved.clips.dropLast(clips.count))
+                    else { throw files.collision() }
+                }
                 finishSaved(complete: clips.count, restored: false)
                 return commitFailure?.take != targetID
             }
+            if let appendSource, appendSource != AppendSource(saved) { throw files.collision() }
+        } else if appendSource != nil {
+            throw files.collision()
         }
         // Never let change(_:to:) turn a new recording into a replacement,
         // or append an old take whose only surviving owner is a copy.
         guard !blocks.contains(where: { $0.recording?.take == targetID }) else { throw files.collision() }
-        let clips = try AudioCapture.clips(in: anchor)
+        let clips = try readClips()
         guard !clips.isEmpty else {
             let unfinished = try retire(complete: 0)
             let message = unfinished ? Self.unfinishedGuidance
@@ -1014,8 +1068,12 @@ final class RecordingSession: ObservableObject {
     }
 
     func mark() {
+        let used = capturing ? previousBookmarks + marks.count : (note?.marks.count ?? 0)
+        guard used < Recording.bookmarkLimit else {
+            error = String(localized: "这段录音的书签已满。请在「书签」中移除不再需要的标记，或开始新录音。", table: "Recording")
+            return
+        }
         if capturing {
-            guard marks.count < 9999 else { return }
             marks.append(elapsed); try? checkpoint()
         } else {
             update { $0.marks.append(elapsed); $0.marks.sort() }

@@ -419,6 +419,36 @@ extension BoardTests {
     }
 
     @MainActor
+    func testOnlyTheLastAvailableBookmarkIsAcceptedWhileAppending() throws {
+        let root = store.url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try writeCaptureClip(to: root.appending(path: "sample.m4a"))
+        let clip = try XCTUnwrap(AudioCapture.clips(in: root).first)
+        let original = Recording(clips: [clip], marks: Array(repeating: 0, count: 9999))
+        let block = BoardBlock(kind: .recording, recording: original)
+        try store.save(Board(blocks: [block]))
+        let editor = openBoard()
+        if !editor.ready { editor.restore() }
+        let voice = editor.voice
+        try voice.stageCaptureForTesting(bytes: clip.audio, append: block.id)
+        let take = try XCTUnwrap(voice.activeTakeForControls)
+        voice.perform(.mark, for: take)
+        XCTAssertEqual(voice.marks, [0])
+        XCTAssertTrue(voice.error.isEmpty)
+        voice.perform(.mark, for: take)
+        XCTAssertEqual(voice.marks, [0])
+        XCTAssertFalse(voice.error.isEmpty)
+        XCTAssertTrue(voice.finish())
+        voice.cancelTask()
+        let saved = try XCTUnwrap(store.load().blocks.first?.recording)
+        XCTAssertEqual(saved.take, take)
+        XCTAssertEqual(saved.marks.count, 10_000)
+        XCTAssertEqual(saved.marks.last, clip.duration)
+        XCTAssertEqual(saved.clips, [clip, clip])
+        XCTAssertNil(voice.pendingDraftFailure)
+    }
+
+    @MainActor
     func testRejectedTakeBlocksDepartureEvenThoughTheOriginalBoardIsSaved() throws {
         let fm = FileManager.default
         let root = store.url.deletingLastPathComponent()
@@ -442,6 +472,13 @@ extension BoardTests {
         let take = try XCTUnwrap(voice.activeTakeForControls)
         XCTAssertNil(voice.pendingDraftFailure)
         voice.mark()
+        XCTAssertTrue(voice.marks.isEmpty)
+        XCTAssertEqual(voice.error, String(localized: "这段录音的书签已满。请在「书签」中移除不再需要的标记，或开始新录音。",
+                                           table: "Recording"))
+        XCTAssertEqual(voice.activeTakeForControls, take)
+        // Older clients admitted this extra mark. Exercise the same invalid
+        // state at Stop, including checkpoint, departure guard and retry.
+        voice.marks = [0]
         XCTAssertFalse(voice.finish())
         XCTAssertNil(voice.activeTakeForControls)
         XCTAssertEqual(voice.pendingDraftFailure?.take, take)
