@@ -153,6 +153,9 @@ struct WritingDesk: View {
                       initial: true) { _, visible in
                 board.meter.setActive(visible)
             }
+            .onChange(of: phase == .active && !showLibrary && !account.workspaceLocked, initial: true) { _, visible in
+                board.rendering.setVideoVisible(visible)
+            }
             .onChange(of: board.savedContentRevision) { _, _ in
                 #if DEBUG && targetEnvironment(simulator)
                 releaseOpeningFixture()

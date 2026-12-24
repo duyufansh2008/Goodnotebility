@@ -5,6 +5,21 @@ import PDFKit
 
 @MainActor
 final class CanvasRenderState {
+    private var videoVisible = false
+    fileprivate var video: CanvasVideoPlayback?
+
+    func setVideoVisible(_ visible: Bool) {
+        videoVisible = visible
+        video?.setVisible(visible)
+    }
+
+    func mountVideo() -> CanvasVideoPlayback {
+        video?.setVisible(false)
+        let session = CanvasVideoPlayback(visible: videoVisible)
+        video = session
+        return session
+    }
+
     fileprivate var activeSurface: (id: String, host: UIViewController)?
     fileprivate var hosts = [String: UIHostingController<BlockLayer>]()
     fileprivate let pdfPages = CanvasPDFPages()
@@ -51,6 +66,8 @@ extension CanvasController {
 
     func stopSurface() {
         guard let surface = rendering.activeSurface else { return }
+        rendering.video?.setVisible(false)
+        rendering.video = nil
         rendering.hosts[surface.id]?.view.isHidden = false
         surface.host.willMove(toParent: nil)
         surface.host.view.removeFromSuperview()
@@ -143,8 +160,9 @@ extension CanvasController {
             if item.id != inlineText?.seed.id && (item.kind == .video || item.exerciseCode != nil) && item.id == selected && instrument == .move {
                 if rendering.activeSurface == nil {
                     let host: UIViewController
-                    if item.kind == .video { host = UIHostingController(rootView: BoardVideoPlayer(block: item)) }
-                    else { host = UIHostingController(rootView: BlockContent(block: item)) }
+                    if item.kind == .video {
+                        host = UIHostingController(rootView: BoardVideoPlayer(block: item, playback: rendering.mountVideo()))
+                    } else { host = UIHostingController(rootView: BlockContent(block: item)) }
                     host.view.backgroundColor = .clear
                     addChild(host)
                     view.addSubview(host.view)
