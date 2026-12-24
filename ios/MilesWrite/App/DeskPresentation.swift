@@ -3,42 +3,6 @@ import SwiftUI
 import PhotosUI
 import PencilKit
 
-// SwiftUI leaves the presenting controller in the window. Keep the live
-// PencilKit view mounted for layout and undo, but hide it only once the
-// reader has covered it, and restore it before the dismissal animation.
-private struct ReaderCanvasCover: UIViewControllerRepresentable {
-    let canvas: CanvasController
-
-    final class Observer: UIViewController {
-        weak var coveredView: UIView?
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            coveredView?.isHidden = true
-        }
-
-        override func viewWillDisappear(_ animated: Bool) {
-            super.viewWillDisappear(animated)
-            // Opening the markup editor still leaves the reader in charge.
-            if isBeingDismissed || parent?.isBeingDismissed == true { coveredView?.isHidden = false }
-        }
-    }
-
-    func makeUIViewController(context: Context) -> Observer {
-        let observer = Observer()
-        observer.coveredView = canvas.viewIfLoaded
-        observer.view.backgroundColor = .clear
-        observer.view.isUserInteractionEnabled = false
-        return observer
-    }
-
-    func updateUIViewController(_ observer: Observer, context: Context) {}
-
-    static func dismantleUIViewController(_ observer: Observer, coordinator: ()) {
-        observer.coveredView?.isHidden = false
-    }
-}
-
 extension WritingDesk {
     // No reference command on phones or in scenes that cannot open another window.
     private var readerReference: ((BoardBlock) -> Void)? {
@@ -189,7 +153,6 @@ extension WritingDesk {
                         guard reading, ownsReader(ticket) else { throw ReaderMarkupCommitError.stale }
                         try board.commitReaderMarkup(from: page, ink: ink)
                     })
-                    .background { ReaderCanvasCover(canvas: board) }
                 } else {
                     Color(uiColor: .systemBackground).ignoresSafeArea()
                 }
