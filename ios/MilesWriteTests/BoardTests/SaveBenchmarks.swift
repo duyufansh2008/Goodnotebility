@@ -86,7 +86,7 @@ private final class SaveSamples {
 }
 
 extension BoardTests {
-    private func benchmarkInk(_ count: Int) -> PKDrawing {
+    func benchmarkInk(_ count: Int) -> PKDrawing {
         let nib = PKInk(.pen, color: .black)
         let points = (0..<12).map { i in
             PKStrokePoint(location: CGPoint(x: i, y: i % 3), timeOffset: Double(i) / 120,

@@ -1,6 +1,7 @@
 import Darwin
 import PDFKit
 import PencilKit
+import QuartzCore
 import UIKit
 import XCTest
 @testable import MilesWrite
@@ -196,6 +197,54 @@ extension BoardTests {
         data.insert(contentsOf: String(repeating: line, count: 8192).utf8, at: marker.lowerBound)
         XCTAssertEqual(try Documents.document(data).pageCount, 1)
         return BoardBlock(kind: .pdf, frame: page, data: data, pdfSizes: [page.size])
+    }
+
+    @MainActor
+    func testHistoryProofCostAndPortableBytesOnAnAnnotatedLecture() throws {
+        let fm = FileManager.default
+        let root = store.url.deletingLastPathComponent().appending(path: "history-cost")
+        let library = Library(root: root)
+        let paper = try historyPDF()
+        let scene = Board(drawing: benchmarkInk(2000), blocks: [paper])
+        let book = library.current
+        try book.store.save(scene, sharePDF: false)
+        XCTAssertTrue(try book.store.load().isSelfContained)
+        let directory = library.historyFolder(for: book)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        var samples: [String] = []
+        for kind in ["manual", "cloud"] {
+            for trial in 1...4 {
+                for verified in (trial.isMultiple(of: 2) ? [true, false] : [false, true]) {
+                    let known = Set(try library.revisions().map(\.id))
+                    let reference = root.appending(path: UUID().uuidString)
+                    // Time the previous copy or encode operation and the full
+                    // verified call. Keep directory setup, readback and logging out.
+                    let start = CACurrentMediaTime()
+                    if verified {
+                        try library.snapshotHistory(reason: kind, scene: kind == "cloud" ? scene : nil)
+                    } else if kind == "cloud" {
+                        try BoardStore.encode(scene).write(to: reference, options: [.atomic, .completeFileProtectionUnlessOpen])
+                    } else {
+                        try fm.copyItem(at: book.store.url, to: reference)
+                    }
+                    let ms = (CACurrentMediaTime() - start) * 1000
+                    var result = reference
+                    if verified {
+                        let added = try library.revisions().filter { !known.contains($0.id) }
+                        XCTAssertEqual(added.count, 1)
+                        XCTAssertEqual(added.first?.reason, kind)
+                        result = directory.appending(path: try XCTUnwrap(added.first?.id))
+                    }
+                    let bytes = try Data(contentsOf: result)
+                    let copy = try BoardStore.readBackup(bytes)
+                    XCTAssertTrue(copy.isSelfContained)
+                    XCTAssertEqual(copy.drawing.strokes.count, 2000)
+                    XCTAssertEqual(copy.blocks, [paper])
+                    samples.append("native-history-v1 kind=\(kind) trial=\(trial) verified=\(verified) ms=\(ms) bytes=\(bytes.count)")
+                }
+            }
+        }
+        for sample in samples { print(sample) }
     }
 
     @MainActor
