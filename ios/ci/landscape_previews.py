@@ -12,6 +12,8 @@ CASES = {
             ("SyntheticPageJump", ["ready", "invalid"]),
     },
     "settings": {
+        "SettingsNavigationTests/testLandscapeTutorDraftSurvivesFileAndPaletteSwitches":
+            ("SyntheticFiles", ["tutor-switch"]),
         "SettingsNavigationTests/testLandscapeSettingsReturnToTheSameNotebook":
             ("SyntheticSettings", ["wide"]),
         "SettingsNavigationTests/testCompactSettingsIndexAndDirectWritingTabReturnToTheSameNotebook":
