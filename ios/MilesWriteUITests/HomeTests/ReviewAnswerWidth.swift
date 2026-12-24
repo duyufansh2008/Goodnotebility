@@ -1,0 +1,139 @@
+#if targetEnvironment(simulator)
+import UIKit
+import XCTest
+
+extension HomeTests {
+    @MainActor
+    func testLandscapeAnswerRemainsWritableAcrossNarrowReopenAndClearUndo() {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        let app = XCUIApplication()
+        defer {
+            app.terminate()
+            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
+        let book = UUID().uuidString
+        let question = "Solve \(Int.random(in: 100000...999999))x = 7"
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES", "-questionGrid", "YES"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = book
+        app.launchEnvironment["MW_UI_ANSWER_B"] = book
+        let window = app.windows.firstMatch
+        func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
+        let scratch = app.descendants(matching: .any)["question-review-scratch"].firstMatch
+        let left = button("question-review-left"), right = button("question-review-right")
+        let clear = button("question-review-clear-ink")
+        let form = app.collectionViews.firstMatch
+        let close = button("question-review-close")
+
+        func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(element.becomesHittable(within: 8), file: file, line: line)
+            XCTAssertTrue(element.becomesEnabled(within: 6), file: file, line: line)
+            element.tap()
+        }
+        func capture(_ stage: String) {
+            guard ProcessInfo.processInfo.environment["MW_CAPTURE_GRID"] == "1" else { return }
+            let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+            image.name = "SyntheticAnswer-" + stage
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        func open(_ strokes: Int, narrow: Bool = false) {
+            app.launchEnvironment["MW_UI_OPENING_MODE"] = strokes == 0 ? "hold" : "reopen"
+            app.launchEnvironment["MW_UI_NARROW_ANSWER"] = narrow ? question : nil
+            app.launch()
+            device.orientation = .landscapeLeft
+            XCTAssertTrue(button("library-board-" + book).appears(within: 12))
+            XCTAssertGreaterThan(window.frame.width, window.frame.height)
+            tap(button("library-questions"))
+            if strokes == 0 {
+                tap(button("questions-add"))
+                let prompt = app.descendants(matching: .any)["questions-prompt"].firstMatch
+                tap(prompt)
+                prompt.typeText(question)
+                tap(button("questions-save"))
+            }
+            tap(button(question))
+            XCTAssertTrue(close.becomesHittable(within: 8))
+            let identity = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "question-delete-")).firstMatch
+            XCTAssertTrue(identity.hasValue(question, within: 6))
+            XCTAssertTrue(app.textViews["question-review-attempt"].firstMatch.becomesEnabled(within: 8))
+            XCTAssertTrue(scratch.hasValue(String(strokes), within: 6))
+            if !clear.exists || !clear.isHittable || clear.frame.maxY > form.frame.maxY {
+                // Scroll in the form gutter. A finger on the pad adds a mark.
+                let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.8))
+                let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+                XCTAssertLessThan(start.screenPoint.x, scratch.frame.minX)
+                start.press(forDuration: 0.05, thenDragTo: end)
+            }
+            XCTAssertTrue(scratch.becomesHittable(within: 6))
+            XCTAssertTrue(form.frame.contains(scratch.frame))
+            XCTAssertTrue(scratch.hasValue(String(strokes), within: 6))
+        }
+        func write(from: CGFloat, to: CGFloat, at y: CGFloat, count: Int) {
+            let start = scratch.coordinate(withNormalizedOffset: CGVector(dx: from, dy: y))
+            let end = scratch.coordinate(withNormalizedOffset: CGVector(dx: to, dy: y + 0.06))
+            start.press(forDuration: 0.08, thenDragTo: end)
+            XCTAssertTrue(scratch.hasValue(String(count), within: 6))
+        }
+        func finishReview() {
+            tap(close)
+            XCTAssertTrue(close.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(button(question).becomesHittable(within: 8))
+            app.terminate()
+        }
+
+        open(0)
+        let wide = scratch.frame.size
+        XCTAssertFalse(right.exists)
+        write(from: 0.10, to: 0.29, at: 0.29, count: 1)
+        write(from: 0.77, to: 0.92, at: 0.45, count: 2)
+        capture("wide")
+        let landscape = window.frame.size
+        device.orientation = .portrait
+        XCTAssertTrue(window.wait(for: \.frame.size, toEqual: CGSize(width: landscape.height, height: landscape.width), timeout: 8))
+        XCTAssertTrue(scratch.hasValue("2", within: 6))
+        finishReview()
+
+        open(2, narrow: true)
+        XCTAssertLessThanOrEqual(form.frame.width, 320)
+        XCTAssertLessThan(scratch.frame.width, wide.width * 0.77)
+        XCTAssertTrue(right.becomesHittable(within: 6))
+        XCTAssertFalse(left.isEnabled)
+        XCTAssertGreaterThanOrEqual(right.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(right.frame.height, 44)
+        XCTAssertLessThanOrEqual(scratch.frame.maxY, right.frame.minY)
+        XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
+        capture("left")
+        tap(clear)
+        XCTAssertTrue(scratch.hasValue("0", within: 6))
+        XCTAssertTrue(right.waitForNonExistence(timeout: 6))
+        let restore = button("question-review-restore-ink")
+        tap(restore)
+        XCTAssertTrue(scratch.hasValue("2", within: 6))
+        XCTAssertTrue(right.becomesEnabled(within: 6))
+        for _ in 0..<8 {
+            if !right.isEnabled { break }
+            tap(right)
+        }
+        XCTAssertFalse(right.isEnabled)
+        XCTAssertTrue(left.becomesEnabled(within: 6))
+        XCTAssertTrue(scratch.hasValue("2", within: 6))
+        write(from: 0.61, to: 0.86, at: 0.70, count: 3)
+        capture("right")
+        tap(left)
+        XCTAssertTrue(right.becomesEnabled(within: 6))
+        XCTAssertTrue(scratch.hasValue("3", within: 6))
+        finishReview()
+
+        open(3)
+        XCTAssertEqual(scratch.frame.size, wide)
+        XCTAssertFalse(left.exists)
+        XCTAssertFalse(right.exists)
+        XCTAssertFalse(restore.exists)
+        capture("reopen")
+    }
+}
+#endif
