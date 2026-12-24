@@ -88,6 +88,39 @@ class InterleavedEvidence(unittest.TestCase):
         self.assertEqual(output.getvalue(), self.log.read_text())
         self.assertEqual(gate.validate(totals, output.getvalue().splitlines(), cases), [gate.WIDGET])
 
+    def test_second_handwriting_notice_inside_a_pass_needs_exact_method_evidence(self):
+        case = "MilesWriteTests/PencilTests/testOfflineGraphManualFallbackAndAmbiguity"
+        notice = ("2026-12-22 00:47:19.354211+0800 MilesWrite[44273:13700999] "
+                  "[RemoteRecognizer] Remote connection to handwritingd was invalidated\n")
+        result = line(case).replace("1.0", "0.006") + "\r\n"
+        mixed = result.replace("passed", "passed" + REFLOW + "\r\n" + notice)
+        for text in (mixed.replace("44273:13700999", "54321:13700999"), mixed.replace("handwritingd", "other"),
+                     mixed.replace("passed", "failed"), mixed.replace("passed", "skipped"),
+                     mixed.replace(notice, notice * 2), mixed.replace(notice, notice + line(UI) + "\n"),
+                     mixed.replace("0.006", ".."), mixed.replace("0.006", "1" * 1024),
+                     mixed.replace(" (0.006", " missing (0.006"), mixed.rstrip(), mixed + result):
+            self.log.write_bytes(text.encode())
+            with self.subTest(text=text), patch("subprocess.check_output") as get, self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+            get.assert_not_called()
+            self.assertEqual(self.log.read_bytes(), text.encode())
+            self.assertFalse(self.raw.exists())
+
+        self.log.write_bytes(mixed.encode())
+        with self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(1), {case}, print)
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UI))), self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+        self.assertFalse(self.raw.exists())
+        self.assertEqual(self.log.read_bytes(), mixed.encode())
+        before, after = line(UNIT) + "\n", line(UI) + "\r\n"
+        self.log.write_bytes((before + mixed + after).encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UNIT, case, UI))) as get:
+            parallel.validate_log(self.log, summary(3), {UNIT, case, UI}, lambda _: None, self.bundle)
+        get.assert_called_once()
+        self.assertEqual(self.raw.read_bytes(), (before + mixed + after).encode())
+        self.assertEqual(self.log.read_bytes(), (before + REFLOW + "\r\n" + notice + result + after).encode())
+
     def test_timestamp_interrupted_by_a_buffer_of_complete_tests(self):
         # An observed main log had four additional tests before the rest of the timestamp.
         cases = [UNIT] + [UNIT + str(i) for i in range(4)]

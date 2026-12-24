@@ -15,9 +15,12 @@ from offline_gate import CASE, LIVE, inventory, promotion, require, sample, vali
 
 GIB = 1024**3
 UI = "MilesWriteUITests/"
-REFLOW = re.compile(
+APP_LOG = (
     rb"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}[+-][0-9]{4} "
-    rb"MilesWrite\[[0-9]+:[0-9]+\] \[TextTransform\] Invalid reflowable tokens count: "
+    rb"MilesWrite\[(?P<pid>[0-9]+):[0-9]+\] ")
+RECOGNIZER = re.compile(APP_LOG + rb"\[RemoteRecognizer\] Remote connection to handwritingd was invalidated\r?\n")
+REFLOW = re.compile(APP_LOG +
+    rb"\[TextTransform\] Invalid reflowable tokens count: "
     rb"result tokens:[0-9]+ reflowable tokens:[0-9]+\Z")
 
 
@@ -71,6 +74,30 @@ def separate(first, second):
     return left + first[len(a):] + right + second[len(b):]
 
 
+def recognizer_interruption(first, second, stream):
+    """A second, complete handwritingd notice between the reflow notice and case duration."""
+    if len(first) + len(second) > 1024 or not first.startswith(b"Test Case "):
+        return None
+    notice = RECOGNIZER.fullmatch(second)
+    reflow = REFLOW.search(first.removesuffix(b"\n").removesuffix(b"\r"))
+    if (not notice or not reflow or notice["pid"] != reflow["pid"]
+            or not first[:reflow.start()].endswith(b"]' passed")):
+        return None
+    start = stream.tell()
+    # Read just the expected duration. Never search past an unrelated record.
+    duration = stream.readline(1025)
+    if (len(first) + len(second) + len(duration) > 1024
+            or not re.fullmatch(rb" \([0-9]+(?:\.[0-9]+)? seconds?\)\.\r?\n", duration)):
+        stream.seek(start)
+        return None
+    pair = separate(first, duration)
+    if not pair:
+        stream.seek(start)
+        return None
+    end = pair.index(b"\n") + 1
+    return pair[:end] + second + pair[end:]
+
+
 def nested_records(first, stream):
     """Handle a buffered sequence of complete records inside one diagnostic timestamp."""
     # Only the observed split after the year, followed by a complete result.
@@ -107,6 +134,8 @@ def interruptions(log):
     with log.open("rb") as stream:
         for line in stream:
             pair = separate(previous, line)
+            if not pair and b"[RemoteRecognizer]" in line and b"[TextTransform]" in previous:
+                pair = recognizer_interruption(previous, line, stream)
             if not pair and line.startswith(b"Test Case ", 4):
                 pair = nested_records(line, stream)
             if pair:
