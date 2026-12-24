@@ -27,7 +27,7 @@ struct Notebook: Identifiable, Codable, Hashable, Sendable {
 // only activation can create the first entry after ruling out orphaned data.
 private struct NotebookIndex {
     let directory: URL
-    private var url: URL { directory.appending(path: "Library.json") }
+    var url: URL { directory.appending(path: "Library.json") }
 
     @MainActor func open() throws -> [Notebook] {
         var next: [Notebook]
@@ -298,16 +298,76 @@ final class Library: ObservableObject {
         var updated = books
         updated[index].name = String(title.prefix(100))
         updated[index].waitingForName = false
-        // The existing file always remains intact on failed atomic writes.
-        // If saving fails, put the previous display name back, too.
-        if old != updated { try persist(updated) }
+        var published = false
+        defer {
+            if published {
+                if old != updated {
+                    books = updated
+                    if active { current = updated[index] }
+                }
+                if active { reload = UUID() }
+            }
+        }
+        guard old != updated else {
+            try BoardStore.install(checkpoint) { published = true }
+            return
+        }
+
+        // Stage the proposed title away from readers. A swap keeps the original
+        // index available for rollback even when no space remains to encode it.
+        let shelf = NotebookIndex(directory: directory)
+        let original = try BoardFileVersion.File(shelf.url)
+        let properties = try shelf.url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard properties.isRegularFile == true, properties.isSymbolicLink == false,
+              try shelf.read() == old else { throw BoardStore.SaveConflict() }
+        let fm = FileManager.default
+        let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                appropriateFor: directory, create: true)
+        defer { try? fm.removeItem(at: folder) }
+        let staged = NotebookIndex(directory: folder)
+        #if DEBUG
+        try beforeIndexWrite?(updated)
+        #endif
+        try staged.write(updated)
+        let proposal = try BoardFileVersion.File(staged.url)
+        guard try BoardFileVersion.File(shelf.url) == original else { throw BoardStore.SaveConflict() }
+        guard Darwin.renameatx_np(AT_FDCWD, staged.url.path, AT_FDCWD, shelf.url.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
         do {
-            try BoardStore.install(checkpoint)
+            try BoardStore.install(checkpoint) { published = true }
         } catch {
-            if old != updated { try? persist(old) }
+            // A receipt read can fail after the checkpoint rename. In that
+            // case the new title belongs to the live document. Keep both and
+            // leave the remote cursor unacknowledged for the next sync.
+            guard !published else { throw error }
+            try restoreSyncIndex(shelf, proposal: proposal, staged: staged, original: original)
             throw error
         }
-        if active { reload = UUID() }
+    }
+
+    private func restoreSyncIndex(_ shelf: NotebookIndex, proposal: BoardFileVersion.File,
+                                  staged: NotebookIndex, original: BoardFileVersion.File) throws {
+        func requirePair() throws {
+            guard try BoardFileVersion.File(shelf.url) == proposal,
+                  try BoardFileVersion.File(staged.url) == original else { throw BoardStore.SaveConflict() }
+        }
+        do {
+            #if DEBUG
+            try beforeIndexWrite?(books)
+            #endif
+            try requirePair()
+            guard Darwin.renameatx_np(AT_FDCWD, staged.url.path, AT_FDCWD, shelf.url.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        } catch {
+            // A failed exchange (e.g. ENOSPC) leaves the proposal intact. A
+            // one-way rename needs no copy and preserves unknown index fields.
+            try requirePair()
+            guard Darwin.rename(staged.url.path, shelf.url.path) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }
     }
 
     func open(_ item: Notebook) throws {
