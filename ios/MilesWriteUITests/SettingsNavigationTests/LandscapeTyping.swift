@@ -60,8 +60,20 @@ extension SettingsNavigationTests {
         if keyboard.exists && keyboard.frame.intersects(editor.frame) {
             XCTFail("Text input overlaps the keyboard: \(editor.frame), \(keyboard.frame)")
         }
-        XCTAssertFalse(button("note-page-count").frame.intersects(editor.frame))
+        let stepper = button("note-page-count").frame.insetBy(dx: 0, dy: -44)
+        XCTAssertFalse(stepper.intersects(editor.frame))
+        XCTAssertGreaterThanOrEqual(stepper.minY, button("go-home").frame.maxY)
+        let pencil = button("tool-pencil")
+        XCTAssertTrue(pencil.appears(within: 5))
+        let hitArea = pencil.frame.intersection(window.frame)
+        XCTAssertGreaterThanOrEqual(hitArea.width, 44)
+        XCTAssertGreaterThanOrEqual(hitArea.height, 44)
+        if keyboard.exists {
+            XCTAssertLessThanOrEqual(hitArea.maxY, keyboard.frame.minY)
+            XCTAssertLessThanOrEqual(stepper.maxY, keyboard.frame.minY)
+        }
         tap("tool-pencil")
+        XCTAssertTrue(pencil.wait(for: \.isSelected, toEqual: true, timeout: 6))
         XCTAssertTrue(editor.disappearsAfterInteraction(within: 6))
         let undo = button("undo-action")
         XCTAssertTrue(undo.becomesEnabled(within: 6))

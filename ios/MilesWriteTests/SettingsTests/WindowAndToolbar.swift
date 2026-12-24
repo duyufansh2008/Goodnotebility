@@ -3,6 +3,24 @@ import SwiftUI
 @testable import MilesWrite
 
 extension SettingsTests {
+    func testLandscapeKeyboardLeavesOneUsableStripForEveryDockEdge() {
+        let window = CGRect(x: 30, y: 48, width: 1376, height: 1032)
+        let visible = CGRect(origin: window.origin, size: CGSize(width: 1376, height: 492))
+        let cases: [(CGRect, CGFloat)] = [(window, 540), (visible, 0), (visible, 540)]
+        for (region, bottom) in cases {
+            let edges = EdgeInsets(top: 24, leading: 0, bottom: bottom, trailing: 0)
+            let insets = DeskLayout.controlInsets(window: window, region: region, edges: edges)
+            for edge in ToolbarEdge.allCases {
+                let desk = DeskLayout(size: window.size, insets: insets, edge: edge, paged: true)
+                XCTAssertEqual(desk.safe.minY, 24)
+                XCTAssertEqual(desk.safe.maxY, 492)
+                XCTAssertTrue(desk.safe.contains(desk.dock))
+                // Drag handle, three pen tools, and end padding must all fit.
+                XCTAssertGreaterThanOrEqual(edge.horizontal ? desk.dock.width : desk.dock.height, 52 + 3 * 44)
+            }
+        }
+    }
+
     @MainActor
     func testPDFPurposeExplainsOnlyTheUnexportedReservePage() {
         var pages = NotePages()
