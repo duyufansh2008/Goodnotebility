@@ -6,6 +6,7 @@ import UIKit
 @MainActor
 private enum PlacementUITestFixture {
     static var offered = false
+    static var paletteTarget: String?
 }
 
 extension WritingDesk {
@@ -33,7 +34,17 @@ extension WritingDesk {
         perform {
             let handout = try Documents.pdfForPlacement(named: "力学公式.pdf", data: pdf)
             try stageDocument(handout)
+            PlacementUITestFixture.paletteTarget = handout.block.id
         }
+    }
+    // Exercise the same callback as a Pencil double tap, once, and only
+    // for the exact synthetic document just offered to this temporary desk.
+    func openPlacementFixturePalette(_ id: String?) {
+        guard let id, id == PlacementUITestFixture.paletteTarget,
+              imports.offer?.id == id, staged?.id == id, !showLibrary,
+              book.id == OpeningUITestFixture.active?.b, openingOwner() != nil else { return }
+        PlacementUITestFixture.paletteTarget = nil
+        board.cursor.onAction?(.showColorPalette, nil, false)
     }
 }
 #endif

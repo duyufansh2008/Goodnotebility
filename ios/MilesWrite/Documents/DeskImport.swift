@@ -18,6 +18,20 @@ final class DeskImportState {
     @ObservationIgnored var provider: Progress?
     @ObservationIgnored var externalTask: Task<Void, Never>?
 
+    func acceptsPaste(staged: BoardBlock?) -> Bool {
+        staged == nil && choice == nil && pages == nil && selection == nil && job == nil
+    }
+
+    // Cancel just the matching preview, even if the original offer expired.
+    // A delayed cancellation must never consume a newer offer.
+    func clearOffer(_ id: String, staged: inout BoardBlock?) {
+        if staged?.id == id { staged = nil }
+        guard offer?.id == id else { return }
+        offer = nil
+        if pages?.candidate.block.id == id { pages = nil }
+        if choice?.block.id == id { choice = nil }
+    }
+
     func cancelTransient() {
         provider?.cancel()
         mediaTask?.cancel()
@@ -151,7 +165,8 @@ extension WritingDesk {
     }
 
     func paste() {
-        guard !busy, !account.workspaceLocked, library.current.id == book.id else { return }
+        guard !busy, !account.workspaceLocked, library.current.id == book.id,
+              imports.acceptsPaste(staged: staged) else { return }
         let generation = account.generation
         let clipboard = UIPasteboard.general
         if let provider = clipboard.itemProviders.first,
@@ -259,11 +274,7 @@ extension WritingDesk {
     }
 
     func clearPDFImportOffer(_ id: String) {
-        guard imports.offer?.id == id else { return }
-        imports.offer = nil
-        if imports.pages?.candidate.block.id == id { imports.pages = nil }
-        if imports.choice?.block.id == id { imports.choice = nil }
-        if staged?.id == id { staged = nil }
+        imports.clearOffer(id, staged: &staged)
     }
 
     private func currentPDFImportOffer(_ id: String) -> DeskFileImportSelection? {

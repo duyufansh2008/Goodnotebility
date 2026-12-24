@@ -207,6 +207,7 @@ struct WritingDesk: View {
             .onChange(of: board.ready && !showLibrary && !editorBusy, initial: true) { _, ready in
                 if ready { stagePlacementFixtureIfRequested() }
             }
+            .onChange(of: staged?.id) { _, id in openPlacementFixturePalette(id) }
             #endif
             .onChange(of: acceptsQuestionPlayback ? destination?.questionPlayback?.id : nil, initial: true) { _, handoff in
                 if handoff != nil { finishOpen() }

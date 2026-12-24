@@ -350,18 +350,18 @@ extension WritingDesk {
                 Button(tool.deskLabel) { closePopups(); board.instrument = tool }
                     .keyboardShortcut(key(tool), modifiers: [])
             }
-            Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
+            if imports.acceptsPaste(staged: staged) {
+                Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
+            }
             if board.pencilMenu == nil {
                 Button("取消选择") {
-                    if let staged {
-                        if staged.kind == .pdf { clearPDFImportOffer(staged.id) }
-                        else { self.staged = nil }
-                    } else if let pages = imports.pages { cancelPDFPageInsertion(pages.selection.id) }
-                    else if filesOpen || board.palette { closePopups() }
+                    if filesOpen || board.palette { closePopups() }
+                    else if let staged { dismissPlacement(staged) }
+                    else if let pages = imports.pages { cancelPDFPageInsertion(pages.selection.id) }
                     else { board.selected = nil; board.instrument = .pen }
                 }.keyboardShortcut(.escape, modifiers: [])
             }
-            if board.instrument == .move {
+            if staged == nil, board.instrument == .move {
                 Button("上一个对象") { selectNeighbor(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
                 Button("下一个对象") { selectNeighbor(1) }.keyboardShortcut(.rightArrow, modifiers: [])
                 if let item = board.activeBlock {

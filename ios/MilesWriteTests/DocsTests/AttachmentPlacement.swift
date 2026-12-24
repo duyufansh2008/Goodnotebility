@@ -5,6 +5,32 @@ import XCTest
 
 extension DocsTests {
     @MainActor
+    func testPreviewRejectsPasteAndCancellingItDoesNotClearANewerOffer() {
+        let imports = DeskImportState()
+        let context = NotebookBackupTicket(book: UUID(), workspace: "guest", generation: 2)
+        let selection = DeskFileImportSelection(context: context, canvas: "editor")
+        let first = BoardBlock(kind: .pdf)
+        let other = BoardBlock(kind: .pdf)
+        var staged: BoardBlock? = first
+        imports.offer = (first.id, selection)
+        XCTAssertFalse(imports.acceptsPaste(staged: staged))
+        imports.offer = (other.id, selection)
+        imports.clearOffer(first.id, staged: &staged)
+        XCTAssertNil(staged)
+        XCTAssertEqual(imports.offer?.id, other.id)
+        staged = other
+        imports.clearOffer(first.id, staged: &staged)
+        XCTAssertEqual(staged?.id, other.id)
+        imports.clearOffer(other.id, staged: &staged)
+        XCTAssertNil(imports.offer)
+        XCTAssertNil(staged)
+        XCTAssertTrue(imports.acceptsPaste(staged: staged))
+        XCTAssertFalse(imports.acceptsPaste(staged: BoardBlock(kind: .image)))
+        imports.selection = selection
+        XCTAssertFalse(imports.acceptsPaste(staged: nil))
+    }
+
+    @MainActor
     func testAttachmentPreviewUsesTheChosenPaperPointAcrossRotationAndReopen() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -9,7 +9,7 @@ extension WritingTests {
         let app = XCUIApplication()
         let book = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
-                               "-nativePrivacyNoticeSeen", "YES", "-toolbarEdge", "right"]
+                               "-nativePrivacyNoticeSeen", "YES", "-toolbarEdge", "right", "-pencilTap", "跟随系统"]
         app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_B"] = book
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
@@ -48,7 +48,13 @@ extension WritingTests {
         let confirm = button("placement-confirm")
         let cancel = button("placement-cancel")
         let recenter = button("placement-recenter")
+        let palette = app.switches["finger-input"].firstMatch
+        XCTAssertTrue(palette.becomesHittable(within: 8))
+        XCTAssertFalse(confirm.exists)
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.48)).tap()
+        XCTAssertTrue(palette.disappearsAfterInteraction(within: 6))
         XCTAssertTrue(confirm.becomesHittable(within: 8))
+        XCTAssertTrue(cancel.isHittable)
         // At page-fit zoom this is on the first sheet but below the part
         // that remains visible when the window rotates to landscape.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.79, dy: 0.89)).tap()

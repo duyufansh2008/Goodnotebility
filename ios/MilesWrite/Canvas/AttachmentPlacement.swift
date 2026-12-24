@@ -40,6 +40,10 @@ struct AttachmentPlacement: View {
             }
         }
         .frame(width: size.width, height: size.height).clipped()
+        // A Pencil shortcut can open the palette mid-drag. Keep the paper
+        // point, but give the foreground panel and its dismissal tap priority.
+        .opacity(showsActions ? 1 : 0)
+        .allowsHitTesting(showsActions)
         .onReceive(board.viewportChanges) { viewport = board.visible }
         .onChange(of: size) { _, _ in viewport = board.visible }
     }
