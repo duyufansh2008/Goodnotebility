@@ -224,6 +224,7 @@ struct DocumentReader: View {
             .accessibilityAddTraits(bookmarked ? .isSelected : [])
             Button { block.page = max(0, visiblePages.lowerBound - (paired ? 2 : 1)) } label: { Label("上一页", systemImage: "chevron.left") }
                 .disabled(visiblePages.lowerBound == 0)
+                .accessibilityIdentifier("reader-page-previous")
             Slider(value: Binding(get: { Double(block.page) }, set: { block.page = Int($0) }),
                    in: 0...Double(count - 1), step: 1)
                 .accessibilityLabel(Text("页码", tableName: "Documents"))
@@ -235,6 +236,7 @@ struct DocumentReader: View {
                 .accessibilityHidden(visiblePages.count == 1)
             Button { block.page = min(count - 1, visiblePages.upperBound) } label: { Label("下一页", systemImage: "chevron.right") }
                 .disabled(visiblePages.upperBound >= count)
+                .accessibilityIdentifier("reader-page-next")
         }
         .labelStyle(.iconOnly).padding(.horizontal, 20).frame(height: 54)
         .frame(maxWidth: 640)
