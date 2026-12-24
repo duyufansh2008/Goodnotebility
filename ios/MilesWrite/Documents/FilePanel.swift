@@ -24,7 +24,7 @@ enum FilePanelLayout {
 
 extension WritingDesk {
     private func notebookPDFPageCount(_ pages: NotePages) -> Int {
-        let live = pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks)
+        let live = pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks, blockIndex: board.blockIndex)
         guard let original = board.focus?.original else { return live }
         // Avoid merging the entire focused drawing just to label a menu.
         guard live > pages.sheets.count ||

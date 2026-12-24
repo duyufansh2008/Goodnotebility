@@ -103,11 +103,18 @@ struct NotePages: Codable, Equatable {
 
     // Count the extra sheet only when the same buckets used by the
     // renderer contain content. Avoid enumerating normal in-bounds ink.
-    func pdfPageCount(drawing: PKDrawing, blocks: [BoardBlock]) -> Int {
+    func pdfPageCount(drawing: PKDrawing, blocks: [BoardBlock], blockIndex: CanvasSpatialIndex? = nil) -> Int {
         let saved = sheets.count
         guard count > saved else { return saved }
-        if blocks.contains(where: { index($0.frame.midY) == saved }) { return count }
-        guard !drawing.bounds.isNull, index(drawing.bounds.maxY) == saved else { return saved }
+        // The mounted editor already has a spatial index for large boards.
+        // A detached export always evaluates its own immutable snapshot.
+        if let blockIndex {
+            if blockIndex.candidates(in: frame(saved)).contains(where: { index(blocks[$0].frame.midY) == saved }) {
+                return count
+            }
+        } else if blocks.contains(where: { index($0.frame.midY) == saved }) { return count }
+        let bounds = drawing.bounds
+        guard !bounds.isNull, index(bounds.maxY) == saved else { return saved }
         return drawing.strokes.contains(where: { inkSheet($0) == saved }) ? count : saved
     }
 

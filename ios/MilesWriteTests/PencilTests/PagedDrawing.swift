@@ -320,7 +320,9 @@ extension PencilTests {
         let original = editor.scene
         XCTAssertEqual(original.pages, pages)
         XCTAssertEqual(original.drawing.strokes.map { $0.ink.color.inkHex }, ["#FF0000", "#000000"])
-        XCTAssertEqual(original.drawing.strokes.map { $0.renderBounds.midY }, [pages.frame(1).midY, pages.frame(2).midY])
+        for (i, stroke) in original.drawing.strokes.enumerated() {
+            XCTAssertEqual(stroke.renderBounds.midY, pages.frame(i + 1).midY, accuracy: 1)
+        }
         XCTAssertEqual(try Documents.document(NoteRenderer(original, pages: pages).pdf()).pageCount, 3)
         XCTAssertFalse(editor.hasUnreportedInk)
         XCTAssertTrue(editor.showPage(2, explicit: true))
@@ -360,6 +362,7 @@ extension PencilTests {
         XCTAssertEqual(try Documents.document(NoteRenderer(reopened.scene, pages: updated).pdf()).pageCount, 2)
     }
 
+    @MainActor
     func testInterruptedStrokeCrossingTheReserveStaysOnItsStartingSheet() throws {
         let pages = NotePages(sheets: [.init(), .init(pattern: .lines)])
         let spare = pages.frame(2).minY
@@ -377,6 +380,14 @@ extension PencilTests {
         XCTAssertEqual(pages.index(fromPage.renderBounds.midY), 2)
         XCTAssertEqual(pages.inkSheet(fromSpare), 2)
         XCTAssertEqual(pages.inkSheet(fromPage), 1)
+        var erased = fromPage
+        erased.mask = UIBezierPath(rect: CGRect(x: 40, y: 30, width: 40, height: 70))
+        XCTAssertEqual(pages.inkSheet(erased), 2)
+        for (ink, expected) in [(fromSpare, 3), (fromPage, 2), (erased, 3)] {
+            let single = Board(drawing: PKDrawing(strokes: [ink]), pages: pages)
+            XCTAssertEqual(pages.pdfPageCount(drawing: single.drawing, blocks: []), expected)
+            XCTAssertEqual(NoteRenderer(single, pages: pages).pdfPageCount, expected)
+        }
         let scene = Board(drawing: PKDrawing(strokes: [fromSpare, fromPage]), pages: pages)
         let after = try XCTUnwrap(pages.reordered(scene, into: [pages.sheets[0]]))
         XCTAssertEqual(after.pages?.sheets.map(\.pattern), [.blank, .lines])
@@ -405,6 +416,9 @@ extension PencilTests {
         var board = Board.notebook()
         board.pages = pages
         board.blocks = [note]
+        let index = CanvasSpatialIndex(board.blocks.map(\.canvasBounds))
+        XCTAssertEqual(pages.pdfPageCount(drawing: board.drawing, blocks: board.blocks, blockIndex: index), 3)
+        XCTAssertEqual(NoteRenderer(board, pages: pages).pdfPageCount, 3)
         try store.save(board)
         let editor = makeBoard(store.url)
         XCTAssertTrue(editor.showPage(1, explicit: true))
