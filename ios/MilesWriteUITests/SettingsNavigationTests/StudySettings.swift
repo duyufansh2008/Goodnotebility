@@ -52,7 +52,12 @@ extension SettingsNavigationTests {
         tap("settings-page-pencil.tip")
         XCTAssertTrue(finger.becomesHittable(within: 8))
         let initial = try XCTUnwrap(finger.value as? String)
+        // During rotation the old portrait switch is still hittable. Wait for
+        // the window itself to reach its new bounds before testing the columns.
+        let size = window.frame.size
+        let landscape = CGSize(width: max(size.width, size.height), height: min(size.width, size.height))
         device.orientation = .landscapeLeft
+        XCTAssertTrue(window.wait(for: \.frame.size, toEqual: landscape, timeout: 8))
         XCTAssertTrue(finger.becomesHittable(within: 8))
         XCTAssertGreaterThan(window.frame.width, window.frame.height)
         XCTAssertTrue(writing.isSelected)
