@@ -147,7 +147,11 @@ struct WritingDesk: View {
                     recordingDraftDeparture = nil
                     abandonQuestionPlayback()
                     cancelNotebookPDFExport()
-                    board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()
+                    board.finishCanvasText()
+                    board.voice.sceneBecameInactive(ownsNotebook: openingOwner() != nil && !showLibrary &&
+                        board.ready && !board.openingReadOnly && library.workspace == account.intendedWorkspaceKey)
+                    board.inkAssist.cancel()
+                    board.saveForInactivity()
                 }
                 if next == .background, !account.workspaceLocked, access.ready { OfflineMaintenance.schedule(library.workspace) }
             }

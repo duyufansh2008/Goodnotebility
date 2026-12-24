@@ -4,10 +4,10 @@
 <dict>
     <key>GoodnotebilitySourceRevision</key><string>$(GOODNOTEBILITY_SOURCE_SHA)</string>
     <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>bar.miles.MilesWrite.index</string></array>
-    <key>UIBackgroundModes</key><array><string>processing</string></array>
+    <key>UIBackgroundModes</key><array><string>processing</string><string>audio</string></array>
     <key>CoreSpotlightContinuation</key><true/>
     <key>NSUserActivityTypes</key><array><string>bar.miles.MilesWrite.continue</string></array>
-    <key>NSMicrophoneUsageDescription</key><string>在画板录音或使用助教语音输入。语音输入在本机转写，确认发送后才会将问题文字发给助教。</string>
+    <key>NSMicrophoneUsageDescription</key><string>用于笔记录音或助教语音输入。仅当你为本次录音开启后台录音，锁屏或切换应用时才会继续录音。语音输入在本机转写，确认发送后才会将问题文字发给助教。</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UIApplicationSceneManifest</key>
     <dict><key>UIApplicationSupportsMultipleScenes</key><true/></dict>

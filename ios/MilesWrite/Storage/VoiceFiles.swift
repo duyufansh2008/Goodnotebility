@@ -30,6 +30,10 @@ struct VoicePreferences: View {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 12) {
                         LiveRecordingCommands(voice: voice, take: take, paused: voice.paused)
+                        Button {
+                            voice.perform(.finish, for: take)
+                        } label: { Text("结束录音", tableName: "Recording") }
+                        .accessibilityIdentifier("capture-stop")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .buttonStyle(.borderless)
@@ -37,6 +41,9 @@ struct VoicePreferences: View {
                     if voice.paused { Text("已暂停") } else { Text("正在录音") }
                 }
             }
+            Text("离开应用时默认暂停。开始录音后，可长按工具栏的停止按钮，选择锁屏或切换应用时继续录音。暂停、中断或结束后需重新开启。", tableName: "Recording")
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if !interrupted.isEmpty {
                 DisclosureGroup("中断的原始录音") {
                     Text(String(localized: "这些片段可能无法播放，可导出原文件尝试恢复。", table: "Recording")).font(.footnote).foregroundStyle(.secondary)

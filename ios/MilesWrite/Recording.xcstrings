@@ -1,6 +1,91 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "本次已开启后台录音": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background recording is on for this recording"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次已開啟背景錄音"
+          }
+        }
+      }
+    },
+    "正在录音，本次已开启后台录音": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording. Background recording is on for this recording."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在錄音，本次已開啟背景錄音"
+          }
+        }
+      }
+    },
+    "关闭本次后台录音": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off background recording for this recording"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉本次背景錄音"
+          }
+        }
+      }
+    },
+    "锁屏或切换应用时继续本次录音": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep recording when I lock the screen or switch apps"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鎖定螢幕或切換 App 時繼續本次錄音"
+          }
+        }
+      }
+    },
+    "离开应用时默认暂停。开始录音后，可长按工具栏的停止按钮，选择锁屏或切换应用时继续录音。暂停、中断或结束后需重新开启。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording pauses by default when you leave the app. While recording, press and hold Stop on the toolbar to keep recording when you lock the screen or switch apps. Turn this on again after each pause, interruption or new recording."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "離開 App 時預設暫停。開始錄音後，可長按工具列的停止按鈕，選擇鎖定螢幕或切換 App 時繼續錄音。暫停、中斷或結束後需重新開啟。"
+          }
+        }
+      }
+    },
     "普通话": {
       "extractionState": "manual",
       "localizations": {

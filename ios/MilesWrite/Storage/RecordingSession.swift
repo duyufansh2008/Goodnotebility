@@ -274,6 +274,7 @@ final class RecordingSession: ObservableObject {
     }
     @Published var paused = false
     @Published var interruptedTake: String?
+    @Published private(set) var backgroundTake: String?
     @Published var playing = false
     private let clock = RecordingClock()
     private(set) var elapsed: Double {
@@ -750,17 +751,39 @@ final class RecordingSession: ObservableObject {
         preparing = false
     }
 
+    // Consent belongs to the current uninterrupted take, never to the
+    // account, playback, dictation, or a new recording after reopening.
+    var permitsBackgroundCapture: Bool {
+        guard let take = activeTakeForControls else { return false }
+        return backgroundTake == take && !paused && interruptedTake == nil
+    }
+
+    func setBackgroundCapture(_ enabled: Bool, for take: String) {
+        guard activeTakeForControls == take else { return }
+        guard enabled else { backgroundTake = nil; return }
+        guard !paused, interruptedTake == nil, UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        backgroundTake = take
+    }
+
+    func sceneBecameInactive(ownsNotebook: Bool) {
+        guard ownsNotebook, permitsBackgroundCapture else { interrupt(); return }
+        cancelQuestionPlayback()
+        pause() // Playback must stop even when microphone capture can continue.
+    }
+
     func togglePause() {
         guard let audio else { return }
         do {
             if paused { try AVAudioSession.sharedInstance().setActive(true); try audio.resume(); captureStarted = Date() }
-            else { audio.pause(); try? checkpoint() }
+            else { backgroundTake = nil; audio.pause(); try? checkpoint() }
             paused.toggle()
             interruptedTake = nil
         } catch { self.error = RecordingFailure.message(error) }
     }
 
     func interrupt() {
+        backgroundTake = nil
         cancelQuestionPlayback()
         if let take = activeTakeForControls, !paused {
             togglePause()
@@ -786,6 +809,7 @@ final class RecordingSession: ObservableObject {
             self.audio = nil
             deactivate()
         }
+        backgroundTake = nil
         capturing = false; paused = false; interruptedTake = nil
         board?.showRecordingDraft(nil)
         do {

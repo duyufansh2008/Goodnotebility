@@ -52,6 +52,10 @@ struct RecordingBlock: View {
                     HStack {
                         Image(systemName: "record.circle.fill").foregroundStyle(.red)
                         Text(voice.paused ? String(localized: "已暂停") : String(localized: "正在录音")).fontWeight(.medium)
+                        if voice.permitsBackgroundCapture {
+                            Image(systemName: "lock.fill")
+                                .accessibilityLabel(Text("本次已开启后台录音", tableName: "Recording"))
+                        }
                         Spacer()
                         if !voice.marks.isEmpty {
                             Label(String(voice.marks.count), systemImage: "bookmark.fill")
@@ -517,7 +521,7 @@ struct VoiceShare: UIViewControllerRepresentable {
 /// per-take guard. No global shortcuts intercept typing or Pencil input.
 @MainActor
 struct LiveRecordingCommands: View {
-    let voice: RecordingSession
+    @ObservedObject var voice: RecordingSession
     let take: String
     let paused: Bool
 
@@ -528,6 +532,16 @@ struct LiveRecordingCommands: View {
         } else {
             Button("暂停录音", systemImage: "pause.fill") { voice.perform(.pause, for: take) }
                 .accessibilityIdentifier("capture-pause")
+            let enabled = voice.permitsBackgroundCapture
+            Button {
+                voice.setBackgroundCapture(!enabled, for: take)
+            } label: {
+                Label {
+                    if enabled { Text("关闭本次后台录音", tableName: "Recording") }
+                    else { Text("锁屏或切换应用时继续本次录音", tableName: "Recording") }
+                } icon: { Image(systemName: enabled ? "lock.open" : "lock") }
+            }
+            .accessibilityIdentifier("capture-background")
         }
         Button("标记重点", systemImage: "bookmark") { voice.perform(.mark, for: take) }
             .accessibilityIdentifier("capture-mark")
@@ -552,6 +566,13 @@ struct RecordButton: View {
             Group {
                 if voice.capturing {
                     Image(systemName: "stop.circle.fill").font(.system(size: 24, weight: .medium)).foregroundStyle(.red)
+                        .overlay(alignment: .bottomTrailing) {
+                            if voice.permitsBackgroundCapture {
+                                Image(systemName: "lock.fill").font(.caption2.bold())
+                                    .padding(2).background(.regularMaterial, in: Circle())
+                                    .offset(x: 5, y: 5).accessibilityHidden(true)
+                            }
+                        }
                 } else if voice.preparing {
                     if reduceMotion {
                         Image(systemName: "hourglass")
@@ -565,7 +586,8 @@ struct RecordButton: View {
         .accessibilityIdentifier("record-audio")
         .accessibilityLabel(buttonLabel)
         .accessibilityValue(take == nil ? Text(verbatim: "") :
-                            (paused ? Text("已暂停") : Text("正在录音")))
+                            (paused ? Text("已暂停") : voice.permitsBackgroundCapture
+                                ? Text("正在录音，本次已开启后台录音", tableName: "Recording") : Text("正在录音")))
         .accessibilityActions {
             if let take { LiveRecordingCommands(voice: voice, take: take, paused: paused) }
         }

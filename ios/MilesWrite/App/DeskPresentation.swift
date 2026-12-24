@@ -47,6 +47,7 @@ extension WritingDesk {
                 expirePDFPageInsertion(nonce)
             }
             .onChange(of: account.generation) { _, _ in
+                if board.voice.permitsBackgroundCapture { board.voice.interrupt() }
                 abandonQuestionPlayback()
                 cancelTransientWork()
                 board.cancelOpeningWindow()
@@ -71,6 +72,7 @@ extension WritingDesk {
             .onChange(of: library.workspaceIsReadable) { _, readable in
                 closeUnownedReader()
                 if !readable {
+                    if board.voice.permitsBackgroundCapture { board.voice.interrupt() }
                     abandonQuestionPlayback()
                     questionUI.cancelPending()
                     cancelNotebookPDFExport()
