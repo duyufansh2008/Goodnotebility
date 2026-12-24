@@ -20,6 +20,15 @@ extension WritingTests {
         app.launch()
         device.orientation = .landscapeLeft
 
+        func capturePageEntry(_ state: String) {
+            guard ProcessInfo.processInfo.environment["MW_CAPTURE_DESK"] == "1" else { return }
+            let image = XCTAttachment(data: app.windows.firstMatch.screenshot().pngRepresentation,
+                                      uniformTypeIdentifier: "public.png")
+            image.name = "SyntheticPageJump-" + state
+            image.lifetime = .keepAlways
+            add(image)
+        }
+
         func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
             XCTAssertTrue(control.becomesHittable(within: 10), file: file, line: line)
             XCTAssertTrue(control.isEnabled, file: file, line: line)
@@ -52,11 +61,13 @@ extension WritingTests {
         XCTAssertFalse(go.isEnabled)
         XCTAssertFalse(reserve.isSelected)
 
+        capturePageEntry("ready")
         enter("3")
         tap(go)
         XCTAssertTrue(error.appears(within: 8))
         XCTAssertEqual(error.label, "请输入 1 到 2 之间的页码。")
         XCTAssertTrue(field.hasValue("3", within: 5))
+        capturePageEntry("invalid")
         XCTAssertFalse(reserve.isSelected)
         tap(clear)
         XCTAssertTrue(error.waitForNonExistence(timeout: 5))
