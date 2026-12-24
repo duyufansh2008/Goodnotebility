@@ -218,6 +218,50 @@ extension BoardTests {
     }
 
     @MainActor
+    func testDepartureAndRetryRejectAnExternalInkAndPageTailOnTheSameCheckpoint() throws {
+        let key = CanvasController.lightweightReadingPositionKey
+        let original = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.set(original, forKey: key) }
+
+        let pdf = journalPDF()
+        let base = try store.save(Board(drawing: sample(), center: pdf.focusCenter, blocks: [pdf]))
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        board.setZoom(1.5)
+        board.saveBeforeNotebookDeparture()
+        XCTAssertEqual(board.status, .saved)
+        let local = try store.journalFiles()
+        XCTAssertNotNil(local.suffix)
+        let priorChanges = board.durableChanges.count
+
+        // Simulate a second editor updating only the journal between exits.
+        let suffix = BoardStore.InkSuffix(sample().strokes, readingPages: [pdf.id: 1])
+        let external = try store.saveInkSuffix(suffix, zoom: 1.75, center: pdf.focusCenter,
+                                               base: base, expected: local)
+        XCTAssertEqual(external.files.base, local.base)
+        XCTAssertNotEqual(external.files.suffix, local.suffix)
+        board.setZoom(2)
+        // The initial lightweight write and the subsequent full retry must
+        // both compare the tail receipt, even though the base is unchanged.
+        for _ in 0..<2 {
+            board.saveBeforeNotebookDeparture()
+            XCTAssertEqual(board.status, .failed)
+            XCTAssertEqual(board.saveFailure, .conflict)
+            XCTAssertEqual(board.durableChanges.count, priorChanges)
+            XCTAssertEqual(board.canvas.zoomScale, 2)
+            XCTAssertEqual(board.blocks.first?.page, 0)
+            XCTAssertEqual(board.drawing.strokes.count, 1)
+            XCTAssertEqual(try store.journalFiles(), external.files)
+            let recovered = try store.load()
+            XCTAssertEqual(recovered.zoom, 1.75)
+            XCTAssertEqual(recovered.blocks.first?.page, 1)
+            XCTAssertEqual(recovered.blocks.first?.data, pdf.data)
+            XCTAssertEqual(recovered.drawing.strokes.count, 2)
+        }
+    }
+
+    @MainActor
     func testDepartureCompactsInFlightSaveAndPendingInkThenPreservesUndoAndRedo() async throws {
         let key = CanvasController.lightweightReadingPositionKey
         let original = UserDefaults.standard.object(forKey: key)
