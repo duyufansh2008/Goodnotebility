@@ -161,23 +161,16 @@ enum RecordingFailure: Equatable {
     case space, access, conflict, other
 
     init(_ error: Error) {
-        if error is BoardStore.SaveConflict { self = .conflict; return }
-        var value = error as NSError
-        for _ in 0..<4 {
-            if value.domain == NSCocoaErrorDomain {
-                switch CocoaError.Code(rawValue: value.code) {
-                case .fileWriteOutOfSpace: self = .space; return
-                case .fileWriteNoPermission, .fileWriteVolumeReadOnly: self = .access; return
-                default: break
-                }
-            } else if value.domain == NSPOSIXErrorDomain {
-                if value.code == Int(ENOSPC) { self = .space; return }
-                if [Int(EACCES), Int(EPERM), Int(EROFS)].contains(value.code) { self = .access; return }
-            }
-            guard let next = value.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
-            value = next
+        self.init(CanvasController.SaveFailure(error))
+    }
+
+    init(_ failure: CanvasController.SaveFailure) {
+        switch failure {
+        case .space: self = .space
+        case .access: self = .access
+        case .conflict: self = .conflict
+        case .other: self = .other
         }
-        self = .other
     }
 
     var guidance: String {

@@ -144,6 +144,7 @@ struct WritingDesk: View {
                     if account.usesApple { Task { await account.validateAppleCredential() } }
                 } else {
                     liveNavigation = nil
+                    recordingDraftDeparture = nil
                     abandonQuestionPlayback()
                     cancelNotebookPDFExport()
                     board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()

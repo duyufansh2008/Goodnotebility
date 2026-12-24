@@ -113,8 +113,9 @@ final class Library: ObservableObject {
     var workspaceIsReadable: Bool { !locked }
 
     func noteRecordingDraft(take: String, failure: String, book: Notebook) {
-        guard !take.isEmpty, book.directory == directory else { return }
-        let message = String(format: String(localized: "录音草稿仍保留在「%@」。%@ 重新打开该笔记即可恢复。", table: "Recording"),
+        guard !locked, !take.isEmpty, book.directory == directory,
+              books.contains(where: { $0.id == book.id && $0.filename == book.filename && !$0.archived }) else { return }
+        let message = String(format: String(localized: "录音草稿仍保留在「%@」。%@", table: "Recording"),
                              book.name, failure)
         let notice = RecordingDraftNotice(take: take, book: book.id, workspace: workspace, message: message)
         if recordingDraftNotice != notice { recordingDraftNotice = notice }

@@ -57,6 +57,7 @@ extension MilesWriteApp {
                 }
             }
             .onChange(of: account.generation) { _, _ in
+                library.recordingDraftNotice = nil
                 NotebookWindowWorkset.shared.reset()
                 NotebookChangeSet.Ledger.shared.reset()
                 iCloudBackup.bind(library, account: account)

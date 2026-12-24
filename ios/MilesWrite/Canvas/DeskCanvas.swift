@@ -47,20 +47,25 @@ extension WritingDesk {
         .onChange(of: showLibrary) { _, showing in
             if showing {
                 board.voice.leave()
-                if let failure = board.voice.pendingDraftFailure {
-                    library.noteRecordingDraft(take: failure.take, message: failure.message, book: book)
+                if !account.workspaceLocked, let failure = board.voice.pendingDraftFailure {
+                    library.noteRecordingDraft(take: failure.take, failure: failure.message, book: book)
                     board.voice.error = ""
                 }
             }
-            else { board.voice.recover() }
+            else {
+                if library.recordingDraftNotice?.book == book.id { library.recordingDraftNotice = nil }
+                board.voice.recover()
+            }
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
         .onDisappear {
             liveNavigation = nil
+            recordingDraftDeparture = nil
             board.finishCanvasText()
             board.voice.leave()
-            if let failure = board.voice.pendingDraftFailure {
-                library.noteRecordingDraft(take: failure.take, message: failure.message, book: book)
+            if !account.workspaceLocked, showLibrary || library.current.id != book.id,
+               let failure = board.voice.pendingDraftFailure {
+                library.noteRecordingDraft(take: failure.take, failure: failure.message, book: book)
             }
             cancelFileBackup()
             cancelNotebookPDFExport()

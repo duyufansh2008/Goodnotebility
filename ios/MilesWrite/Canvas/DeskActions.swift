@@ -2,16 +2,11 @@ import SwiftUI
 import PencilKit
 import PDFKit
 
-struct RecordingDraftDeparture: Identifiable {
-    let id: String
+struct RecordingDraftDeparture {
+    let source: RecordingNotebookLeaveIntent
+    let destination: Notebook?
+    let failure: RecordingSession.CommitFailure
     let message: String
-    let leave: @MainActor () -> Void
-
-    init(id: String, message: String, leave: @escaping @MainActor () -> Void) {
-        self.id = id
-        self.message = message
-        self.leave = leave
-    }
 }
 
 struct RecordingNotebookLeaveIntent: Equatable {
@@ -35,8 +30,7 @@ extension WritingDesk {
         do { try action() } catch { board.issue = error.localizedDescription }
     }
 
-    func saveCurrentBeforeNotebookDeparture(to destination: Notebook? = nil, closeMenus: () -> Void = {},
-                                            explicitLeave: (@MainActor () -> Void)? = nil) -> Bool {
+    func saveCurrentBeforeNotebookDeparture(to destination: Notebook? = nil, closeMenus: () -> Void = {}) -> Bool {
         let ordinary = !book.store.practiceLayout
         let take = ordinary ? board.voice.activeTakeForControls : nil
         let intent = take.flatMap { recordingLeaveIntent(for: $0, to: destination) }
@@ -45,7 +39,8 @@ extension WritingDesk {
         let saved = saveCurrent(beforeFinishingRecording: {
             guard ordinary else { return true }
             guard let take else { return !board.voice.capturing }
-            guard let intent, let current = recordingLeaveIntent(for: take, to: destination) else { return false }
+            guard board.voice.activeTakeForControls == take, let intent,
+                  let current = recordingLeaveIntent(for: take, to: destination) else { return false }
             // Finalization appends only to a block in the live view, not one hidden by Focus.
             let hasVisibleAppendTarget = !board.voice.isCapturing(take) && board.blocks.contains {
                 $0.kind == .recording && $0.recording != nil && board.voice.isCapturing($0.id)
@@ -60,30 +55,43 @@ extension WritingDesk {
                     String(localized: "画板对象已满，录音尚未结束。请先腾出一个对象位置，或在工具栏点「结束录音」，再决定是否离开。", table: "Recording")
                 return false
             }
-        })
+        }, checkDraftOnDeparture: ordinary)
         guard saved else { return false }
         guard ordinary, let failure = board.voice.pendingDraftFailure else { return true }
-        // The notebook body is saved, but the just-stopped take and its draft
-        // were not written. Stay here until the user chooses to leave.
-        if let explicitLeave {
-            let message = String(format: String(localized: "录音草稿仍保留在「%@」。%@ 可以留在本笔记处理，或仍然离开；之后重新打开本笔记即可恢复草稿。", table: "Recording"),
-                                 book.name, failure.message)
-            // The departure prompt carries the failure message; suppress the
-            // recording panel's generic alert so only this choice is shown.
-            board.voice.error = ""
-            recordingDraftDeparture = RecordingDraftDeparture(id: failure.take, message: message) { [library, book, board] in
-                library.noteRecordingDraft(take: failure.take, message: failure.message, book: book)
-                board.voice.clearCommitFailure(failure.take)
-                explicitLeave()
-            }
-        } else {
-            board.issue = failure.message
-        }
+        guard let source = recordingLeaveIntent(for: failure.take, to: destination),
+              failure.book == book.id, take == nil || take == failure.take else { return false }
+        board.voice.error = ""
+        recordingDraftDeparture = .init(source: source, destination: destination, failure: failure,
+            message: String(format: String(localized: "录音草稿仍保留在「%@」。%@", table: "Recording"),
+                            book.name, failure.message))
         return false
     }
 
+    func confirmRecordingDeparture(_ request: RecordingDraftDeparture) {
+        guard !board.voice.capturing, !board.voice.preparing,
+              board.voice.pendingDraftFailure == request.failure,
+              request.source == recordingLeaveIntent(for: request.source.take, to: request.destination),
+              saveCurrent(), board.voice.pendingDraftFailure == request.failure else { return }
+        completeNotebookDeparture(to: request.destination, failure: request.failure)
+    }
+
+    func completeNotebookDeparture(to destination: Notebook?, failure: RecordingSession.CommitFailure? = nil) {
+        let departingTutor = tutorUI
+        perform {
+            if let destination { try library.open(destination) }
+            if let failure {
+                library.noteRecordingDraft(take: failure.take, failure: failure.message, book: book)
+                board.voice.clearCommitFailure(failure.take)
+            }
+            if let next = TutorPDFQuestion.DeskOwner.newVisit(succeeded: true, leavesDesk: true) {
+                departingTutor.pdfDeskVisit = next
+            }
+            if destination == nil { showLibrary = true }
+        }
+    }
+
     private func recordingLeaveIntent(for take: String, to destination: Notebook?) -> RecordingNotebookLeaveIntent? {
-        guard !take.isEmpty, board.voice.activeTakeForControls == take, activeRecordingScene,
+        guard !take.isEmpty, activeRecordingScene,
               let generation = inlineSheetOwnerGeneration, generation == account.generation,
               library.workspaceIsReadable, library.current.id == book.id,
               library.current.directory == book.directory, !library.current.archived else { return nil }
@@ -102,12 +110,14 @@ extension WritingDesk {
         saveCurrent(beforeFinishingRecording: { true })
     }
 
-    private func saveCurrent(beforeFinishingRecording: () -> Bool) -> Bool {
+    private func saveCurrent(beforeFinishingRecording: () -> Bool, checkDraftOnDeparture: Bool = false) -> Bool {
         guard !board.committingNotebookEdit else { return false }
         board.finishCanvasText()
         guard beforeFinishingRecording() else { return false }
         board.voice.cancelPendingStart()
-        board.voice.finish()
+        let finished = board.voice.finish()
+        guard finished || (checkDraftOnDeparture && board.status != .failed &&
+                           board.voice.pendingDraftFailure != nil) else { return false }
         guard board.ready else { return canLeaveDesk }
         guard !board.inkBusy else { return false }
         let prior = board.savedContentRevision

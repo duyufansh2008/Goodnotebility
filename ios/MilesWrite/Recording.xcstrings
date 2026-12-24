@@ -707,36 +707,87 @@
         }
       }
     },
-    "录音草稿仍保留在「%@」。%@ 重新打开该笔记即可恢复。": {
+    "部分录音未完成。原始片段已留在这本笔记中。长按录音按钮，打开「录音设置」中的「中断的原始录音」尝试导出。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The recording draft is still kept in “%@”. %@ Reopen that note to recover it."
+            "value": "The recording is incomplete. The original audio stays with this notebook. Touch and hold the recording button, then open Recording Settings and look for Interrupted audio files to try exporting the audio."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "錄音草稿仍保留在「%@」。%@ 重新開啟該筆記即可復原。"
+            "value": "部分錄音未完成。原始片段已留在這本筆記中。長按錄音按鈕，打開「錄音設定」中的「中斷的原始錄音」嘗試匯出。"
           }
         }
       }
     },
-    "录音草稿仍保留在「%@」。%@ 可以留在本笔记处理，或仍然离开；之后重新打开本笔记即可恢复草稿。": {
+    "录音已中断，当前已暂停": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The recording draft is still kept in “%@”. %@ You can stay in this note to resolve it, or leave anyway; reopen this note later to recover the draft."
+            "value": "Recording was interrupted and is now paused"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "錄音草稿仍保留在「%@」。%@ 可以留在本筆記處理，或仍然離開；之後重新開啟本筆記即可復原草稿。"
+            "value": "錄音已中斷，目前已暫停"
+          }
+        }
+      }
+    },
+    "保持暂停": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Paused"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持暫停"
+          }
+        }
+      }
+    },
+    "重新打开这本笔记，或点「开始录音」尝试恢复草稿。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen this notebook or tap Start Recording to try recovering the draft."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新打開這本筆記，或點「開始錄音」嘗試復原草稿。"
+          }
+        }
+      }
+    },
+    "录音草稿仍保留在「%@」。%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording draft stays with “%@”. %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄音草稿仍保留在「%@」。%@"
           }
         }
       }

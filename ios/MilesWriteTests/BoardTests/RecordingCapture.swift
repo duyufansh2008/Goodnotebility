@@ -259,23 +259,24 @@ extension BoardTests {
         XCTAssertTrue(other.voice.interruptedFiles.isEmpty)
     }
 
+    private func writeCaptureClip(to url: URL) throws {
+        let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000]
+        let writer = try AVAudioFile(forWriting: url, settings: settings)
+        let audio = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: 22050))
+        audio.frameLength = audio.frameCapacity
+        let samples = try XCTUnwrap(audio.floatChannelData)[0]
+        for n in 0..<Int(audio.frameLength) { samples[n] = 0.1 * sin(Float(n) * 0.0627) }
+        try writer.write(from: audio)
+    }
+
     @MainActor
     func testCompletedAudioRecoversOnceAcrossFailedSaveAndInterruptedCleanup() throws {
         let fm = FileManager.default
         let folder = store.url.appendingPathExtension("voice")
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appending(path: "00000.m4a")
-        func writeClip() throws {
-            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000]
-            let writer = try AVAudioFile(forWriting: url, settings: settings)
-            let audio = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: 22050))
-            audio.frameLength = audio.frameCapacity
-            let samples = try XCTUnwrap(audio.floatChannelData)[0]
-            for n in 0..<Int(audio.frameLength) { samples[n] = 0.1 * sin(Float(n) * 0.0627) }
-            try writer.write(from: audio)
-        }
-        try writeClip()
+        try writeCaptureClip(to: url)
         let clip = try XCTUnwrap(AudioCapture.clips(in: folder).first)
         XCTAssertGreaterThan(clip.duration, 0.2)
         let id = UUID().uuidString
@@ -356,16 +357,7 @@ extension BoardTests {
         let folder = store.url.appendingPathExtension("voice")
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appending(path: "00000.m4a")
-        do {
-            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000]
-            let writer = try AVAudioFile(forWriting: url, settings: settings)
-            let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: 22050))
-            pcm.frameLength = pcm.frameCapacity
-            let samples = try XCTUnwrap(pcm.floatChannelData)[0]
-            for i in 0..<Int(pcm.frameLength) { samples[i] = 0.1 * sin(Float(i) * 0.0627) }
-            try writer.write(from: pcm)
-        }
+        try writeCaptureClip(to: url)
         let clip = try XCTUnwrap(AudioCapture.clips(in: folder).first)
         try store.save(Board())
         let baseline = try store.journalFiles()
@@ -424,5 +416,108 @@ extension BoardTests {
         if !reopened.ready { reopened.restore() }
         reopened.voice.cancelTask()
         XCTAssertEqual(try store.load().blocks.compactMap { $0.recording?.take }, [id])
+    }
+
+    @MainActor
+    func testRejectedTakeBlocksDepartureEvenThoughTheOriginalBoardIsSaved() throws {
+        let fm = FileManager.default
+        let root = store.url.deletingLastPathComponent()
+        let other = BoardStore(url: root.appending(path: "other.mwpk"))
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try writeCaptureClip(to: root.appending(path: "sample.m4a"))
+        let clip = try XCTUnwrap(AudioCapture.clips(in: root).first)
+        // An append with one extra mark fails recording validation, not the board object limit.
+        let original = Recording(clips: [clip], marks: Array(repeating: 0, count: 10_000))
+        let block = BoardBlock(kind: .recording, recording: original)
+        let ink = sample()
+        try store.save(Board(drawing: ink, blocks: [block]), sharePDF: false)
+        try other.save(Board(), sharePDF: false)
+        let before = try store.journalFiles(), otherBefore = try other.journalFiles()
+        let editor = openBoard()
+        if !editor.ready { editor.restore() }
+        let voice = editor.voice
+        voice.error = "unrelated playback failure"
+        XCTAssertTrue(voice.finish())
+        try voice.stageCaptureForTesting(bytes: clip.audio, append: block.id)
+        let take = try XCTUnwrap(voice.activeTakeForControls)
+        XCTAssertNil(voice.pendingDraftFailure)
+        voice.mark()
+        XCTAssertFalse(voice.finish())
+        XCTAssertNil(voice.activeTakeForControls)
+        XCTAssertEqual(voice.pendingDraftFailure?.take, take)
+        XCTAssertTrue(voice.error.hasSuffix(RecordingError("录音数据需要检查").localizedDescription))
+        XCTAssertEqual(editor.status, .saved)
+        XCTAssertEqual(try store.journalFiles(), before)
+        XCTAssertEqual(try store.load().blocks.first?.recording, original)
+        let folder = store.url.appendingPathExtension("voice")
+        let draft = try PropertyListDecoder().decode(RecordingSession.Draft.self,
+            from: Data(contentsOf: folder.appending(path: "draft.plist")))
+        XCTAssertEqual(draft.id, take)
+        XCTAssertEqual(draft.append, block.id)
+        XCTAssertEqual(try AudioCapture.clips(in: folder), [clip])
+
+        var adjusted = block
+        adjusted.recording?.marks.removeLast()
+        editor.change(block.id, to: adjusted)
+        editor.save()
+        voice.recover()
+        voice.cancelTask()
+        voice.recover()
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        let saved = try store.load()
+        let note = try XCTUnwrap(saved.blocks.first?.recording)
+        XCTAssertEqual(saved.blocks.map(\.id), [block.id])
+        XCTAssertEqual(note.take, take)
+        XCTAssertEqual(note.clips, [clip, clip])
+        XCTAssertEqual(note.marks.count, 10_000)
+        XCTAssertEqual(note.marks.last, clip.duration)
+        XCTAssertEqual(saved.drawing.strokes.map(\.groupKey), ink.strokes.map(\.groupKey))
+        XCTAssertEqual(try other.journalFiles(), otherBefore)
+        XCTAssertTrue(try other.load().blocks.isEmpty)
+        XCTAssertFalse(fm.fileExists(atPath: other.url.appendingPathExtension("voice").path))
+
+        try voice.stageCaptureForTesting(bytes: clip.audio)
+        let next = try XCTUnwrap(voice.activeTakeForControls)
+        XCTAssertNil(voice.pendingDraftFailure)
+        voice.error = "unrelated transcription failure"
+        XCTAssertTrue(voice.finish())
+        voice.cancelTask()
+        XCTAssertNil(voice.pendingDraftFailure)
+        XCTAssertNotEqual(next, take)
+        XCTAssertEqual(try store.load().blocks.compactMap { $0.recording?.take }, [take, next])
+    }
+
+    @MainActor
+    func testRetryingBoardSaveCannotRetireAnotherTake() throws {
+        let fm = FileManager.default
+        let root = store.url.deletingLastPathComponent()
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try writeCaptureClip(to: root.appending(path: "sample.m4a"))
+        let bytes = try Data(contentsOf: root.appending(path: "sample.m4a"))
+        try store.save(Board(), sharePDF: false)
+        let full = OSAllocatedUnfairLock(initialState: true)
+        store.beforeWrite = { _ in
+            if full.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        let editor = openBoard()
+        if !editor.ready { editor.restore() }
+        try editor.voice.stageCaptureForTesting(bytes: bytes)
+        let take = try XCTUnwrap(editor.voice.activeTakeForControls)
+        XCTAssertFalse(editor.voice.finish())
+        editor.voice.cancelTask()
+        XCTAssertEqual(editor.voice.pendingDraftFailure?.take, take)
+        let folder = store.url.appendingPathExtension("voice")
+        let manifest = folder.appending(path: "draft.plist")
+        var replacement = try PropertyListDecoder().decode(RecordingSession.Draft.self, from: Data(contentsOf: manifest))
+        replacement.id = UUID().uuidString
+        let newer = try PropertyListEncoder().encode(replacement)
+        try newer.write(to: manifest, options: .atomic)
+        full.withLock { $0 = false }
+        editor.save()
+        editor.voice.reconcileCommitFailure()
+        XCTAssertNil(editor.voice.pendingDraftFailure)
+        XCTAssertEqual(try store.load().blocks.compactMap { $0.recording?.take }, [take])
+        XCTAssertEqual(try Data(contentsOf: manifest), newer)
+        XCTAssertEqual(try Data(contentsOf: folder.appending(path: "00000.m4a")), bytes)
     }
 }
