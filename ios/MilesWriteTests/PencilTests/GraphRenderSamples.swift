@@ -113,12 +113,13 @@ extension PencilTests {
         let remount = elapsed { second.display(revised, frameSize: size, dark: true) }
         let remounted = try XCTUnwrap(second.image)
 
-        try checkGraphPixels(XCTUnwrap(UIImage(data: png)), height: 800, edited: false, dark: false)
-        try checkGraphPixels(backing, height: 800, edited: false, dark: false)
-        try checkGraphPixels(changed, height: 800, edited: true, dark: false)
-        try checkGraphPixels(night, height: 800, edited: true, dark: true)
-        try checkGraphPixels(resized, height: 980, edited: true, dark: true)
-        try checkGraphPixels(remounted, height: 980, edited: true, dark: true)
+        let layered = source.layers.count > 1
+        try checkGraphPixels(XCTUnwrap(UIImage(data: png)), height: 800, edited: false, dark: false, layered: layered)
+        try checkGraphPixels(backing, height: 800, edited: false, dark: false, layered: layered)
+        try checkGraphPixels(changed, height: 800, edited: true, dark: false, layered: layered)
+        try checkGraphPixels(night, height: 800, edited: true, dark: true, layered: layered)
+        try checkGraphPixels(resized, height: 980, edited: true, dark: true, layered: layered)
+        try checkGraphPixels(remounted, height: 980, edited: true, dark: true, layered: layered)
         return GraphRenderSample(iteration: iteration, layers: source.layers.count, pngBytes: png.count, repeats: repeats,
                                  thermal: process.thermalState.rawValue, lowPower: process.isLowPowerModeEnabled,
                                  makeBlockMS: makeBlock, firstDisplayMS: first,
@@ -130,22 +131,27 @@ extension PencilTests {
     // This fixture spans 14 graph units at 1400 pixels. At x = 4.5 only
     // the blue horizontal line can hit y = ±1. Its old position must clear.
     @MainActor
-    private func checkGraphPixels(_ image: UIImage, height: Int, edited: Bool, dark: Bool) throws {
+    private func checkGraphPixels(_ image: UIImage, height: Int, edited: Bool, dark: Bool, layered: Bool) throws {
         let raster = try XCTUnwrap(image.cgImage)
         XCTAssertEqual(raster.width, 1400)
         XCTAssertEqual(raster.height, height)
         let pixel = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
-        for offset in [-100, 100] {
-            let crop = CGRect(x: 1150, y: height / 2 + offset, width: 1, height: 1)
+        pixel.setBlendMode(.copy)
+        for (x, offset) in [(1150, -100), (1150, 100), (950, -250)] {
+            let crop = CGRect(x: x, y: height / 2 + offset, width: 1, height: 1)
             let dot = try XCTUnwrap(raster.cropping(to: crop))
             pixel.draw(dot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             let data = try XCTUnwrap(pixel.data)
             let red = Int(data.load(as: UInt8.self))
             let blue = Int(data.load(fromByteOffset: 2, as: UInt8.self))
             XCTAssertEqual(data.load(fromByteOffset: 3, as: UInt8.self), 255)
-            if offset == (edited ? 100 : -100) {
+            if x == 950 {
+                // Only the layered graph draws y = x through (2.5, 2.5).
+                if layered { XCTAssertTrue(dark ? red > 165 : red < 90) }
+                else { XCTAssertTrue(dark ? red < 60 : red > 225) }
+            } else if offset == (edited ? 100 : -100) {
                 XCTAssertGreaterThan(blue - red, 60)
             } else {
                 XCTAssertLessThan(abs(blue - red), 10)
