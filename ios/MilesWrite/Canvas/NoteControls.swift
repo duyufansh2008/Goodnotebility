@@ -193,7 +193,6 @@ private struct PageNumberEntry: View {
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .disabled(text.isEmpty)
-                    .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("note-jump-go")
                 }
             }
@@ -223,6 +222,15 @@ private struct PageNumberEntry: View {
             .submitLabel(.go)
             .focused($editing)
             .onSubmit { submit() }
+            // A hardware Return targets the focused field. Leave shortcuts
+            // with modifiers and keys outside this field to the system.
+            .onKeyPress(.return, phases: .down) { key in
+                guard editing, !text.isEmpty,
+                      key.modifiers.intersection([.command, .control, .option, .shift]).isEmpty
+                else { return .ignored }
+                submit()
+                return .handled
+            }
             .font(.body.monospacedDigit())
             .frame(minHeight: 44)
             .padding(.leading, 12)
@@ -257,7 +265,7 @@ private struct PageNumberEntry: View {
         case .page(let index):
             error = nil
             let accepted = board.ready && !board.isFocused && board.showPage(index, explicit: true)
-            // The field and the default action share a destination. Consume a
+            // The field and its button share a destination. Consume a
             // successful jump once, but still allow a refused action to retry.
             if accepted { self.source = nil }
             complete(accepted)
