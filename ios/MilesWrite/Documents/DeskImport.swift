@@ -14,7 +14,6 @@ final class DeskImportState {
     var offer: (id: String, selection: DeskFileImportSelection)?
     var pages: DeskPDFPageInsertion?
     var dismissing = false
-    var point: CGPoint?
     @ObservationIgnored var mediaTask: Task<Void, Never>?
     @ObservationIgnored var provider: Progress?
     @ObservationIgnored var externalTask: Task<Void, Never>?
@@ -264,7 +263,7 @@ extension WritingDesk {
         imports.offer = nil
         if imports.pages?.candidate.block.id == id { imports.pages = nil }
         if imports.choice?.block.id == id { imports.choice = nil }
-        if staged?.id == id { staged = nil; imports.point = nil }
+        if staged?.id == id { staged = nil }
     }
 
     private func currentPDFImportOffer(_ id: String) -> DeskFileImportSelection? {
@@ -284,7 +283,6 @@ extension WritingDesk {
     func placeWholeHandout(_ item: BoardBlock) {
         guard board.ready, currentPDFImportOffer(item.id) != nil else { return }
         imports.choice = nil
-        imports.point = nil
         staged = item
     }
 

@@ -174,7 +174,6 @@ struct WritingDesk: View {
                 cancelTransientWork()
             }
             .onChange(of: book.name) { _, _ in bindSync() }
-            .onChange(of: staged?.id) { _, _ in imports.point = nil }
             .onChange(of: exportUI.progress.map { ownsNotebookPDFExport($0.ticket) }) { _, owns in
                 if owns == false, let export = exportUI.progress, !ownsNotebookPDFExport(export.ticket) {
                     cancelNotebookPDFExport()
@@ -199,6 +198,11 @@ struct WritingDesk: View {
             .onChange(of: board.canHandleQueuedOpen && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
                 if opened { finishOpen() }
             }
+            #if DEBUG && targetEnvironment(simulator)
+            .onChange(of: board.ready && !showLibrary && !editorBusy, initial: true) { _, ready in
+                if ready { stagePlacementFixtureIfRequested() }
+            }
+            #endif
             .onChange(of: acceptsQuestionPlayback ? destination?.questionPlayback?.id : nil, initial: true) { _, handoff in
                 if handoff != nil { finishOpen() }
             }
