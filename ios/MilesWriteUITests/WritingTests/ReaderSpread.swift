@@ -68,6 +68,7 @@ extension WritingTests {
             XCTAssertTrue(home.becomesHittable(within: 8))
             XCTAssertTrue(home.hasValue(book, within: 8))
             XCTAssertTrue(surface.appears(within: 8))
+            XCTAssertTrue(surface.becomesHittable(within: 8))
             XCTAssertTrue(fileTool.becomesHittable(within: 8))
         }
         func openHandout() {
