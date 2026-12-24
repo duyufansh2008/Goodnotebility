@@ -15,7 +15,7 @@ extension HomeTests {
         let question = "Circuit \(Int.random(in: 100000...999999)): A lamp and a resistor are connected in series. " +
             "How does the current through the lamp change when a second identical resistor is added in series?"
         let addButton = app.buttons["questions-add"].firstMatch
-        let card = app.buttons[question].firstMatch
+        let card = app.buttons.matching(NSPredicate(format: "label == %@", question)).firstMatch
         let window = app.windows.firstMatch
 
         func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
