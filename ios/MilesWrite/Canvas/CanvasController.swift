@@ -7,6 +7,13 @@ import PDFKit
 // its sibling text editor. Give the current editor exclusive keyboard focus.
 @MainActor private final class DeskInkCanvas: PKCanvasView {
     weak var textEditor: UITextView?
+    #if DEBUG && targetEnvironment(simulator)
+    var inkDiagnostic: (@MainActor () -> String)?
+    override var accessibilityLabel: String? {
+        get { inkDiagnostic?() ?? super.accessibilityLabel }
+        set { super.accessibilityLabel = newValue }
+    }
+    #endif
     override var canBecomeFirstResponder: Bool {
         textEditor == nil && super.canBecomeFirstResponder
     }
@@ -371,6 +378,18 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.accessibilityIdentifier = "writing-surface"
         canvas.isAccessibilityElement = true
         canvas.accessibilityLabel = String(localized: "书写画板", table: "Canvas")
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["MW_UI_INK_DIAGNOSTIC"] == "1" {
+            // Preserve the normal stroke-count value. Read both states without
+            // forcing a capture, updating history or touching the file.
+            nativeCanvas.inkDiagnostic = { [weak self] in
+                guard let self else { return "detached" }
+                return "native=\(canvas.drawing.strokes.count) observed=\(observedDrawing.strokes.count) " +
+                    "ready=\(ready) busy=\(inkBusy) tracking=\(trace.trackingInput) " +
+                    "gesture=\(canvas.drawingGestureRecognizer.state.rawValue) undo=\(history.canUndo)"
+            }
+        }
+        #endif
         canvas.overrideUserInterfaceStyle = .light
         canvas.backgroundColor = .clear
         background.onStyleChange = { [weak self] in self?.refreshAppearance() }
