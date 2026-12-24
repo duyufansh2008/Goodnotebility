@@ -3,8 +3,11 @@ import SwiftUI
 import PDFKit
 
 extension CanvasController {
-    func trackPDFPage() {
+    func trackPDFPage(interrupted: Bool = false) {
+        // A spread's gutter resolves to its left page. Don't replace the
+        // reader's explicit right-page selection during an interruption.
         guard let item = hit(boardCenter, reading: true), item.continuousPDF,
+              !interrupted || item.mode == "single",
               let index = blocks.firstIndex(where: { $0.id == item.id }), blocks[index].page != item.page else { return }
         setDocumentPage(item.page, at: index)
         if selected == item.id { positionObjects() }

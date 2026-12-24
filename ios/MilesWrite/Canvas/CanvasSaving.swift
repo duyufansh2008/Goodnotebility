@@ -170,6 +170,8 @@ extension CanvasController {
         let registration = intent.registration
         if !registration.viewportOnly && !registration.navigation { invalidateReturnHistory() }
         if !registration.viewportOnly {
+            // An explicit page selection or edit supersedes any interrupted drag.
+            viewport.cancelReadingScroll()
             autosave.pendingScope = autosave.pendingScope.adding(registration.scope)
             if registration.contentChange {
                 autosave.contentRevision &+= 1
@@ -421,7 +423,7 @@ extension CanvasController {
     func saveForInactivity() {
         guard ready, !committingNotebookEdit else { return }
         captureNativeChanges()
-        checkpointActivePinchBeforeLeaving()
+        checkpointViewportBeforeLeaving()
         guard status != .saved else { return }
         if autosave.backgroundSave == .invalid {
             autosave.backgroundSave = UIApplication.shared.beginBackgroundTask(withName: "Save notebook") {
@@ -477,7 +479,7 @@ extension CanvasController {
         guard ready, !committingNotebookEdit else { return }
         flushCanvasText()
         captureNativeChanges()
-        checkpointActivePinchBeforeLeaving()
+        checkpointViewportBeforeLeaving()
         guard status != .saved else { return }
         defer { endBackgroundSave() }
         // The shelf and notebook picker must observe a synchronous success
