@@ -225,6 +225,7 @@ private struct PageNumberEntry: View {
             .font(.body.monospacedDigit())
             .frame(minHeight: 44)
             .padding(.leading, 12)
+            .accessibilityLabel(Text("页码", tableName: "Documents"))
             .accessibilityIdentifier("note-jump-number")
             if !text.isEmpty {
                 Button {

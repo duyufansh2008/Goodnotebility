@@ -45,6 +45,7 @@ extension WritingTests {
             tap(field)
             field.typeText(value)
             XCTAssertTrue(field.hasValue(value, within: 6))
+            XCTAssertEqual(field.label, "页码")
             XCTAssertTrue(go.becomesEnabled(within: 6))
         }
 

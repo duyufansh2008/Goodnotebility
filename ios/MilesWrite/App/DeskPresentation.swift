@@ -39,6 +39,8 @@ extension WritingDesk {
     private var deskWithSheets: some View {
         let cover = questionUI.cover
         return deskWithOverlays
+            // The keyboard belongs to the page sheet. Keep the covered desk at its full height.
+            .ignoresSafeArea(.keyboard, edges: panel == .pages ? .bottom : [])
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .task(id: imports.pages?.selection.id) {
                 guard let nonce = imports.pages?.selection.id, let deadline = imports.pages?.expiresAt else { return }
