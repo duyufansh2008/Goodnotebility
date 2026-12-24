@@ -93,6 +93,8 @@ jobs:
     env:
       MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
       RECHECK_PART: ${{ matrix.part }}
+      TEST_RUNNER_MW_CAPTURE_DESK: ${{ inputs.suite == 'writing' && '1' || '0' }}
+      TEST_RUNNER_MW_CAPTURE_FILES: ${{ inputs.suite == 'settings' && '1' || '0' }}
       TEST_RUNNER_MW_CAPTURE_SHELF: ${{ (inputs.suite == 'home' || github.event.label.name == 'ios-recheck-home') && '1' || '0' }}
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
@@ -115,6 +117,22 @@ jobs:
           name: iPad-recheck-failure-${{ matrix.part }}-${{ github.run_attempt }}
           path: ${{ steps.tests.outputs.dir }}/
           retention-days: 7
+      - name: 仅导出横屏专项中指定的合成窗口
+        id: landscape
+        if: success() && github.event_name == 'workflow_dispatch' && (inputs.suite == 'writing' || inputs.suite == 'home' || inputs.suite == 'settings')
+        env:
+          RESULTS: ${{ steps.tests.outputs.dir }}
+        run: |
+          xcrun xcresulttool export attachments --path "$RESULTS/Test.xcresult" --output-path "$RESULTS/attachments"
+          python3 -B ios/ci/landscape_previews.py "$RESULTS" "$RECHECK_SUITE"
+      - name: 保留指定的合成窗口七天
+        if: success() && steps.landscape.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: iPad-landscape-${{ inputs.suite }}-${{ github.run_attempt }}
+          path: ${{ steps.tests.outputs.dir }}/landscape/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: 仅选取临时书架的两张预览
         id: shelf
         if: success() && env.RECHECK_SUITE == 'home'
@@ -126,7 +144,9 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request && ! -f ios/MilesWriteUITests/HomeTests/NarrowShelf.swift && ! -f ios/ci/shelf_previews.py ]]; then
             exit 0
           fi
-          xcrun xcresulttool export attachments --path "$RESULTS/Test.xcresult" --output-path "$RESULTS/attachments"
+          if [[ ! -d "$RESULTS/attachments" ]]; then
+            xcrun xcresulttool export attachments --path "$RESULTS/Test.xcresult" --output-path "$RESULTS/attachments"
+          fi
           python3 -B ios/ci/shelf_previews.py "$RESULTS"
           echo "captured=true" >> "$GITHUB_OUTPUT"
       - name: 保留窄窗口和大字体的合成样本

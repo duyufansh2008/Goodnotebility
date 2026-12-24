@@ -1,0 +1,56 @@
+"""Diagnostic branch only. Export allowlisted synthetic iPad windows, never the whole xcresult."""
+import json
+from pathlib import Path
+import re
+import sys
+
+CASES = {
+    "writing": {
+        "WritingTests/testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook":
+            ("SyntheticDesk", ["paper", "palette", "files", "pages"]),
+    },
+    "settings": {
+        "SettingsNavigationTests/testLandscapeSettingsReturnToTheSameNotebook":
+            ("SyntheticSettings", ["wide"]),
+    },
+    "home": {
+        "HomeTests/testLandscapeShelfOpensTheSelectedNotebookAndReturnsToItsCategory":
+            ("SyntheticShelf", ["landscape"]),
+        "HomeTests/testSearchOpensTheChosenNotebookAndRestoresBothTitleMatches":
+            ("SyntheticSearch", ["ready", "results"]),
+    },
+}
+
+
+def export(results, suite):
+    expected = {(test, prefix + "-" + stage) for test, (prefix, stages) in CASES[suite].items() for stage in stages}
+    source = results / "attachments"
+    dest = results / "landscape"
+    dest.mkdir()
+    for case in json.loads((source / "manifest.json").read_text()):
+        test = case.get("testIdentifier", "").removesuffix("()").removeprefix("MilesWriteUITests/")
+        if test not in CASES[suite]:
+            continue
+        prefix, stages = CASES[suite][test]
+        for entry in case["attachments"]:
+            title = entry.get("suggestedHumanReadableName") or entry.get("name") or ""
+            for stage in stages:
+                key = prefix + "-" + stage
+                if not re.fullmatch(re.escape(key) + r"(?:[_. -].*)?", title):
+                    continue
+                filename = entry["exportedFileName"]
+                path = source / filename
+                if (not filename or Path(filename).name != filename or path.is_symlink()
+                        or not path.is_file() or path.stat().st_size > 5 * 1024 * 1024):
+                    raise ValueError("Invalid attachment")
+                data = path.read_bytes()
+                if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    raise ValueError("Expected a PNG")
+                expected.remove((test, key))
+                (dest / (key + ".png")).write_bytes(data)
+    if expected:
+        raise ValueError(f"Missing synthetic captures: {sorted(expected)}")
+
+
+if __name__ == "__main__":
+    export(Path(sys.argv[1]), sys.argv[2])
