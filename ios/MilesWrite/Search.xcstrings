@@ -18,6 +18,23 @@
         }
       }
     },
+    "当前搜索范围内没有匹配结果": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matches in the current search scope"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前搜尋範圍內沒有相符結果"
+          }
+        }
+      }
+    },
     "手写识别未开启，未查找手写笔迹。": {
       "extractionState": "manual",
       "localizations": {
