@@ -40,14 +40,15 @@ extension AssistantSessionTests {
 
     @MainActor
     private func sourcePlan(_ target: TutorSendPlan.Target, editor: CanvasController,
-                            focus: UUID? = nil, pinned: Bool = false, textOnly: Bool = false) -> TutorSendPlan {
+                            focus: UUID? = nil, pinned: Bool = false, includeBoard: Bool = true,
+                            textOnly: Bool = false) -> TutorSendPlan {
         let identity = TutorSendPlan.Identity(workspace: "guest", book: UUID(), thread: UUID(), board: "board",
             scope: "fixture", generation: editor.editorOwnerGeneration ?? 0,
             revision: nil, permissionEpoch: nil, target: target)
         return TutorSendPlan(identity: identity, access: .init(target: target), input: TutorInput(text: "explain"),
             forced: false, canvas: true, privateContext: true, pendingEdit: false, selection: focus,
             selectedObject: editor.selected, hasAttachment: false, pinned: pinned, textOnly: textOnly,
-            includeBoard: !pinned, inspect: false, includeHistory: false, includeMemory: false, permitsPublicRoute: false)
+            includeBoard: includeBoard, inspect: false, includeHistory: false, includeMemory: false, permitsPublicRoute: false)
     }
 
     @MainActor
@@ -237,7 +238,12 @@ extension AssistantSessionTests {
         let editor = try sourceEditor(in: directory, owner: { owner.generation })
         let focus = UUID()
         let selection = sourcePlan(.managed, editor: editor, focus: focus)
-        let pinned = sourcePlan(.managed, editor: editor, pinned: true)
+        let pinned = sourcePlan(.managed, editor: editor, pinned: true, includeBoard: false)
+        let withBoard = sourcePlan(.managed, editor: editor, pinned: true)
+        XCTAssertEqual(withBoard.fields, [.picture, .board])
+        let catalog = try XCTUnwrap(TutorCatalog.Source(editor, plan: withBoard))
+        try catalog.check()
+        try withBoard.checkSource(in: editor, focus: nil)
         let text = sourcePlan(.managed, editor: editor, textOnly: true)
         XCTAssertEqual(pinned.fields, [.picture])
         XCTAssertEqual(selection.fields, [.picture])
@@ -247,6 +253,11 @@ extension AssistantSessionTests {
         editor.selected = "b"
         try text.checkSource(in: editor, focus: nil)
         try pinned.checkSource(in: editor, focus: nil)
+        XCTAssertThrowsError(try withBoard.checkSource(in: editor, focus: nil))
+        var updated = catalog.items
+        updated[0].text = "Changed while the picture was pinned"
+        editor.replaceBlockList(updated)
+        XCTAssertThrowsError(try catalog.check())
         try selection.checkSource(in: editor, focus: focus)
         XCTAssertThrowsError(try selection.checkSource(in: editor, focus: UUID()))
         owner.generation = 8
