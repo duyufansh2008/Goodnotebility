@@ -1,4 +1,5 @@
 #if DEBUG
+import Combine
 import UIKit
 import XCTest
 @testable import MilesWrite
@@ -8,28 +9,59 @@ import XCTest
 @MainActor
 private final class DrivePollDriver {
     let start = ContinuousClock.now
-    private var pending: [Duration: AsyncStream<Void>.Continuation] = [:]
+    private var progress: AsyncStream<Void>.Continuation?
+    private var pending: [Duration: AsyncStream<Void>.Continuation] = [:] {
+        didSet { progress?.yield(()) }
+    }
 
     func pause(_ interval: Duration) async throws {
         try Task.checkCancellation()
+        guard pending[interval] == nil else {
+            XCTFail("Duplicate polling task for \(interval)")
+            throw CancellationError()
+        }
         let (ticks, wake) = AsyncStream<Void>.makeStream()
-        XCTAssertNil(pending[interval], "Duplicate polling task for \(interval)")
         pending[interval] = wake
         defer { pending[interval] = nil }
         for await _ in ticks {}
         try Task.checkCancellation()
     }
 
-    func wait(_ reason: String, until ready: () -> Bool) async throws {
-        let limit = ContinuousClock.now + .seconds(10)
-        while !ready() {
-            try Task.checkCancellation()
-            guard ContinuousClock.now < limit else {
-                XCTFail("\(reason), waiting intervals: \(pending.keys), calls: \(DriveSessionStub.takeCalls())")
-                throw URLError(.timedOut)
-            }
-            await Task.yield()
+    // A single test advances the workers serially. Wake on registration,
+    // cancellation or sync state changes, even when several arrive together.
+    private func wait(_ reason: String, account: CloudAccount? = nil, until ready: () throws -> Bool) async throws {
+        try Task.checkCancellation()
+        if try ready() { return }
+        let (events, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        progress = wake
+        let subscription = account?.$syncing.dropFirst().sink { _ in wake.yield(()) }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(10))
+            wake.finish()
         }
+        defer {
+            timeout.cancel()
+            subscription?.cancel()
+            progress = nil
+            wake.finish()
+        }
+        for await _ in events {
+            try Task.checkCancellation()
+            if try ready() { return }
+        }
+        try Task.checkCancellation()
+        let restricted = LocalWorkScheduler.shared.systemRestricted
+        XCTFail("\(reason), waiting intervals: \(pending.keys), restricted: \(restricted), calls: \(DriveSessionStub.takeCalls())")
+        throw URLError(.timedOut)
+    }
+
+    func expectReceipt(_ account: CloudAccount, at url: URL, cursor: String, version: BoardFileVersion) async throws {
+        try await wait("Missing acknowledged checkpoint for \(cursor)", account: account) {
+            guard !account.syncing else { return false }
+            let receipt = try DriveSyncRecords.validated(Data(contentsOf: url))
+            return receipt.cursor == cursor && receipt.exportedVersion == version && receipt.pending.isEmpty
+        }
+        XCTAssertEqual(account.backupMessage, String(localized: "已同步到 Drive"))
     }
 
     func expectWorkers(_ seconds: Int...) async throws {
@@ -45,6 +77,20 @@ private final class DrivePollDriver {
 }
 
 extension CloudTests {
+    func testDriveFeedExpiresExactlyThirtyFiveSecondsAfterTheLatestObservation() {
+        let start = ContinuousClock.now
+        let current = UUID()
+        var feed = DriveChangeFeed()
+        feed.pollingInstant = start
+        feed.observe(CloudArchive(), after: nil, current: current)
+        feed.pollingInstant = start + .seconds(20)
+        feed.observe(CloudArchive(), after: "initial", current: current)
+        feed.pollingInstant = start + .milliseconds(54_999)
+        XCTAssertTrue(feed.isFresh)
+        feed.pollingInstant = start + .seconds(55)
+        XCTAssertFalse(feed.isFresh)
+    }
+
     @MainActor
     private func withPollingAccount(_ run: @MainActor (CloudAccount, Library, DriveSyncScope, DrivePollDriver) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -63,8 +109,11 @@ extension CloudTests {
         account.pollingState = .active
         DriveSessionStub.update(nil, offline: false)
         defer {
-            account.setSync(.settings, enabled: false)
-            account.setSync(.boards, enabled: false)
+            // The account checks its weak library reference before stopping workers.
+            withExtendedLifetime(library) {
+                account.setSync(.settings, enabled: false)
+                account.setSync(.boards, enabled: false)
+            }
             account.session.invalidateAndCancel()
             for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) }
             DriveSessionStub.update(nil, offline: false)
@@ -106,22 +155,22 @@ extension CloudTests {
                 try WebBoard.export(book.store.load(), visible: .zero)
             }
             try await driver.expectWorkers(15, 20, 30)
-            let synced = String(localized: "已同步到 Drive")
-            try await driver.wait("Active notebook did not finish its initial upload") {
-                !account.syncing && account.backupMessage == synced
-            }
-            XCTAssertEqual(DriveSessionStub.takeCalls(), [.grant, .start, .upload])
             let url = scope.checkpointURL(for: book.id)
-            let checkpoint = try Data(contentsOf: url)
             let version = try BoardFileVersion(book)
+            try await driver.expectReceipt(account, at: url, cursor: "initial", version: version)
+            XCTAssertEqual(DriveSessionStub.takeCalls(), [.grant, .start, .upload])
+            let checkpoint = try Data(contentsOf: url)
             XCTAssertEqual(try DriveSyncRecords.validated(checkpoint).exportedVersion, version)
 
             // Logical schedule only. No wall-time, battery or native SDK claim.
             for second in stride(from: 5, through: 600, by: 5) {
                 account.pollingInstant = driver.start + .seconds(second)
-                if second.isMultiple(of: 20) { try await driver.tick(20) }
-                if second.isMultiple(of: 15) { try await driver.tick(15) }
-                if second.isMultiple(of: 30) { try await driver.tick(30) }
+                // Every minute all three coincide. Exercise both orders while
+                // the preceding shelf observation is still fresh.
+                let order = second.isMultiple(of: 120) ? [30, 15, 20] : [20, 15, 30]
+                for interval in order where second.isMultiple(of: interval) {
+                    try await driver.tick(interval)
+                }
             }
             let calls = DriveSessionStub.takeCalls()
             var expected: [DriveSessionStub.Call] = [.grant, .changes("initial")]
@@ -136,11 +185,14 @@ extension CloudTests {
 
             // Simulate a delayed shelf pass. Reaching the 35-second limit
             // removes the shared proof and permits an independent active check.
+            account.pollingInstant = driver.start + .seconds(634)
+            try await driver.tick(30)
+            try await driver.tick(15)
+            XCTAssertEqual(DriveSessionStub.takeCalls(), [])
             account.pollingInstant = driver.start + .seconds(635)
             try await driver.tick(30)
-            try await driver.wait("Active check did not fall back to its own cursor") {
-                DriveSessionStub.reads > 30 && !account.syncing && account.backupMessage == synced
-            }
+            try await driver.expectReceipt(account, at: url, cursor: "incremental", version: version)
+            XCTAssertGreaterThan(DriveSessionStub.reads, 30)
             XCTAssertEqual(DriveSessionStub.takeCalls(), [.grant, .changes("initial")])
             let refreshed = try DriveSyncRecords.validated(Data(contentsOf: url))
             XCTAssertEqual(refreshed.cursor, "incremental")
@@ -165,9 +217,7 @@ extension CloudTests {
             let revision = try BoardFileVersion(book)
             XCTAssertNotEqual(revision, version)
             account.didSave()
-            try await driver.wait("Local edit lost behind a clean feed") {
-                !account.syncing && account.backupMessage == synced
-            }
+            try await driver.expectReceipt(account, at: url, cursor: "incremental", version: revision)
             XCTAssertEqual(DriveSessionStub.takeCalls(), [.grant, .changes("incremental"), .upload])
             let saved = try DriveSyncRecords.validated(Data(contentsOf: url))
             XCTAssertEqual(saved.exportedVersion, revision)
@@ -222,6 +272,9 @@ extension CloudTests {
             account.setSync(.boards, enabled: true)
             try await driver.expectWorkers(20)
             XCTAssertEqual(DriveSessionStub.takeCalls(), [.grant, .start, .list])
+            account.setSync(.boards, enabled: false)
+            try await driver.expectWorkers()
+            XCTAssertEqual(DriveSessionStub.takeCalls(), [])
         }
     }
 }
