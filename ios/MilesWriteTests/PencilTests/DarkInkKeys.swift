@@ -53,6 +53,13 @@ extension PencilTests {
         XCTAssertEqual(after.strokes.map { $0.ink.color.cgColor.alpha }, strokes.map { $0.ink.color.cgColor.alpha })
         XCTAssertNil(current[DisplayKey(strokes[0])])
         XCTAssertEqual(after.strokes.count, strokes.count)
+        for (display, original) in zip(after.strokes, strokes) {
+            XCTAssertEqual(display.transform, original.transform)
+            XCTAssertEqual(display.path.count, original.path.count)
+            XCTAssertEqual(display.path.creationDate, original.path.creationDate)
+            XCTAssertEqual(display.path.first?.location, original.path.first?.location)
+            XCTAssertEqual(display.path.first?.force, original.path.first?.force)
+        }
         let restored = CanvasController.canonicalInk(after, origin: .zero, originalInk: current)
         XCTAssertEqual(restored.strokes.map { $0.ink.color.inkHex }, strokes.map { $0.ink.color.inkHex })
         XCTAssertEqual(restored.strokes.map { $0.ink.color.cgColor.alpha }, strokes.map { $0.ink.color.cgColor.alpha })
@@ -105,18 +112,18 @@ extension PencilTests {
                 XCTAssertEqual(originals.count, copies ? 0 : (count + 2) / 3)
                 return ms
             }
-            for trial in 0...4 {
+            for trial in 0...8 {
                 let oldFirst = trial.isMultiple(of: 2)
                 let first = autoreleasepool { elapsed(reference: oldFirst) }
                 let second = autoreleasepool { elapsed(reference: !oldFirst) }
                 if trial > 0 {
                     let old = oldFirst ? first : second, new = oldFirst ? second : first
-                    samples.append("strokes=\(count) copies=\(copies) trial=\(trial) referenceMS=\(old) indexedMS=\(new)")
+                    samples.append("strokes=\(count) copies=\(copies) trial=\(trial) referenceMS=\(old) orderedMS=\(new)")
                 }
             }
         }
         for sample in samples {
-            print("native-dark-v1 \(platform) \(configuration) iOS-\(UIDevice.current.systemVersion) \(sample)")
+            print("native-dark-v2 \(platform) \(configuration) iOS-\(UIDevice.current.systemVersion) \(sample)")
         }
     }
 }

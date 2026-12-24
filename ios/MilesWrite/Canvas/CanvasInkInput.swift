@@ -152,14 +152,18 @@ extension CanvasController {
 
     static func darkDisplayDrawing(_ source: PKDrawing, originals: inout [AppearanceKey: PKInk]) -> PKDrawing {
         var strokes = source.strokes
-        // Build the path identity once. A duplicate must never be recolored,
-        // even if it occurs a third time or has a different source color.
+        // Keep the pass in stroke order, including on long drawings. When
+        // two marks share an identity, restore the first and keep both true
+        // colors. Further occurrences never enter the originals table.
         var slots = [AppearanceKey: Int]()
         for i in strokes.indices {
             let key = AppearanceKey(strokes[i])
-            if slots.updateValue(i, forKey: key) != nil { slots[key] = -1 }
-        }
-        for (key, i) in slots where i >= 0 {
+            if let prior = slots.updateValue(i, forKey: key) {
+                if let original = originals.removeValue(forKey: key) {
+                    strokes[prior].ink = original
+                }
+                continue
+            }
             let ink = strokes[i].ink
             let color = Paper.displayInk(ink.color, dark: true)
             guard !color.isEqual(ink.color) else { continue }
