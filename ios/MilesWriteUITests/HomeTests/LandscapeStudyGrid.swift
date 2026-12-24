@@ -36,7 +36,7 @@ extension HomeTests {
             XCTAssertGreaterThan(window.frame.width, window.frame.height)
         }
 
-        func review(_ stage: String) {
+        func review(_ stage: String) -> CGRect {
             // The other review tests may already have added synthetic questions.
             for _ in 0..<4 {
                 if card.exists && card.isHittable && window.frame.contains(card.frame) { break }
@@ -44,6 +44,9 @@ extension HomeTests {
             }
             XCTAssertTrue(card.becomesHittable(within: 8))
             XCTAssertEqual(card.label, question)
+            let frame = card.frame
+            XCTAssertTrue(window.frame.contains(frame))
+            XCTAssertGreaterThanOrEqual(frame.height, 44)
             if ProcessInfo.processInfo.environment["MW_CAPTURE_GRID"] == "1" {
                 let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
                 image.name = "SyntheticGrid-" + stage
@@ -58,6 +61,7 @@ extension HomeTests {
             XCTAssertTrue(identity.hasValue(String(question.prefix(100)), within: 6))
             tap(close)
             XCTAssertTrue(card.becomesHittable(within: 8))
+            return frame
         }
 
         openGrid(.large)
@@ -67,9 +71,13 @@ extension HomeTests {
         prompt.typeText(question)
         tap(app.buttons["questions-save"].firstMatch)
         XCTAssertTrue(addButton.becomesHittable(within: 8))
-        review("wide")
+        let standard = review("wide")
+        XCTAssertEqual(standard.height, 252, accuracy: 1)
         app.terminate()
         openGrid(.accessibilityExtraLarge)
-        review("accessible")
+        let accessible = review("accessible")
+        XCTAssertGreaterThan(accessible.width, standard.width)
+        XCTAssertGreaterThan(accessible.width, window.frame.width * 0.8)
+        XCTAssertGreaterThan(accessible.height, standard.height, "The long prompt needs a taller preview at this size.")
     }
 }
