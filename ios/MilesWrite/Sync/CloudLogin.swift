@@ -49,7 +49,7 @@ struct CloudLogin: Sendable {
     // A server deletion is final even when the provider's separate result is
     // missing or unreadable. Only an explicit boolean can confirm either step.
     enum GoogleDeletion: Decodable, Equatable {
-        case accepted, failed, unconfirmed
+        case accepted, unconfirmed, unknownOutcome
 
         private enum CodingKeys: String, CodingKey { case deleted, googleRevoked }
 
@@ -60,7 +60,7 @@ struct CloudLogin: Sendable {
                 self = .unconfirmed
                 return
             }
-            self = revoked ? .accepted : .failed
+            self = revoked ? .accepted : .unconfirmed
         }
 
         var reviewURL: URL? {

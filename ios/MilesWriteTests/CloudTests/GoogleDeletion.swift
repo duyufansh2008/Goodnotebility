@@ -25,7 +25,7 @@ extension CloudTests {
 
         let review = "https://myaccount.google.com/connections"
         let failed = try decode(#"{"deleted":true,"googleRevoked":false}"#)
-        XCTAssertEqual(failed, .failed)
+        XCTAssertEqual(failed, .unconfirmed)
         XCTAssertEqual(failed.reviewURL?.absoluteString, review)
         for response in [
             #"{"deleted":true}"#,
@@ -39,9 +39,28 @@ extension CloudTests {
     }
 
     @MainActor
+    func testSubmittedDeletionDisablesOnlyCurrentAccountIncludingLegacyDefault() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let owner = DriveSyncScope(subject: "owner", sessionExpiry: 1, stateDirectory: .temporaryDirectory)
+        let other = DriveSyncScope(subject: "other", sessionExpiry: 1, stateDirectory: .temporaryDirectory)
+        defaults.set(true, forKey: other.syncKey(.boards))
+        defaults.set(true, forKey: other.syncKey(.settings))
+        defaults.set(true, forKey: owner.syncKey(.settings))
+        XCTAssertNil(defaults.object(forKey: owner.syncKey(.boards)))
+        owner.disableAutomaticSync(in: defaults)
+        XCTAssertEqual(defaults.object(forKey: owner.syncKey(.boards)) as? Bool, false)
+        XCTAssertEqual(defaults.object(forKey: owner.syncKey(.settings)) as? Bool, false)
+        XCTAssertTrue(defaults.bool(forKey: other.syncKey(.boards)))
+        XCTAssertTrue(defaults.bool(forKey: other.syncKey(.settings)))
+        XCTAssertNotNil(CloudLogin.GoogleDeletion.unknownOutcome.reviewURL)
+    }
+
+    @MainActor
     func testDeletionNoticeFitsNarrowSettingsWithEnlargedText() {
         for language in ["zh-Hans", "zh-Hant", "en"] {
-            for result in [CloudLogin.GoogleDeletion.accepted, .failed, .unconfirmed] {
+            for result in [CloudLogin.GoogleDeletion.accepted, .unknownOutcome, .unconfirmed] {
                 @MainActor func render(_ size: DynamicTypeSize) -> CGFloat {
                     let notice = GoogleDeletionNotice(result: result) {}
                         .environment(\.locale, Locale(identifier: language))

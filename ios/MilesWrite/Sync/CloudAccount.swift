@@ -205,7 +205,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             generation &+= 1
             stopBackup()
         }
-        if googleDeletion != nil, !next.isEmpty { googleDeletion = nil }
+        if googleDeletion != nil, switched { googleDeletion = nil }
         subject = next
         sessionExpiry = identity.expires ?? 0
         notability = !next.isEmpty && identity.notability == true
@@ -397,8 +397,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             } else { _ = try await request("drive-token", method: "DELETE") }
         }
         catch { startAutomaticSync(); throw error }
-        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.boards))
-        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.settings))
+        syncScope.disableAutomaticSync()
         UserDefaults.standard.removeObject(forKey: syncScope.preferenceKey)
         generation &+= 1
         drive = false
@@ -424,17 +423,24 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
         var proof = try login.exchange(response)
         proof["subject"] = owner
-        let data = try await request("account/delete", method: "POST", body: proof)
-        guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
-        guard let result = try? JSONDecoder().decode(CloudLogin.GoogleDeletion.self, from: data) else {
-            throw CloudFailure.invalid
+        // A lost response can follow a committed deletion. Stop automatic
+        // uploads before submitting, including legacy per-notebook opt-ins.
+        // Cancelling the browser before this point leaves both choices intact.
+        syncScope.disableAutomaticSync()
+        let result: CloudLogin.GoogleDeletion
+        do {
+            let data = try await request("account/delete", method: "POST", body: proof)
+            result = try JSONDecoder().decode(CloudLogin.GoogleDeletion.self, from: data)
+        } catch {
+            guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
+            googleDeletion = .unknownOutcome
+            return
         }
+        guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
         // No local notebook files or Google Drive files are deleted.
         // Drop local authentication and explicit network authorizations for this workspace.
         let scope = TutorVault.scope(subject: owner, personal: true)
         TutorPermissions.shared.revoke(scope)
-        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.boards))
-        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.settings))
         if nativeLogin != nil { NativeGoogle.clear(); nativeLogin = nil }
         let cookies = session.configuration.httpCookieStorage
         for cookie in cookies?.cookies(for: CloudLogin.endpoint) ?? [] where cookie.name == "write_session" {
