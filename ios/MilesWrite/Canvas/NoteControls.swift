@@ -193,6 +193,7 @@ private struct PageNumberEntry: View {
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .disabled(text.isEmpty)
+                    .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("note-jump-go")
                 }
             }
@@ -255,7 +256,11 @@ private struct PageNumberEntry: View {
         switch source.resolve(text, store: board.store, pages: board.pages) {
         case .page(let index):
             error = nil
-            complete(board.ready && !board.isFocused && board.showPage(index, explicit: true))
+            let accepted = board.ready && !board.isFocused && board.showPage(index, explicit: true)
+            // The field and the default action share a destination. Consume a
+            // successful jump once, but still allow a refused action to retry.
+            if accepted { self.source = nil }
+            complete(accepted)
             return
         case .invalidNumber:
             message = String(localized: "请输入 1 到 \(pages.count) 之间的页码。", table: "Canvas")

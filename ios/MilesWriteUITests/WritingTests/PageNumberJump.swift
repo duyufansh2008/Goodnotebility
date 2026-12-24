@@ -89,6 +89,23 @@ extension WritingTests {
         XCTAssertTrue(reserve.becomesHittable(within: 8))
         XCTAssertFalse(go.isEnabled)
         enter("1")
+        // Touch the on-screen submit key. A synthesized Return is a separate path.
+        let keyboard = app.keyboards.firstMatch
+        let keyboardGo = keyboard.descendants(matching: .any)["Go"].firstMatch
+        tap(keyboardGo)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(number.hasValue(first, within: 8))
+
+        tap(number)
+        XCTAssertTrue(reserve.becomesHittable(within: 8))
+        enter("2")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(number.hasValue(last, within: 8))
+
+        tap(number)
+        XCTAssertTrue(reserve.becomesHittable(within: 8))
+        enter("1")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(field.waitForNonExistence(timeout: 8))
         XCTAssertTrue(number.hasValue(first, within: 8))
