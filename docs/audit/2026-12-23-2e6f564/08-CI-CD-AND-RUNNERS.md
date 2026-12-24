@@ -217,11 +217,17 @@
 - `docs/` 中有多份历史排障文档（`ios-*.md`）。
 - **建议**：合并为一份权威文档，其他地方只链接。
 
-### CI-13 · main 推送的原生验证依赖回执复用（P2，待复核）
+### CI-13 · 主线推送的原生验证与回执复用（已复核）
 
-- 主线首次检查由工作流“核验回执”决定是否复用验证结果。
-- 复用的条件是否严格，需要结合具体提交复核；本轮未完成。
-- **建议**：为回执复用增加测试，覆盖“主线变化后回执失效”的场景。
+主线范围由 `ios.yml` 调用 `pr_scope.py native` 产生。原先对主线必须依赖回执才能触发原生验证的疑虑已排除。[未命中回执](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51383816417)时跑完整回归，631 项通过、1 项跳过。[命中回执](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51402982274)后仍有 8 项通过、1 项跳过，并完成设备验证。[仅维护变更](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51377683112)按选测规则跳过。
+
+| 来源 | 必须拒绝的情形 | 现有证据 |
+|---|---|---|
+| 独立全量 PR | 合并双亲或树不同、回执来自另一尝试、传递复用 | `test_receipt_non_transitive_and_bound_to_pr_merge`。#455 追加检查回执读取过程中产生的新尝试，尚未观察到实际误复用 |
+| 完整原批次 | 错序、缺成员、最终树变化、失败后拆分或缺用例 | `test_only_exact_ordered_final_composition_is_promoted`、`test_producer_needs_real_original_full_evidence` |
+| 两者共用 | 工具链、包、完整清单或检出环境不匹配 | `test_main_only_and_changed_dependencies_fail_closed`、`test_checked_out_environment_still_has_to_match` |
+
+补充两轮真实 UI 分片。[第一轮](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51379317068)两组界面 XCTest 实际重叠 326 秒。[第二轮](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51521057759)在认领期内未接单，原模拟器补齐 10 项，重叠 0 秒。交接作业排队与实际测试并行需要分开记录。未据此修改调度或推断收益。
 
 ## 五、安全审查（公开仓库与自托管）
 

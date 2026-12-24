@@ -75,7 +75,7 @@
 
 | 编号 | 严重度 | 证据状态 | 摘要 | 主要位置 | 详细 |
 |---|---|---|---|---|---|
-| FLOW-01 | P2（由 P1 下调） | 理论风险，需渲染验证 | 带 `/Rotate` 的 PDF 单附件批注导出，变换是否叠加页面旋转未证实；仓库无旋转页测试。`pageSize` 已处理旋转，问题只在渲染变换 | `Documents/DocsRender.swift:514-520`，`Documents/DocsImport.swift:411-413` | [04](04-STUDENT-USER-JOURNEYS.md) |
+| FLOW-01 | P2（由 P1 下调） | 理论风险，需渲染验证 | 带 `/Rotate` 的 PDF 单附件批注导出，变换是否叠加页面旋转未证实；基线已有未旋转整本像素与单附件结构断言，#462 补旋转页测试。`pageSize` 已处理旋转，问题只在渲染变换 | `Documents/DocsRender.swift:514-520`，`Documents/DocsImport.swift:411-413` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-02 | P2 | 需真机测文件大小与清晰度 | 整本 PDF 导出的笔迹为位图；单附件导出为矢量注释，两种行为不一致 | `Canvas/NotePages.swift:306-345` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-03 | P1（产品决策） | 源码确认 | 应用离开前台即暂停录音；主应用后台模式只有 `processing`，没有 `audio` | `App/WritingDesk.swift:145-150`，`Info.plist:7` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-04 | P2 | 源码确认 | 切换笔记时，上一段录音的写入失败提示随旧画板实例丢失（Issue #359 机制） | `evidence/flow.md` | [04](04-STUDENT-USER-JOURNEYS.md) |
@@ -136,9 +136,9 @@
 | CI-08 | P2 | 度量 | CI 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；`MILES_*` 变量在 CI 代码中出现约 40 次，选测至少四套实现 | `tools/ci/`，`ios/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-09 | P2 | 实测 | 自动批量协调器本身不稳定 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-10 | P2 | 实测 | 失败与取消的作业占用大量 runner 时间（2026-12-19 后 iOS 运行：196 成功、40 取消、36 失败） | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
-| CI-11 | P2 | 实测（残留数量待核实） | 一次性与诊断工作流长期残留；仓库外旧分支登记的工作流数量待核实 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-11 | P2 | 登记已核对 | 28 项登记中 13 项不在主线，主线 15 项中尚无确证可删除配置 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-12 | P3 | 源码确认 | 规则在根 `AGENTS.md`、`docs/`、局部规则中重复，措辞已有差异 | `AGENTS.md`，`docs/macos-runner.md` | [09](09-REPOSITORY-AND-AGENTS.md) |
-| CI-13 | P2 | 待复核 | `main` 推送后的原生验证依赖回执复用，需复核是否会漏测 | `tools/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-13 | P2 | 原疑虑已排除 | 未命中回执仍完整回归。独立回执读取期间的重跑竞态见 #455 | `tools/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
 
 ## 服务端、仓库与代码质量
 
