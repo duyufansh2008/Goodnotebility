@@ -17,9 +17,15 @@ extension SearchTests {
         let fixture = UUID()
         let folder = URL.temporaryDirectory.appending(path: fixture.uuidString)
         let preferences = try XCTUnwrap(UserDefaults(suiteName: fixture.uuidString))
-        defer {
-            preferences.removePersistentDomain(forName: fixture.uuidString)
-            try? FileManager.default.removeItem(at: folder)
+        let index = BoardSearchIndex()
+        defer { preferences.removePersistentDomain(forName: fixture.uuidString) }
+        addTeardownBlock {
+            // The hosting controller may still retain the probe at teardown.
+            // Close SQLite before removing its directory, even on a timeout.
+            await index.closeWorkspace()
+            if FileManager.default.fileExists(atPath: folder.path) {
+                try FileManager.default.removeItem(at: folder)
+            }
         }
         // Search cached handwriting while automatic recognition is paused.
         preferences.set(true, forKey: "localOCR")
@@ -31,7 +37,6 @@ extension SearchTests {
         let source = Board()
         try a.store.save(source)
         try b.store.save(Board())
-        let index = BoardSearchIndex()
         let target = area == .all ? b : a
         let row = BoardSearchIndex.Entry(text: "gyroscope notes", label: "ink", point: .zero,
                                          bounds: CGRect(x: 0, y: 0, width: 80, height: 30))
@@ -78,7 +83,11 @@ extension SearchTests {
             .first { $0.activationState == .foregroundActive })
         let previous = scene.windows.first(where: \.isKeyWindow)
         let window = UIWindow(windowScene: scene)
-        let host = UIHostingController(rootView: search.defaultAppStorage(preferences))
+        // This UIKit window has no SwiftUI App scene to supply scenePhase.
+        // Only host on a real foreground scene and verify it stays active.
+        let phase: ScenePhase = scene.activationState == .foregroundActive ? .active : .inactive
+        let host = UIHostingController(rootView: search.defaultAppStorage(preferences)
+            .environment(\.scenePhase, phase))
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
@@ -87,6 +96,8 @@ extension SearchTests {
         @MainActor
         func completed(_ event: XCTestExpectation) async -> Bool {
             let result = await XCTWaiter.fulfillment(of: [event], timeout: 8)
+            XCTAssertEqual(scene.activationState, .foregroundActive)
+            XCTAssertTrue(host.view.window === window && window.isKeyWindow)
             XCTAssertEqual(result, .completed, "\(event.description) failed. Query revisions \(queries)")
             return result == .completed
         }
