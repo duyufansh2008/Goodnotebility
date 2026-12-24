@@ -368,26 +368,44 @@ struct BoardStore {
         guard let bookID else { return }
         let folder = url.deletingLastPathComponent().appending(path: "History").appending(path: bookID.uuidString)
         let fm = FileManager.default
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let old = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+        let destination = try Library.openHistoryDirectory(folder)
+        defer { _ = Darwin.close(destination) }
+        let old = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.contains("_auto_") && $0.pathExtension == "mwpk" }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        try Library.recheckHistoryDirectory(folder, descriptor: destination)
         let time = Int64(now.timeIntervalSince1970 * 1000)
         if let last = old.first?.lastPathComponent.split(separator: "_").first, let date = Int64(last),
            time >= date && time - date < 300_000 { return }
-        let target = folder.appending(path: "\(time)_auto_\(UUID().uuidString).mwpk")
+        let target = "\(time)_auto_\(UUID().uuidString).mwpk"
         // A delayed history callback must not label a newer checkpoint (or
         // only its base when it now has ink in the journal) as this revision.
         try withWriter {
             let current = try journalFiles()
             guard current.base != nil, current.suffix == nil,
                   expected == nil || expected == current else { throw SaveConflict() }
-            try fm.linkItem(at: url, to: target)
+            try Library.recheckHistoryDirectory(folder, descriptor: destination)
+            guard Darwin.linkat(AT_FDCWD, url.path, destination, target, 0) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
         }
-        var size = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        // Use the same directory for accounting and expiry. A replacement at
+        // the original path must never receive a link or lose one of its files.
+        func fileSize(_ name: String) throws -> Int {
+            var info = stat()
+            guard Darwin.fstatat(destination, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            guard info.st_mode & S_IFMT == S_IFREG else { throw CocoaError(.fileReadNoPermission) }
+            return Int(info.st_size)
+        }
+        var size = try fileSize(target)
         for (index, item) in old.enumerated() {
-            size += try item.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            if index >= 11 || size > 256 * 1024 * 1024 { try? fm.removeItem(at: item) }
+            size += try fileSize(item.lastPathComponent)
+            if index >= 11 || size > 256 * 1024 * 1024 {
+                try Library.recheckHistoryDirectory(folder, descriptor: destination)
+                _ = Darwin.unlinkat(destination, item.lastPathComponent, 0)
+            }
         }
     }
 }

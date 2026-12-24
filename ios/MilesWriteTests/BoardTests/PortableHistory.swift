@@ -49,6 +49,44 @@ extension BoardTests {
     }
 
     @MainActor
+    func testAutomaticHistoryNeitherLinksNorPrunesThroughRedirectedDirectories() throws {
+        let fm = FileManager.default
+        for atRoot in [true, false] {
+            let (library, outside, link) = try redirectedHistory(atRoot: atRoot)
+            let book = library.current
+            let files = try book.store.journalFiles()
+            let unrelated = atRoot ? outside.appending(path: book.id.uuidString) : outside
+            if atRoot { try fm.createDirectory(at: unrelated, withIntermediateDirectories: false) }
+            // More than the normal retention count, old enough to allow a new save.
+            var sentinels = [String: Data]()
+            for index in 0..<13 {
+                let name = "\(1_700_000_000_000 + index)_auto_\(UUID().uuidString).mwpk"
+                let bytes = Data([UInt8(index)])
+                try bytes.write(to: unrelated.appending(path: name), options: .withoutOverwriting)
+                sentinels[name] = bytes
+            }
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            XCTAssertThrowsError(try book.store.archiveAutosave(now: now, expected: files))
+            XCTAssertEqual(try book.store.journalFiles(), files)
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: unrelated.path).sorted(), sentinels.keys.sorted())
+            for (name, bytes) in sentinels {
+                XCTAssertEqual(try Data(contentsOf: unrelated.appending(path: name)), bytes)
+            }
+
+            try fm.moveItem(at: link, to: book.directory.appending(path: "detached-link"))
+            try book.store.archiveAutosave(now: now, expected: files)
+            let entries = try library.revisions()
+            XCTAssertEqual(entries.map(\.reason), ["auto"])
+            let entry = try XCTUnwrap(entries.first)
+            let path = library.historyFolder(for: book).appending(path: entry.id)
+            XCTAssertEqual(try BoardFileVersion.File(path), try XCTUnwrap(files.base))
+            let copy = try library.restore(entry)
+            XCTAssertEqual(try copy.store.load().zoom, 3)
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: unrelated.path).sorted(), sentinels.keys.sorted())
+        }
+    }
+
+    @MainActor
     func testHistoryPublicationRejectsAReplacedDirectoryEvenAtTheSamePath() throws {
         let fm = FileManager.default
         let library = Library(root: store.url.deletingLastPathComponent())
