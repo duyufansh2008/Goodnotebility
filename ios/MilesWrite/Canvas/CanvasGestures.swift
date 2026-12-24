@@ -227,6 +227,9 @@ extension CanvasController {
             return
         }
         if gesture === typeTap {
+            #if DEBUG && targetEnvironment(simulator)
+            traceTextFocus("tap")
+            #endif
             guard ready, instrument == .text, !zoomingBoard, !canvas.isDragging else { return }
             if store.practiceLayout { textPoint = position }
             else { beginCanvasText(at: position, afterViewUpdate: true) }
