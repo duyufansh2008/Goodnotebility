@@ -43,6 +43,8 @@ extension PencilTests {
                 XCTAssertEqual(total, eager ? callbacks * count : 0)
                 return ms
             }
+            _ = duration(eager: false)
+            _ = duration(eager: true)
             for iteration in 1...6 {
                 let eagerFirst = iteration.isMultiple(of: 2)
                 let first = duration(eager: eagerFirst)
@@ -67,10 +69,15 @@ extension PencilTests {
         #else
         let platform = "device"
         #endif
+        #if DEBUG
+        let configuration = "Debug"
+        #else
+        let configuration = "Release"
+        #endif
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let lines = try rows.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
-        let label = "native-ink-v1 \(platform) Debug iOS-\(UIDevice.current.systemVersion) n=\(rows.count)"
+        let label = "native-ink-v1 \(platform) \(configuration) iOS-\(UIDevice.current.systemVersion) n=\(rows.count)"
         print(label)
         for line in lines { print("native-ink-v1 \(line)") }
         let attachment = XCTAttachment(string: lines.joined(separator: "\n"))
