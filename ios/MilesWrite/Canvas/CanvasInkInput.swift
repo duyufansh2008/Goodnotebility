@@ -369,18 +369,21 @@ extension CanvasController {
     func captureNativeChanges() {
         guard ready, !pencilInput.applyingInkAppearance else { return }
         if pages != nil, !pencilInput.usingTool, !pageLayoutState.isCheckingBounds { settlePageInk() }
-        let priorCount = observedDrawing.strokes.count
-        let modified = hasUnreportedInk
+        // Tool end and its deferred callback can both see the same drawing.
+        // Skip the stroke bridge in that case, but still settle dark-paper ink.
+        // Capture the old count before settling can restore the original color.
+        let priorCount = hasUnreportedInk ? observedDrawing.strokes.count : nil
         rememberNativeInk(canvas)
-        guard modified else { return }
+        guard let priorCount else { return }
         observedDrawing = canvas.drawing
         strokeIndex = nil
         inkSelection = nil
         shapeProposal = nil
+        let strokes = observedDrawing.strokes
         if voice.capturing {
-            for stroke in observedDrawing.strokes.dropFirst(priorCount) { voice.wrote(stroke) }
+            for stroke in strokes.dropFirst(priorCount) { voice.wrote(stroke) }
         }
-        let count = observedDrawing.strokes.count
+        let count = strokes.count
         canvas.accessibilityValue = String(count)
         // PencilKit can change its drawing outside a regular pen/marker
         // transaction. Undo, erasing, corrections of existing paths and
