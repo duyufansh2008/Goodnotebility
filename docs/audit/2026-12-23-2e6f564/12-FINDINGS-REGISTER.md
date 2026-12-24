@@ -76,7 +76,7 @@
 | 编号 | 严重度 | 证据状态 | 摘要 | 主要位置 | 详细 |
 |---|---|---|---|---|---|
 | FLOW-01 | P2（由 P1 下调） | 理论风险，需渲染验证 | 带 `/Rotate` 的 PDF 单附件批注导出，变换是否叠加页面旋转未证实；基线已有未旋转整本像素与单附件结构断言，#462 补旋转页测试。`pageSize` 已处理旋转，问题只在渲染变换 | `Documents/DocsRender.swift:514-520`，`Documents/DocsImport.swift:411-413` | [04](04-STUDENT-USER-JOURNEYS.md) |
-| FLOW-02 | P2 | 需真机测文件大小与清晰度 | 整本 PDF 导出的笔迹为位图；单附件导出为矢量注释，两种行为不一致 | `Canvas/NotePages.swift:306-345` | [04](04-STUDENT-USER-JOURNEYS.md) |
+| FLOW-02 | P2 | 需真机测文件大小与清晰度 | 整本 PDF 导出的笔迹为位图；单附件按笔型和遮罩使用 Ink 或 Stamp，两种路径有别 | `Canvas/NotePages.swift:306-345` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-03 | P1（产品决策） | 源码确认 | 应用离开前台即暂停录音；主应用后台模式只有 `processing`，没有 `audio` | `App/WritingDesk.swift:145-150`，`Info.plist:7` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-04 | P2 | 源码确认 | 切换笔记时，上一段录音的写入失败提示随旧画板实例丢失（Issue #359 机制） | `evidence/flow.md` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-05 | P2 | 源码确认 | 首次书架的「知道了」同时撤掉使用教程入口（Issue #381 确认） | `Settings/SettingsTutorial.swift:118-145` | [04](04-STUDENT-USER-JOURNEYS.md) |
