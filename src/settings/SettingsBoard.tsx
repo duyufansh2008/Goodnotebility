@@ -34,7 +34,7 @@ type Props = {
   migrate: () => Promise<void>;
   logout: () => Promise<void>;
   openJournal: () => void;
-  tutorial: () => void;
+  tutorial: (trigger:HTMLElement) => void;
   ready: () => void;
   back?: () => void;
 };
@@ -196,7 +196,7 @@ function SettingsBoard(p: Props) {
       </section>
       <section className="settings-section"><h2>{tr("离线使用")}</h2><OfflineFiles/></section>
       <section className="settings-section settings-resources" aria-label={tr('入门教程')}>
-        <Button size="lg" disabled={busy} onClick={p.tutorial}>{tr('重看教程')}</Button>
+        <Button size="lg" disabled={busy} onClick={event=>p.tutorial(event.currentTarget)}>{tr('重看教程')}</Button>
         <Button size="lg" disabled={busy} onClick={p.openJournal}>{tr('查看更新日志')}</Button>
       </section>
     </>}

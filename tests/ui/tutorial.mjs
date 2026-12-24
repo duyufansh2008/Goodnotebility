@@ -70,6 +70,14 @@ try {
       await page.keyboard.press('Escape');
       await replay.waitFor();
       await page.waitForFunction(()=>document.activeElement?.textContent==='Watch tutorial again');
+      assert.ok(await replay.evaluate(button=>button===document.activeElement));
+      // Enter should reopen the tutorial without another tap or Tab traversal.
+      await page.keyboard.press('Enter');
+      await page.getByRole('heading',{name:titles[0],exact:true}).waitFor();
+      await page.keyboard.press('Escape');
+      await replay.waitFor();
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Watch tutorial again');
+      assert.ok(await replay.evaluate(button=>button===document.activeElement));
 
       await fixtureSession(page,url,'second-user',{tutorial:true});
       await page.emulateMedia({reducedMotion:'reduce'});
