@@ -191,6 +191,35 @@ extension SettingsTests {
         }
     }
 
+    func testLandscapeColorShortcutsNeverPushExistingToolsOutOfView() {
+        for height: CGFloat in [623, 624, 711, 712, 744, 755, 756, 820, 1024] {
+            let safe = CGRect(x: 14, y: 24, width: 1338, height: height)
+            for edge in ToolbarEdge.allCases {
+                let layout = DeskLayout(safe: safe, edge: edge, paged: true, focused: false)
+                XCTAssertEqual(layout.boardPickerWidth, 252)
+                XCTAssertFalse(layout.navigation.intersects(layout.dock))
+                XCTAssertFalse(layout.pageActions.intersects(layout.navigation))
+                XCTAssertFalse(layout.pageActions.intersects(layout.dock))
+                XCTAssertTrue(safe.contains(layout.dock))
+                XCTAssertEqual(layout.scrolls, !edge.horizontal && height < 624)
+                let expected = edge.horizontal || height >= 756 ? 3 : (height >= 712 ? 2 : 0)
+                XCTAssertEqual(layout.quickInkCount, expected)
+                XCTAssertGreaterThanOrEqual(layout.step, 44)
+                if !layout.scrolls {
+                    let length = edge.horizontal ? layout.dock.width : layout.dock.height
+                    XCTAssertEqual(length, 52 + layout.step * CGFloat(13 + expected), accuracy: 0.01)
+                }
+            }
+        }
+        for width: CGFloat in [798, 820, 960, 1024, 1194] {
+            let layout = DeskLayout(safe: CGRect(x: 0, y: 0, width: width, height: 744),
+                                    edge: .top, paged: true, focused: false)
+            XCTAssertFalse(layout.scrolls, "Do not trade a visible tool for a longer title")
+            XCTAssertGreaterThanOrEqual(layout.boardPickerWidth, 112)
+            XCTAssertFalse(layout.dock.intersects(layout.navigation))
+        }
+    }
+
     func testToolbarEdgesPreserveSpaceForControlsAndFlyouts() {
         let windows: [(CGSize, EdgeInsets)] = [
             (CGSize(width: 320, height: 568), EdgeInsets()),

@@ -12,6 +12,16 @@ private extension Instrument {
     }
 }
 
+private extension ToolSettings {
+    var penLabel: LocalizedStringKey {
+        switch style {
+        case "毛笔": "钢笔"
+        case "单线": "单线笔"
+        default: "铅笔"
+        }
+    }
+}
+
 private extension View {
     @ViewBuilder func selectionToolHelp(_ tool: Instrument) -> some View {
         if tool == .move || tool == .lasso {
@@ -77,10 +87,10 @@ extension WritingDesk {
         stack {
             dockHandle(layout)
             if layout.scrolls {
-                ScrollView(horizontal ? .horizontal : .vertical) { toolButtons(step: layout.step) }
+                ScrollView(horizontal ? .horizontal : .vertical) { toolButtons(step: layout.step, quickColors: layout.quickInkCount) }
                     .scrollIndicatorsFlash(onAppear: true)
             } else {
-                toolButtons(step: layout.step)
+                toolButtons(step: layout.step, quickColors: layout.quickInkCount)
             }
         }
         .padding(4)
@@ -119,7 +129,53 @@ extension WritingDesk {
         .accessibilityHint(brushSlot == slot ? Text("再次点按可调颜色、粗细与手指书写", tableName: "Canvas") : Text("选中这支笔", tableName: "Canvas"))
     }
 
-    func toolButtons(step: CGFloat) -> some View {
+    // Slots never move when changing tools. A color tapped while erasing
+    // or selecting resumes the last pen style, just like its dock button.
+    @ViewBuilder private func quickInk(count: Int, step: CGFloat) -> some View {
+        if count > 0 {
+            let tool: Instrument = switch board.instrument {
+            case .marker: .marker
+            case .text: .text
+            default: .pen
+            }
+            let colors: [BrushSwatch] = tool == .marker ? [.yellow, .green, .purple] : [.black, .blue, .red]
+            ForEach(colors.prefix(count), id: \.self) { swatch in
+                let hex = swatch.hex(for: tool)
+                let selected = board.instrument == tool && board.tools.inkHex(for: tool).lowercased() == hex
+                let name = tool == .pen ? board.tools.penLabel : tool.deskLabel
+                let title = Text("\(Text(name)) · \(Text(swatch.label))", tableName: "Canvas")
+                Button {
+                    guard board.ready, !board.inkBusy else { return }
+                    filesOpen = false
+                    board.palette = false
+                    if board.instrument != tool { board.instrument = tool }
+                    if board.tools.inkHex(for: tool).lowercased() != hex {
+                        switch tool {
+                        case .marker: board.tools.markerColor = hex
+                        case .text: board.tools.textColor = hex
+                        default: board.tools.penColor = hex
+                        }
+                    }
+                } label: {
+                    swatch.sample(for: tool, on: board.paper, selected: selected)
+                        .frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(title).help(title)
+                .accessibilityIdentifier("desk-ink-" + swatch.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .disabled(!board.ready)
+            }
+        }
+    }
+
+    private var toolSeparator: some View {
+        Rectangle().fill(.secondary.opacity(0.4))
+            .frame(width: toolbarEdge.horizontal ? 0.5 : 24, height: toolbarEdge.horizontal ? 24 : 0.5)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    func toolButtons(step: CGFloat, quickColors: Int) -> some View {
         let stack = toolbarEdge.horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return stack {
             penButton("fountain", "钢笔", style: "毛笔", slot: 0, step: step)
@@ -134,6 +190,7 @@ extension WritingDesk {
                 }
                 .selectionToolHelp(tool)
             }
+            quickInk(count: quickColors, step: step)
             Button {
                 closePopups()
                 graphLaunch = GraphLaunch()
@@ -141,7 +198,9 @@ extension WritingDesk {
                 Image(systemName:"chart.xyaxis.line").font(.system(size:21,weight:.medium))
                     .frame(width:toolbarEdge.horizontal ? step : 48,height:toolbarEdge.horizontal ? 48 : step)
                     .contentShape(Rectangle())
-            }.accessibilityLabel("数学").accessibilityIdentifier("graph-tool").disabled(!board.ready)
+            }
+            .overlay(alignment: toolbarEdge.horizontal ? .leading : .top) { toolSeparator }
+            .accessibilityLabel("数学").accessibilityIdentifier("graph-tool").help("数学").disabled(!board.ready)
             #if DEBUG && targetEnvironment(simulator)
             .accessibilityValue(Text(verbatim: String(board.blocks.filter { $0.mathArchive != nil }.count)))
             #endif
@@ -155,11 +214,7 @@ extension WritingDesk {
                 board.instrument = .move
             }
             .selectionToolHelp(.move)
-            .overlay(alignment: toolbarEdge.horizontal ? .leading : .top) {
-                Rectangle().fill(.secondary.opacity(0.4))
-                    .frame(width: toolbarEdge.horizontal ? 0.5 : 24, height: toolbarEdge.horizontal ? 24 : 0.5)
-                    .allowsHitTesting(false)
-            }
+            .overlay(alignment: toolbarEdge.horizontal ? .leading : .top) { toolSeparator }
             dockButton("search", "画布助教", step, tutorUI.visible && !tutorUI.collapsed) {
                 closePopups()
                 if tutorUI.visible && !tutorUI.collapsed { collapseTutor() }
@@ -171,13 +226,26 @@ extension WritingDesk {
 
     func dockButton(_ name: String, _ label: LocalizedStringKey, _ step: CGFloat,
                             _ active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ToolbarGlyph(name: name, active: active).frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step).contentShape(Rectangle())
+        let tool = board.instrument
+        let showsInk = active && (tool == .pen || tool == .marker || tool == .text)
+            && name != "file" && name != "search"
+        return Button(action: action) {
+            ToolbarGlyph(name: name, active: active)
+                .frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step)
+                .overlay(alignment: .bottom) {
+                    if showsInk {
+                        Capsule().fill(Color(board.tools.color(tool, on: board.paper)))
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.28), lineWidth: 0.75))
+                            .frame(width: 18, height: 4).padding(.bottom, 4)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
                 .background {
                     if active && name == "search" { Lens() }
                     else if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
                 }
-        }.accessibilityLabel(Text(label)).accessibilityIdentifier("tool-" + name)
+        }.accessibilityLabel(Text(label)).help(Text(label)).accessibilityIdentifier("tool-" + name)
             .accessibilityAddTraits(active ? .isSelected : [])
     }
     func pencilWheel(_ point: CGPoint, size: CGSize) -> some View {
