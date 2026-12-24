@@ -6,6 +6,7 @@ final class SettingsNavigationTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["MW_UI_TEXT_FOCUS"] = "1"
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.appears(within: 15))
@@ -39,7 +40,7 @@ final class SettingsNavigationTests: XCTestCase {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "First text tap"
             add(screenshot)
-            XCTFail("Text tap \(point), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists)\n\(app.debugDescription)")
+            XCTFail("Text tap \(point), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists), focus=\(paper.label)\n\(app.debugDescription)")
             return
         }
         XCTAssertFalse(app.buttons["text-done"].exists)
