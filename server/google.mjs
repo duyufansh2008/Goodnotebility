@@ -1,4 +1,5 @@
 import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {homePath,settingsPath,workspacePath} from '../shared/routes.ts';
 
 const drive='https://www.googleapis.com/auth/drive.appdata';
@@ -10,12 +11,14 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
   const callback=origin+'/write/api/auth/google/callback';
   if(!web?.client_secret || !web.client_id || !web.redirect_uris?.includes(callback))throw Error('Google OAuth 回调配置不匹配');
   const key=createHash('sha256').update('write-drive-grant:'+web.client_secret).digest();
-  function seal(value){
+  function seal(value,binding){
     const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
+    if(binding)cipher.setAAD(Buffer.from(binding));
     return Buffer.concat([iv,cipher.update(value),cipher.final(),cipher.getAuthTag()]).toString('base64');
   }
-  function unseal(value){
+  function unseal(value,binding){
     const bytes=Buffer.from(value,'base64'),cipher=createDecipheriv('aes-256-gcm',key,bytes.subarray(0,12));
+    if(binding)cipher.setAAD(Buffer.from(binding));
     cipher.setAuthTag(bytes.subarray(-16));return Buffer.concat([cipher.update(bytes.subarray(12,-16)),cipher.final()]).toString();
   }
   db.exec(`CREATE TABLE IF NOT EXISTS google_flows(state TEXT PRIMARY KEY,browser TEXT,verifier TEXT,owner TEXT,session_id TEXT,expires INTEGER);
@@ -29,6 +32,32 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     );
     CREATE TABLE IF NOT EXISTS notability_grants(subject TEXT PRIMARY KEY,refresh TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS drive_grants(subject TEXT PRIMARY KEY,refresh TEXT NOT NULL);`);
+  // The existing 60-second ticket is the only place to keep a deletion token.
+  // Remove abandoned proofs even if there is no next sign-in.
+  let cleanup;
+  function expireTickets(){
+    clearTimeout(cleanup);
+    let wait=5000;
+    try{
+      const now=Date.now();
+      db.prepare('DELETE FROM ios_google_tickets WHERE expires<=?').run(now);
+      const next=db.prepare("SELECT min(expires) AS deadline FROM ios_google_tickets WHERE role='delete'").get().deadline;
+      if(next===null)return;
+      wait=Math.max(1,next-now);
+    }catch{/* Retry cleanup on a busy database. Redemption always checks the deadline. */}
+    cleanup=setTimeout(expireTickets,wait).unref();
+  }
+  expireTickets();
+  const revoking=new Map(),exchanges=new Map();
+  function close(){
+    clearTimeout(cleanup);
+    for(const attempt of revoking.values())attempt.abort();
+  }
+  function newAuthorization(subject){
+    revoking.get(subject)?.abort();
+    for(const [stale,deleting] of exchanges)if(deleting)stale.add(subject);
+    db.prepare("DELETE FROM ios_google_tickets WHERE role='delete' AND subject=?").run(subject);
+  }
   const cookie='; Path=/write/api/auth/google/; HttpOnly; SameSite=Lax'+(origin.startsWith('https:')?'; Secure':'');
   async function exchange(params){
     const result=await request('https://oauth2.googleapis.com/token',{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
@@ -90,22 +119,71 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
       const s=session(req);
       if(!s || !login.grant || s.subject!==login.subject || s.subject!==req.headers['x-write-subject'])
         throw fail(403,'授权账户与画板账户不同');
+      newAuthorization(s.subject);
       db.prepare('INSERT OR REPLACE INTO notability_grants VALUES(?,?)').run(s.subject,login.grant);
       return s;
     }
+    newAuthorization(login.subject);
     if(login.grant)db.prepare('INSERT OR REPLACE INTO drive_grants VALUES(?,?)').run(login.subject,login.grant);
     return issue(req,res,login.role,login.subject);
   }
+  // Google revokes the user's entire project grant across all client IDs.
+  // A durable retry could disconnect a later, server-invisible native SDK login.
+  async function revoke(ticket,res){
+    const {subject,grant}=ticket;
+    if(!grant || res.destroyed)return false;
+    const attempt=new AbortController(),stop=()=>attempt.abort();
+    revoking.get(subject)?.abort();
+    revoking.set(subject,attempt);
+    res.once('close',stop);
+    try{
+      const token=unseal(grant,'delete:'+subject+':'+ticket.ticket);
+      for(let pass=0;pass<2;pass++){
+        if(attempt.signal.aborted)return false;
+        let wait=250;
+        try{
+          const response=await request('https://oauth2.googleapis.com/revoke',{
+            method:'POST',redirect:'error',body:new URLSearchParams({token}),
+            headers:{'Content-Type':'application/x-www-form-urlencoded'},
+            signal:AbortSignal.any([attempt.signal,AbortSignal.timeout(4000)])
+          });
+          void response.body?.cancel().catch(()=>{});
+          if(attempt.signal.aborted)return false;
+          if(response.status===200)return true;
+          if(response.status!==429 && !(response.status>=500 && response.status<=599))return false;
+          const retry=response.headers.get('retry-after');
+          if(retry!==null){
+            if(!/^[01]$/.test(retry))return false;
+            wait=Math.max(wait,Number(retry)*1000);
+          }
+        }catch{/* Transport failure: no upstream response body or token in diagnostics. */}
+        if(pass===0){
+          await delay(wait,undefined,{signal:attempt.signal});
+          // A callback with an unknown subject may represent a new grant.
+          if(exchanges.size)return false;
+        }
+      }
+    }catch{/* Cancellation or unreadable credentials cannot undo local deletion. */}
+    finally{
+      res.off('close',stop);
+      if(revoking.get(subject)===attempt)revoking.delete(subject);
+    }
+    return false;
+  }
   // An app session, user-supplied subject, or an ordinary OAuth login ticket
   // cannot authorize deletion. A fresh deletion-only Google exchange is required.
-  function completeDelete(input){
+  async function completeDelete(req,res,input){
     const {code,state,verifier,subject}=input ?? {};
     if(![code,state,verifier].every(value=>typeof value==='string' && proofPattern.test(value)) ||
       typeof subject!=='string' || !/^[\w-]{1,128}$/.test(subject) || subject==='admin')
       throw fail(400,'无效的删除确认');
+    const claimed=req.headers['x-write-subject'],current=session(req);
+    if((claimed!==undefined && claimed!==subject) || (current && current.subject!==subject))
+      throw fail(403,'确认已过期或 Google 账户不匹配');
+    let ticket;
     db.exec('BEGIN IMMEDIATE');
     try{
-      const ticket=db.prepare("DELETE FROM ios_google_tickets WHERE ticket=? AND nonce=? AND challenge=? AND expires>? AND role='delete' AND subject=? RETURNING subject")
+      ticket=db.prepare("DELETE FROM ios_google_tickets WHERE ticket=? AND nonce=? AND challenge=? AND expires>? AND role='delete' AND subject=? RETURNING ticket,subject,grant")
         .get(hash(code),state,hash(verifier),Date.now(),subject);
       if(!ticket)throw fail(403,'确认已过期或 Google 账户不匹配');
       db.prepare('DELETE FROM google_flows WHERE owner=? OR session_id IN (SELECT token FROM google_identities WHERE subject=?)').run(subject,subject);
@@ -114,8 +192,10 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
       forget(subject,true);
       db.prepare('DELETE FROM sessions WHERE token IN (SELECT token FROM google_identities WHERE subject=?)').run(subject);
       db.exec('COMMIT');
-      return {deleted:true};
     }catch(error){db.exec('ROLLBACK');throw error;}
+    // A callback already exchanging a code must not recreate the account.
+    for(const stale of exchanges.keys())stale.add(subject);
+    return {deleted:true,googleRevoked:await revoke(ticket,res)};
   }
 
   async function finish(req,res,url){
@@ -127,17 +207,24 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     const clear='write_google_flow=; Max-Age=0'+cookie;
     res.setHeader('Set-Cookie',clear);res.setHeader('Referrer-Policy','no-referrer');
     let result='failed';
+    // The provider reveals the subject only after the exchange. Record any
+    // deletions (and, for a delete flow, newer grants) spanning those awaits.
+    const stale=new Set();
     try{
       if(!flow || (deleting && !native))throw Error();
       if(url.searchParams.has('error'))result='cancelled';
       else{
         const code=url.searchParams.get('code');
         if(!code || code.length>4096 || (session(req)?.id || '')!==flow.session_id)throw Error();
+        exchanges.set(stale,deleting);
         const tokens=await exchange({grant_type:'authorization_code',code,redirect_uri:callback,code_verifier:flow.verifier});
+        if(typeof tokens.access_token!=='string' || !tokens.access_token || tokens.access_token.length>4096)throw Error();
         const user=await request('https://openidconnect.googleapis.com/v1/userinfo',{headers:{Authorization:'Bearer '+tokens.access_token},redirect:'error',signal:AbortSignal.timeout(12000)});
         const identity=user.ok && await user.json();
         const sub=identity?.sub;
-        if(typeof sub!=='string' || sub==='admin' || !/^[\w-]{1,128}$/.test(sub))throw Error();
+        if(typeof sub!=='string' || sub==='admin' || !/^[\w-]{1,128}$/.test(sub) ||
+          stale.has(sub) || (session(req)?.id || '')!==flow.session_id)throw Error();
+        if(!deleting)newAuthorization(sub);
         const noteGrant=notes && tokens.scope?.split(' ').includes(readonly) &&
           typeof tokens.refresh_token==='string' && tokens.refresh_token?seal(tokens.refresh_token):'';
         if(notes && !noteGrant)result='permission';
@@ -152,13 +239,17 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
           const admin=adminEmail && identity.email_verified===true && typeof identity.email==='string' &&
             identity.email.toLowerCase()===adminEmail;
           if(native){
-            const grant=deleting?'':notes?noteGrant:tokens.scope?.split(' ').includes(drive) && typeof tokens.refresh_token==='string'
-              && tokens.refresh_token?seal(tokens.refresh_token):'';
-            const ticket=secret(),now=Date.now();
+            const ticket=secret(),now=Date.now(),id=hash(ticket);
+            let grant='';
+            if(deleting)grant=seal(tokens.access_token,'delete:'+sub+':'+id);
+            else if(notes)grant=noteGrant;
+            else if(tokens.scope?.split(' ').includes(drive) && typeof tokens.refresh_token==='string' && tokens.refresh_token)
+              grant=seal(tokens.refresh_token);
             db.prepare('DELETE FROM ios_google_tickets WHERE expires<=?').run(now);
             if(db.prepare('SELECT COUNT(*) AS n FROM ios_google_tickets').get().n>=4096)throw Error();
             db.prepare('INSERT INTO ios_google_tickets VALUES(?,?,?,?,?,?,?)')
-              .run(hash(ticket),native.challenge,native.nonce,sub,deleting?'delete':notes?'notability':admin?'admin':'user',grant,now+60000);
+              .run(id,native.challenge,native.nonce,sub,deleting?'delete':notes?'notability':admin?'admin':'user',grant,now+60000);
+            if(deleting)expireTickets();
             res.writeHead(303,{Location:'mileswrite://oauth/complete?'+new URLSearchParams({code:ticket,state:native.nonce})});
             res.end();return;
           }
@@ -168,6 +259,7 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
         }
       }
     }catch{/* Keep authorization codes, tokens and Google responses out of logs and URLs. */}
+    finally{exchanges.delete(stale);}
     if(native && flow){
       res.writeHead(303,{Location:'mileswrite://oauth/complete?'+new URLSearchParams({error:result,state:native.nonce})});
       res.end();return;
@@ -178,16 +270,18 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     const landing=flow?.owner?settingsPath:result.startsWith('login-')?workspacePath:homePath;
     res.writeHead(303,{Location:landing+'?google='+result});res.end();
   }
-  async function token(s,notes=false){
-    const row=db.prepare(notes?'SELECT refresh FROM notability_grants WHERE subject=?':'SELECT refresh FROM drive_grants WHERE subject=?').get(s.subject);
+  async function token(req,s,notes=false){
+    const grant=db.prepare(notes?'SELECT refresh FROM notability_grants WHERE subject=?':'SELECT refresh FROM drive_grants WHERE subject=?');
+    const row=grant.get(s.subject);
     if(notes && !row)return {authorize:true};
     if(!row)throw fail(403,'请重新授权 Google Drive');
     let result;
     try{result=await exchange({grant_type:'refresh_token',refresh_token:unseal(row.refresh)});}
     catch(error){if(notes && error.status===403)return {authorize:true};throw error;}
+    if(session(req)?.id!==s.id || grant.get(s.subject)?.refresh!==row.refresh)throw fail(403,'Google 账户已经切换');
     if(notes && !result.scope?.split(' ').includes(readonly))return {authorize:true};
     if(!result.access_token || !result.scope?.split(' ').includes(notes?readonly:drive))throw fail(403,'未获得 Google Drive 权限');
     return {subject:s.subject,token:result.access_token,expires:Date.now()+Number(result.expires_in)*1000};
   }
-  return {start,finish,beginNative,completeNative,completeDelete,granted,notesGranted,token,forget};
+  return {start,finish,beginNative,completeNative,completeDelete,granted,notesGranted,token,forget,close};
 }
