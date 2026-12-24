@@ -192,7 +192,34 @@ private struct LastNotebookRemovalUITestFixture {
 }
 
 enum SimulatorLaunch {
+    @MainActor private static func performanceShelf(first: UUID, last: UUID) throws -> Library {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let library = Library(root: root)
+        guard library.workspaceIsReadable, library.books.count == 1 else { throw CocoaError(.fileReadUnknown) }
+        for i in 1...119 {
+            let id = i == 119 ? first : (i == 1 ? last : UUID())
+            let card = BoardBlock(kind: .text, frame: CGRect(x: 3920, y: 4020, width: 350, height: 150),
+                                  text: "Example lesson \(i)")
+            try library.create(Board(blocks: [card]), title: "Lesson \(i)", id: id)
+        }
+        return library
+    }
+
     @MainActor static func libraryIfRequested() -> Library? {
+        let env = ProcessInfo.processInfo.environment
+        if env["MW_UI_SHELF_FIRST"] != nil || env["MW_UI_SHELF_LAST"] != nil {
+            guard let raw = env["MW_UI_SHELF_FIRST"], let first = UUID(uuidString: raw),
+                  let second = env["MW_UI_SHELF_LAST"],
+                  let last = UUID(uuidString: second), first != last,
+                  !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
+                  !LastNotebookRemovalUITestFixture.isRequested,
+                  let library = try? performanceShelf(first: first, last: last) else {
+                fatalError("Cannot prepare isolated shelf benchmark.")
+            }
+            return library
+        }
         if LastNotebookRemovalUITestFixture.isRequested {
             guard !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
                   let seeded = try? LastNotebookRemovalUITestFixture.library() else {

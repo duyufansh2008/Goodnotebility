@@ -57,6 +57,14 @@ xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWriteFocused \
 
 新增用例默认走串行。只有明确审查过输入、间接依赖、测试类的 setup/teardown 及共享状态后，才能把**单个方法**放入 Core。调整其他组的选择器时，同时更新 Integration 的排除项；运行 `python3 ios/ci/check-test-plans.py` 可在不启动 Xcode 的情况下检查六组不漏、不重、没有误收联网 OCR。耗时变化应通过同机同提交的多次运行测量，不能从分组直接推算。
 
+## 可选的原生性能专项
+
+先核对同提交是否已有 `iPad recheck performance`。所有者可在同仓分支用 `gh workflow run ios-recheck.yml --ref main -f suite=performance` 调度，把 `main` 换为待测分支。专项沿用完整的方法核对，耗时没有通过门槛，也不替代合并验证。下载该次尝试的 `iPad-performance-*` 产物，按 `performance.json` 的提交号、模拟器和 Debug 配置对齐原始样本。重复测量应记录各场景次数、范围和同机并行负载。
+
+- `launch` 从进程重启算到书架可点，沿用测试中已有的应用数据。`resume` 从后台回前台。`shelf` 从 120 本书架首屏滑到指定的近末尾笔记，`switch` 从点击该笔记到核对画板归属和笔迹数。时间包含 XCTest 同步。
+- `raster` 记录同页两次请求及对象复用。`pan` 在 120 页合成 PDF 上平移一分钟并变换缩放，`frames` 保留主线程回调间隔与目标周期。超过目标周期 1.5 倍计入 `overruns`。该读数不能证明物理掉帧或触笔延迟。
+- `search` 依次记录首次查询与复用。`vision` 只用系统识别合成图像，`available=0` 表示未拿到结果。`audioInk` 在合成 AAC 编码时追加笔迹，不启用麦克风。CPU 时间覆盖进程，内存取区间结束时的占用。真实录音、功耗、热稳定性和 Release 表现须另行验证。
+
 ## 分组运行
 
 从仓库根目录执行。先用 `bun run test:all --list` 看清单。每个测试在独立进程中顺序运行，失败后继续收集其余结果，最后返回非零状态。聚合命令拒绝线上 URL，单文件的显式环境选项仍可使用。

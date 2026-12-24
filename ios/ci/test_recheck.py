@@ -35,7 +35,7 @@ class Recheck(unittest.TestCase):
             self.assertNotEqual(cache(root.parents[1] / "main/Xcode-27C47/simulator"), normal)
 
     def test_only_known_offline_cases_and_no_overlaps(self):
-        choices = ["smoke", "editor", "shelf", "home", "settings", "writing", "ink", "assistant", "sync", "documents", "pair"]
+        choices = ["smoke", "editor", "shelf", "home", "settings", "writing", "ink", "assistant", "sync", "documents", "pair", "performance"]
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ios-recheck.yml").read_text()
         self.assertIn("options: [" + ", ".join(choices + ["dependencies", "dependencies-1", "dependencies-2"]) + "]", workflow)
         self.assertIn("needs.plan.outputs.execute == 'true'", workflow)
@@ -49,11 +49,36 @@ class Recheck(unittest.TestCase):
         self.assertEqual(recheck.selection("editor")[1], {recheck.EDITOR, recheck.TEXT_EDITOR})
         self.assertEqual(len(recheck.selection("shelf")[1]), 3)
         self.assertEqual(recheck.selection("pair")[1], set(recheck.PAIR))
+        self.assertEqual(recheck.selection("performance")[1], set(recheck.PERFORMANCE))
+        self.assertIn("TEST_RUNNER_MILESWRITE_BENCHMARKS:", workflow)
         self.assertEqual(len(recheck.selection("smoke")[1]), 8)
         self.assertEqual(recheck.selection("writing")[0], ["MilesWriteUITests/WritingTests"])
         for invalid in ("", "ocr", "full", "-only-testing:foo"):
             with self.assertRaises(ValueError):
                 recheck.selection(invalid)
+
+    def test_performance_requires_all_scenarios_and_only_numeric_samples(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            log = out / "xcodebuild.log"
+            line = 'native-benchmark-v1 %s {"elapsedMS":0.123}\n'
+            valid = "".join(line % name for name in recheck.SCENARIOS - {"frames", "pan"})
+            valid += 'native-benchmark-v1 frames {"intervalMS":[16.7],"targetMS":[16.7]}\n'
+            valid += 'native-benchmark-v1 pan {"operations":1,"elapsedMS":64}\n'
+            for invalid in (line % "resume", valid + line % "unknown",
+                            valid.replace('"operations":1', '"operations":2'),
+                            valid.replace('"intervalMS":[16.7]', '"intervalMS":[]'),
+                            valid.replace("0.123", "NaN"), valid.replace("0.123", '"personal"'),
+                            valid.replace("elapsedMS", "file")):
+                log.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    recheck.performance(out, "a" * 40)
+                self.assertFalse((out / "performance.json").exists())
+            log.write_text("Unrelated diagnostic\n" + valid)
+            recheck.performance(out, "a" * 40)
+            result = json.loads((out / "performance.json").read_text())
+            self.assertEqual(len(result["samples"]), len(recheck.SCENARIOS))
+            self.assertNotIn("Unrelated diagnostic", str(result))
 
     def test_exact_method_and_summary_required(self):
         with tempfile.TemporaryDirectory() as td:

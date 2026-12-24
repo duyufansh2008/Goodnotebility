@@ -1,5 +1,6 @@
 """Fixed offline diagnostics. Never turn workflow input into a raw XCTest filter."""
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -15,6 +16,8 @@ SHELF = [f"{UI}/HomeTests/testShelfRestoresTheSameNotebookFromRecentlyRemovedAft
          f"{UI}/SettingsNavigationTests/testWideShelfDistinguishesSameNameCategoriesAcrossColdLaunch"]
 PAIR = [f"{UI}/HomeTests/testNativeDemoAndOpenLocalBoard",
         f"{UI}/WritingTests/testFingerDrawUndoAndReopen"]
+PERFORMANCE = [PAIR[0], f"{UNIT}/BoardTests/testPDFAndSearchFixturesPreserveTheRequestedPageAndText"]
+SCENARIOS = {"launch", "resume", "shelf", "switch", "raster", "pan", "frames", "search", "vision", "audioInk"}
 UI_GROUPS = {"writing": "WritingTests", "settings": "SettingsNavigationTests", "home": "HomeTests"}
 FEATURES = {"ink": "Ink", "assistant": "Assistant", "sync": "Sync", "documents": "Documents"}
 SMOKE = Path(__file__).with_name("smoke-tests.txt")
@@ -27,6 +30,8 @@ def selection(suite, part="0"):
         filters = [EDITOR, TEXT_EDITOR]
     elif suite == "shelf":
         filters = SHELF
+    elif suite == "performance":
+        filters = PERFORMANCE
     elif suite == "pair":
         if part not in ("0", "1", "2"):
             raise ValueError("Unknown diagnostic part")
@@ -60,6 +65,39 @@ def verify(out, expected):
     print(f"Verified {len(expected)} focused cases.")
 
 
+def performance(out, sha):
+    """Collect only synthetic numeric samples. Never copy arbitrary log lines."""
+    rows = []
+    with (out / "xcodebuild.log").open(errors="replace") as log:
+        for line in log:
+            if not line.startswith("native-benchmark-v1 "):
+                continue
+            name, values = line.removeprefix("native-benchmark-v1 ").strip().split(" ", 1)
+            row = json.loads(values)
+            if (name not in SCENARIOS or not isinstance(row, dict) or not row
+                    or not row.keys() <= {"elapsedMS", "cpuMS", "footprintMB", "operations", "hits",
+                                         "overruns", "intervalMS", "first", "available", "thermal", "lowPower",
+                                         "mainMS", "processedBytes", "targetMS"}
+                    or not all(type(n) in (float, int) and math.isfinite(n) and n >= 0
+                               for v in row.values() for n in (v if isinstance(v, list) else [v]))):
+                raise ValueError("Unexpected benchmark sample")
+            if name == "frames":
+                if (set(row) != {"intervalMS", "targetMS"} or not all(isinstance(v, list) for v in row.values())
+                        or not 0 < len(row["intervalMS"]) == len(row["targetMS"]) <= 64):
+                    raise ValueError("Invalid display interval sample")
+            elif "elapsedMS" not in row or any(isinstance(v, list) for v in row.values()):
+                raise ValueError("Missing benchmark duration")
+            rows.append(dict(scenario=name, **row))
+    if {r["scenario"] for r in rows} != SCENARIOS:
+        raise ValueError("Missing benchmark scenarios")
+    counts = [r.get("operations") for r in rows if r["scenario"] == "pan"]
+    if counts != [sum(len(r["intervalMS"]) for r in rows if r["scenario"] == "frames")]:
+        raise ValueError("Incomplete display interval samples")
+    report = dict(version=1, commit=sha, target="iPad Simulator", configuration="Debug", samples=rows)
+    (out / "performance.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    print(f"Recorded {len(rows)} benchmark rows without performance thresholds.")
+
+
 if __name__ == "__main__":
     part = os.environ.get("RECHECK_PART", "0")
     filters, expected = selection(sys.argv[1], part)
@@ -67,6 +105,8 @@ if __name__ == "__main__":
         print("\n".join(filters))
     else:
         verify(Path(sys.argv[2]), expected)
+        if sys.argv[1] == "performance":
+            performance(Path(sys.argv[2]), os.environ["RECHECK_SHA"])
         if sys.argv[1] == "pair":
             from recheck_pair import interval
             start, end = interval(Path(sys.argv[2]) / "lane-0.log")
