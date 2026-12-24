@@ -205,8 +205,10 @@ struct BoardStore {
         }
     }
 
-    static func install(_ checkpoint: SyncCheckpoint, didPublish: () -> Void = {}) throws {
-        _ = try checkpoint.target.publishCheckpoint(checkpoint.bytes, expected: checkpoint.replacing, didPublish: didPublish)
+    static func install(_ checkpoint: SyncCheckpoint, stagingIn folder: URL? = nil,
+                        exchangeIndex: (URL) throws -> Void = { _ in }, didPublish: () -> Void) throws {
+        _ = try checkpoint.target.publishCheckpoint(checkpoint.bytes, expected: checkpoint.replacing,
+            stagingIn: folder, exchangeIndex: exchangeIndex, didPublish: didPublish)
     }
 
     /// The staged checkpoint and its attachments remain private until the
@@ -265,36 +267,43 @@ struct BoardStore {
 
     /// One commit point for editor checkpoints and remote merges. The captured
     /// receipt belongs to these bytes, not to a later, independently installed file.
-    private func publishCheckpoint(_ bytes: Data, expected: JournalFiles?, didPublish: () -> Void = {}) throws -> JournalFiles {
+    private func publishCheckpoint(_ bytes: Data, expected: JournalFiles?, stagingIn folder: URL? = nil,
+                                   exchangeIndex: (URL) throws -> Void = { _ in },
+                                   didPublish: () -> Void = {}) throws -> JournalFiles {
         let fm = FileManager.default
         let parent = url.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         // Keep large byte writes outside the short reader/writer gate. A killed
         // process can leave a temporary replacement, never a half-visible board.
-        var stagingDirectory: URL?, largeFile: URL?
+        // A sync rename already owns a same-volume directory for its proposed
+        // index. Prepare even a small body there before exposing the new name.
+        var stagingDirectory: URL?, stagedFile: URL?
         defer { if let stagingDirectory { try? fm.removeItem(at: stagingDirectory) } }
-        if bytes.count >= 1_048_576 {
-            let directory = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                       appropriateFor: parent, create: true)
-            stagingDirectory = directory
+        if folder != nil || bytes.count >= 1_048_576 {
+            let directory = try folder ?? fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                 appropriateFor: parent, create: true)
+            if folder == nil { stagingDirectory = directory }
             let file = directory.appendingPathComponent("checkpoint")
             try bytes.write(to: file, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
             #if DEBUG
             saveMeter?.withLock { $0.writtenBytes += bytes.count }
             #endif
-            largeFile = file
+            stagedFile = file
         }
         return try withWriter {
+            // No waiting for the writer or writing checkpoint bytes while the
+            // proposed title is live. Preserve the final CAS and rollback.
+            if let stagedFile, folder != nil { try exchangeIndex(stagedFile) }
             let before = try journalFiles()
             if let expected, expected != before { throw SaveConflict() }
             let predecessor = try before.base.map { _ in try stagePredecessor(hasJournal: before.suffix != nil) }
             defer {
                 if let predecessor { try? fm.removeItem(at: predecessor.pointer) }
             }
-            if let largeFile {
+            if let stagedFile {
                 // Both paths are on the same volume. rename(2) replaces the
                 // name atomically, including the first save with no destination.
-                guard Darwin.rename(largeFile.path, url.path) == 0 else {
+                guard Darwin.rename(stagedFile.path, url.path) == 0 else {
                     throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
                 }
             } else {

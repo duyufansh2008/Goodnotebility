@@ -11,6 +11,6 @@
 | 历史和恢复副本 | `LibraryHistory.swift` 负责历史预览与恢复，跨异步边界复查所有权。索引损坏时只准导出可单独读取的备份。`BoardRecovery.swift` 以独占硬链接提交含录音的新副本，回滚只能删除确认属于本次写入的链接。 |
 | 分页打开 | `PagedOpening.swift` 的预览只供显示，`PagedOpeningLoader.swift` 负责后台读取。完整版本和编辑器身份都匹配后才能编辑。暂停读取的测试夹具只在调试模拟器可用。 |
 
-同步通过 `Library.installSync` 先核对笔记、版本和可读性，再保存历史。改名时先交换同卷暂存索引，保留原文件直到正文写入。安装前冲突时核对两个文件身份并恢复原索引，不覆盖后来替换的文件。只有正文已发布才能更新内存书架。正文与书架仍是两个文件，进程中断窗口见[提交边界](../../NOTEBOOK-COMMIT-BOUNDARY.md)。导入、备份与跨端兼容见[来源表](../../../docs/compatibility.md)。
+同步通过 `Library.installSync` 先核对笔记、版本和可读性，再保存历史。改名时先在同卷暂存索引和完整正文，拿到正文写入锁后再交换索引，保留原索引直到正文发布。交换回调禁止重新进入正文写入锁。安装前冲突时核对两个文件身份并恢复原索引，不覆盖后来替换的文件。只有正文已发布才能更新内存书架。正文与书架仍是两个文件，进程中断窗口见[提交边界](../../NOTEBOOK-COMMIT-BOUNDARY.md)。导入、备份与跨端兼容见[来源表](../../../docs/compatibility.md)。
 
-这些改动按高风险单独验证。查看 `BoardTests` 的抢写、恢复、旧档、共享附件及跨工作区用例，`StorageTransactionTests` 的同步回滚，另查 `CloudTests`、`InteropTests` 和 `ios/ci/test_paged_opening_retry.py`。注入故障仅用调试实例的 `beforeWrite` 或 `beforeIndexWrite`。
+这些改动按高风险单独验证。查看 `BoardTests` 的抢写、恢复、旧档、共享附件及跨工作区用例，`StorageTransactionTests` 的同步回滚，另查 `CloudTests`、`InteropTests` 和 `ios/ci/test_paged_opening_retry.py`。注入故障仅用调试实例的 `beforeWrite`、`beforeIndexWrite` 或 `beforeSyncTitleSwap`。

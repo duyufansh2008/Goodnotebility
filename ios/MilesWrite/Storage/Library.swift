@@ -100,6 +100,8 @@ final class Library: ObservableObject {
     #if DEBUG
     // Instance-scoped fault just before replacing the shelf index.
     var beforeIndexWrite: (([Notebook]) throws -> Void)?
+    // Under the board writer gate. The test probe must not reenter the writer.
+    var beforeSyncTitleSwap: ((URL) throws -> Void)?
     #endif
     var workspaceIsReadable: Bool { !locked }
 
@@ -309,7 +311,7 @@ final class Library: ObservableObject {
             }
         }
         guard old != updated else {
-            try BoardStore.install(checkpoint) { published = true }
+            try BoardStore.install(checkpoint, didPublish: { published = true })
             return
         }
 
@@ -330,17 +332,23 @@ final class Library: ObservableObject {
         #endif
         try staged.write(updated)
         let proposal = try BoardFileVersion.File(staged.url)
-        guard try BoardFileVersion.File(shelf.url) == original else { throw BoardStore.SaveConflict() }
-        guard Darwin.renameatx_np(AT_FDCWD, staged.url.path, AT_FDCWD, shelf.url.path, UInt32(RENAME_SWAP)) == 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
+        var exchanged = false
         do {
-            try BoardStore.install(checkpoint) { published = true }
+            try BoardStore.install(checkpoint, stagingIn: folder, exchangeIndex: { body in
+                #if DEBUG
+                try beforeSyncTitleSwap?(body)
+                #endif
+                guard try BoardFileVersion.File(shelf.url) == original else { throw BoardStore.SaveConflict() }
+                guard Darwin.renameatx_np(AT_FDCWD, staged.url.path, AT_FDCWD, shelf.url.path, UInt32(RENAME_SWAP)) == 0 else {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+                exchanged = true
+            }, didPublish: { published = true })
         } catch {
             // A receipt read can fail after the checkpoint rename. In that
             // case the new title belongs to the live document. Keep both and
             // leave the remote cursor unacknowledged for the next sync.
-            guard !published else { throw error }
+            guard exchanged, !published else { throw error }
             try restoreSyncIndex(shelf, proposal: proposal, staged: staged, original: original)
             throw error
         }

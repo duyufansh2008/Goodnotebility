@@ -1,4 +1,5 @@
 import Combine
+import Darwin
 import XCTest
 @testable import MilesWrite
 
@@ -153,5 +154,79 @@ final class StorageTransactionTests: XCTestCase {
         XCTAssertEqual(reopened.current, current)
         XCTAssertEqual(try other.store.load().zoom, 3)
     }
+    @MainActor
+    private func checkSyncStaging(large: Bool, failAfterExchange: Bool) throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? fm.removeItem(at: root) }
+        let library = Library(root: root)
+        try library.activate(subject: "sync-title-staging")
+        let book = library.current
+        let original = try book.store.saveRevision(Board(zoom: 2)).files
+        let index = book.directory.appending(path: "Library.json")
+        let version = try BoardFileVersion.File(index)
+        let bytes = try Data(contentsOf: index)
+        let canvas = library.canvasID
+        let text = String(repeating: "x", count: large ? 6400 : 12)
+        let blocks = (0..<(large ? 192 : 1)).map { BoardBlock(kind: .text, text: String($0) + text) }
+        let scene = Board(zoom: 3, blocks: blocks)
+        var staged: URL?
+        var proposals: [String] = []
+        library.beforeIndexWrite = { rows in proposals.append(try XCTUnwrap(rows.first).name) }
+        library.beforeSyncTitleSwap = { file in
+            staged = file
+            let payload = try Data(contentsOf: file)
+            XCTAssertEqual(payload.count >= 1_048_576, large)
+            XCTAssertEqual(try BoardStore.readBackup(payload).blocks, blocks)
+            XCTAssertEqual(try BoardFileVersion.File(index), version)
+            XCTAssertEqual(try Library.index(at: book.directory), [book])
+            if failAfterExchange {
+                // The final same-volume rename will fail after the shelf swap.
+                try fm.removeItem(at: file)
+            } else {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+        }
+        defer { library.beforeIndexWrite = nil; library.beforeSyncTitleSwap = nil }
+        XCTAssertThrowsError(try library.installSync(scene, title: "Remote", expected: book,
+                                                     reason: "merge", replacing: original)) { error in
+            if failAfterExchange {
+                XCTAssertEqual((error as NSError).domain, NSPOSIXErrorDomain)
+                XCTAssertEqual((error as NSError).code, Int(ENOENT))
+            } else {
+                XCTAssertEqual((error as? CocoaError)?.code, .fileWriteOutOfSpace)
+            }
+        }
+        let temporary = try XCTUnwrap(staged)
+        XCTAssertFalse(fm.fileExists(atPath: temporary.deletingLastPathComponent().path))
+        XCTAssertEqual(proposals, failAfterExchange ? ["Remote", book.name] : ["Remote"])
+        XCTAssertEqual(try BoardFileVersion.File(index), version)
+        XCTAssertEqual(try Data(contentsOf: index), bytes)
+        XCTAssertEqual(try book.store.journalFiles(), original)
+        XCTAssertEqual(library.current, book)
+        XCTAssertEqual(library.canvasID, canvas)
+        let reopened = Library(root: root)
+        try reopened.activate(subject: "sync-title-staging")
+        XCTAssertEqual(reopened.current, book)
+        XCTAssertEqual(try reopened.current.store.load().zoom, 2)
+
+        try reopened.installSync(scene, title: "Retried", expected: book, reason: "merge", replacing: original)
+        XCTAssertEqual(try Library.index(at: book.directory).first?.name, "Retried")
+        XCTAssertEqual(try reopened.current.store.load().blocks, blocks)
+        XCTAssertEqual(try reopened.current.store.loadPrevious().zoom, 2)
+    }
+
+    @MainActor
+    func testSyncStagesBothSmallAndLargeBodiesBeforeExchangingTheIndex() throws {
+        try checkSyncStaging(large: false, failAfterExchange: false)
+        try checkSyncStaging(large: true, failAfterExchange: false)
+    }
+
+    @MainActor
+    func testSyncRestoresTheIndexIfTheStagedBodyCannotBePublished() throws {
+        try checkSyncStaging(large: false, failAfterExchange: true)
+        try checkSyncStaging(large: true, failAfterExchange: true)
+    }
+
     #endif
 }
