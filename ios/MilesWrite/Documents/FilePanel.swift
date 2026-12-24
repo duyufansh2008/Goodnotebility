@@ -8,6 +8,10 @@ private func fileLabel(_ key: String) -> String {
 }
 
 enum FilePanelLayout {
+    static func notebookPDFPurpose(_ pages: NotePages) -> String {
+        pages.count > pages.sheets.count ? "用于交作业或分享，不含末尾预留页" : "用于交作业或分享"
+    }
+
     static func selected(_ items: [BoardBlock], preferred: String?) -> BoardBlock? {
         items.first { $0.id == preferred && $0.kind == .pdf } ?? items.last { $0.kind == .pdf }
     }
@@ -117,7 +121,7 @@ extension WritingDesk {
             if let pages = board.pages, !board.isFocused {
                 Divider().padding(.horizontal, 6)
                 fileAction(String(localized: "分享整本 PDF · \(pages.sheets.count) 页"), "doc.richtext",
-                           purpose: "用于交作业或分享") {
+                           purpose: FilePanelLayout.notebookPDFPurpose(pages)) {
                     filesOpen = false
                     sharePDF()
                 }

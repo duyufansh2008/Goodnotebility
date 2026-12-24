@@ -4,6 +4,18 @@ import SwiftUI
 
 extension SettingsTests {
     @MainActor
+    func testPDFPurposeExplainsOnlyTheUnexportedReservePage() {
+        var pages = NotePages()
+        XCTAssertEqual(FilePanelLayout.notebookPDFPurpose(pages), "用于交作业或分享，不含末尾预留页")
+        pages.sheets = (1..<NotePages.limit).map { _ in NotePages.Sheet() }
+        XCTAssertEqual(pages.count, NotePages.limit)
+        XCTAssertEqual(FilePanelLayout.notebookPDFPurpose(pages), "用于交作业或分享，不含末尾预留页")
+        pages.sheets.append(NotePages.Sheet())
+        XCTAssertEqual(pages.count, NotePages.limit)
+        XCTAssertEqual(FilePanelLayout.notebookPDFPurpose(pages), "用于交作业或分享")
+    }
+
+    @MainActor
     func testShelfReturnUsesNotebookIdentityAndNeverCrossesWorkspaceOrLock() {
         let place = ShelfNavigation()
         let guest = ShelfNavigation.Scope(workspace: "local", generation: 1)

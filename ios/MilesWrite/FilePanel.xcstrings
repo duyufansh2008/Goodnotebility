@@ -171,6 +171,23 @@
         }
       }
     },
+    "用于交作业或分享，不含末尾预留页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For submission or sharing. Excludes the spare page at the end."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "適合繳交作業或分享，不含末尾預留頁"
+          }
+        }
+      }
+    },
     "用于恢复，不是 PDF": {
       "extractionState": "manual",
       "localizations": {
