@@ -209,7 +209,7 @@ enum SimulatorLaunch {
             }
             return seeded
         }
-        guard ShelfWindowFixture.requested != nil else { return nil }
+        guard let shelf = ShelfWindowFixture.requested else { return nil }
         do {
             let fm = FileManager.default
             let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -218,10 +218,14 @@ enum SimulatorLaunch {
             guard library.workspaceIsReadable, library.workspace.isEmpty, library.books.count == 1 else {
                 throw CocoaError(.fileReadUnknown)
             }
-            try library.create(.notebook(), title: "Geometry", id: UUID())
+            if shelf == .landscape {
+                try ShelfWindowFixture.seedCourses(in: library)
+            } else {
+                try library.create(.notebook(), title: "Geometry", id: UUID())
+            }
             return library
         } catch {
-            fatalError("Cannot prepare an isolated narrow shelf.")
+            fatalError("Cannot prepare an isolated shelf.")
         }
     }
 }
@@ -229,13 +233,39 @@ enum SimulatorLaunch {
 // Constrain the actual shelf, including its scroll view. Do not resize the editor
 // or claim this emulates a phone, system sheets, or a physical split-view window.
 struct ShelfWindowFixture: ViewModifier {
-    enum Size: String { case compact, accessible }
+    enum Size: String { case compact, accessible, landscape }
     static var requested: Size? {
         ProcessInfo.processInfo.environment["MW_UI_SHELF_WINDOW"].flatMap(Size.init(rawValue:))
     }
 
+    // The landscape test rotates the iPad itself. Only the two compact cases
+    // constrain its content. All three use an isolated temporary library.
+    @MainActor static func seedCourses(in library: Library) throws {
+        try library.rename("随手记")
+        let notes: [(String, String, String, String, Paper)] = [
+            ("极限与连续", "高等数学", "lim sin x / x = 1    (x → 0)\n\n留意函数的定义域。", "#18605F", .lined),
+            ("基因的表达", "生物", "DNA → RNA → 蛋白质\n\n① 转录    ② 翻译", "#286242", .dots),
+            ("课堂讨论与写作", "英语", "Claim → Evidence → Reasoning\n\nWhy does it matter?", "#8F4935", .warm),
+            ("动量与冲量", "大学物理", "p = mv\n\nI = F Δt = Δp", "#58469C", .grid),
+            ("导数与切线", "高等数学", "f(x) = x²      f′(x) = 2x\n\n切点 (1, 1)    斜率 2\n\ny − 1 = 2(x − 1)", "#155FC5", .plain)
+        ]
+        for (title, course, example, color, paper) in notes {
+            var note = Board.notebook()
+            note.paper = paper
+            note.pages?.sheets[0].pattern = paper.pattern
+            note.blocks = [
+                BoardBlock(kind: .text, frame: CGRect(x: 52, y: 52, width: 660, height: 90),
+                           text: title, color: color, size: 54),
+                BoardBlock(kind: .text, frame: CGRect(x: 52, y: 175, width: 660, height: 600),
+                           text: example, size: 34)
+            ]
+            try library.create(note, title: title)
+            try library.categorize(library.current, as: course)
+        }
+    }
+
     func body(content: Content) -> some View {
-        if let size = Self.requested {
+        if let size = Self.requested, size != .landscape {
             content
                 .environment(\.horizontalSizeClass, .compact)
                 .dynamicTypeSize(size == .compact ? .large : .accessibility2)
