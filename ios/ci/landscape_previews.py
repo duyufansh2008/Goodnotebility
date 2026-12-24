@@ -6,6 +6,8 @@ import sys
 
 CASES = {
     "writing": {
+        "WritingTests/testLandscapeHandoutRecoversAnOffscreenPreviewAndReopensBothPages":
+            ("SyntheticPlacement", ["before-turn", "landscape", "placed"]),
         "WritingTests/testLandscapeBlankPageRecoversAfterTheFirstWriteFails":
             ("SyntheticRecovery", ["failed", "retried"]),
         "WritingTests/testReaderContinuousSpreadReopensTheAnnotatedPage":
