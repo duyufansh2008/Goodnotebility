@@ -4,9 +4,11 @@ import json
 import os
 import plistlib
 import re
+import runpy
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -68,6 +70,36 @@ def fixture_project(paths):
 
 
 class PRRouting(unittest.TestCase):
+    def test_directory_map_requires_real_suites_and_preserves_full_storage(self):
+        plan = runpy.run_path(str(CI / "check-test-plans.py"))
+        check = plan["check_domains"]
+        parts = plan["partitions"]()
+        check(CI.parent / "MilesWrite", parts)
+        self.assertIsNone(route.select(["ios/MilesWrite/Storage/BoardStore.swift"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in set(route.DOMAINS) | {"Storage"}:
+                (root / name).mkdir()
+                (root / name / "Sample.swift").touch()
+            check(root, parts)
+            with self.assertRaisesRegex(SystemExit, "needs mapped suites"):
+                check(root, {"empty": {"expected": []}})
+            (root / "Unreviewed").mkdir()
+            (root / "Unreviewed" / "Example.swift").touch()
+            with self.assertRaisesRegex(SystemExit, "Unmapped Swift directories.*Unreviewed"):
+                check(root, parts)
+
+    def test_review_counts_track_moves_and_lost_assertions_separately(self):
+        counts = runpy.run_path(str(CI / "check-test-plans.py"))["review_counts"]
+        text = "    func testFirst() { XCTAssertTrue(ok); XCTFail() }\n// XCTAssertTrue(old)\n"
+        old = counts([("MilesWriteTests/ExampleTests.swift", text)])
+        moved = counts([("MilesWriteTests/ExampleTests/Topic.swift", text)])
+        self.assertEqual(old, ({"MilesWriteTests/ExampleTests/testFirst"}, 2))
+        self.assertEqual(old, moved)
+        self.assertEqual(counts([("MilesWriteTests/ExampleTests.swift", text.replace("XCTFail()", "XCTSkip()"))]),
+                         (old[0], 1))
+        self.assertEqual(counts([]), (set(), 0))
+
     def test_reviewed_sources_never_drop_existing_offline_coverage(self):
         for domain, files in route.SOURCES.items():
             for stem in files:

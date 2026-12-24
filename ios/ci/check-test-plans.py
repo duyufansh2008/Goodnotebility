@@ -9,7 +9,7 @@ import re
 import subprocess
 from xml.etree import ElementTree as ET
 
-from xctest_sources import first_splits, source_map, suite_files
+from xctest_sources import METHOD, first_splits, source_map, suite_files, suite_name
 
 IOS = Path(__file__).resolve().parents[1]
 PROJECT = IOS / "MilesWrite.xcodeproj"
@@ -103,6 +103,40 @@ def partitions():
     return parts
 
 
+def check_domains(root, parts):
+    # The sparse split planner calls partitions() without the app tree.
+    # Only the full-checkout CLI audits app directories. This check must not
+    # admit a single additional file to the selective PR lane.
+    from pr_tests import DOMAINS, SOURCES, UI, UI_SUITES, UNIT
+
+    full_only = {"Storage": ("BoardTests", "StorageTransactionTests", "InteropTests")}
+    require(not full_only.keys() & (SOURCES.keys() | DOMAINS.keys()), "Storage must retain full validation")
+    mapped = DOMAINS | full_only
+    actual = {source.parent.relative_to(root).as_posix() for source in root.rglob("*.swift")}
+    require(actual == mapped.keys(), f"Unmapped Swift directories: {sorted(actual - mapped.keys())}, "
+            f"stale mappings: {sorted(mapped.keys() - actual)}")
+    available = {case.rsplit("/", 1)[0] for spec in parts.values() for case in spec["expected"]}
+    for domain, suites in mapped.items():
+        required = {f"{UI if suite in UI_SUITES else UNIT}/{suite}" for suite in suites}
+        require(required and required <= available,
+                f"{domain} needs mapped suites with offline tests: {sorted(required - available)}")
+
+
+def review_counts(sources):
+    # Lexical review signal only. Ignore moves between files of the same suite,
+    # count no skipped-test guards, and never use counts to shrink the test plan.
+    identifiers = set()
+    assertions = 0
+    for relative, text in sources:
+        bundle, path = relative.split("/", 1)
+        suite = suite_name(path)
+        if suite:
+            identifiers.update(f"{bundle}/{suite}/{name}" for name in METHOD.findall(text))
+        assertions += sum(len(re.findall(r"\bXCT(?:Assert[A-Za-z]*|Fail|Unwrap)\s*\(", line))
+                          for line in text.splitlines() if not line.lstrip().startswith("//"))
+    return identifiers, assertions
+
+
 def check_migrations(base):
     # The PR's native plan runs in a depth-two checkout. Inspect blobs only.
     require(re.fullmatch(r"[0-9a-f]{40}", base), "Invalid test migration base")
@@ -113,6 +147,22 @@ def check_migrations(base):
 
     raw = git("ls-tree", "--name-only", "-rz", base, "--", *(f"ios/{bundle}" for bundle in bundles))
     previous = {IOS.parent / path for path in raw.split("\0") if path.endswith(".swift")}
+    changed = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--",
+                  *(f"ios/{bundle}" for bundle in bundles))
+    paths = [IOS.parent / path for path in changed.split("\0") if path.endswith(".swift")]
+    if paths:
+        before, old = review_counts((path.relative_to(IOS).as_posix(), git("show", f"{base}:{path.relative_to(IOS.parent)}"))
+                                    for path in paths if path in previous)
+        after, new = review_counts((path.relative_to(IOS).as_posix(), path.read_text())
+                                   for path in paths if path.is_file())
+        report = [f"改动的 XCTest 文件中，方法标识 {len(before)} → {len(after)}，"
+                  f"断言调用文本 {old} → {new}（静态审阅提示，不能证明行为覆盖）。"]
+        for label, items in (("移除", before - after), ("新增", after - before)):
+            report.extend(f"- {label} `{item}`" for item in sorted(items))
+        print("\n".join(report))
+        if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a") as stream:
+                print("\n".join(report), file=stream)
     for bundle in bundles:
         rows = first_splits(IOS / bundle, previous, lambda path: git("show", f"{base}:{path.relative_to(IOS.parent)}"))
         for suite, total, moved, assertions in rows:
@@ -125,6 +175,7 @@ def main():
     parser.add_argument("--sources", action="store_true", help="Print the current XCTest selector to source map")
     args = parser.parse_args()
     parts = partitions()
+    check_domains(IOS / "MilesWrite", parts)
     if args.sources:
         paths = {f"{bundle}/{selector.removesuffix('()')}": str(path.relative_to(IOS.parent))
                  for bundle in ("MilesWriteTests", "MilesWriteUITests")

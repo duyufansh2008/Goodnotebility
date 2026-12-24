@@ -10,6 +10,19 @@ import recheck_products as products
 
 
 class Recheck(unittest.TestCase):
+    def test_sync_includes_every_offline_install_and_rollback_case_once(self):
+        filters, expected = recheck.selection("sync")
+        transactions = "MilesWriteTests/StorageTransactionTests"
+        self.assertEqual(filters.count(transactions), 1)
+        cases = {case for part in recheck.partition().values() for case in part["expected"]
+                 if case.startswith(transactions + "/")}
+        self.assertIn(transactions + "/testInvalidRemoteCheckpointDoesNotCreateHistoryOrRenameTheNotebook", cases)
+        self.assertIn(transactions + "/testConcurrentCheckpointDuringSyncIndexCommitRestoresNameAndPreservesNewerBytes",
+                      cases)
+        self.assertEqual({case for case in expected if case.startswith(transactions + "/")}, cases)
+        self.assertIn("MilesWriteTests/CloudTests", filters)
+        self.assertIn("MilesWriteTests/DriveV2ReplayTests", filters)
+
     def test_compilation_cache_requires_capacity_and_is_local(self):
         with tempfile.TemporaryDirectory() as td:
             derived = Path(td) / "DerivedData"

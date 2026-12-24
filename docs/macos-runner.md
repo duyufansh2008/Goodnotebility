@@ -145,7 +145,7 @@ GitHub 连接没有手动调度操作时，使用所有者身份给面向 main �
 | `shelf` | 仅检查同名分类、回收站恢复和复习卡文字笔迹恢复，包含真实冷启动 |
 | `pair` | 两份独立作业分别测试首页打开画板与画线撤销重开。每个运行器只启动一台 iPad |
 | `home`、`settings`、`writing` | 对应的首页、设置导航或书写 UI 测试类 |
-| `ink`、`assistant`、`sync`、`documents` | 对应领域的离线单元测试，不跑界面流程 |
+| `ink`、`assistant`、`sync`、`documents` | 对应领域的离线单元测试，不跑界面流程。`sync` 还会核对 `StorageTransactionTests` 的同步安装、改名和回滚 |
 
 用 `gh workflow run ios-recheck.yml --ref <分支> -f suite=pair` 自检。仅此专项分别指定两个运行器，各自执行一个用例。轻量作业核对两个界面测试区间，等待资源导致未重叠时自检不会报告并行成功。其他专项只接一个作业。
 
