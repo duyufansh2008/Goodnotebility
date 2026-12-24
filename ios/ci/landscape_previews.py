@@ -7,7 +7,7 @@ import sys
 CASES = {
     "writing": {
         "WritingTests/testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook":
-            ("SyntheticDesk", ["paper", "palette", "files", "pages"]),
+            ("SyntheticDesk", ["paper", "palette", "files", "pages", "left"]),
         "WritingTests/testLandscapePageNumberRejectsAnInvalidPageAndPreservesTheReserveOnReturn":
             ("SyntheticPageJump", ["ready", "invalid"]),
     },
