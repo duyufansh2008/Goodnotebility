@@ -31,7 +31,7 @@ extension WritingDesk {
             .font(.caption.monospacedDigit()).foregroundStyle(.primary)
             .deskGlass(radius: 20)
             .offset(x: work.minX, y: max(work.minY + 54, work.maxY - 130))
-            if board.showPageTools {
+            if board.showPageTools && !board.typingOnCanvas {
                 let width = min(736, max(1, work.width - 62))
                 ViewThatFits(in: .horizontal) {
                     pageTools.fixedSize(horizontal: true, vertical: false)

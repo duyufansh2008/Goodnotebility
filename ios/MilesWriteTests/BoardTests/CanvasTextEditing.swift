@@ -171,6 +171,36 @@ extension BoardTests {
     }
 
     @MainActor
+    func testTextTapTakesPriorityOnlyOverSingleCanvasTaps() throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        board.instrument = .text
+        let content = UIView()
+        board.canvas.addSubview(content)
+        let tap = UITapGestureRecognizer()
+        content.addGestureRecognizer(tap)
+        let text = board.typeTap
+        XCTAssertTrue(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        XCTAssertFalse(board.gestureRecognizer(text, shouldRecognizeSimultaneouslyWith: tap))
+        XCTAssertFalse(board.gestureRecognizer(tap, shouldBeRequiredToFailBy: text))
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: board.canvas.panGestureRecognizer))
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: board.pinch))
+        XCTAssertTrue(board.gestureRecognizer(text, shouldRecognizeSimultaneouslyWith: board.pinch))
+        tap.numberOfTapsRequired = 2
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        tap.numberOfTapsRequired = 1
+        tap.numberOfTouchesRequired = 2
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        tap.numberOfTouchesRequired = 1
+        board.view.addGestureRecognizer(tap)
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        board.canvas.addGestureRecognizer(tap)
+        XCTAssertTrue(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        board.instrument = .pen
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+    }
+
+    @MainActor
     func testCanvasTextStartupRecoveryIsConsumedOnlyOnceBeforeKeyboardOrInput() {
         var startup = CanvasTextFocusStartup()
         let now = ContinuousClock.now

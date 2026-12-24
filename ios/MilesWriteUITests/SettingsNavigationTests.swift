@@ -43,6 +43,7 @@ final class SettingsNavigationTests: XCTestCase {
             XCTFail("Text tap \(point), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists), focus=\(paper.label)\n\(app.debugDescription)")
             return
         }
+        XCTAssertFalse(app.buttons["note-add-following-page"].exists)
         XCTAssertFalse(app.buttons["text-done"].exists)
         XCTAssertFalse(app.buttons["text-cancel"].exists)
         let term = "Miles\(Int.random(in: 100000...999999))"
