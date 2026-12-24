@@ -15,7 +15,7 @@
 
 1. **原生验证本身可靠，但 CI 控制面规模较大。** 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），约为原生产品 Swift（63,303 行）的 28%。仓库变量 `MILES_*` 在 CI 代码中约出现 40 次，同一件事（选测）至少有四套实现。
 2. **快速通道需要按文件收窄（CI-01，已收窄范围）。** 部分原生测试驱动与 CI 控制脚本被列在 `MAINTENANCE` 中（如 `ios/ci/test.sh`、`parallel_gate.py`、`pr_tests.py`、`cached_xcodebuild.py`、`native_slot.py`、`recheck*.py`、`.github/workflows/ios.yml`、`tools/ci/auto_batch.py`、`tools/ci/pr_scope.py`），改动这些文件的 PR 只跑 Python 单元测试，不跑 XCTest，并可被自动合并。**不是所有 CI 脚本都走快速通道**：`ios/ci/package.sh` 被明确排除（`maintenance_only` 与 `test_pr_scope.py:126-133`）；`test_shards.py`、`test_main_simulator.py`、`offline_gate.py`、`ui_split.py`、`full-test-evidence.py`、`main-test-proof.sh` 也在快速通道之外。**未复现实际漏测**，但行为是设计选择，需要所有者确认。
-3. **批次与拆分路径的期望用例集合核验已经存在（CI-02 已撤回）。** 复核源码后，`ios/ci/test.sh` 在自适应全量/变更路径运行 `offline_gate.py`，在串行/拆分路径运行 `parallel_gate.py`；两者都校验执行集合与期望集合。`auto_batch.py` 运行 `test.sh full` 并检查 `full-test-evidence`。`record-batch` 的警告只影响回执生成，主线在没有有效回执时会独立重跑全量。未确认新的漏测缺口，CI-02 撤回，详见第四节。
+3. **批次与拆分路径的期望用例集合核验已经存在（CI-02 已撤回）。** 复核源码后，`ios/ci/test.sh` 自适应执行由 `parallel_gate.run → stage → validate_log → offline_gate.validate` 逐组核对，变更路径另跑 `pr_tests.py --verify`，全量路径另跑 `offline_gate.record`。串行路径由 `parallel_gate.py` 核验。双机交接还核对每片的分配、并集和计数；两者都校验执行集合与期望集合。`auto_batch.py` 运行 `test.sh full` 并检查 `full-test-evidence`。`record-batch` 的警告只影响回执生成，主线在没有有效回执时会独立重跑全量。未确认新的漏测缺口，CI-02 撤回，详见第四节。
 4. **合并闸门比想象中薄（CI-07，已修正）。** `main` 有 ruleset，唯一的必需检查是「简体中文说明检查」，**没有人工审批要求**。仓库外的定时服务每 20 秒运行一次自动合并脚本，使用所有者的凭据。
 5. **迁移前存在托管 runner 使用（CI-05，历史问题）。** 2026-12-13 至 12-19 期间 694 个作业在托管 runner 上执行，与文档不符。迁移后 `runs-on` 已改为自托管标签。残留问题是旧分支仍登记 13 个工作流。
 6. **真正的等待集中在主 iOS 工作流的原生作业上（CI-03，实测；根因是假设）。** 主工作流的 `simulator` 排队 P90 约 86 分钟（n=158），全部自托管模拟器作业合并口径约 20 分钟（n=426）。`miles-ci` 标签的执行占用约 13%，但按 `docs/macos-runner.md`，所有任务运行在同一台 Apple Silicon Mac 上，标签是调度标签而不是独立机器，单个标签的占用率不能单独证明整台 Mac 的剩余算力。排队数据本身也不能证明根因，准入、串行约定与资源门槛都是待核对假设（T4-8）。
@@ -125,7 +125,7 @@
 
 - **撤回结论**：初稿称“批次通过只依赖 xcresult 汇总，期望用例集合核验是可选的”。复核源码后**不成立**：批次路径已经在测试执行阶段做精确的期望集合与计数核验，`record-batch` 的警告只影响回执生成，不影响批次测试是否覆盖完整清单，也不影响主线的独立全量验证。**未确认任何新的漏测缺口，本项撤回，不建议重新实现已有保护。**
 - **已核实的门禁覆盖**：
-  - `ios/ci/test.sh`：自适应全量/变更路径调用 `offline_gate.py`，串行/拆分路径调用 `parallel_gate.py`；PR 变更路径运行 `pr_tests.py --verify` 校验已选套件与方法。
+  - `ios/ci/test.sh`：自适应执行由 `parallel_gate.run → stage → validate_log → offline_gate.validate` 逐组核对，变更路径另跑 `pr_tests.py --verify`，全量路径另跑 `offline_gate.record`。串行路径由 `parallel_gate.py` 核验。双机交接还核对每片的分配、并集和计数。
   - `ios/ci/offline_gate.py`：`validate()` 要求 `sorted(passed + skipped)` 与期望清单完全相等、汇总计数一致，且只允许 `WIDGET` 被跳过；`record` 对全量结果按完整清单校验（复用回执时为 `sample()`），`batch_record` 校验完整清单与输入树。
   - `ios/ci/parallel_gate.py`：`__main__`、`run`、`validate_log` 按 `-only-testing:` 选择器推导期望用例；`validate_log`/`validate` 核对通过数与跳过数；`combine` 要求并集覆盖全部用例、无重叠且计数正确；拆分路径只允许已分配的 peer 用例。
   - `ios/ci/pr_tests.py --verify`：检查每个被选组至少有一个通过行，核心方法全部通过。

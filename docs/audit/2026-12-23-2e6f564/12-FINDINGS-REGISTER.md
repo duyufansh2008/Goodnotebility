@@ -10,7 +10,7 @@
 
 **本轮未发现已确认的 P0。** 最接近的是 DATA-01（录音草稿保留，不丢数据）和 FLOW-03（录音中断，已有草稿保护）。
 
-详细证据见 `evidence/` 下各线笔记。
+本表描述审计基线。#439 已将可证明基线的连续 PDF 页码变化纳入增量保存，详见[实施状态和实测值](14-IMPLEMENTATION-STATUS.md)。详细证据见 `evidence/` 下各线笔记。
 
 ## 数据、保存与恢复
 
@@ -119,7 +119,7 @@
 | TEST-05 | P2 | 源码确认（轻度） | 存在仅为测试而存在的生产钩子 | `evidence/test.md` | [07](07-TESTING-AND-COVERAGE.md) |
 | TEST-06 | P2 | 源码确认 | 源码字符串匹配测试与行为测试混在一起，前者不能证明行为 | `evidence/test.md` | [07](07-TESTING-AND-COVERAGE.md) |
 | TEST-09 | P3 | 源码确认 | 3 个 XCTSkip 均为环境门禁；`SIMULATOR_UDID` 缺失时会跳过 | `evidence/test.md` | [07](07-TESTING-AND-COVERAGE.md) |
-| TEST-10 | P2（由 P1 下调） | 证据不足 | 最近三次 iOS 失败的日志无可用断言信息，无法区分产品失败与界面准备失败 | `evidence/test.md`，`evidence/ci.md` | [07](07-TESTING-AND-COVERAGE.md) |
+| TEST-10 | P2（由 P1 下调） | 按作业复核 | 可读取首个断言或编译错误，原流程缺少摘要，#444 已补充 | `evidence/test.md`，`evidence/ci.md` | [07](07-TESTING-AND-COVERAGE.md) |
 | TEST-11 | P2 | 源码确认 | 测试与改动的映射（`pr_tests.py`）依赖人工登记 | `ios/ci/pr_tests.py` | [07](07-TESTING-AND-COVERAGE.md) |
 
 ## CI、Mac Runner 与合并治理
