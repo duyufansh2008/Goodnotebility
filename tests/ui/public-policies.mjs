@@ -26,6 +26,7 @@ try{
     try{
       const context=await browser.newContext({locale:'zh-CN',viewport:{width:390,height:744},reducedMotion:'reduce',serviceWorkers:'block'});
       const page=await context.newPage();
+      await installPaperReader(page);
       await page.goto(base);
       for(const [path,,title] of routes){
         assert.equal(await page.getByRole('link',{name:title,exact:true}).getAttribute('href'),'/write/'+path);
@@ -45,6 +46,7 @@ try{
       const visitor=await browser.newContext({locale:'zh-CN',viewport:{width:390,height:744},reducedMotion:'reduce',serviceWorkers:'block'});
       const first=await visitor.newPage(),second=await visitor.newPage();
       await installPaperReader(first);
+      await installPaperReader(second);
       await first.addInitScript(()=>{
         window.samplePolicyInk=async()=>{
           await window.paperSettled();
@@ -148,6 +150,7 @@ try{
       assert.match(await reader.locator('main').innerText(),/NCII/);
       await reader.close();
       const english=await browser.newPage({locale:'en-GB',serviceWorkers:'block'});
+      await installPaperReader(english);
       for(const [path,,title] of routes){
         await english.goto(new URL(path,base).href);
         await english.getByRole('link',{name:'Open in the board',exact:true}).click();

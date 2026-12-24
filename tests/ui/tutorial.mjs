@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { fixtureSession, preview } from '../fixtures/accounts.mjs';
+import { fixtureSession, installPaperReader, preview } from '../fixtures/accounts.mjs';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
@@ -12,6 +12,7 @@ try {
     const browser=await ({chromium,webkit})[engine].launch(engine==='webkit'?{executablePath:process.env.WRITE_WEBKIT}:{});
     try{
       const page=await browser.newPage(context);
+      await installPaperReader(page);
       const errors=[];page.on('pageerror',error=>errors.push(error.message));
       await fixtureSession(page,url,'first-user',{tutorial:true});
       await page.goto(url);
