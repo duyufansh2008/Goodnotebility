@@ -103,6 +103,9 @@ jobs:
         env:
           BATCH_ENABLED: ${{ vars.MILES_AUTO_BATCH == 'true' }}
         run: python3 -B tools/ci/batch_rules.py
+      - name: 确认独立选测无需重复设备构建
+        if: github.event_name == 'pull_request' && steps.route.outputs.simulator == 'true' && steps.route.outputs.device == 'false' && steps.batch.outputs.mode == 'direct'
+        run: echo '本次独立选测保留模拟器验证，无需重复设备构建。' >> "$GITHUB_STEP_SUMMARY"
 
   enqueue:
     needs: plan

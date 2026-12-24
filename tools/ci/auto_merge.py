@@ -7,6 +7,7 @@ import subprocess
 import time
 import zipfile
 
+import batch_rules
 import pr_scope
 
 REPO = "duyufansh2008/Goodnotebility"
@@ -29,7 +30,8 @@ query($cursor:String) {
       pageInfo{hasNextPage endCursor}
       nodes{
         number updatedAt isDraft author{login} headRepository{databaseId nameWithOwner}
-        mergeable mergeStateStatus reviewDecision headRefOid baseRefName
+        mergeable mergeStateStatus reviewDecision headRefOid baseRefName title headRefName
+        labels(first:50){pageInfo{hasNextPage} nodes{name}}
         latestOpinionatedReviews(first:50){pageInfo{hasNextPage} nodes{state updatedAt}}
         potentialMergeCommit{oid tree{oid} parents(first:2){totalCount nodes{oid}}}
         commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:60){
@@ -131,7 +133,19 @@ def files(number):
     raise ValueError("incomplete file list")
 
 
-def coverage(diff, ticket, runs):
+def simulator_only(run_id, head):
+    """Read the actual plan for this run, never infer a Release exemption from Swift filenames."""
+    jobs = api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    plans = [job for job in jobs["jobs"] if job["name"] == "plan"]
+    if len(plans) != 1 or jobs["total_count"] != len(jobs["jobs"]):
+        return False
+    plan = plans[0]
+    return (plan["head_sha"] == head and plan["run_id"] == run_id and plan["conclusion"] == "success"
+            and any(step["name"] == "确认独立选测无需重复设备构建" and step["conclusion"] == "success"
+                    for step in plan["steps"]))
+
+
+def coverage(diff, ticket, runs, pr):
     """Require the scheduled work itself, including path-specific jobs absent from a rollup."""
     if not diff:
         return False
@@ -157,15 +171,30 @@ def coverage(diff, ticket, runs):
     if (native or ios or ticket) and "plan" not in ios:
         return False
     if ticket or "enqueue" in ios:
-        return bool(ticket and "enqueue" in ios)
-    if native and "simulator" in lanes and "simulator" not in ios:
-        return False
-    # A narrow Swift plan may deliberately omit the duplicate device build.
-    narrow = (any(p.startswith("ios/MilesWrite/") for p in paths)
-              and all(p.endswith(".swift") or p.endswith(".md") for p in paths)
-              and all(s == "M" for s, p in diff if p.startswith("ios/MilesWrite/")))
-    return (not native or "device" not in lanes or bool({"build", "verify-device"} & ios)
-            or (narrow and "simulator" in ios))
+        # A label added after registration can make an ordinary batch a
+        # singleton. choose() checks the exact verified group in that case.
+        return bool(ticket and "enqueue" in ios and "simulator" in lanes
+                    and batch_rules.policy(paths) == "batch" and all(s != "D" for s, _ in diff))
+    if native and "simulator" in lanes:
+        if "simulator" not in ios:
+            return False
+        if {"build", "verify-device"} & ios:
+            return True
+        # High-risk and urgent changes always require the device, even with
+        # batching disabled. For everything else require the actual direct
+        # route: current repository variables cannot prove an older plan.
+        route = batch_rules.route({"base": {"ref": pr["baseRefName"]}, "draft": pr["isDraft"],
+                                   "title": pr["title"], "head": {"ref": pr["headRefName"]},
+                                   "labels": pr["labels"]["nodes"]}, diff, enabled=False)
+        if route == "full" or pr["labels"]["pageInfo"]["hasNextPage"]:
+            return False
+        if "device" in lanes and not (
+                any(p.startswith("ios/MilesWrite/") for p in paths)
+                and all(p.startswith("docs/") or p.endswith((".swift", ".md")) for p in paths)
+                and all(s == "M" for s, p in diff if p.startswith("ios/MilesWrite/"))):
+            return False
+        return simulator_only(runs["Goodnotebility iOS"][0], pr["headRefOid"])
+    return not native or "device" not in lanes or bool({"build", "verify-device"} & ios)
 
 
 def trusted(run):
@@ -176,8 +205,10 @@ def trusted(run):
 
 
 def verified_runs(pr, runs):
-    for rid, _ in runs.values():
+    for workflow, (rid, _) in runs.items():
         run = api(f"actions/runs/{rid}")
+        if workflow == "Goodnotebility iOS" and run.get("path") != ".github/workflows/ios.yml":
+            return False
         if (not trusted(run) or run["event"] != "pull_request" or run["head_sha"] != pr["headRefOid"]
                 or not any(p["number"] == pr["number"] and p["base"]["ref"] == "main"
                            and p["head"]["sha"] == pr["headRefOid"] for p in run["pull_requests"])):
@@ -220,7 +251,7 @@ def choose(queue, base, rows, ready, now):
         step = queue["next"]
         order = batch["order"]
         i = batch["integrated"]
-        members = {m["pr"]: m["head"] for m in batch["members"]}
+        members = {m["pr"]: m for m in batch["members"]}
         if (n not in ready or n != step["pr"] or n != order[i] or step["action"] != "confirm_authorization"
                 or ready[n][1] != RUNS + str(batch["run"]) or step["head"] != rows[n]["headRefOid"]
                 or step["tree"] != batch["expected_tree"] or step["tree"] != batch["trees"][i]
@@ -229,7 +260,12 @@ def choose(queue, base, rows, ready, now):
             return None
         for number in order[i:]:
             evidence = green(rows[number]) if number in rows else None
-            if (not evidence or rows[number]["headRefOid"] != members[number] or evidence[1] != ready[n][1]):
+            if not evidence or evidence[1] != ready[n][1] or number not in members:
+                return None
+            pr = rows[number]
+            solo = pr["labels"]["pageInfo"]["hasNextPage"] or batch_rules.urgent(
+                pr["title"], pr["headRefName"], [item["name"] for item in pr["labels"]["nodes"]])
+            if pr["headRefOid"] != members[number]["head"] or solo != members[number]["solo"]:
                 return None
         return n, step["tree"]
     if state not in ("completed", "failed", "invalidated") and not (
@@ -267,7 +303,7 @@ def main():
         return
     n, tree = selected
     last, ticket, runs = possible[n]
-    if not coverage(files(n), ticket, runs) or not verified_runs(rows[n], runs):
+    if not coverage(files(n), ticket, runs, rows[n]) or not verified_runs(rows[n], runs):
         print(f"#{n} missing required checks or provenance")
         return
     time.sleep(max(0, last + QUIET + 1 - time.time()))
@@ -276,7 +312,8 @@ def main():
     current, fresh = snapshot()
     now = time.time()
     ready = {k: data for k, data in possible.items() if k in fresh and now - data[0] >= QUIET
-             and fresh[k]["headRefOid"] == rows[k]["headRefOid"] and green(fresh[k]) == data}
+             and all(fresh[k][key] == rows[k][key]
+                     for key in ("headRefOid", "title", "headRefName", "labels")) and green(fresh[k]) == data}
     if current != base or choose(queue, current, fresh, ready, now) != selected:
         return
     head = fresh[n]["headRefOid"]

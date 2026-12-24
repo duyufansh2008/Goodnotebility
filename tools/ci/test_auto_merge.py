@@ -1,5 +1,6 @@
 """Synthetic GitHub evidence only. Never send mutations from CI."""
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import auto_merge as m
@@ -26,7 +27,8 @@ def pr(*checks):
     page = dict(hasNextPage=False)
     contexts = dict(nodes=[status(), *checks], pageInfo=page)
     commit = dict(oid=HEAD, statusCheckRollup=dict(state="SUCCESS", contexts=contexts))
-    return dict(number=1, updatedAt=STAMP, headRefOid=HEAD, isDraft=False, baseRefName="main",
+    return dict(number=1, title="修正按钮", headRefName="fix/toolbar", labels=dict(nodes=[], pageInfo=page),
+                updatedAt=STAMP, headRefOid=HEAD, isDraft=False, baseRefName="main",
                 author=dict(login=m.OWNER), headRepository=dict(databaseId=m.REPO_ID, nameWithOwner=m.REPO),
                 mergeable="MERGEABLE", mergeStateStatus="CLEAN", reviewDecision=None,
                 latestOpinionatedReviews=dict(nodes=[], pageInfo=page), commits=dict(nodes=[dict(commit=commit)]),
@@ -58,18 +60,93 @@ class AutoMergeTests(unittest.TestCase):
 
     def test_required_work_per_path(self):
         web = {WEB: (1, dict(static="SUCCESS", verify="SKIPPED"))}
-        self.assertFalse(m.coverage([("M", "server/app.ts")], None, web))
+        self.assertFalse(m.coverage([("M", "server/app.ts")], None, web, pr()))
         web[WEB][1]["verify"] = "SUCCESS"
-        self.assertTrue(m.coverage([("M", "src/app.ts")], None, web))
+        self.assertTrue(m.coverage([("M", "src/app.ts")], None, web, pr()))
         ios = {IOS: (2, dict(plan="SUCCESS", simulator="SKIPPED"))}
-        diff = [("M", "ios/MilesWrite/App/Board.swift")]
-        self.assertFalse(m.coverage(diff, None, ios))
+        diff = [("M", "ios/MilesWrite/Canvas/DeskLayout.swift")]
+        self.assertFalse(m.coverage(diff, None, ios, pr()))
         ios[IOS][1]["enqueue"] = "SUCCESS"
-        self.assertFalse(m.coverage(diff, None, ios))
-        self.assertTrue(m.coverage(diff, m.RUNS + "8", ios))
+        self.assertFalse(m.coverage(diff, None, ios, pr()))
+        self.assertTrue(m.coverage(diff, m.RUNS + "8", ios, pr()))
         ios[IOS][1].update(enqueue="SKIPPED", simulator="SUCCESS")
-        self.assertTrue(m.coverage(diff, None, ios))
-        self.assertFalse(m.coverage([("A", diff[0][1])], None, ios))
+        with patch.object(m, "simulator_only", return_value=True):
+            self.assertTrue(m.coverage(diff, None, ios, pr()))
+            self.assertFalse(m.coverage([("A", diff[0][1])], None, ios, pr()))
+
+    @patch.object(m, "simulator_only", return_value=True)
+    def test_full_native_route_needs_device_even_for_modified_swift_and_tests(self, proof):
+        ordinary = [("M", "ios/MilesWrite/Canvas/DeskLayout.swift")]
+        tests = [("M", "ios/MilesWriteTests/PanelTests.swift")]
+        risk = [("M", "ios/MilesWrite/Storage/BoardStore.swift")]
+        ios = {IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS", build="SKIPPED", **{"verify-device": "SKIPPED"}))}
+        self.assertTrue(m.coverage(ordinary, None, ios, pr()))
+        self.assertTrue(m.coverage(tests, None, ios, pr()))
+        self.assertTrue(m.coverage([("D", tests[0][1])], None, ios, pr()))  # batching disabled
+        self.assertEqual(proof.call_count, 3)
+        proof.reset_mock()
+        for diff, candidate in [
+                (risk, pr()), (risk + [("M", "docs/notes.md")], pr()),
+                ([("M", "ios/MilesWriteTests/RecoveryTests.swift")], pr()),
+                ([("M", f"ios/MilesWrite/Canvas/Panel{i}.swift") for i in range(11)], pr()),
+                (ordinary, dict(pr(), title="【单独验证】修正按钮")),
+                (ordinary, dict(pr(), headRefName="hotfix/toolbar")),
+                (tests, dict(pr(), labels=dict(pageInfo=dict(hasNextPage=False), nodes=[dict(name="ios-solo")])))]:
+            with self.subTest(diff=diff, title=candidate["title"], ref=candidate["headRefName"]):
+                self.assertFalse(m.coverage(diff, None, ios, candidate))
+                for job in ("build", "verify-device"):
+                    verified = {IOS: (2, {**ios[IOS][1], job: "SUCCESS"})}
+                    self.assertTrue(m.coverage(diff, None, verified, candidate))
+        incomplete = dict(pr(), labels=dict(pageInfo=dict(hasNextPage=True), nodes=[]))
+        self.assertFalse(m.coverage(ordinary, None, ios, incomplete))
+        proof.assert_not_called()
+
+    def test_direct_exemption_requires_successful_plan_for_same_run_and_head(self):
+        label = "确认独立选测无需重复设备构建"
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ios.yml").read_text()
+        condition = workflow.split("- name: " + label + "\n", 1)[1].splitlines()[0]
+        self.assertEqual(condition.strip(), "if: github.event_name == 'pull_request' && "
+                         "steps.route.outputs.simulator == 'true' && steps.route.outputs.device == 'false' && "
+                         "steps.batch.outputs.mode == 'direct'")
+        ios = {IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS"))}
+        plan = dict(run_id=2, head_sha=HEAD, name="plan", conclusion="success",
+                    steps=[dict(name=label, conclusion="success")])
+        ordinary = [("M", "ios/MilesWrite/Canvas/DeskLayout.swift"), ("M", "docs/notes.md")]
+        with patch.object(m, "api", return_value=dict(total_count=1, jobs=[plan])) as api:
+            self.assertTrue(m.coverage(ordinary, None, ios, pr()))
+            api.assert_called_once_with("actions/runs/2/jobs?filter=latest&per_page=100")
+            self.assertTrue(m.coverage(ordinary + [("A", "docs/screenshots/layout.png")], None, ios, pr()))
+        for jobs, total in [([], 0), ([plan], 2), ([plan, plan], 2), ([dict(plan, run_id=3)], 1),
+                            ([dict(plan, head_sha=BASE)], 1), ([dict(plan, conclusion="failure")], 1),
+                            ([dict(plan, steps=[])], 1),
+                            ([dict(plan, steps=[dict(name=label, conclusion="skipped")])], 1)]:
+            with patch.object(m, "api", return_value=dict(total_count=total, jobs=jobs)):
+                self.assertFalse(m.coverage(ordinary, None, ios, pr()))
+                self.assertFalse(m.coverage([("M", "ios/MilesWrite/Search/SearchView.swift")], None, ios, pr()))
+                self.assertFalse(m.coverage([("D", "ios/MilesWriteTests/PanelTests.swift")], None, ios, pr()))
+
+    def test_native_evidence_must_come_from_the_native_workflow(self):
+        repository = dict(id=m.REPO_ID, full_name=m.REPO)
+        owner = dict(login=m.OWNER)
+        run = dict(actor=owner, triggering_actor=owner, repository=repository, head_repository=repository,
+                   path=".github/workflows/ios.yml", event="pull_request", head_sha=HEAD,
+                   pull_requests=[dict(number=1, base=dict(ref="main"), head=dict(sha=HEAD))],
+                   status="completed", conclusion="success")
+        runs = {IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS"))}
+        with patch.object(m, "api", return_value=run):
+            self.assertTrue(m.verified_runs(pr(), runs))
+            run["path"] = ".github/workflows/ios-recheck.yml"
+            self.assertFalse(m.verified_runs(pr(), runs))
+
+    def test_registration_cannot_substitute_for_a_full_route(self):
+        ios = {IOS: (2, dict(plan="SUCCESS", enqueue="SUCCESS"))}
+        ordinary = "ios/MilesWrite/Canvas/DeskLayout.swift"
+        ticket = m.RUNS + "8"
+        for diff in [[("M", "ios/MilesWrite/Storage/BoardStore.swift")],
+                     [("M", ordinary), ("M", "docs/notes.md")], [("D", ordinary)]]:
+            self.assertFalse(m.coverage(diff, ticket, ios, pr()))
+        # An urgent label after registration still uses the verified singleton order.
+        self.assertTrue(m.coverage([("M", ordinary)], ticket, ios, dict(pr(), title="【紧急】修正按钮")))
 
     def test_packaging_script_requires_device_build_before_merge(self):
         diff = [("M", "ios/ci/package.sh")]
@@ -77,10 +154,10 @@ class AutoMergeTests(unittest.TestCase):
         for device_job in ("build", "verify-device"):
             ios = {IOS: (2, dict(plan="SUCCESS", **{device_job: "SUCCESS"}))}
             with self.subTest(device_job=device_job):
-                self.assertTrue(m.coverage(diff, None, {**web, **ios}))
-        self.assertFalse(m.coverage(diff, None, {**web, IOS: (2, dict(plan="SUCCESS"))}))
-        self.assertFalse(m.coverage(diff, None, {**web, IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS"))}))
-        self.assertFalse(m.coverage(diff, None, {IOS: (2, dict(plan="SUCCESS", build="SUCCESS"))}))
+                self.assertTrue(m.coverage(diff, None, {**web, **ios}, pr()))
+        self.assertFalse(m.coverage(diff, None, {**web, IOS: (2, dict(plan="SUCCESS"))}, pr()))
+        self.assertFalse(m.coverage(diff, None, {**web, IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS"))}, pr()))
+        self.assertFalse(m.coverage(diff, None, {IOS: (2, dict(plan="SUCCESS", build="SUCCESS"))}, pr()))
 
     def test_order_and_actual_verdict(self):
         rows = {1: pr(check("plan", IOS), check("enqueue", IOS), status(m.BATCH))}
@@ -88,10 +165,20 @@ class AutoMergeTests(unittest.TestCase):
         q = queue()
         self.assertIsNone(m.choose(q, BASE, rows, ready, START + 301))
         q["batch"] = dict(state="awaiting_merge", run=8, order=[1], integrated=0, next_pr=1,
-                          members=[dict(pr=1, head=HEAD)], expected_tree=TREE, trees=[TREE],
+                          members=[dict(pr=1, head=HEAD, solo=False)], expected_tree=TREE, trees=[TREE],
                           result=dict(passed=[1]))
         q["next"] = dict(pr=1, head=HEAD, tree=TREE, action="confirm_authorization", preview_source="github")
         self.assertEqual(m.choose(q, BASE, rows, ready, START + 301), (1, TREE))
+        second = "e" * 40
+        rows[2] = dict(pr(check("plan", IOS), check("enqueue", IOS), status(m.BATCH)), number=2, headRefOid=second)
+        rows[2]["commits"]["nodes"][0]["commit"]["oid"] = second
+        q["batch"]["members"].append(dict(pr=2, head=second, solo=False))
+        q["batch"]["trees"].append("f" * 40)
+        q["batch"]["order"] = q["batch"]["result"]["passed"] = [1, 2]
+        self.assertEqual(m.choose(q, BASE, rows, ready, START + 301), (1, TREE))
+        rows[2]["labels"] = dict(nodes=[dict(name="ios-solo")], pageInfo=dict(hasNextPage=False))
+        self.assertIsNone(m.choose(q, BASE, rows, ready, START + 301))
+        rows[2]["labels"] = dict(nodes=[], pageInfo=dict(hasNextPage=False))
         q["batch"]["result"]["passed"] = [2]
         self.assertIsNone(m.choose(q, BASE, rows, ready, START + 301))
 
@@ -99,7 +186,9 @@ class AutoMergeTests(unittest.TestCase):
         original = pr(check())
         for age, state, final in [(299, "completed", original), (301, "testing", original),
                                   (301, "completed", dict(original, updatedAt="2026-12-20T12:04:55Z")),
-                                  (301, "completed", dict(original, headRefOid=TREE)), (301, "completed", original)]:
+                                  (301, "completed", dict(original, headRefOid=TREE)),
+                                  (301, "completed", dict(original, title="【单独验证】修正按钮")),
+                                  (301, "completed", original)]:
             q = queue()
             q["batch"]["state"] = state
             with (patch.object(m, "snapshot", side_effect=[(BASE, {1: original}), (BASE, {1: final})]),
