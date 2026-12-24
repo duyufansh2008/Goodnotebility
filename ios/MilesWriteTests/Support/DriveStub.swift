@@ -26,6 +26,8 @@ final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         var hold: String?
         var tokenStatus = 200
         var partial = false
+        var preferencesChanged = false
+        var remotePreferences: Data?
         var listedChecksum: String?
         var recoveryBatches: [String: Data] = [:]
     }
@@ -34,9 +36,50 @@ final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         var config = Configuration()
         var attempts = 0, stopped = 0, waiting = 0, mediaCount = 0
         var uploadMethods: [String] = []
+        var calls: [Call]?
+    }
+
+    enum Call: Sendable, Equatable {
+        case grant, start, changes(String?), list, preferences, readPreferences, upload, other
+
+        init(_ url: URL) {
+            func field(_ name: String) -> String? {
+                URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
+            }
+            switch url.path {
+            case "/write/api/drive-token": self = .grant
+            case "/drive/v3/changes/startPageToken": self = .start
+            case "/drive/v3/changes": self = .changes(field("pageToken"))
+            case "/drive/v3/files":
+                self = field("q")?.contains("miles-write-ios-preferences-v1.json") == true ? .preferences : .list
+            case "/drive/v3/files/settings": self = .readPreferences
+            case "/upload/drive/v3/files": self = .upload
+            default: self = .other
+            }
+        }
     }
 
     private static let fixture = LockedDriveFixtureState(State())
+
+    // Opt in only in request-count tests. Never record headers or payloads.
+    static func takeCalls() -> [Call] {
+        fixture.withLock { state in
+            let calls = state.calls ?? []
+            state.calls = []
+            return calls
+        }
+    }
+
+    static func setFeed(offline: Bool = false, preferencesChanged: Bool = false) {
+        fixture.withLock {
+            $0.config.offline = offline
+            $0.config.preferencesChanged = preferencesChanged
+        }
+    }
+
+    static func setRemotePreferences(_ data: Data) {
+        fixture.withLock { $0.config.remotePreferences = data }
+    }
 
     static func update(_ data: Data?, offline: Bool, hold: String? = nil, tokenStatus: Int = 200, partial: Bool = false, checksum: String? = nil) {
         let config = Configuration(payload: data, offline: offline, hold: hold, tokenStatus: tokenStatus,
@@ -71,6 +114,7 @@ final class DriveSessionStub: URLProtocol, @unchecked Sendable {
         }
         let range = request.value(forHTTPHeaderField: "Content-Range")
         let config = Self.fixture.withLock { state in
+            state.calls?.append(Call(url))
             if url.path == "/drive/v3/files/mock" { state.mediaCount += 1 }
             if url.path == "/drive/v3/changes" { state.attempts += 1 }
             if url.path == "/upload/drive/v3/files" { state.uploadMethods.append(range ?? url.query ?? "") }
@@ -102,6 +146,9 @@ final class DriveSessionStub: URLProtocol, @unchecked Sendable {
                 return
             }
             var list: [[String: Any]] = []
+            if config.preferencesChanged {
+                list.append(["file": ["id": "settings", "name": "miles-write-ios-preferences-v1.json"]])
+            }
             if let data = config.payload {
                 var file = ["name": "miles-write-v1-mock.json", "id": "mock", "size": String(data.count)]
                 file["sha256Checksum"] = config.listedChecksum
@@ -109,9 +156,15 @@ final class DriveSessionStub: URLProtocol, @unchecked Sendable {
             }
             json = ["newStartPageToken": "incremental", "changes": list]
         case "/drive/v3/files":
-            json = ["files": config.recoveryBatches.map { id, bytes in
-                ["id": id, "name": "miles-write-v1-\(id).json", "size": String(bytes.count)]
-            }]
+            if let preferences = config.remotePreferences, Call(url) == .preferences {
+                json = ["files": [["id": "settings", "size": String(preferences.count)]]]
+            } else {
+                json = ["files": config.recoveryBatches.map { id, bytes in
+                    ["id": id, "name": "miles-write-v1-\(id).json", "size": String(bytes.count)]
+                }]
+            }
+        case "/drive/v3/files/settings" where config.remotePreferences != nil:
+            json = [:]
         case "/drive/v3/files/mock":
             json = [:]
         case _ where config.recoveryBatches[url.lastPathComponent] != nil:
@@ -146,8 +199,10 @@ final class DriveSessionStub: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
-        let body = config.recoveryBatches[url.lastPathComponent] ??
-            (url.path == "/drive/v3/files/mock" ? config.payload : (try? JSONSerialization.data(withJSONObject: json)))
+        let body: Data?
+        if url.path == "/drive/v3/files/settings" { body = config.remotePreferences }
+        else if url.path == "/drive/v3/files/mock" { body = config.payload }
+        else { body = config.recoveryBatches[url.lastPathComponent] ?? (try? JSONSerialization.data(withJSONObject: json)) }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body ?? Data())
         client?.urlProtocolDidFinishLoading(self)
