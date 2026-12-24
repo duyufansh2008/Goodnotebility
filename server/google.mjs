@@ -1,9 +1,10 @@
-import {createHash,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
+import {createHash,createHmac,randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {homePath,settingsPath,workspacePath} from '../shared/routes.ts';
 
 const drive='https://www.googleapis.com/auth/drive.appdata';
 const readonly='https://www.googleapis.com/auth/drive.readonly';
+const flowLifetime=600_000;
 const fail=(status,message)=>Object.assign(Error(message),{status});
 const secret=()=>randomBytes(32).toString('base64url');
 const hash=v=>createHash('sha256').update(v).digest('base64url');
@@ -22,6 +23,12 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     cipher.setAuthTag(bytes.subarray(-16));return Buffer.concat([cipher.update(bytes.subarray(12,-16)),cipher.final()]).toString();
   }
   db.exec(`CREATE TABLE IF NOT EXISTS google_flows(state TEXT PRIMARY KEY,browser TEXT,verifier TEXT,owner TEXT,session_id TEXT,expires INTEGER);
+    CREATE TABLE IF NOT EXISTS google_flow_order (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      flow TEXT UNIQUE REFERENCES google_flows(state) ON DELETE CASCADE,
+      marker TEXT UNIQUE, expires INTEGER NOT NULL,
+      CHECK ((flow IS NULL) <> (marker IS NULL))
+    );
     CREATE TABLE IF NOT EXISTS ios_google_flows (
       flow TEXT PRIMARY KEY REFERENCES google_flows(state) ON DELETE CASCADE,
       challenge TEXT NOT NULL, nonce TEXT NOT NULL
@@ -35,27 +42,45 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
   // The existing 60-second ticket is the only place to keep a deletion token.
   // Remove abandoned proofs even if there is no next sign-in.
   let cleanup;
-  function expireTickets(){
+  function expireProofs(){
     clearTimeout(cleanup);
+    cleanup=undefined;
     let wait=5000;
     try{
       const now=Date.now();
       db.prepare('DELETE FROM ios_google_tickets WHERE expires<=?').run(now);
-      const next=db.prepare("SELECT min(expires) AS deadline FROM ios_google_tickets WHERE role='delete'").get().deadline;
+      db.prepare('DELETE FROM google_flow_order WHERE expires<=?').run(now);
+      const next=db.prepare(`SELECT min(expires) AS deadline FROM (
+        SELECT expires FROM ios_google_tickets WHERE role='delete'
+        UNION ALL SELECT expires FROM google_flow_order WHERE marker IS NOT NULL)`).get().deadline;
       if(next===null)return;
       wait=Math.max(1,next-now);
     }catch{/* Retry cleanup on a busy database. Redemption always checks the deadline. */}
-    cleanup=setTimeout(expireTickets,wait).unref();
+    cleanup=setTimeout(expireProofs,wait).unref();
   }
-  expireTickets();
-  const revoking=new Map(),exchanges=new Map();
+  expireProofs();
+  const revoking=new Map();
+  let exchanges=0;
+  // Anonymous pages have no owner until Google returns sub. Order their starts
+  // and account changes in SQLite, including same-millisecond events and restarts.
+  // A marker contains neither a credential nor the plaintext account identifier.
+  const marker=(kind,subject)=>createHmac('sha256',key).update('flow:'+kind+':'+subject).digest('base64url');
+  function recordChange(kind,subject){
+    db.prepare('INSERT OR REPLACE INTO google_flow_order(marker,expires) VALUES(?,?)')
+      .run(marker(kind,subject),Date.now()+flowLifetime);
+    if(!cleanup)cleanup=setTimeout(expireProofs,flowLifetime).unref();
+  }
+  function superseded(seq,subject,deleting){
+    return !!db.prepare('SELECT 1 FROM google_flow_order WHERE marker IN (?,?) AND seq>?')
+      .get(marker('deleted',subject),deleting?marker('authorized',subject):null,seq);
+  }
   function close(){
     clearTimeout(cleanup);
     for(const attempt of revoking.values())attempt.abort();
   }
   function newAuthorization(subject){
     revoking.get(subject)?.abort();
-    for(const [stale,deleting] of exchanges)if(deleting)stale.add(subject);
+    recordChange('authorized',subject);
     db.prepare("DELETE FROM ios_google_tickets WHERE role='delete' AND subject=?").run(subject);
   }
   const cookie='; Path=/write/api/auth/google/; HttpOnly; SameSite=Lax'+(origin.startsWith('https:')?'; Secure':'');
@@ -85,7 +110,9 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     const state=(deleting?'delete.':notes?'notes.':'')+secret(),browser=secret(),verifier=secret(),now=Date.now();
     db.prepare('DELETE FROM google_flows WHERE expires<=?').run(now);
     if(db.prepare('SELECT COUNT(*) AS n FROM google_flows').get().n>=4096)throw fail(429,'请稍后重试');
-    db.prepare('INSERT INTO google_flows VALUES(?,?,?,?,?,?)').run(hash(state),hash(browser),verifier,bind?s.subject:'',s?.id || '',now+600000);
+    const digest=hash(state),expires=now+flowLifetime;
+    db.prepare('INSERT INTO google_flows VALUES(?,?,?,?,?,?)').run(digest,hash(browser),verifier,bind?s.subject:'',s?.id || '',expires);
+    db.prepare('INSERT INTO google_flow_order(flow,expires) VALUES(?,?)').run(digest,expires);
     res.setHeader('Set-Cookie','write_google_flow='+browser+'; Max-Age=600'+cookie);
     const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
     url.search=new URLSearchParams({client_id:web.client_id,redirect_uri:callback,response_type:'code',state,
@@ -160,7 +187,7 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
         if(pass===0){
           await delay(wait,undefined,{signal:attempt.signal});
           // A callback with an unknown subject may represent a new grant.
-          if(exchanges.size)return false;
+          if(exchanges)return false;
         }
       }
     }catch{/* Cancellation or unreadable credentials cannot undo local deletion. */}
@@ -191,10 +218,9 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
       forget(subject);
       forget(subject,true);
       db.prepare('DELETE FROM sessions WHERE token IN (SELECT token FROM google_identities WHERE subject=?)').run(subject);
+      recordChange('deleted',subject);
       db.exec('COMMIT');
     }catch(error){db.exec('ROLLBACK');throw error;}
-    // A callback already exchanging a code must not recreate the account.
-    for(const stale of exchanges.keys())stale.add(subject);
     return {deleted:true,googleRevoked:await revoke(ticket,res)};
   }
 
@@ -202,28 +228,28 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
     const state=url.searchParams.get('state') || '',digest=hash(state);
     const notes=state.startsWith('notes.'),deleting=state.startsWith('delete.');
     const native=db.prepare('SELECT * FROM ios_google_flows WHERE flow=?').get(digest);
+    // Read before consuming the single-use flow (which cascades to its order row).
+    // A legacy page predates every recorded change.
+    const seq=db.prepare('SELECT seq FROM google_flow_order WHERE flow=?').get(digest)?.seq ?? 0;
     const flow=db.prepare('DELETE FROM google_flows WHERE state=? AND browser=? AND expires>? RETURNING *').get(
       digest,hash(/(?:^|;\s*)write_google_flow=([\w-]+)/.exec(req.headers.cookie || '')?.[1] || ''),Date.now());
     const clear='write_google_flow=; Max-Age=0'+cookie;
     res.setHeader('Set-Cookie',clear);res.setHeader('Referrer-Policy','no-referrer');
     let result='failed';
-    // The provider reveals the subject only after the exchange. Record any
-    // deletions (and, for a delete flow, newer grants) spanning those awaits.
-    const stale=new Set();
+    exchanges++;
     try{
       if(!flow || (deleting && !native))throw Error();
       if(url.searchParams.has('error'))result='cancelled';
       else{
         const code=url.searchParams.get('code');
         if(!code || code.length>4096 || (session(req)?.id || '')!==flow.session_id)throw Error();
-        exchanges.set(stale,deleting);
         const tokens=await exchange({grant_type:'authorization_code',code,redirect_uri:callback,code_verifier:flow.verifier});
         if(typeof tokens.access_token!=='string' || !tokens.access_token || tokens.access_token.length>4096)throw Error();
         const user=await request('https://openidconnect.googleapis.com/v1/userinfo',{headers:{Authorization:'Bearer '+tokens.access_token},redirect:'error',signal:AbortSignal.timeout(12000)});
         const identity=user.ok && await user.json();
         const sub=identity?.sub;
         if(typeof sub!=='string' || sub==='admin' || !/^[\w-]{1,128}$/.test(sub) ||
-          stale.has(sub) || (session(req)?.id || '')!==flow.session_id)throw Error();
+          flow.expires<=Date.now() || superseded(seq,sub,deleting) || (session(req)?.id || '')!==flow.session_id)throw Error();
         if(!deleting)newAuthorization(sub);
         const noteGrant=notes && tokens.scope?.split(' ').includes(readonly) &&
           typeof tokens.refresh_token==='string' && tokens.refresh_token?seal(tokens.refresh_token):'';
@@ -249,7 +275,7 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
             if(db.prepare('SELECT COUNT(*) AS n FROM ios_google_tickets').get().n>=4096)throw Error();
             db.prepare('INSERT INTO ios_google_tickets VALUES(?,?,?,?,?,?,?)')
               .run(id,native.challenge,native.nonce,sub,deleting?'delete':notes?'notability':admin?'admin':'user',grant,now+60000);
-            if(deleting)expireTickets();
+            if(deleting)expireProofs();
             res.writeHead(303,{Location:'mileswrite://oauth/complete?'+new URLSearchParams({code:ticket,state:native.nonce})});
             res.end();return;
           }
@@ -259,7 +285,7 @@ export function googleAuth({db,web,origin,session,issue,adminEmail,request=fetch
         }
       }
     }catch{/* Keep authorization codes, tokens and Google responses out of logs and URLs. */}
-    finally{exchanges.delete(stale);}
+    finally{exchanges--;}
     if(native && flow){
       res.writeHead(303,{Location:'mileswrite://oauth/complete?'+new URLSearchParams({error:result,state:native.nonce})});
       res.end();return;

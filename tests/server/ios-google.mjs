@@ -125,7 +125,7 @@ async function deletionFixture(t){
   const {credentials}=makeAccounts({user:{username:'user',password:randomUUID()},admin:{username:'admin',password:randomUUID()}});
   const upstream=[],revocations=[],hooks={};
   const folder=mkdtempSync(join(tmpdir(),'google-delete-')),filename=join(folder,'fixture.sqlite');
-  const access=openAccess({filename,origin,credentials,
+  const config={filename,origin,credentials,
     google:{client_id:'ios-fixture',client_secret:randomUUID(),redirect_uris:[origin+'/write/api/auth/google/callback']},
     googleRequest:async (url,init)=>{
       upstream.push(url);
@@ -145,7 +145,9 @@ async function deletionFixture(t){
       if(kind==='delete')return Response.json({access_token:'proof:'+user,scope:'openid',expires_in:3600});
       return Response.json({access_token:'login:'+user,refresh_token:kind+':'+user,scope:'openid https://www.googleapis.com/auth/'+kind,expires_in:3600});
     }
-  });
+  };
+  let access=openAccess(config);
+  function restart(){access.close();access=openAccess(config);}
   const db=new DatabaseSync(filename);
   t.after(()=>{server.close();access.close();db.close();rmSync(folder,{recursive:true,force:true});});
   const native=origin+'/write/api/auth/google/ios',deletion=origin+'/write/api/account/delete';
@@ -153,7 +155,7 @@ async function deletionFixture(t){
   const post=(url,body,cookie='',subject='alpha',source=origin)=>fetch(url,{method:'POST',redirect:'manual',
     headers:{Origin:source,...(subject && {'X-Write-Subject':subject}),'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
   const cookie=response=>response.headers.get('set-cookie').split(';')[0];
-  async function ticket(mode,user='alpha',rejected=false){
+  async function begin(mode){
     const verifier=randomBytes(32).toString('base64url'),state=randomBytes(32).toString('base64url');
     const challenge=createHash('sha256').update(verifier).digest('base64url');
     const start=await fetch(native+'?'+new URLSearchParams({mode,state,challenge}),{redirect:'manual'});
@@ -165,8 +167,12 @@ async function deletionFixture(t){
     }
     const callback=new URL(provider.searchParams.get('redirect_uri'));
     callback.searchParams.set('state',provider.searchParams.get('state'));
+    return {callback,browser:cookie(start),state,verifier};
+  }
+  async function ticket(mode,user='alpha',rejected=false,page){
+    const {callback,browser,state,verifier}=page ?? await begin(mode);
     callback.searchParams.set('code',(mode==='delete'?'delete':mode==='notability'?'drive.readonly':'drive.appdata')+':'+user);
-    const auth=await fetch(callback,{redirect:'manual',headers:{Cookie:cookie(start)}});
+    const auth=await fetch(callback,{redirect:'manual',headers:{Cookie:browser}});
     assert.equal(auth.status,303);
     assert.equal(auth.headers.get('set-cookie').includes('write_session='),false);
     const handoff=new URL(auth.headers.get('location'));
@@ -180,8 +186,18 @@ async function deletionFixture(t){
     assert.deepEqual([...handoff.searchParams.keys()],['code','state']);
     return {code,state,verifier};
   }
+  async function webLogin(){
+    const start=await post(origin+'/write/api/auth/google/start',{mode:'login'});
+    const provider=new URL((await start.json()).url);
+    const callback=new URL(provider.searchParams.get('redirect_uri'));
+    callback.searchParams.set('state',provider.searchParams.get('state'));
+    return user=>{
+      callback.searchParams.set('code','drive.appdata:'+user);
+      return fetch(callback,{redirect:'manual',headers:{Cookie:cookie(start)}});
+    };
+  }
   const proof=async(subject='alpha')=>({...await ticket('delete',subject),subject});
-  return {db,upstream,revocations,hooks,native,deletion,session,drive,post,cookie,ticket,proof,
+  return {db,upstream,revocations,hooks,native,deletion,session,drive,post,cookie,ticket,proof,begin,webLogin,restart,
     notes:origin+'/write/api/notability-token'};
 }
 
@@ -356,4 +372,50 @@ test('disconnect cancels the upstream request without restoring the locally dele
   assert.equal((await post(drive,{},login)).status,401);
   assert.equal((await post(deletion,confirmation)).status,403);
   assert.equal(revocations.length,1);
+});
+
+test('a delayed anonymous browser page cannot undo deletion or authorize deletion of a new login',async t=>{
+  const {begin,webLogin,restart,db,revocations,native,deletion,post,cookie,ticket,proof,drive}=await deletionFixture(t);
+  // A clock timestamp alone cannot tell which of these actions came first.
+  let now=Date.now();
+  const clock=t.mock.method(Date,'now',()=>now);
+  const login=cookie(await post(native,await ticket('login')));
+  const oldWeb=await webLogin(),otherWeb=await webLogin();
+  const oldNative=await begin('login'),otherNative=await begin('login'),oldDelete=await begin('delete');
+  const legacy=await begin('login');
+  const legacyFlow=createHash('sha256').update(legacy.callback.searchParams.get('state')).digest('base64url');
+  assert.equal(db.prepare('DELETE FROM google_flow_order WHERE flow=?').run(legacyFlow).changes,1);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM google_flows WHERE owner='' AND session_id=''").get().n,6);
+  assert.deepEqual(await (await post(deletion,await proof(),login)).json(),{deleted:true,googleRevoked:true});
+  restart();
+  const denied=await oldWeb('alpha');
+  assert.match(denied.headers.get('location'),/google=failed$/);
+  assert.equal(denied.headers.get('set-cookie').includes('write_session='),false);
+  await ticket('login','alpha',true,oldNative);
+  await ticket('login','alpha',true,legacy);
+  await ticket('delete','alpha',true,oldDelete);
+  for(const table of ['google_identities','ios_google_tickets','drive_grants']){
+    assert.equal(db.prepare('SELECT count(*) AS n FROM '+table+' WHERE subject=?').get('alpha').n,0);
+  }
+  const accepted=await otherWeb('beta');
+  assert.match(accepted.headers.get('location'),/google=login-drive$/);
+  assert.ok(accepted.headers.get('set-cookie').includes('write_session='));
+  const beta=cookie(await post(native,await ticket('login','beta',false,otherNative)));
+  assert.equal((await post(drive,{},beta,'beta')).status,200);
+
+  const late=await begin('delete'),otherDelete=await begin('delete');
+  const current=cookie(await post(native,await ticket('login')));
+  restart();
+  await ticket('delete','alpha',true,late);
+  const valid=await ticket('delete','beta',false,otherDelete);
+  assert.deepEqual(await (await post(deletion,{...valid,subject:'beta'},beta,'beta')).json(),
+    {deleted:true,googleRevoked:true});
+  assert.equal((await post(drive,{},current)).status,200);
+  assert.deepEqual(revocations.map(row=>row.form),[[['token','proof:alpha']],[['token','proof:beta']]]);
+  const markers=db.prepare('SELECT marker FROM google_flow_order WHERE marker IS NOT NULL').all();
+  assert.ok(markers.length>0 && markers.every(row=>/^[\w-]{43}$/.test(row.marker)));
+  now+=600_001;
+  restart();
+  assert.equal(db.prepare('SELECT count(*) AS n FROM google_flow_order').get().n,0);
+  clock.mock.restore();
 });
