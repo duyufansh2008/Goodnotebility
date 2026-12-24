@@ -109,11 +109,11 @@ extension WritingDesk {
             }
             let generation = account.generation
             fileAction("导入文件（可拖入 PDF 或图片）", "square.and.arrow.up", action: beginDeskFileImport)
-            .modifier(AttachmentDropTarget(canAccept: {
+            .modifier(AttachmentDropTarget(destination: { captureImportDestination() }, canAccept: {
                 filesOpen && !showLibrary && !busy && board.ready && staged == nil && imports.choice == nil &&
                     panel == nil && !pickingPhoto && library.current.directory == book.directory && ownsDeskWork(generation)
-            }, receive: { attachment, name in
-                try stageDocument(attachment.importCandidate(named: name))
+            }, receive: { attachment, name, destination in
+                try stageDocument(attachment.importCandidate(named: name), destination: destination)
                 filesOpen = false
             }, issue: { board.issue = $0 }))
             .id(generation)
@@ -361,8 +361,9 @@ private struct FileRowStyle: ButtonStyle {
 // Unlike dropDestination(for:), this gate counts providers and checks the current
 // desk before loading anything. Hover never reads data or acts as consent.
 private struct AttachmentDropTarget: ViewModifier {
+    let destination: @MainActor () -> DeskFileImportSelection
     let canAccept: @MainActor () -> Bool
-    let receive: @MainActor (DroppedAttachment, String?) throws -> Void
+    let receive: @MainActor (DroppedAttachment, String?, DeskFileImportSelection) throws -> Void
     let issue: @MainActor (String) -> Void
     @State private var targeted = false
     @State private var ticket: UUID?
@@ -389,6 +390,7 @@ private struct AttachmentDropTarget: ViewModifier {
                     return false
                 }
                 let id = UUID(), name = provider.suggestedName
+                let target = destination()
                 ticket = id
                 loading = provider.loadTransferable(type: DroppedAttachment.self) { result in
                     Task { @MainActor in
@@ -398,7 +400,7 @@ private struct AttachmentDropTarget: ViewModifier {
                         guard canAccept() else { return }
                         switch result {
                         case let .success(attachment):
-                            do { try receive(attachment, name) }
+                            do { try receive(attachment, name, target) }
                             catch { issue(error.localizedDescription) }
                         case let .failure(error):
                             guard !(error is CancellationError) else { return }
