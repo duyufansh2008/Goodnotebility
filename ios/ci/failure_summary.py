@@ -13,22 +13,26 @@ CASE = r"-\[(MilesWrite(?:UI)?Tests\.\w+ test\w+)\]"
 ERROR = re.compile(r"^(?:/[^:\r\n]*/)?(\w+\.swift:\d+(?::\d+)?): error: "
                    rf"(?:{CASE} : (?:(XCT(?:Assert[A-Za-z]*|Unwrap|Fail))\b)?)?")
 FAILED = re.compile(rf"^Test Case '{CASE}' failed \(")
+SKIPPED = re.compile(rf"^Test Case '{CASE}' skipped \([0-9.]+ seconds?\)\.$")
 
 
-def first_failure(out):
+def observations(out):
     # The peer runs without the outer tee. Use the individual stage logs
     # before falling back to the combined log (serial runs and compiler errors).
+    first, skipped = None, set()
     for name in ("priority.log", "lane-0.log", "settings.log", "peer.log", "xcodebuild.log", "device.log"):
         path = out / name
         if not path.is_file() or path.is_symlink():
             continue
         with path.open(errors="replace") as stream:
             for line in stream:
-                if match := ERROR.match(line):
-                    return " ".join(part for part in match.groups() if part)
-                if match := FAILED.match(line):
-                    return match[1]
-    return None
+                if match := SKIPPED.match(line):
+                    # The same result can occur in a stage log and its outer tee.
+                    # Deduplicate only for display. The inventory gate still sees both originals.
+                    skipped.add(match[1])
+                elif first is None and (match := ERROR.match(line) or FAILED.match(line)):
+                    first = " ".join(part for part in match.groups() if part)
+    return first, sorted(skipped)
 
 
 def counts(bundle):
@@ -48,10 +52,13 @@ def counts(bundle):
 def report(out, suite, phase, status):
     bundles = {path.name: counts(path) for name in ("Priority", "Test", "Settings", "Peer")
                if (path := out / (name + ".xcresult")).is_dir() and not path.is_symlink()}
-    first = first_failure(out)
+    first, skipped = observations(out)
     record = dict(suite=suite, phase=phase, exitCode=status, firstFailure=first, bundles=bundles)
     lines = [f"### iPad 检查失败 · `{suite}` · {phase}（退出码 {status}）",
              f"首条错误定位到 `{first}`。" if first else "没有找到可定位的 Swift 错误或失败用例，请查看步骤日志。"]
+    if skipped:
+        record["skippedCases"] = skipped
+        lines.extend(f"- 未运行（XCTest 跳过） `{case}`" for case in skipped)
     if not bundles:
         lines.append("没有生成 XCTest 结果包。")
     for name, result in bundles.items():
