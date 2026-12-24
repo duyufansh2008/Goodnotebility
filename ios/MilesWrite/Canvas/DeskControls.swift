@@ -177,8 +177,7 @@ extension WritingDesk {
                     .frame(maxWidth: min(392, layout.workWidth))
                     .position(x: layout.workCenter, y: layout.work.maxY - 86)
             } else if staged == nil, board.instrument == .lasso, let ink = board.inkSelection {
-                LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale,
-                            layout: layout) {
+                LassoHandle(board: board, box: ink.bounds, layout: layout) {
                     ViewThatFits {
                         lassoActions(ink, words: true).fixedSize()
                         lassoActions(ink, words: false).fixedSize()
@@ -399,13 +398,14 @@ extension DeskLayout {
 private struct LassoHandle<Actions: View>: View {
     @ObservedObject var board: CanvasController
     let box: CGRect
-    let viewport: CGRect
-    let zoom: CGFloat
+    @State private var viewport: CGRect?
+    private var zoom: CGFloat { board.canvas.zoomScale }
     let layout: DeskLayout
     @ViewBuilder var actions: () -> Actions
     @GestureState private var ratio: CGFloat = 1
 
     var body: some View {
+        let viewport = viewport ?? board.visible
         let x = (box.minX - viewport.minX) * zoom
         let y = (box.minY - viewport.minY) * zoom
         let width = box.width * zoom
@@ -435,7 +435,9 @@ private struct LassoHandle<Actions: View>: View {
                     .accessibilityIdentifier("lasso-resize")
                     .position(x: controls.handle.midX, y: controls.handle.midY)
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onReceive(board.viewportChanges) { viewport = board.visible }
     }
     private func scale(_ delta: CGSize) -> CGFloat {
         let projection = (delta.width * box.width + delta.height * box.height) / max(0.01, zoom * (box.width * box.width + box.height * box.height))
