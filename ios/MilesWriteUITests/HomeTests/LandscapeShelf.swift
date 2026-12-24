@@ -46,7 +46,7 @@ extension HomeTests {
         XCTAssertEqual(Set(books.allElementsBoundByIndex.map(\.label)),
                        ["随手记", "极限与连续", "基因的表达", "课堂讨论与写作", "动量与冲量", "导数与切线"])
         if ProcessInfo.processInfo.environment["MW_CAPTURE_SHELF"] == "1" {
-            let capture = XCTAttachment(data: app.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+            let capture = XCTAttachment(data: app.windows.firstMatch.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
             capture.name = "SyntheticShelf-landscape"
             capture.lifetime = .keepAlways
             add(capture)
