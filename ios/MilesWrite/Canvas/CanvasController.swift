@@ -612,6 +612,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         voice.recover()
         canvas.delegate = self
         history.removeAllActions()
+        tutorUndo.clear()
         positionObjects()
     }
 
@@ -768,6 +769,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     let tutorGhost = TutorGhost()
+    let tutorUndo = TutorUndo()
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
