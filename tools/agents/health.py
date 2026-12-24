@@ -1,7 +1,7 @@
 """Compare mainline history, optional GitHub timings and isolated merge replays."""
 import argparse
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from itertools import combinations
 import json
 from math import ceil
@@ -68,7 +68,8 @@ def enrich(rows):
 
 def distribution(values):
     return {"samples": len(values), "median": median(values) if values else None,
-            "p90": sorted(values)[ceil(.9 * len(values)) - 1] if values else None}
+            "min": min(values, default=None), "max": max(values, default=None),
+            "p90": sorted(values)[ceil(.9 * len(values)) - 1] if len(values) >= 10 else None}
 
 
 def seconds(start, end):
@@ -254,17 +255,50 @@ def ui_intervals(text):
     return windows if windows and start is None else None
 
 
-def compare_jobs(ids):
+# Batch logs can contain multiple candidate combinations. Their final test
+# count or checkout alone cannot identify the verified tree.
+AUTO_BATCH = "iOS 自动批量回归"
+TEST_STEPS = {"simulator": "Test on iPad simulator",
+              "ui-peer": "在一号 iPad 上执行设置界面分片",
+              "native": "验证临时组合，按需定位失败"}
+
+
+def record_step(row, job):
+    """Split job time at a unique executed validation step, never at a skipped step."""
+    name = TEST_STEPS.get(row["name"])
+    if not name:
+        return
+    candidates = [s for s in job.get("steps", []) if s["name"] == name
+                  and s["status"] == "completed" and s.get("conclusion") in ("success", "failure")
+                  and s.get("started_at") and s.get("completed_at")]
+    if len(candidates) != 1:
+        return
+    step = candidates[0]
+    times = (row["start"], step["started_at"], step["completed_at"], row["end"])
+    parts = [seconds(a, b) for a, b in zip(times, times[1:])]
+    if min(parts) >= 0 and sum(parts) == row["run_seconds"]:
+        row.update(before_step_seconds=parts[0], validation_step_seconds=parts[1], after_step_seconds=parts[2])
+
+
+def compare_jobs(ids, *, clock=lambda: datetime.now(timezone.utc)):
     if not all(re.fullmatch("[1-9][0-9]*", item) for item in ids):
         raise ValueError("需要数字作业编号")
     jobs, intervals, pairs = {}, {}, []
     for item in dict.fromkeys(ids):
         path = "repos/{owner}/{repo}/actions/jobs/" + item
         job = json.loads(subprocess.check_output(["gh", "api", path]))
-        if job["name"] not in {"simulator", "ui-peer", "verify-device", "ui-ready"}:
+        batch = job["name"] == "native" and job.get("workflow_name") == AUTO_BATCH
+        if not batch and job["name"] not in {"simulator", "ui-peer", "verify-device", "ui-ready"}:
             raise ValueError("只支持原生验证作业")
         row = jobs[item] = dict(run=job["run_id"], attempt=job["run_attempt"], name=job["name"],
                                 status=job["conclusion"] or job["status"])
+        if batch:
+            row["batch"] = True
+        if job["status"] == "queued":
+            observed = clock().isoformat(timespec="seconds")
+            age = seconds(job["created_at"], observed)
+            if age >= 0:
+                row.update(observed_at=observed, queued_so_far_seconds=age)
         if job["status"] not in ("in_progress", "completed") or not job["runner_id"] or not job["started_at"]:
             continue  # GitHub may prefill started_at even on queued jobs.
         row.update(runner=job["runner_id"], start=job["started_at"], end=job["completed_at"],
@@ -272,10 +306,12 @@ def compare_jobs(ids):
         if not row["end"]:
             continue
         row["run_seconds"] = seconds(row["start"], row["end"])
-        if row["status"] == "success" and row["name"] in {"simulator", "ui-peer"}:
+        record_step(row, job)
+        if row["status"] == "success" and row["name"] in TEST_STEPS:
             try:
                 log = job_text(path)
-                row.update(log_metrics(log, include_cases=True))
+                if not batch:
+                    row.update(log_metrics(log, include_cases=True))
                 if windows := ui_intervals(log):
                     intervals[item] = windows
                     row["ui_seconds"] = round(sum((b - a).total_seconds() for a, b in windows), 3)

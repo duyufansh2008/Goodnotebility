@@ -279,6 +279,44 @@ class Advisory(unittest.TestCase):
         combined = "iPad 核对 3 项，通过 3 项，跳过 0 项\n合计核对 7 项，实际通过 6 项，跳过 1 项"
         self.assertEqual(health.log_metrics(combined), dict(total=7, passed=6, skipped=1))
 
+    def test_batch_queue_snapshot_is_not_a_completed_wait_or_a_test_receipt(self):
+        def stamp(sec):
+            return f"2026-01-01T00:00:{sec:02d}Z"
+
+        step = dict(name="验证临时组合，按需定位失败", status="completed", conclusion="success",
+                    started_at=stamp(14), completed_at=stamp(37))
+        job = dict(name="native", workflow_name="iOS 自动批量回归", run_id=77, run_attempt=1,
+                   runner_id=1, status="completed", conclusion="success", steps=[step],
+                   created_at=stamp(1), started_at=stamp(10), completed_at=stamp(40))
+        queued = dict(job, runner_id=0, status="queued", conclusion=None, started_at=stamp(1), completed_at=None)
+        log = ("iPad 核对 10 项，通过 10 项，跳过 0 项\n"
+               "Test Suite 'MilesWriteUITests.xctest' started at 2026-01-01 08:00:15.100.\n"
+               "Test Suite 'MilesWriteUITests.xctest' passed at 2026-01-01 08:00:36.500.")
+        calls = [json.dumps(queued), json.dumps(job), json.dumps(dict(job, conclusion="failure",
+                 steps=[dict(step, conclusion="skipped")])), json.dumps(dict(job, steps=[step, step]))]
+        with patch.object(subprocess, "check_output", side_effect=calls), patch.object(health, "job_text", return_value=log):
+            rows = health.compare_jobs(["1", "2", "3", "4"],
+                                       clock=lambda: health.datetime.fromisoformat("2026-01-01T00:00:41+00:00"))["jobs"]
+        self.assertNotIn("wait_seconds", rows["1"])
+        self.assertNotIn("run_seconds", rows["1"])
+        self.assertEqual(rows["1"]["queued_so_far_seconds"], 40)
+        self.assertEqual(rows["1"]["observed_at"], "2026-01-01T00:00:41+00:00")
+        self.assertEqual([rows["2"][k] for k in ("wait_seconds", "run_seconds", "before_step_seconds",
+                          "validation_step_seconds", "after_step_seconds", "ui_seconds")], [9, 30, 4, 23, 3, 21.4])
+        self.assertTrue(rows["2"]["batch"])
+        self.assertNotIn("total", rows["2"])
+        for key in ("3", "4"):
+            self.assertNotIn("validation_step_seconds", rows[key])
+        self.assertNotIn("ui_seconds", rows["3"])
+        with patch.object(subprocess, "check_output", return_value=json.dumps(dict(job, workflow_name="other"))):
+            with self.assertRaises(ValueError):
+                health.compare_jobs(["1"])
+
+    def test_small_samples_report_range_without_repeating_max_as_p90(self):
+        self.assertIsNone(health.distribution([])["min"])
+        self.assertEqual(health.distribution([9, 1, 4]), dict(samples=3, median=4, min=1, max=9, p90=None))
+        self.assertEqual(health.distribution(list(range(1, 11)))["p90"], 9)
+
     def test_job_and_xctest_intersections_respect_gaps_and_missing_evidence(self):
         def job(runner, status="completed"):
             return json.dumps(dict(run_id=77, run_attempt=2, name="simulator", status=status,
