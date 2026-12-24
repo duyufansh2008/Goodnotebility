@@ -3,6 +3,22 @@ import UIKit
 import XCTest
 @testable import MilesWrite
 
+#if DEBUG
+private final class LostDeletionReply: URLProtocol, @unchecked Sendable {
+    static let submissions = LockedDriveFixtureState(0)
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.path == "/write/api/account/delete" && request.httpMethod == "POST"
+    }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.submissions.withLock { $0 += 1 }
+        client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+    }
+    override func stopLoading() {}
+}
+#endif
+
 extension CloudTests {
     func testDeletionRequiresExplicitServerProofAndIndependentRevocationStatus() throws {
         func decode(_ response: String) throws -> CloudLogin.GoogleDeletion {
@@ -64,13 +80,16 @@ extension CloudTests {
         let library = Library(root: root)
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
-        config.protocolClasses = [DriveSessionStub.self]
+        config.protocolClasses = [LostDeletionReply.self, DriveSessionStub.self]
+        LostDeletionReply.submissions.withLock { $0 = 0 }
         let account = CloudAccount(configuration: config, stateDirectory: root)
         let scope = DriveSyncScope(subject: "drive-unittest", sessionExpiry: 1, stateDirectory: root)
         let defaults = UserDefaults.standard
-        let keys = [scope.syncKey(.boards), scope.syncKey(.settings)]
+        let keys = [scope.syncKey(.boards), scope.syncKey(.settings), scope.preferenceKey]
         let prior = keys.map { defaults.object(forKey: $0) }
         defer {
+            account.setSync(.boards, enabled: false)
+            account.setSync(.settings, enabled: false)
             account.deletionSheetForTesting = nil
             account.session.invalidateAndCancel()
             for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) }
@@ -99,6 +118,7 @@ extension CloudTests {
         XCTAssertTrue(account.isEnabled(.settings))
         XCTAssertTrue(account.backupEnabled)
         XCTAssertNil(account.googleDeletion)
+        XCTAssertEqual(LostDeletionReply.submissions.withLock { $0 }, 0)
 
         account.deletionSheetForTesting = { [weak account] start in
             let account = try XCTUnwrap(account)
@@ -114,6 +134,7 @@ extension CloudTests {
         }
         // The stub intercepts every URL and fails the deletion POST without a response.
         try await account.deleteGoogleAccount(expected: scope.subject, generation: generation)
+        XCTAssertEqual(LostDeletionReply.submissions.withLock { $0 }, 1)
         XCTAssertEqual(account.googleDeletion, .unknownOutcome)
         XCTAssertEqual(account.subject, scope.subject)
         XCTAssertEqual(library.current.id, notebook.id)
