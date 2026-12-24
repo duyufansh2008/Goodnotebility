@@ -12,6 +12,8 @@ struct DocumentReader: View {
     var reference: ((BoardBlock) -> Void)?
     var commitMarkup: ((BoardBlock, Data?) throws -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var source: URL?
     @State private var annotated: URL?
     @State private var player: AVPlayer?
@@ -82,7 +84,7 @@ struct DocumentReader: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if block.supportsMarkup && count > 0 && !showOriginal {
-                        Button { beginMarkup(at: block.page) } label: { Label("批注", systemImage: "pencil.tip.crop.circle") }
+                        markupActions
                         Menu {
                             if block.kind == .pdf, let reference {
                                 Button("在参考窗口打开", systemImage: "rectangle.on.rectangle") {
@@ -192,6 +194,38 @@ struct DocumentReader: View {
             player?.pause()
             exportTask?.cancel()
         }
+    }
+
+    @ViewBuilder private var markupActions: some View {
+        let spread = visiblePages
+        if block.kind == .pdf, spread.count == 2, widthClass == .regular, !typeSize.isAccessibilitySize {
+            // The slider can select either page of the same spread. Offer both targets
+            // in reading order without asking which page is currently selected.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    ForEach(spread, id: \.self) { index in
+                        Button { beginMarkup(at: index) } label: {
+                            Label("第 \(index + 1) 页", systemImage: "pencil.tip.crop.circle")
+                                .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium)).monospacedDigit()
+                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(Text("批注第 \(index + 1) 页"))
+                        .accessibilityIdentifier("reader-markup-\(index + 1)")
+                        .help(Text("批注第 \(index + 1) 页"))
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                currentPageMarkup
+            }
+        } else {
+            currentPageMarkup
+        }
+    }
+
+    private var currentPageMarkup: some View {
+        Button { beginMarkup(at: block.page) } label: { Label("批注", systemImage: "pencil.tip.crop.circle") }
+            .accessibilityValue(Text("第 \(block.page + 1) 页"))
+            .help(Text("批注第 \(block.page + 1) 页"))
     }
 
     private func beginMarkup(at index: Int) {

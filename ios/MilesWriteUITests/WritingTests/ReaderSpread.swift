@@ -1,0 +1,122 @@
+import UIKit
+import XCTest
+
+extension WritingTests {
+    @MainActor
+    func testLandscapeReaderTargetsBothPagesAndTheUnpairedLastPage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let book = UUID().uuidString
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES", "-fingerDrawing", "YES", "-readerThumbnails", "YES"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = book
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launchEnvironment["MW_UI_SPREAD_B"] = book
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer {
+            app.terminate()
+            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
+        app.launch()
+        device.orientation = .landscapeLeft
+
+        func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(control.becomesHittable(within: 10), file: file, line: line)
+            XCTAssertTrue(control.isEnabled, file: file, line: line)
+            control.tap()
+        }
+        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+        func capture(_ stage: String) {
+            let window = app.windows.firstMatch
+            XCTAssertGreaterThan(window.frame.width, window.frame.height)
+            guard ProcessInfo.processInfo.environment["MW_CAPTURE_SPREAD"] == "1" else { return }
+            let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+            image.name = "SyntheticSpread-" + stage
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let position = app.sliders["页码"].firstMatch
+        let home = button("go-home")
+        func openHandout() {
+            tap(button("library-board-" + book))
+            XCTAssertTrue(home.hasValue(book, within: 10))
+            tap(button("tool-file"))
+            let files = app.descendants(matching: .any)["file-panel"].firstMatch
+            tap(files.buttons["运动学.pdf"].firstMatch)
+            XCTAssertTrue(files.disappearsAfterInteraction(within: 6))
+            tap(button("打开或编辑"))
+            XCTAssertTrue(position.appears(within: 8))
+        }
+        openHandout()
+        XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
+        XCTAssertFalse(button("上一页").isEnabled)
+        let left = button("reader-markup-1"), right = button("reader-markup-2")
+        for (number, target) in [(1, left), (2, right)] {
+            XCTAssertTrue(target.becomesHittable(within: 8))
+            XCTAssertEqual(target.label, "批注第 \(number) 页")
+            XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+        }
+        XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
+        capture("pair")
+        tap(button("下一页"))
+        XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
+        XCTAssertFalse(button("下一页").isEnabled)
+        XCTAssertTrue(button("批注").hasValue("第 3 页", within: 8))
+        XCTAssertFalse(left.exists)
+        XCTAssertFalse(right.exists)
+        capture("last")
+        tap(button("批注"))
+        let last = app.navigationBars["批注第 3 页"].firstMatch
+        XCTAssertTrue(last.appears(within: 8))
+        tap(last.buttons["取消"].firstMatch)
+        XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
+        tap(button("上一页"))
+        XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
+        tap(left)
+        let first = app.navigationBars["批注第 1 页"].firstMatch
+        tap(first.buttons["取消"].firstMatch)
+        XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
+        tap(right)
+        let second = app.navigationBars["批注第 2 页"].firstMatch
+        let save = second.buttons["保存"].firstMatch
+        XCTAssertTrue(save.becomesEnabled(within: 10))
+        app.coordinate(withNormalizedOffset: .init(dx: 0.42, dy: 0.47)).press(forDuration: 0.1,
+            thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.58, dy: 0.54)))
+        tap(save)
+        XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 10))
+        tap(button("完成"))
+        XCTAssertTrue(home.hasValue(book, within: 8))
+        tap(home)
+        XCTAssertTrue(button("library-board-" + book).becomesHittable(within: 10))
+
+        // A live reader can retain the edited page even when the checkpoint is wrong.
+        // Relaunch on the same UUIDs, without reseeding the file or opening an ink draft.
+        app.terminate()
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
+        app.launch()
+        device.orientation = .landscapeRight
+        openHandout()
+        XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
+        XCTAssertTrue(right.becomesHittable(within: 8))
+        tap(button("目录"))
+        let filter = app.segmentedControls.buttons["批注"].firstMatch
+        tap(filter)
+        XCTAssertTrue(filter.wait(for: \.isSelected, toEqual: true, timeout: 6))
+        func thumbnail(_ page: Int) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 \(page) 页")).firstMatch
+        }
+        let annotated = thumbnail(2)
+        XCTAssertTrue(annotated.becomesHittable(within: 8))
+        XCTAssertTrue(annotated.label.contains("批注"))
+        XCTAssertFalse(thumbnail(1).exists)
+        XCTAssertFalse(thumbnail(3).exists)
+        tap(annotated)
+        XCTAssertTrue(filter.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
+        tap(button("完成"))
+        XCTAssertTrue(home.hasValue(book, within: 8))
+    }
+}
