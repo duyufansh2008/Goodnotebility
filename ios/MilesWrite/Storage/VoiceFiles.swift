@@ -43,7 +43,8 @@ struct VoicePreferences: View {
                     ForEach(interrupted, id: \.self) { file in
                         ShareLink(item: file) {
                             let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                            Label(date?.formatted() ?? file.lastPathComponent, systemImage: "square.and.arrow.up")
+                            let name = file.lastPathComponent
+                            Label(date.map { $0.formatted() + " · " + name } ?? name, systemImage: "square.and.arrow.up")
                         }
                     }
                 }

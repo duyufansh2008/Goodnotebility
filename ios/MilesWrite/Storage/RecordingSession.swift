@@ -297,7 +297,7 @@ final class RecordingSession: ObservableObject {
         let book: UUID?
         let message: String
         let keptDraft: Bool
-        let awaitingSave: Bool
+        let awaitingBlockID: String?
     }
     @Published private(set) var commitFailure: CommitFailure?
     private var bookID: UUID?
@@ -384,6 +384,8 @@ final class RecordingSession: ObservableObject {
         return true
     }
     private var anchor: URL?
+    private var draftFiles: AudioCapture.DraftFiles?
+    private var manifestVersion: BoardFileVersion.File?
     private var transcriptionURL: URL?
     private struct PendingTranscription: Codable {
         let id: String
@@ -505,11 +507,30 @@ final class RecordingSession: ObservableObject {
         var placement: CGRect?
         var angle: CGFloat?
     }
+
+    func claimDraft() throws -> AudioCapture.DraftFiles {
+        guard let anchor, !capturing, draftFiles == nil else { throw CocoaError(.fileWriteNoPermission) }
+        let files = try AudioCapture.createDraft(at: anchor)
+        draftFiles = files
+        targetID = UUID().uuidString
+        manifestVersion = nil
+        return files
+    }
+
+    private func checkedManifest() throws -> URL {
+        guard let draftFiles, draftFiles.directory == anchor else { throw CocoaError(.fileWriteNoPermission) }
+        try draftFiles.check()
+        let url = draftFiles.directory.appending(path: "draft.plist")
+        guard try BoardFileVersion.File.optional(url) == manifestVersion else { throw draftFiles.collision() }
+        return url
+    }
+
     private func checkpoint() throws {
-        guard let anchor else { throw CocoaError(.fileNoSuchFile) }
         let draft = Draft(id: targetID, append: appendID, point: startPoint, ink: ink, marks: marks, peaks: peaks, placement: placement, angle: angle)
         let bytes = try PropertyListEncoder().encode(draft)
-        try bytes.write(to: anchor.appending(path: "draft.plist"), options: [.atomic, .completeFileProtectionUnlessOpen])
+        let url = try checkedManifest()
+        try bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        manifestVersion = try BoardFileVersion.File(url)
     }
 
     // Keep only a local pointer alongside the audio. Do not copy unfinished
@@ -540,9 +561,9 @@ final class RecordingSession: ObservableObject {
     }
 
     func reconcileCommitFailure() {
-        guard let failure = commitFailure, failure.awaitingSave, failure.book == bookID,
+        guard let failure = commitFailure, let id = failure.awaitingBlockID, failure.book == bookID,
               !capturing, let board, board.status == .saved,
-              board.allBlocks.contains(where: { $0.recording?.take == failure.take }) else { return }
+              board.allBlocks.contains(where: { $0.id == id && $0.recording?.take == failure.take }) else { return }
         // The editor only acknowledges this take. Recovery owns cleanup after
         // reading the manifest, which may now belong to a different recording.
         clearCommitFailure(failure.take)
@@ -550,13 +571,13 @@ final class RecordingSession: ObservableObject {
     }
 
     private func failCommit(_ message: String, keptDraft: Bool, take: String? = nil,
-                            awaitingSave: Bool = false, rawAudio: Bool = false) {
+                            awaitingBlockID: String? = nil, rawAudio: Bool = false) {
         let id = take ?? targetID
         guard !id.isEmpty else { return }
-        let detail = awaitingSave || !keptDraft || rawAudio ? message :
+        let detail = awaitingBlockID != nil || !keptDraft || rawAudio ? message :
             message + " " + String(localized: "重新打开这本笔记，或点「开始录音」尝试恢复草稿。", table: "Recording")
         commitFailure = CommitFailure(take: id, book: bookID, message: detail, keptDraft: keptDraft,
-                                      awaitingSave: awaitingSave)
+                                      awaitingBlockID: awaitingBlockID)
     }
 
     private func draftFolderExists() -> Bool {
@@ -566,29 +587,41 @@ final class RecordingSession: ObservableObject {
 
     func recover() {
         guard let board, board.ready, let anchor, !locked else { return }
-        defer { resumeTranscription() }
+        var recoveryFiles: AudioCapture.DraftFiles?
+        defer { if recoveryFiles?.conflicted != true { resumeTranscription() } }
         guard FileManager.default.fileExists(atPath: anchor.path) else { return }
         var recoveryTake: String?
         do {
-            let data = try Data(contentsOf: anchor.appending(path: "draft.plist"))
-            let draft = try PropertyListDecoder().decode(Draft.self, from: data)
+            let files = try AudioCapture.DraftFiles(anchor)
+            recoveryFiles = files
+            try files.checkSegments(recovery: true)
+            let manifest = anchor.appending(path: "draft.plist")
+            let data: Data
+            let version: BoardFileVersion.File
+            do {
+                try files.regularFile(manifest)
+                version = try BoardFileVersion.File(manifest)
+                data = try Data(contentsOf: manifest)
+            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                // The app may have stopped between claiming the folder and
+                // writing its first checkpoint. Leave other I/O errors retryable.
+                throw files.collision()
+            }
+            guard try BoardFileVersion.File.optional(manifest) == version,
+                  let draft = try? PropertyListDecoder().decode(Draft.self, from: data) else { throw files.collision() }
             recoveryTake = draft.id
             targetID = draft.id; startPoint = draft.point; appendID = draft.append
             placement = draft.placement; angle = draft.angle ?? 0
             ink = draft.ink; marks = draft.marks; peaks = draft.peaks
-            if board.allBlocks.contains(where: { $0.recording?.take == targetID }) {
-                if board.status == .saved {
-                    clearCommitFailure(targetID)
-                    try Self.retireDraft(anchor, complete: AudioCapture.clips(in: anchor).count)
-                }
-                else { self.error = String(localized: "请先保存画板，再开始录音。") }
-                return
-            }
-            _ = try commit(recovery: true)
+            _ = try commit(files: files, recovering: version)
         } catch {
-            let message = String(localized: "录音草稿恢复失败，文件已保留。 ") + RecordingFailure.message(error)
+            let isolated = recoveryFiles.flatMap { Self.isolateConflict($0) }
+            let message = isolated ?? String(localized: "录音草稿恢复失败，文件已保留。 ") + RecordingFailure.message(error)
             self.error = message
-            if let recoveryTake { failCommit(message, keptDraft: draftFolderExists(), take: recoveryTake) }
+            if let recoveryTake {
+                failCommit(message, keptDraft: isolated != nil || draftFolderExists(), take: recoveryTake,
+                           rawAudio: isolated != nil)
+            }
         }
     }
 
@@ -628,25 +661,27 @@ final class RecordingSession: ObservableObject {
     #if DEBUG && targetEnvironment(simulator)
     // A synthetic take uses the same finalizer without a microphone or permission prompt.
     func stageCaptureForTesting(bytes: Data, append: String? = nil) throws {
-        guard !locked, let anchor, let board, board.ready else { throw CocoaError(.fileWriteUnknown) }
-        try FileManager.default.createDirectory(at: anchor, withIntermediateDirectories: false)
+        guard !locked, let board, board.ready else { throw CocoaError(.fileWriteUnknown) }
+        let files = try claimDraft()
+        defer { if !capturing { draftFiles = nil } }
         close()
         marks = []; ink = [:]; peaks = []; error = ""; commitFailure = nil
-        targetID = UUID().uuidString
         appendID = append
         startPoint = board.boardCenter
         try checkpoint()
-        try bytes.write(to: anchor.appending(path: "00000.m4a"), options: .withoutOverwriting)
+        let url = files.directory.appending(path: "00000.m4a")
+        try bytes.write(to: url, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+        try files.register(url)
         capturing = true
     }
     #endif
 
     private func start(append: Bool, board: CanvasController, anchor: URL) {
+        guard self.board === board, self.anchor == anchor, draftFiles == nil else { return }
         let old = append ? item : nil
         close()
         let capture = AudioCapture(directory: anchor, existing: old?.recording?.duration ?? 0)
-        targetID = UUID().uuidString
-        let token = targetID
+        var activated = false
         startPoint = board.boardCenter
         appendID = old?.id
         let width = min(340 / board.canvas.zoomScale, board.visible.width * 0.72)
@@ -657,11 +692,13 @@ final class RecordingSession: ObservableObject {
         previousPartial = old?.recording?.partial ?? false
         marks = []; peaks = []; ink = [:]; elapsed = 0; caption = ""; error = ""; commitFailure = nil
         do {
+            let files = try claimDraft()
+            let token = targetID
+            try checkpoint()
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
             try session.setActive(true)
-            try FileManager.default.createDirectory(at: anchor, withIntermediateDirectories: true)
-            try checkpoint()
+            activated = true
             capture.onError = { [weak self] message in
                 Task { @MainActor in
                     guard let self, self.activeTakeForControls == token else { return }
@@ -685,7 +722,7 @@ final class RecordingSession: ObservableObject {
             }
             audio = capture
             captureStarted = Date()
-            try capture.start()
+            try capture.start(draft: files)
             capturing = true; paused = false
             if let old {
                 board.go(to: CGPoint(x: old.frame.midX, y: old.frame.midY))
@@ -695,9 +732,13 @@ final class RecordingSession: ObservableObject {
             }
         } catch {
             capture.stop(); audio = nil; stopTask()
-            deactivate()
-            if (try? AudioCapture.clips(in: anchor).isEmpty) == true {
-                _ = try? Self.retireDraft(anchor, complete: 0)
+            if activated { deactivate() }
+            if let files = draftFiles {
+                if (try? checkedManifest()) != nil, (try? files.checkSegments()) != nil,
+                   (try? AudioCapture.clips(in: anchor).isEmpty) == true {
+                    _ = try? Self.retireDraft(anchor, complete: 0)
+                }
+                draftFiles = nil
             }
             self.error = RecordingFailure.message(error)
         }
@@ -738,30 +779,61 @@ final class RecordingSession: ObservableObject {
     func finish() -> Bool {
         guard capturing else { return true }
         let finishedTake = targetID
-        audio?.stop(); audio = nil
+        defer { draftFiles = nil }
+        if let audio {
+            audio.stop()
+            self.audio = nil
+            deactivate()
+        }
         capturing = false; paused = false; interruptedTake = nil
         board?.showRecordingDraft(nil)
-        deactivate()
         do {
+            // The queue has drained. Keep ordinary checkpoint failures recoverable,
+            // but never rewrite or import a replaced or conflicted draft.
+            guard let draftFiles else { throw CocoaError(.fileWriteNoPermission) }
+            _ = try checkedManifest()
+            try draftFiles.checkSegments()
             try? checkpoint()
-            let accepted = try commit(recovery: false)
+            _ = try checkedManifest()
+            let accepted = try commit(files: draftFiles)
             if live && speech != nil && itemID != nil { busy = String(localized: "正在完成转写…") }
             else if itemID == nil { stopTask() }
             return accepted
         } catch {
             stopTask()
-            let written = board?.status == .saved &&
-                board?.allBlocks.contains(where: { $0.recording?.take == finishedTake }) == true
-            if written {
-                clearCommitFailure(finishedTake)
-                self.error = String(localized: "录音已保存到画板，但临时草稿未能清理。", table: "Recording")
-            } else {
-                let message = String(localized: "录音未能写入画板，草稿已保留。 ") + RecordingFailure.message(error)
-                self.error = message
-                failCommit(message, keptDraft: draftFolderExists(), take: finishedTake)
-            }
-            return written
+            // Only commit can acknowledge a saved take. A copy with the same
+            // take is not evidence of a successful write to the intended block.
+            // A marked draft stays in place for recovery. If the disk was
+            // full, try a same-directory rename before dropping the live proof.
+            let isolated = draftFiles.flatMap { Self.isolateConflict($0, onlyIfUnmarked: true) }
+            let message = isolated ?? String(localized: "录音未能写入画板，草稿已保留。 ") + RecordingFailure.message(error)
+            self.error = message
+            failCommit(message, keptDraft: isolated != nil || draftFolderExists(), take: finishedTake,
+                       rawAudio: isolated != nil)
+            return false
         }
+    }
+
+    private static let conflictPrefix = "conflict-"
+
+    private static func isolateConflict(_ files: AudioCapture.DraftFiles, onlyIfUnmarked: Bool = false) -> String? {
+        guard files.conflicted, (try? files.checkDirectory()) != nil else { return nil }
+        let marker = files.directory.appending(path: AudioCapture.DraftFiles.conflictMarker)
+        if onlyIfUnmarked && FileManager.default.fileExists(atPath: marker.path) { return nil }
+        guard let isolated = try? quarantineDraft(files.directory, conflict: true) else { return nil }
+        if interruptedAudio(in: isolated, conflict: true).isEmpty {
+            return String(localized: "没有可恢复的完整音频片段。")
+        }
+        return unfinishedGuidance
+    }
+
+    @discardableResult
+    private static func quarantineDraft(_ anchor: URL, conflict: Bool = false) throws -> URL {
+        // The rename can succeed even when there was no space to create the marker.
+        let suffix = (conflict ? conflictPrefix : "") + UUID().uuidString
+        let quarantine = anchor.appendingPathExtension("interrupted-" + suffix)
+        try FileManager.default.moveItem(at: anchor, to: quarantine)
+        return quarantine
     }
 
     // A failed finalization must not block another session or discard the last container.
@@ -770,24 +842,40 @@ final class RecordingSession: ObservableObject {
         let manager = FileManager.default
         let files = try manager.contentsOfDirectory(at: anchor, includingPropertiesForKeys: nil)
         let unfinished = files.filter { $0.pathExtension == "m4a" }.count > complete
-        if unfinished {
-            let quarantine = anchor.appendingPathExtension("interrupted-" + UUID().uuidString)
-            try manager.moveItem(at: anchor, to: quarantine)
-        } else { try manager.removeItem(at: anchor) }
+        if unfinished { try quarantineDraft(anchor) }
+        else { try manager.removeItem(at: anchor) }
         return unfinished
+    }
+
+    private static func interruptedAudio(in directory: URL, conflict: Bool) -> [URL] {
+        let manager = FileManager.default
+        func matches(_ url: URL, _ type: FileAttributeType) -> Bool {
+            guard let attributes = try? manager.attributesOfItem(atPath: url.path) else { return false }
+            return attributes[.type] as? FileAttributeType == type
+        }
+        guard matches(directory, .typeDirectory),
+              let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
+        let audio = files.filter { $0.pathExtension == "m4a" && matches($0, .typeRegular) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        // Ordinary interrupted takes already committed their complete prefix.
+        // For conflicts (including older marker-only folders), offer every regular clip.
+        if conflict ||
+            files.contains(where: { $0.lastPathComponent == AudioCapture.DraftFiles.conflictMarker }) { return audio }
+        return Array(audio.suffix(1))
     }
 
     var interruptedFiles: [URL] {
         guard let anchor else { return [] }
-        let manager = FileManager.default
         let folder = anchor.deletingLastPathComponent()
-        guard let entries = try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return [] }
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return [] }
         let prefix = anchor.lastPathComponent + ".interrupted-"
-        return entries.compactMap { directory -> URL? in
-            guard directory.lastPathComponent.hasPrefix(prefix),
-                  UUID(uuidString: String(directory.lastPathComponent.dropFirst(prefix.count))) != nil,
-                  let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return nil }
-            return files.filter { $0.pathExtension == "m4a" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.last
+        return entries.flatMap { directory -> [URL] in
+            guard directory.lastPathComponent.hasPrefix(prefix) else { return [] }
+            var id = directory.lastPathComponent.dropFirst(prefix.count)
+            let conflict = id.hasPrefix(Self.conflictPrefix)
+            if conflict { id = id.dropFirst(Self.conflictPrefix.count) }
+            guard UUID(uuidString: String(id)) != nil else { return [] }
+            return Self.interruptedAudio(in: directory, conflict: conflict)
         }
     }
 
@@ -795,11 +883,60 @@ final class RecordingSession: ObservableObject {
         String(localized: "部分录音未完成。原始片段已留在这本笔记中。长按录音按钮，打开「录音设置」中的「中断的原始录音」尝试导出。", table: "Recording")
     }
 
-    private func commit(recovery: Bool) throws -> Bool {
-        guard let board, board.ready, let anchor, !targetID.isEmpty else { throw CocoaError(.fileWriteUnknown) }
+    private func commit(files: AudioCapture.DraftFiles, recovering version: BoardFileVersion.File? = nil) throws -> Bool {
+        guard let board, board.ready, let anchor, files.directory == anchor, !targetID.isEmpty
+        else { throw CocoaError(.fileWriteUnknown) }
+        let recovery = version != nil
+        func retire(complete: Int) throws -> Bool {
+            try files.checkSegments()
+            if let version {
+                guard try BoardFileVersion.File.optional(anchor.appending(path: "draft.plist")) == version
+                else { throw files.collision() }
+            } else { _ = try checkedManifest() }
+            return try Self.retireDraft(anchor, complete: complete)
+        }
+        // A save may have succeeded even if another draft appeared while it
+        // was being written. Never erase a replacement or retry a saved take.
+        func finishSaved(complete: Int, restored: Bool) {
+            clearCommitFailure(targetID)
+            do {
+                if try retire(complete: complete) {
+                    error = Self.unfinishedGuidance
+                    failCommit(error, keptDraft: true, rawAudio: true)
+                } else if restored { error = String(localized: "已恢复上次中断前的完整片段。") }
+            } catch {
+                self.error = Self.isolateConflict(files, onlyIfUnmarked: true)
+                    ?? String(localized: "录音已保存到画板，但临时草稿未能清理。", table: "Recording")
+            }
+        }
+        // Appending changes the take but keeps the block ID. Copying changes
+        // the block ID but keeps the take. Check both, including hidden blocks.
+        let blocks = board.allBlocks
+        let intendedID = appendID ?? targetID
+        if let occupied = blocks.first(where: { $0.id == targetID }) {
+            guard recovery, occupied.id == intendedID, occupied.recording?.take == targetID
+            else { throw files.collision() }
+        }
+        if let destination = blocks.first(where: { $0.id == intendedID }) {
+            guard destination.kind == .recording, let saved = destination.recording else { throw files.collision() }
+            if recovery && saved.take == targetID {
+                guard board.status == .saved else {
+                    error = String(localized: "请先保存画板，再开始录音。")
+                    return false
+                }
+                let clips = try AudioCapture.clips(in: anchor)
+                guard saved.clips.suffix(clips.count).map(\.digest) == clips.map(\.digest)
+                else { throw files.collision() }
+                finishSaved(complete: clips.count, restored: false)
+                return commitFailure?.take != targetID
+            }
+        }
+        // Never let change(_:to:) turn a new recording into a replacement,
+        // or append an old take whose only surviving owner is a copy.
+        guard !blocks.contains(where: { $0.recording?.take == targetID }) else { throw files.collision() }
         let clips = try AudioCapture.clips(in: anchor)
         guard !clips.isEmpty else {
-            let unfinished = try Self.retireDraft(anchor, complete: 0)
+            let unfinished = try retire(complete: 0)
             let message = unfinished ? Self.unfinishedGuidance
                 : String(localized: "没有可恢复的完整音频片段。")
             error = message
@@ -817,55 +954,54 @@ final class RecordingSession: ObservableObject {
         }
         var recording = item.recording ?? Recording()
         let offset = recording.duration
-        previousPartial = recording.partial
         let pending = PendingTranscription(id: item.id, take: targetID, firstClip: recording.clips.count,
-                                           previousPartial: previousPartial)
-        recording.take = targetID
-        // AAC padding, or a draft written by an older version, can cross midnight.
+                                           previousPartial: recording.partial)
+        // A recovered target can be longer than it was when capture began.
+        // Render uses clip durations. Allow at most one AAC frame of trailing
+        // padding on the last clip and keep every byte of every container.
         var end = offset
-        for clip in clips {
-            let length = min(clip.duration, 86400 - end)
-            guard length > 0 else { break }
+        for (index, clip) in clips.enumerated() {
+            let remaining = 86400 - end
+            let padding = index == clips.count - 1 ? 1024.0 / AudioCapture.rate : 0
+            guard remaining > 0, clip.duration <= remaining + padding else { throw files.collision() }
+            let length = min(clip.duration, remaining)
             recording.clips.append(length == clip.duration ? clip : .init(duration: length, audio: clip.audio))
             end += length
         }
         let admitted = recording.clips.count - pending.firstClip
-        guard admitted > 0 else { throw RecordingError("录音数据需要检查") }
+        guard admitted == clips.count else { throw files.collision() }
+        recording.take = targetID
         recording.peaks += peaks
         let total = recording.duration
         recording.ink.merge(ink.mapValues { min(total, $0 + offset) }) { old, _ in old }
         recording.marks += marks.map { min(total, $0 + offset) }
         recording.summary = []
         if offset > 0 { recording.partial = true }
-        guard recording.valid else { throw RecordingError("录音数据需要检查") }
+        guard recording.valid else {
+            if !recording.fitsClipLimits { throw files.collision() }
+            throw RecordingError("录音数据需要检查")
+        }
         item.recording = recording
-        guard item.valid, board.allBlocks.count < board.store.blockLimit || appendID == item.id else { throw RecordingError("画板已超出存储上限") }
+        guard item.valid, blocks.count < board.store.blockLimit || appendID == item.id else { throw RecordingError("画板已超出存储上限") }
+        previousPartial = pending.previousPartial
         board.change(item.id, to: item)
         guard board.blocks.contains(where: { $0.id == item.id && $0.recording?.take == targetID }) else {
             throw CocoaError(.fileWriteUnknown)
         }
         board.save()
         if board.status == .saved {
-            clearCommitFailure(targetID)
-            do {
-                if try Self.retireDraft(anchor, complete: admitted) {
-                    error = Self.unfinishedGuidance
-                    failCommit(error, keptDraft: true, rawAudio: true)
-                } else if recovery { error = String(localized: "已恢复上次中断前的完整片段。") }
-            } catch {
-                self.error = String(localized: "录音已保存到画板，但临时草稿未能清理。", table: "Recording")
-            }
+            finishSaved(complete: admitted, restored: recovery)
         } else {
             let message = String(localized: "录音未能写入画板，草稿已保留。 ") + RecordingFailure(board.saveFailure).guidance
             error = message
-            failCommit(message, keptDraft: true, awaitingSave: true)
+            failCommit(message, keptDraft: true, awaitingBlockID: item.id)
         }
         itemID = item.id; elapsed = offset
         invalidateInk()
         if let url = transcriptionURL, let bytes = try? PropertyListEncoder().encode(pending) {
             try? bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         }
-        if speech == nil { recognize(.files(Array(clips.prefix(admitted))), appendOffset: offset) }
+        if speech == nil { recognize(.files(clips), appendOffset: offset) }
         return board.status == .saved && commitFailure?.take != targetID
     }
 

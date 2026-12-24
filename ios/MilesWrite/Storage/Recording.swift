@@ -2,6 +2,7 @@ import AVFoundation
 import Accelerate
 import CryptoKit
 import Foundation
+import os
 
 /// All times are seconds of captured audio. A pause never adds a gap.
 struct Recording: Codable, Equatable {
@@ -102,12 +103,14 @@ struct Recording: Codable, Equatable {
     var partial = false
     var locked = false
     var duration: Double { clips.reduce(0) { $0 + $1.duration } }
+    var fitsClipLimits: Bool {
+        clips.count <= 2048 && clips.reduce(0, { $0 + $1.audio.count }) <= 512 * 1024 * 1024
+    }
     var valid: Bool {
         let length = duration
         let inRange: (Double) -> Bool = { (0...length).contains($0) }
-        guard !clips.isEmpty, clips.count <= 2048, length.isFinite, (0...86400).contains(length),
+        guard !clips.isEmpty, fitsClipLimits, length.isFinite, (0...86400).contains(length),
               clips.allSatisfy({ $0.duration > 0 && $0.audio.count > 12 && $0.audio[4..<8].elementsEqual("ftyp".utf8) }),
-              clips.reduce(0, { $0 + $1.audio.count }) <= 512 * 1024 * 1024,
               peaks.count <= 1_000_000, ink.count <= 500_000, marks.count <= 10000,
               ink.allSatisfy({ $0.key.utf8.count <= 128 && inRange($0.value) }),
               marks.allSatisfy(inRange) else { return false }
@@ -263,16 +266,141 @@ final class AudioCapture: @unchecked Sendable {
         return Int((min(43200, max(0, 86400 - existing)) * rate).rounded(.down))
     }
     private let saveAudio: Bool
+    private var draft: DraftFiles?
     init(directory: URL, existing: Double = 0, saveAudio: Bool = true) {
         self.saveAudio = saveAudio
         self.directory = directory
         frameLimit = Self.frameBudget(existing: existing)
     }
 
-    func start() throws {
+    private static func protection(at url: URL) throws -> FileProtectionType? {
+        let raw = try FileManager.default.attributesOfItem(atPath: url.path)[.protectionKey]
+        if let type = raw as? FileProtectionType { return type }
+        return (raw as? String).map { FileProtectionType(rawValue: $0) }
+    }
+
+    static func draftProtection(parent: FileProtectionType?, existing: FileProtectionType? = nil) -> FileProtectionType {
+        parent == .complete || existing == .complete ? .complete : .completeUnlessOpen
+    }
+
+    // The capture queue and the session share the identity of the directory
+    // they created. A later directory at the same path is never ours.
+    struct DraftFiles: Sendable {
+        let directory: URL
+        private let directoryNumber: UInt64
+        private struct State: Sendable {
+            var conflicted = false
+            var segments: [String: UInt64] = [:]
+        }
+        private let state = OSAllocatedUnfairLock(initialState: State())
+
+        // A proven type mismatch is a conflict. Missing metadata or a failed
+        // read must stay retryable (for example while the device is locked).
+        private static func number(of url: URL, type: FileAttributeType) throws -> UInt64? {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard let actual = attrs[.type] as? FileAttributeType,
+                  let value = attrs[.systemFileNumber] as? NSNumber else { throw CocoaError(.fileReadUnknown) }
+            return actual == type ? value.uint64Value : nil
+        }
+
+        init(_ directory: URL) throws {
+            self.directory = directory
+            guard let number = try Self.number(of: directory, type: .typeDirectory) else { throw CocoaError(.fileWriteNoPermission) }
+            directoryNumber = number
+        }
+
+        static let conflictMarker = "segment-conflict"
+        private var marker: URL { directory.appending(path: Self.conflictMarker) }
+        var conflicted: Bool { state.withLock { $0.conflicted } }
+
+        func checkDirectory() throws {
+            guard try Self.number(of: directory, type: .typeDirectory) == directoryNumber
+            else { throw CocoaError(.fileWriteFileExists) }
+        }
+
+        func check() throws {
+            try checkDirectory()
+            if try BoardFileVersion.File.optional(marker) != nil { state.withLock { $0.conflicted = true } }
+            guard !conflicted else { throw CocoaError(.fileWriteFileExists) }
+        }
+
+        @discardableResult
+        func regularFile(_ url: URL) throws -> UInt64 {
+            guard let number = try Self.number(of: url, type: .typeRegular) else { throw collision() }
+            return number
+        }
+
+        func register(_ url: URL) throws {
+            let number = try regularFile(url)
+            state.withLock { $0.segments[url.lastPathComponent] = number }
+        }
+
+        // After capture drains, compare the exact writers. Cold recovery
+        // records the regular files it found, then rechecks before removal.
+        func checkSegments(recovery: Bool = false) throws {
+            try check()
+            let expected = state.withLock { $0.segments }
+            let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "m4a" }
+            guard recovery || urls.count == expected.count else { throw collision() }
+            for url in urls {
+                if recovery { try register(url) }
+                else if try regularFile(url) != expected[url.lastPathComponent] { throw collision() }
+            }
+        }
+
+        func collision() -> CocoaError {
+            state.withLock { $0.conflicted = true }
+            if (try? checkDirectory()) != nil {
+                try? Data().write(to: marker, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+            }
+            return CocoaError(.fileWriteFileExists)
+        }
+    }
+
+    // Claim the leaf only after microphone permission returns. Another take
+    // may have published a recoverable draft while the prompt was visible.
+    static func createDraft(at directory: URL) throws -> DraftFiles {
+        let manager = FileManager.default
+        let parent = directory.deletingLastPathComponent()
+        try manager.createDirectory(at: parent, withIntermediateDirectories: true)
+        let level = try draftProtection(parent: protection(at: parent))
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false,
+                                    attributes: [.protectionKey: level, .posixPermissions: 0o700])
+        return try DraftFiles(directory)
+    }
+
+    static func newSegment(in draft: DraftFiles, index: Int) throws -> AVAudioFile {
+        try draft.check()
+        let directory = draft.directory
+        let url = directory.appendingPathComponent(String(format: "%05d.m4a", index))
+        // AVAudioFile overwrites an existing name. Never reopen an old segment.
+        guard try BoardFileVersion.File.optional(url) == nil else { throw draft.collision() }
+        let writer = try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate,
+            AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48000
+        ])
+        try draft.register(url)
+        // Check the actual container before the first sample, not just the directory.
+        let current = try protection(at: url)
+        let level = try draftProtection(parent: protection(at: directory), existing: current)
+        if current != level {
+            #if targetEnvironment(simulator)
+            if current == nil { return writer } // Some simulator volumes lack Data Protection.
+            #endif
+            try FileManager.default.setAttributes([.protectionKey: level], ofItemAtPath: url.path)
+            #if !targetEnvironment(simulator)
+            guard try protection(at: url) == level else { throw CocoaError(.fileWriteNoPermission) }
+            #endif
+        }
+        return writer
+    }
+
+    func start(draft: DraftFiles? = nil) throws {
         if saveAudio {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+            guard let draft, draft.directory == directory else { throw CocoaError(.fileWriteNoPermission) }
+            try draft.check()
+            self.draft = draft
         }
         let node = engine.inputNode
         let format = node.outputFormat(forBus: 0)
@@ -321,11 +449,8 @@ final class AudioCapture: @unchecked Sendable {
         output.frameLength = min(output.frameLength, AVAudioFrameCount(max(0, frameLimit - frames)))
         guard output.frameLength > 0, let floats = output.floatChannelData else { return }
         if saveAudio && file == nil {
-            let url = directory.appendingPathComponent(String(format: "%05d.m4a", index))
-            file = try AVAudioFile(forWriting: url, settings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: Self.rate,
-                AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48000
-            ])
+            guard let draft else { throw CocoaError(.fileWriteNoPermission) }
+            file = try Self.newSegment(in: draft, index: index)
             index += 1
             segmentStart = frames
         }
@@ -360,12 +485,14 @@ final class AudioCapture: @unchecked Sendable {
             .filter { $0.pathExtension == "m4a" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         var result = [Recording.Clip]()
         for url in urls {
+            // Keep read errors retryable. Only a readable but unfinished final
+            // container may be set aside while recovering the earlier clips.
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
             // A terminated app can leave the last AAC container unfinished.
             guard let file = try? AVAudioFile(forReading: url), file.length > 0 else {
                 if url == urls.last { break }
                 throw CocoaError(.fileReadCorruptFile)
             }
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
             result.append(.init(duration: Double(file.length) / file.processingFormat.sampleRate, audio: data))
         }
         return result
