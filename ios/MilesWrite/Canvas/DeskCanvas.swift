@@ -83,7 +83,7 @@ extension WritingDesk {
         // synchronous action. Only its progress and cancellation remain active.
         .disabled(exportUI.progress != nil)
         .allowsHitTesting(exportUI.progress == nil)
-        .accessibilityHidden(exportUI.progress != nil)
+        .accessibilityHidden(exportUI.progress != nil || reading)
         .overlay {
             if let export = exportUI.progress {
                 DeskExportProgressView(export: export, cancel: cancelNotebookPDFExport)
