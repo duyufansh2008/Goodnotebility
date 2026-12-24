@@ -35,8 +35,11 @@ extension WritingDesk {
             .onChange(of: editorBusy, initial: true) { _, editing in
                 if library.current.id == book.id { account.editingSuspended = editing }
             }
-            .accessibilityHidden(showLibrary || account.workspaceLocked)
-            .allowsHitTesting(!showLibrary)
+            // Keep the mounted canvas and its SwiftUI controls in one accessibility
+            // group. The shelf, recovery UI and reader are presented outside it.
+            .accessibilityElement(children: .contain)
+            .accessibilityHidden(showLibrary || account.workspaceLocked || reading)
+            .allowsHitTesting(!showLibrary && !reading)
             .overlay(alignment: .topLeading) {
                 if openingSession.canRetire(openingToken, openingReadOnly: board.openingReadOnly,
                                             ready: board.ready, permitted: permitsPendingShelfReturn) {
