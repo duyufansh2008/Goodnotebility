@@ -8,6 +8,8 @@ CASES = {
     "writing": {
         "WritingTests/testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook":
             ("SyntheticDesk", ["paper", "palette", "files", "pages"]),
+        "WritingTests/testLandscapePageNumberRejectsAnInvalidPageAndPreservesTheReserveOnReturn":
+            ("SyntheticPageJump", ["ready", "invalid"]),
     },
     "settings": {
         "SettingsNavigationTests/testLandscapeSettingsReturnToTheSameNotebook":
