@@ -6325,19 +6325,19 @@
         }
       }
     },
-    "点「保存可编辑备份」并保存到「文件」，或在「更多操作」选「备份到文件夹（含 iCloud Drive）」。以后点「从备份恢复为副本」，原笔记不会被覆盖。": {
+    "在「文件」点「保存可编辑备份」。打开「备份与恢复」，可以选「备份到文件夹（含 iCloud Drive）」或「从备份恢复为副本」。恢复时会保留原笔记。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tap Save Editable Backup and save it to Files, or choose Back up to a folder (including iCloud Drive) under More Actions. Later, tap Restore a backup as a copy; your original stays unchanged."
+            "value": "In Files, tap Save Editable Backup. Open Backup and Restore to choose Back up to a folder (including iCloud Drive) or Restore a backup as a copy. Restoring keeps your original note."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "點「儲存可編輯備份」並儲存到「檔案」，或在「更多操作」選「備份到資料夾（含 iCloud Drive）」。之後點「從備份還原為副本」，原筆記不會被覆寫。"
+            "value": "在「檔案」點「儲存可編輯備份」。打開「備份與還原」，可以選「備份到資料夾（含 iCloud Drive）」或「從備份還原為副本」。還原時會保留原筆記。"
           }
         }
       }

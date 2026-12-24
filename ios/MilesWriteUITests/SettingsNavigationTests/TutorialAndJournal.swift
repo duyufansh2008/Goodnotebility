@@ -2,7 +2,7 @@ import XCTest
 
 extension SettingsNavigationTests {
     @MainActor
-    func testFilesTutorialAndJournalReturnToBoard() {
+    func testFilesTutorialAndJournalReturnToBoard() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
@@ -24,6 +24,8 @@ extension SettingsNavigationTests {
             attachPreview(app, name)
         }
 
+        let home = button("go-home")
+        let original = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
         button("tool-file").tap()
         XCTAssertTrue(button("file-import").isHittable)
         XCTAssertTrue(button("photo-import").isHittable)
@@ -36,7 +38,30 @@ extension SettingsNavigationTests {
             shot.lifetime = .keepAlways
             add(shot)
         }
-        button("tool-file").tap()
+        let options = button("file-backup-options")
+        XCTAssertTrue(options.becomesHittable(within: 8))
+        options.tap()
+        func menuItem(_ title: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        }
+        let preview = menuItem("预览备份（不导入）")
+        XCTAssertTrue(preview.becomesHittable(within: 8))
+        for label in ["备份到文件夹（含 iCloud Drive）", "从备份恢复为副本", "导入旧版 .mileswrite 备份"] {
+            XCTAssertTrue(menuItem(label).becomesHittable(within: 8), label)
+        }
+        XCTAssertFalse(menuItem("Google Drive 备份").exists)
+        preview.tap()
+        let cancelButton = NSPredicate(format: "label IN %@", argumentArray: [["取消", "Cancel"] as NSArray])
+        let cancel = app.buttons.matching(cancelButton).firstMatch
+        XCTAssertTrue(cancel.becomesHittable(within: 10))
+        cancel.tap()
+        let choose = button("选择备份文件")
+        XCTAssertTrue(choose.becomesHittable(within: 8))
+        XCTAssertTrue(app.staticTexts["选择笔记备份"].firstMatch.appears(within: 8))
+        XCTAssertFalse(app.staticTexts["无法预览这个备份"].firstMatch.exists)
+        button("关闭预览").tap()
+        XCTAssertTrue(home.hasValue(original.uuidString, within: 8))
+        XCTAssertTrue(button("tool-file").becomesHittable(within: 8))
         button("tool-settings").tap()
         let close = button("settings-close")
         capture("Paper settings")

@@ -68,7 +68,7 @@ enum TutorialChapter: Int, CaseIterable, Identifiable {
         case .markup: "在笔记的文件面板点「导入文件（可拖入 PDF 或图片）」，选一份 PDF。多页 PDF 可按页写进笔记，也可在导入选项里选「保留整份作一份讲义」，方便从阅读器分享原件。"
         case .revisit: "用套索圈住手写题目，点「收进题目本」。可以留在原页继续写，或点「查看」打开刚收录的题。"
         case .find: "点首页的放大镜，输入笔记里打过的一个词。点搜索结果，就能回到它所在的位置。"
-        case .keep: "点「保存可编辑备份」并保存到「文件」，或在「更多操作」选「备份到文件夹（含 iCloud Drive）」。以后点「从备份恢复为副本」，原笔记不会被覆盖。"
+        case .keep: "在「文件」点「保存可编辑备份」。打开「备份与恢复」，可以选「备份到文件夹（含 iCloud Drive）」或「从备份恢复为副本」。恢复时会保留原笔记。"
         }
     }
     var extraTitle: String {

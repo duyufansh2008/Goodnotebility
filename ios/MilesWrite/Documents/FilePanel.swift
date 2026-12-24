@@ -194,14 +194,47 @@ extension WritingDesk {
                 .buttonStyle(.plain).disabled(busy || board.voice.capturing)
                 .accessibilityIdentifier("export-offline-lesson")
             }
+            Divider().padding(.horizontal, 6)
             fileAction("保存可编辑备份", "externaldrive", purpose: "用于恢复，不是 PDF") {
                 filesOpen = false
                 share("mwpk") { try BoardStore.encode(board.scene) }
             }
             .accessibilityIdentifier("file-export-board")
+            Menu {
+                backupOptions
+            } label: {
+                fileLabelRow(fileLabel("备份与恢复"), "clock.arrow.circlepath",
+                             purpose: fileLabel("预览备份或恢复为副本"))
+            }
+            .buttonStyle(FileRowStyle())
+            .disabled(busy)
+            .accessibilityIdentifier("file-backup-options")
         }
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var backupOptions: some View {
+        Button(fileLabel("备份到文件夹（含 iCloud Drive）"), systemImage: "folder.badge.plus") {
+            beginFileBackup(.backupFolder)
+        }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
+        if CloudAccount.cloudAccountsEnabled && account.drive && account.inAccountWorkspace && !account.isAdmin && !account.usesApple {
+            Button("Google Drive 备份", systemImage: "icloud.and.arrow.up") {
+                beginFileBackup(.driveV2Backup)
+            }
+            .modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
+            .accessibilityIdentifier("file-drive-v2-backup")
+        }
+        Button(fileLabel("预览备份（不导入）"), systemImage: "eye") {
+            filesOpen = false
+            panel = .previewBackup
+        }.accessibilityIdentifier("file-preview-backup")
+        Button(fileLabel("从备份恢复为副本"), systemImage: "doc.on.doc") {
+            beginFileBackup(.restoreBackup)
+        }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
+        Button("导入旧版 .mileswrite 备份", systemImage: "clock.arrow.circlepath") {
+            beginFileBackup(.restoreLegacyBackup)
+        }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
     }
 
     var fileExtras: some View {
@@ -220,23 +253,8 @@ extension WritingDesk {
             Button(fileLabel("添加文字"), systemImage: "textformat") { filesOpen = false; editNew(.text) }
             Button(fileLabel("添加表格"), systemImage: "tablecells") { filesOpen = false; editNew(.sheet) }
             Divider()
-            Button(fileLabel("备份到文件夹（含 iCloud Drive）"), systemImage: "folder.badge.plus") {
-                beginFileBackup(.backupFolder)
-            }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
-            if CloudAccount.cloudAccountsEnabled && account.drive && account.inAccountWorkspace && !account.isAdmin && !account.usesApple {
-                Button("Google Drive 备份", systemImage: "icloud.and.arrow.up") {
-                    beginFileBackup(.driveV2Backup)
-                }
-                .modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
-                .accessibilityIdentifier("file-drive-v2-backup")
-            }
-            Button(fileLabel("预览备份（不导入）"), systemImage: "eye") {
-                filesOpen = false
-                panel = .previewBackup
-            }.accessibilityIdentifier("file-preview-backup")
-            Button(fileLabel("从备份恢复为副本"), systemImage: "doc.on.doc") {
-                beginFileBackup(.restoreBackup)
-            }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
+            backupOptions
+            Divider()
             Button("分享当前画面（图片）", systemImage: "photo") {
                 filesOpen = false
                 share("png") {
@@ -256,9 +274,6 @@ extension WritingDesk {
                     sharePDF()
                 }
             }
-            Button("导入旧版 .mileswrite 备份", systemImage: "clock.arrow.circlepath") {
-                beginFileBackup(.restoreLegacyBackup)
-            }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
         } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
