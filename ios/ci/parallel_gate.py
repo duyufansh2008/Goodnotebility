@@ -75,27 +75,42 @@ def separate(first, second):
 
 
 def recognizer_interruption(first, second, stream):
-    """A second, complete handwritingd notice between the reflow notice and case duration."""
-    if len(first) + len(second) > 1024 or not first.startswith(b"Test Case "):
+    """Separate a test and a reflow diagnostic with complete, same-process notices between them."""
+    # Accept only a split at the start of the case or within the fixed-width timestamp.
+    split = first.find(b"Test Case ")
+    if len(first) + len(second) > 1024 or not 0 <= split < len(b"YYYY-MM-DD HH:MM:SS.ffffff+zzzz"):
         return None
     notice = RECOGNIZER.fullmatch(second)
-    reflow = REFLOW.search(first.removesuffix(b"\n").removesuffix(b"\r"))
-    if (not notice or not reflow or notice["pid"] != reflow["pid"]
-            or not first[:reflow.start()].endswith(b"]' passed")):
+    if not notice:
         return None
     start = stream.tell()
-    # Read just the expected duration. Never search past an unrelated record.
-    duration = stream.readline(1025)
-    if (len(first) + len(second) + len(duration) > 1024
-            or not re.fullmatch(rb" \([0-9]+(?:\.[0-9]+)? seconds?\)\.\r?\n", duration)):
-        stream.seek(start)
-        return None
-    pair = separate(first, duration)
-    if not pair:
+    notices = [second]
+    tail = stream.readline(1025)
+    if split:
+        # A complete passing case split the reflow timestamp. A bounded burst
+        # of recognizer notices preceded the rest of that timestamp.
+        while (len(notices) < 32 and len(tail) <= 1024 and (extra := RECOGNIZER.fullmatch(tail))
+               and extra["pid"] == notice["pid"]):
+            notices.append(tail)
+            tail = stream.readline(1025)
+        reflow = REFLOW.fullmatch(first[:split] + tail.removesuffix(b"\n").removesuffix(b"\r"))
+        passed = first[split:]
+    else:
+        # A complete reflow diagnostic and one recognizer notice split the
+        # passing case immediately before its duration.
+        reflow = REFLOW.search(first.removesuffix(b"\n").removesuffix(b"\r"))
+        if (not reflow or not first[:reflow.start()].endswith(b"]' passed")
+                or len(first) + len(second) + len(tail) > 1024):
+            stream.seek(start)
+            return None
+        passed = first[:reflow.start()] + tail
+    pair = separate(first, tail)
+    if (not pair or not reflow or notice["pid"] != reflow["pid"]
+            or not re.search(rb"\]' passed \([0-9]+(?:\.[0-9]+)? seconds?\)\.\r?\n\Z", passed)):
         stream.seek(start)
         return None
     end = pair.index(b"\n") + 1
-    return pair[:end] + second + pair[end:]
+    return pair[:end] + b"".join(notices) + pair[end:]
 
 
 def nested_records(first, stream):
@@ -134,7 +149,7 @@ def interruptions(log):
     with log.open("rb") as stream:
         for line in stream:
             pair = separate(previous, line)
-            if not pair and b"[RemoteRecognizer]" in line and b"[TextTransform]" in previous:
+            if not pair and b"[RemoteRecognizer]" in line and b"Test Case " in previous:
                 pair = recognizer_interruption(previous, line, stream)
             if not pair and line.startswith(b"Test Case ", 4):
                 pair = nested_records(line, stream)

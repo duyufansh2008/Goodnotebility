@@ -97,6 +97,8 @@ class InterleavedEvidence(unittest.TestCase):
         for text in (mixed.replace("44273:13700999", "54321:13700999"), mixed.replace("handwritingd", "other"),
                      mixed.replace("passed", "failed"), mixed.replace("passed", "skipped"),
                      mixed.replace(notice, notice * 2), mixed.replace(notice, notice + line(UI) + "\n"),
+                     result.replace("passed", "pas" + REFLOW + "\n" + notice + "sed"),
+                     result.replace("Ambiguity", "Ambi" + REFLOW + "\n" + notice + "guity"),
                      mixed.replace("0.006", ".."), mixed.replace("0.006", "1" * 1024),
                      mixed.replace(" (0.006", " missing (0.006"), mixed.rstrip(), mixed + result):
             self.log.write_bytes(text.encode())
@@ -120,6 +122,30 @@ class InterleavedEvidence(unittest.TestCase):
         get.assert_called_once()
         self.assertEqual(self.raw.read_bytes(), (before + mixed + after).encode())
         self.assertEqual(self.log.read_bytes(), (before + REFLOW + "\r\n" + notice + result + after).encode())
+
+    def test_pass_inside_reflow_timestamp_with_a_burst_of_recognizer_notices(self):
+        case = "MilesWriteTests/PencilTests/testPlacedGraphUsesFullBackingThroughEveryZoomFrame"
+        result = line(case).replace("1.0", "0.046") + "\n"
+        notices = [f"2026-12-22 00:47:19.36{i:04}+0800 MilesWrite[44273:{13701000+i}] "
+                   "[RemoteRecognizer] Remote connection to handwritingd was invalidated\r\n" for i in range(14)]
+        burst = "".join(notices)
+        mixed = REFLOW[:18] + result + burst + REFLOW[18:] + "\n"
+        for text in (mixed.replace(notices[7], "other\n"), mixed.replace("44273:13701007", "54321:13701007"),
+                     REFLOW[:70] + result + burst + REFLOW[70:] + "\n",
+                     mixed.replace(burst, burst * 3), mixed.replace("9.323361", "9.32336"),
+                     mixed.replace(" passed ", " failed "), mixed.replace(" passed ", " skipped "),
+                     mixed.replace(notices[-1], line(UI) + "\n"), mixed.rstrip()):
+            self.log.write_bytes(text.encode())
+            with self.subTest(text=text[:128]), patch("subprocess.check_output") as get, self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+            get.assert_not_called()
+            self.assertEqual(self.log.read_bytes(), text.encode())
+        self.log.write_bytes(mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(case))) as get:
+            parallel.validate_log(self.log, summary(1), {case}, lambda _: None, self.bundle)
+        get.assert_called_once()
+        self.assertEqual(self.raw.read_bytes(), mixed.encode())
+        self.assertEqual(self.log.read_bytes(), (result + burst + REFLOW + "\n").encode())
 
     def test_timestamp_interrupted_by_a_buffer_of_complete_tests(self):
         # An observed main log had four additional tests before the rest of the timestamp.
