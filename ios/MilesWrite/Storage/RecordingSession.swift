@@ -608,7 +608,8 @@ final class RecordingSession: ObservableObject {
                 throw files.collision()
             }
             guard try BoardFileVersion.File.optional(manifest) == version,
-                  let draft = try? PropertyListDecoder().decode(Draft.self, from: data) else { throw files.collision() }
+                  let draft = try? PropertyListDecoder().decode(Draft.self, from: data),
+                  !draft.id.isEmpty, draft.append?.isEmpty != true else { throw files.collision() }
             recoveryTake = draft.id
             targetID = draft.id; startPoint = draft.point; appendID = draft.append
             placement = draft.placement; angle = draft.angle ?? 0
@@ -855,7 +856,7 @@ final class RecordingSession: ObservableObject {
         }
         guard matches(directory, .typeDirectory),
               let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
-        let audio = files.filter { $0.pathExtension == "m4a" && matches($0, .typeRegular) }
+        let audio = files.filter { $0.pathExtension.lowercased() == "m4a" && matches($0, .typeRegular) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         // Ordinary interrupted takes already committed their complete prefix.
         // For conflicts (including older marker-only folders), offer every regular clip.
@@ -888,7 +889,7 @@ final class RecordingSession: ObservableObject {
         guard let board, board.ready, let anchor, files.directory == anchor, !targetID.isEmpty
         else { throw CocoaError(.fileWriteUnknown) }
         let recovery = version != nil
-        func retire(complete: Int) throws -> Bool {
+        func verifySnapshot() throws {
             // A late append keeps the same inode. Retire only the exact
             // segment versions that were present before reading the audio.
             guard try files.checkSegments() == segments else { throw files.collision() }
@@ -896,6 +897,14 @@ final class RecordingSession: ObservableObject {
                 guard try BoardFileVersion.File.optional(anchor.appending(path: "draft.plist")) == version
                 else { throw files.collision() }
             } else { _ = try checkedManifest() }
+        }
+        func readClips() throws -> [Recording.Clip] {
+            let clips = try AudioCapture.clips(in: anchor, draft: files)
+            try verifySnapshot()
+            return clips
+        }
+        func retire(complete: Int) throws -> Bool {
+            try verifySnapshot()
             return try Self.retireDraft(anchor, complete: complete)
         }
         // A save may have succeeded even if another draft appeared while it
@@ -927,7 +936,7 @@ final class RecordingSession: ObservableObject {
                     error = String(localized: "请先保存画板，再开始录音。")
                     return false
                 }
-                let clips = try AudioCapture.clips(in: anchor)
+                let clips = try readClips()
                 guard saved.clips.suffix(clips.count).map(\.digest) == clips.map(\.digest)
                 else { throw files.collision() }
                 finishSaved(complete: clips.count, restored: false)
@@ -937,7 +946,7 @@ final class RecordingSession: ObservableObject {
         // Never let change(_:to:) turn a new recording into a replacement,
         // or append an old take whose only surviving owner is a copy.
         guard !blocks.contains(where: { $0.recording?.take == targetID }) else { throw files.collision() }
-        let clips = try AudioCapture.clips(in: anchor)
+        let clips = try readClips()
         guard !clips.isEmpty else {
             let unfinished = try retire(complete: 0)
             let message = unfinished ? Self.unfinishedGuidance

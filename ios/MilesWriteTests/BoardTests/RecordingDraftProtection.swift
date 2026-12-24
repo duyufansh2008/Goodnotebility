@@ -513,6 +513,72 @@ extension BoardTests {
     }
 
     @MainActor
+    private func checkUnusableDraft(take: String = "draft", second: String = "00001.m4a",
+                                    damagedFirst: Bool = false) throws {
+        let original = BoardBlock(kind: .text, text: "Keep the lesson")
+        try store.save(Board(blocks: [original]))
+        let baseline = try store.journalFiles()
+        let folder = store.url.appendingPathExtension("voice")
+        let files = try AudioCapture.createDraft(at: folder)
+        let manifest = RecordingSession.Draft(id: take, append: nil, point: .zero, ink: [:],
+                                               marks: [], peaks: [], placement: nil, angle: nil)
+        let metadata = try PropertyListEncoder().encode(manifest)
+        try metadata.write(to: folder.appending(path: "draft.plist"))
+        for index in 0..<2 {
+            try writeTone(to: AudioCapture.newSegment(in: files, index: index), index: index)
+        }
+        let first = folder.appending(path: "00000.m4a")
+        if damagedFirst { try Data("damaged".utf8).write(to: first) }
+        if second != "00001.m4a" {
+            try FileManager.default.moveItem(at: folder.appending(path: "00001.m4a"), to: folder.appending(path: second))
+        }
+        let originals = try [first, folder.appending(path: second)].map { try Data(contentsOf: $0) }
+        XCTAssertTrue(Recording.Clip.hasContainerHeader(originals[1]))
+        XCTAssertNotEqual(originals[0], originals[1])
+
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        XCTAssertTrue(board.ready)
+        XCTAssertFalse(board.voice.locked)
+        XCTAssertEqual(board.allBlocks, [original])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        let exported = board.voice.interruptedFiles
+        XCTAssertEqual(exported.map(\.lastPathComponent), ["00000.m4a", second])
+        XCTAssertEqual(try exported.map { try Data(contentsOf: $0) }, originals)
+        let isolated = try XCTUnwrap(exported.first).deletingLastPathComponent()
+        XCTAssertEqual(try Data(contentsOf: isolated.appending(path: "draft.plist")), metadata)
+
+        board.voice.recover()
+        XCTAssertEqual(try store.journalFiles(), baseline)
+        let backup = try BoardStore.readBackup(NotebookBackup.archive(store.load()))
+        XCTAssertEqual(backup.blocks, [original])
+        let next = try board.voice.claimDraft()
+        try writeTone(to: AudioCapture.newSegment(in: next, index: 0), index: 0)
+        XCTAssertEqual(try AudioCapture.clips(in: folder).count, 1)
+        XCTAssertEqual(try board.voice.interruptedFiles.map { try Data(contentsOf: $0) }, originals)
+    }
+
+    @MainActor
+    func testColdRecoveryNeverSplicesClipsAcrossAMissingSegment() throws {
+        try checkUnusableDraft(second: "00002.m4a")
+    }
+
+    @MainActor
+    func testColdRecoveryPreservesUnexpectedAudioOutsideTheNumberedSequence() throws {
+        try checkUnusableDraft(second: "extra.M4A")
+    }
+
+    @MainActor
+    func testColdRecoveryKeepsEveryClipWhenANonfinalContainerIsDamaged() throws {
+        try checkUnusableDraft(damagedFirst: true)
+    }
+
+    @MainActor
+    func testColdRecoveryReleasesAnEmptyTakeIdentifierWithoutLosingAudio() throws {
+        try checkUnusableDraft(take: "")
+    }
+
+    @MainActor
     func testMissingAndMalformedManifestsReleaseTheDraftPathAndKeepEveryOriginalClip() throws {
         try store.save(Board())
         let board = openBoard()
