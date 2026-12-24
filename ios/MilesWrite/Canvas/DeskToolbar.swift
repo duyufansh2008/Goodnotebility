@@ -37,6 +37,19 @@ private extension View {
     }
 }
 
+// Keep per-stroke availability local to the swatches. Replacing the dock
+// or changing the active instrument during a stroke can interrupt input.
+private struct QuickInkAvailability: ViewModifier {
+    let ink: CanvasInkControlState
+    let ready: Bool
+
+    func body(content: Content) -> some View {
+        let busy = ink.busy
+        content.disabled(!ready || busy)
+            .accessibilityHint(Text(verbatim: busy ? CanvasInkControlState.HistoryBarrier.ink.hint : ""))
+    }
+}
+
 extension WritingDesk {
     func closePopups() {
         board.finishCanvasText()
@@ -169,7 +182,7 @@ extension WritingDesk {
                 .accessibilityLabel(title).help(title)
                 .accessibilityIdentifier("desk-ink-" + swatch.rawValue)
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .disabled(!board.ready)
+                .modifier(QuickInkAvailability(ink: board.inkControls, ready: board.ready))
             }
         }
     }

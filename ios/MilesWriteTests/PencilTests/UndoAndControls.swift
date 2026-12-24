@@ -39,6 +39,27 @@ extension PencilTests {
     }
 
     @MainActor
+    func testInkControlsRemainBusyUntilTheLastStrokeFinishes() async {
+        let board = CanvasController(store: BoardStore(url: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)))
+        XCTAssertFalse(board.inkControls.busy)
+        board.canvasViewDidBeginUsingTool(board.canvas)
+        board.canvasViewDidEndUsingTool(board.canvas)
+        XCTAssertTrue(board.inkControls.busy, "The final drawing callback may still arrive.")
+        board.canvasViewDidBeginUsingTool(board.canvas)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertTrue(board.inkControls.busy, "The preceding stroke must not enable tools mid-stroke.")
+        board.canvasViewDidEndUsingTool(board.canvas)
+        XCTAssertTrue(board.inkControls.busy)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertFalse(board.inkControls.busy)
+        XCTAssertEqual(board.inkControls.busy, board.inkBusy)
+    }
+
+    @MainActor
     func testHistoryButtonsObserveUndoAndRedoIndependently() {
         let ink = CanvasInkControlState()
         let undoChanges = OSAllocatedUnfairLock(initialState: 0)
