@@ -61,6 +61,9 @@ extension WritingTests {
         XCTAssertTrue(go.appears(within: 5))
         XCTAssertFalse(go.isEnabled)
         XCTAssertFalse(reserve.isSelected)
+        XCTAssertGreaterThanOrEqual(field.frame.height, 44)
+        XCTAssertLessThanOrEqual(field.frame.maxY, reserve.frame.minY)
+        XCTAssertTrue(window.contains(reserve.frame))
 
         capturePageEntry("ready")
         enter("3")

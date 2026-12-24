@@ -227,6 +227,7 @@ private struct PageNumberEntry: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 30
     @State private var refocus = false
     @State private var source: NotePageJump?
     @State private var text = ""
@@ -270,7 +271,9 @@ private struct PageNumberEntry: View {
                 beginEditing()
                 if text.isEmpty { source = NotePageJump(store: board.store, pages: pages) }
             }, submit: submit)
-            .frame(minHeight: 44)
+            // A UIKit field otherwise accepts the entire inset proposal,
+            // pushing the list of thumbnails below the sheet.
+            .frame(height: max(44, lineHeight))
             .padding(.leading, 12)
             if !text.isEmpty {
                 Button {
