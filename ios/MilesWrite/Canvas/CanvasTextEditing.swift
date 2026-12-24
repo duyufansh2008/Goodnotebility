@@ -277,7 +277,7 @@ extension CanvasController {
         #endif
         DispatchQueue.main.async { [weak self, weak s, weak window] in
             guard let self, let s, self.inlineText === s else { return }
-            func abandon(_ reason: StaticString) {
+            @MainActor func abandon(_ reason: StaticString) {
                 // A native responder request can end this session and start
                 // another one on the same stack. Never dismiss its replacement.
                 guard self.inlineText === s else { return }
