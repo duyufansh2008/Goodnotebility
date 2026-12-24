@@ -3,6 +3,45 @@ import UIKit
 import XCTest
 
 extension HomeTests {
+    // Scan the actual pad, not PKDrawing or a replacement rendering. The three
+    // horizontal strokes have disjoint heights and may use light or dark ink.
+    @MainActor
+    private func visibleAnswerStrokes(_ image: UIImage, size: CGSize) -> [Int]? {
+        let w = Int(size.width.rounded()), h = Int(size.height.rounded())
+        guard w > 96, h > 96,
+              let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let data = context.data else { return nil }
+        context.translateBy(x: 0, y: CGFloat(h))
+        context.scaleBy(x: 1, y: -1)
+        UIGraphicsPushContext(context)
+        defer { UIGraphicsPopContext() }
+        // XCTest can supply the native portrait bitmap for this landscape-left window.
+        if w > h, image.size.width < image.size.height, let raw = image.cgImage, raw.width < raw.height {
+            UIImage(cgImage: raw, scale: image.scale, orientation: .left).draw(in: CGRect(origin: .zero, size: size))
+        } else {
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        context.flush()
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        var visible = [Int]()
+        for (index, y) in [32, 48, 73].enumerated() {
+            // Compare each column with the plain paper immediately above the
+            // stroke. Ignore the edges, separators and isolated noisy pixels.
+            let columns = index == 0 ? (8..<(w * 2 / 3)) : ((w / 2)..<(w - 8))
+            let center = h * y / 100, radius = h * 6 / 100
+            var marked = 0
+            for x in columns {
+                let paper = Int(pixels[(center - radius - 3) * w + x])
+                if ((center - radius)...(center + radius)).contains(where: {
+                    abs(Int(pixels[$0 * w + x]) - paper) > 80
+                }) { marked += 1 }
+            }
+            if marked >= 16 { visible.append(index + 1) }
+        }
+        return visible
+    }
+
     @MainActor
     func testLandscapeAnswerRemainsWritableAcrossNarrowReopenAndClearUndo() {
         continueAfterFailure = false
@@ -39,6 +78,27 @@ extension HomeTests {
             image.name = "SyntheticAnswer-" + stage
             image.lifetime = .keepAlways
             add(image)
+        }
+        var missingInk = [String]()
+        func checkInk(_ stage: String, _ expected: [Int]) {
+            // The accessibility count is updated before PencilKit paints the
+            // restored drawing. Wait for the pixels, not a fixed settling delay.
+            let size = scratch.frame.size
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            repeat {
+                let sample = scratch.screenshot()
+                let visible = visibleAnswerStrokes(sample.image, size: size)
+                if visible == expected { return }
+                if clock.now >= deadline {
+                    let image = XCTAttachment(screenshot: sample)
+                    image.name = "SyntheticAnswer-" + stage + "-pad"
+                    image.lifetime = .keepAlways
+                    add(image)
+                    missingInk.append("\(stage) expected \(expected), visible \(String(describing: visible)), size \(size)")
+                    return
+                }
+            } while true
         }
         func open(_ strokes: Int, narrow: Bool = false) {
             app.launchEnvironment["MW_UI_OPENING_MODE"] = strokes == 0 ? "hold" : "reopen"
@@ -92,6 +152,7 @@ extension HomeTests {
         XCTAssertFalse(right.exists)
         write(from: 0.10, to: 0.29, at: 0.29, count: 1)
         write(from: 0.77, to: 0.92, at: 0.45, count: 2)
+        checkInk("wide", [1, 2])
         capture("wide")
         let landscape = window.frame.size
         device.orientation = .portrait
@@ -108,14 +169,17 @@ extension HomeTests {
         XCTAssertGreaterThanOrEqual(right.frame.height, 44)
         XCTAssertLessThanOrEqual(scratch.frame.maxY, right.frame.minY)
         XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
+        checkInk("left", [1])
         capture("left")
         tap(clear)
         XCTAssertTrue(scratch.hasValue("0", within: 6))
         XCTAssertTrue(right.waitForNonExistence(timeout: 6))
+        checkInk("cleared", [])
         let restore = button("question-review-restore-ink")
         tap(restore)
         XCTAssertTrue(scratch.hasValue("2", within: 6))
         XCTAssertTrue(right.becomesEnabled(within: 6))
+        checkInk("restored", [1])
         for _ in 0..<8 {
             if !right.isEnabled { break }
             tap(right)
@@ -123,7 +187,9 @@ extension HomeTests {
         XCTAssertFalse(right.isEnabled)
         XCTAssertTrue(left.becomesEnabled(within: 6))
         XCTAssertTrue(scratch.hasValue("2", within: 6))
+        checkInk("before-writing", [2])
         write(from: 0.61, to: 0.86, at: 0.70, count: 3)
+        checkInk("right", [2, 3])
         capture("right")
         tap(left)
         XCTAssertTrue(right.becomesEnabled(within: 6))
@@ -135,7 +201,10 @@ extension HomeTests {
         XCTAssertFalse(left.exists)
         XCTAssertFalse(right.exists)
         XCTAssertFalse(restore.exists)
+        checkInk("reopen", [1, 2, 3])
         capture("reopen")
+        // Keep both cold-launch captures even when the first one was blank.
+        XCTAssertTrue(missingInk.isEmpty, missingInk.joined(separator: "\n"))
     }
 }
 #endif
