@@ -14,6 +14,8 @@ CASES = {
             ("SyntheticPageJump", ["ready", "invalid"]),
     },
     "settings": {
+        "SettingsNavigationTests/testLandscapeTextToolLeavesTheLowerLineVisibleAboveTheKeyboard":
+            ("SyntheticDesk", ["typing"]),
         "SettingsNavigationTests/testLandscapeTutorDraftSurvivesFileAndPaletteSwitches":
             ("SyntheticFiles", ["tutor-switch"]),
         "SettingsNavigationTests/testLandscapeSettingsReturnToTheSameNotebook":
