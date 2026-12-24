@@ -49,30 +49,40 @@ extension Library {
             throw CocoaError(.fileWriteNoPermission)
         }
         let storage = target.store
-        let original = storage.url
-        let requiresSavedSource = reason == "manual" && storage.requiresCheckpointOnOpen
-        if requiresSavedSource, case nil = scene, try BoardFileVersion.File.optional(original) == nil {
-            throw CocoaError(.fileReadNoSuchFile)
+        let files: BoardStore.JournalFiles?
+        let snapshot: Board
+        if let scene {
+            files = nil
+            snapshot = scene
+        } else {
+            // A missing attachment directory can mean lost media. Only the
+            // notebook's own loader can establish what this revision needs.
+            let observed = try storage.journalFiles()
+            if observed.base != nil {
+                let attrs = try FileManager.default.attributesOfItem(atPath: storage.url.path)
+                guard attrs[.type] as? FileAttributeType == .typeRegular else { throw CocoaError(.fileReadNoPermission) }
+            }
+            snapshot = try storage.load()
+            files = observed
         }
+        let fm = FileManager.default
         let folder = historyFolder(for: target)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let time = Int64(Date().timeIntervalSince1970 * 1000)
         let path = folder.appending(path: "\(time)_\(reason)_\(UUID().uuidString).mwpk")
-        if let scene {
-            try BoardStore.encode(scene).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
-        } else if requiresSavedSource || FileManager.default.fileExists(atPath: original.path) {
-            // If the source disappears after the required-file check, reading it
-            // still fails below rather than synthesizing an empty manual entry.
-            let shared = FileManager.default.fileExists(atPath: storage.assetFolder.path)
-            if shared || !target.store.journalStamp.isEmpty || FileManager.default.fileExists(atPath: original.appendingPathExtension("audio").path) {
-                try BoardStore.encode(target.store.load()).write(to: path, options: [.atomic, .completeFileProtectionUnlessOpen])
-                return
-            }
-            // APFS clones avoid copying unchanged attachment bytes.
-            try FileManager.default.copyItem(at: original, to: path)
+        // Keep a clone private until the source pair is rechecked. A writer
+        // may have replaced the path with a different checkpoint since load().
+        let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                 appropriateFor: folder, create: true)
+        defer { try? fm.removeItem(at: staging) }
+        let staged = staging.appending(path: path.lastPathComponent)
+        if let files, files.base != nil, files.suffix == nil, snapshot.isSelfContained {
+            try fm.copyItem(at: storage.url, to: staged)
         } else {
-            try BoardStore(url: path).save(Board())
+            try BoardStore.encode(snapshot).write(to: staged, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
         }
+        if let files, try storage.journalFiles() != files { throw BoardStore.SaveConflict() }
+        try fm.moveItem(at: staged, to: path)
     }
 
     private func checkedHistoryURL(_ entry: History) throws -> URL {

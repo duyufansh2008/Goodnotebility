@@ -1,0 +1,116 @@
+import PDFKit
+import PencilKit
+import UIKit
+import XCTest
+@testable import MilesWrite
+
+extension BoardTests {
+    @MainActor
+    private func historyPDF() throws -> BoardBlock {
+        let page = CGRect(x: 0, y: 0, width: 240, height: 300)
+        var data = UIGraphicsPDFRenderer(bounds: page).pdfData { $0.beginPage() }
+        // Pad with comments before the trailer offset, preserving all PDF objects.
+        let marker = try XCTUnwrap(data.range(of: Data("startxref".utf8), options: .backwards))
+        let line = "%" + String(repeating: "x", count: 126) + "\n"
+        data.insert(contentsOf: String(repeating: line, count: 8192).utf8, at: marker.lowerBound)
+        XCTAssertEqual(try Documents.document(data).pageCount, 1)
+        return BoardBlock(kind: .pdf, frame: page, data: data, pdfSizes: [page.size])
+    }
+
+    @MainActor
+    func testMissingSharedPDFStopsHistoryAndSyncUntilTheSourceReturns() throws {
+        let fm = FileManager.default
+        let pdf = try historyPDF()
+        for paged in [false, true] {
+            let root = store.url.deletingLastPathComponent().appending(path: UUID().uuidString)
+            let library = Library(root: root)
+            try library.activate(subject: "history-owner")
+            let book = library.current
+            let original = Board(drawing: sample(), blocks: [pdf], pages: paged ? NotePages() : nil)
+            let saved = try book.store.saveRevision(original, sharePDF: true)
+            let raw = try Data(contentsOf: book.store.url)
+            XCTAssertTrue(try book.store.load().hasSharedAssets)
+            XCTAssertNil(saved.files.suffix)
+            let offline = root.appending(path: "offline")
+            try fm.moveItem(at: book.store.assetFolder, to: offline)
+            XCTAssertThrowsError(try library.snapshotHistory(reason: "manual"))
+            XCTAssertThrowsError(try library.snapshotHistory(reason: "removed"))
+            XCTAssertThrowsError(try library.installSync(Board(zoom: 2), title: "Incoming",
+                                                         expected: book, reason: "conflict", replacing: saved.files))
+            XCTAssertTrue(try library.revisions().isEmpty)
+            XCTAssertEqual(library.current, book)
+            XCTAssertEqual(try Library.index(at: book.directory), [book])
+            XCTAssertEqual(try book.store.journalFiles(), saved.files)
+            XCTAssertEqual(try Data(contentsOf: book.store.url), raw)
+
+            try fm.moveItem(at: offline, to: book.store.assetFolder)
+            try library.installSync(Board(zoom: 2), title: "Incoming", expected: book,
+                                    reason: "conflict", replacing: saved.files)
+            let entries = try library.revisions()
+            XCTAssertEqual(entries.map(\.reason), ["conflict"])
+            let prior = try XCTUnwrap(entries.first)
+            XCTAssertEqual(try book.store.loadPrevious().blocks, [pdf])
+            try fm.moveItem(at: book.store.assetFolder, to: offline)
+            let path = library.historyFolder(for: book).appending(path: prior.id)
+            let independent = try BoardStore.readBackup(Data(contentsOf: path))
+            XCTAssertEqual(independent.pages, original.pages)
+            XCTAssertEqual(independent.blocks, [pdf])
+            XCTAssertEqual(independent.drawing.strokes.first?.path.count, 12)
+            let restored = try library.restore(prior)
+            XCTAssertNotEqual(restored.id, book.id)
+            XCTAssertEqual(try restored.store.load().blocks, [pdf])
+            XCTAssertEqual(try book.store.load().zoom, 2)
+            XCTAssertEqual(library.current.name, "Incoming")
+        }
+    }
+
+    @MainActor
+    func testPortableHistoryRequiresOriginalAudioAndReplaysTheBoundJournal() throws {
+        let fm = FileManager.default
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root), book = library.current
+        let audio = Data([0, 0, 0, 24]) + Data("ftypM4A ".utf8) + Data(repeating: 123, count: 2048)
+        let recording = Recording(clips: [.init(duration: 1, audio: audio)])
+        let block = BoardBlock(kind: .recording, recording: recording)
+        let saved = try book.store.saveRevision(Board(blocks: [block]), sharePDF: false)
+        let offline = root.appending(path: "offline")
+        try fm.moveItem(at: book.store.audioFolder, to: offline)
+        XCTAssertThrowsError(try library.snapshotHistory(reason: "manual"))
+        XCTAssertTrue(try library.revisions().isEmpty)
+        XCTAssertEqual(try book.store.journalFiles(), saved.files)
+
+        try fm.moveItem(at: offline, to: book.store.audioFolder)
+        try library.snapshotHistory(reason: "manual")
+        let after = try book.store.saveSuffix(sample().strokes, zoom: 2, center: CGPoint(x: 5, y: 7),
+                                              base: saved.checkpoint, expected: saved.files)
+        try library.snapshotHistory(reason: "removed")
+        XCTAssertEqual(try book.store.journalFiles(), after)
+        try fm.moveItem(at: book.store.audioFolder, to: offline)
+        let entries = try library.revisions()
+        XCTAssertEqual(entries.map(\.reason).sorted(), ["manual", "removed"])
+        for entry in entries {
+            let path = library.historyFolder(for: book).appending(path: entry.id)
+            let independent = try BoardStore.readBackup(Data(contentsOf: path))
+            XCTAssertEqual(independent.blocks.first?.recording?.clips.first?.audio, audio)
+            XCTAssertEqual(independent.drawing.strokes.count, entry.reason == "manual" ? 0 : 1)
+            XCTAssertEqual(independent.zoom, entry.reason == "manual" ? 1 : 2)
+        }
+    }
+
+    @MainActor
+    func testArchivedPeerUsingSharedPDFDoesNotReencodeAnInlineHistory() throws {
+        let library = Library(root: store.url.deletingLastPathComponent()), book = library.current
+        try book.store.save(Board(drawing: sample()), sharePDF: false)
+        let raw = try Data(contentsOf: book.store.url)
+        let peer = try library.appendRemote(Board(), title: "Peer")
+        let pdf = try historyPDF()
+        try peer.store.save(Board(blocks: [pdf]), sharePDF: true)
+        try library.archive(peer)
+        XCTAssertTrue(try peer.store.load().hasSharedAssets)
+        try library.snapshotHistory(reason: "manual")
+        let entry = try XCTUnwrap(library.revisions().first)
+        let path = library.historyFolder(for: book).appending(path: entry.id)
+        XCTAssertEqual(try Data(contentsOf: path), raw)
+        XCTAssertEqual(try peer.store.load().blocks, [pdf])
+    }
+}
