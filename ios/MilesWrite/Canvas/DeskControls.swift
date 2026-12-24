@@ -63,9 +63,6 @@ extension WritingDesk {
             if let point = board.pencilMenu {
                 pencilWheel(point, size: size)
             }
-            if board.instrument == .lasso, let ink = board.inkSelection {
-                LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
-            }
             contextualControls(layout)
             QuestionPlaybackChoices(voice: board.voice, pages: board.pages, visible: acceptsQuestionPlayback,
                                     work: layout.work, choose: chooseQuestionPlayback) {
@@ -235,13 +232,14 @@ extension WritingDesk {
                 .frame(height: max(1, layout.work.height - bottom), alignment: .bottom)
                 .position(x: layout.workCenter, y: layout.work.midY - bottom / 2)
             } else if board.instrument == .lasso, let ink = board.inkSelection {
-                ViewThatFits(in: .horizontal) {
-                    lassoActions(ink, words: true).fixedSize(horizontal: true, vertical: false)
-                    lassoActions(ink, words: false).fixedSize(horizontal: true, vertical: false)
-                    ScrollView(.horizontal) { lassoActions(ink, words: false) }
+                LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale,
+                            layout: layout) {
+                    ViewThatFits {
+                        lassoActions(ink, words: true).fixedSize()
+                        lassoActions(ink, words: false).fixedSize()
+                        ScrollView(.horizontal) { lassoActions(ink, words: false) }
+                    }
                 }
-                .frame(minHeight: 54).frame(width: layout.workWidth)
-                .position(x: layout.workCenter, y: layout.work.maxY - 86)
             } else {
                 ViewThatFits(in: .horizontal) {
                     contextualBar.fixedSize(horizontal: true, vertical: false)
@@ -375,15 +373,17 @@ extension WritingDesk {
                     Button("移除笔迹", systemImage: "trash", role: .destructive) { board.transformSelection(by: nil) }
                 } label: {
                     lassoLabel("更多", symbol: "ellipsis", words: words)
-                }.accessibilityLabel("圈选笔迹的更多操作")
+                }.accessibilityLabel("圈选笔迹的更多操作").accessibilityIdentifier("lasso-more")
             }.padding(3).deskMaterial()
     }
 
     @ViewBuilder private func lassoLabel(_ name: LocalizedStringKey, symbol: String, words: Bool) -> some View {
         if words {
-            Label(name, systemImage: symbol).padding(.horizontal, 8).frame(minHeight: 44)
+            Label(name, systemImage: symbol).padding(.horizontal, 8).frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         } else {
-            Image(systemName: symbol).frame(minWidth: 44, minHeight: 44)
+            Image(systemName: symbol).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
     }
 
@@ -410,11 +410,43 @@ extension WritingDesk {
     }
 }
 
-private struct LassoHandle: View {
+extension DeskLayout {
+    // Only the controls move. The outline and the origin of the scale
+    // transform stay attached to the ink, including at a window edge.
+    func lassoControls(corner: CGPoint, paged: Bool) -> (handle: CGRect, bar: CGRect) {
+        let top = work.minY + (paged && work.width < 248 ? 108 : 56)
+        let bottom = work.maxY - (!paged && compactHistory ? 112 : 56)
+        let lastBarY = max(work.minY, bottom - 54)
+        let firstBarY = min(top, lastBarY)
+        let handle = CGRect(x: max(work.minX, min(work.maxX - 44, corner.x - 22)),
+                            y: max(firstBarY, min(bottom - 44, corner.y - 22)), width: 44, height: 44)
+        var bar = CGRect(x: work.minX, y: max(firstBarY, min(lastBarY, work.maxY - 86 - 27)),
+                         width: work.width, height: 54)
+        let clearance = handle.insetBy(dx: -8, dy: -8)
+        if bar.intersects(clearance) {
+            if clearance.minY - bar.height >= firstBarY {
+                bar.origin.y = clearance.minY - bar.height
+            } else if clearance.maxY <= lastBarY {
+                bar.origin.y = clearance.maxY
+            } else {
+                // Short landscape windows: use the wider side of the grip.
+                let left = handle.midX > work.midX
+                let x = left ? work.minX : clearance.maxX
+                bar.origin.x = x
+                bar.size.width = max(1, (left ? clearance.minX : work.maxX) - x)
+            }
+        }
+        return (handle, bar)
+    }
+}
+
+private struct LassoHandle<Actions: View>: View {
     @ObservedObject var board: CanvasController
     let box: CGRect
     let viewport: CGRect
     let zoom: CGFloat
+    let layout: DeskLayout
+    @ViewBuilder var actions: () -> Actions
     @GestureState private var ratio: CGFloat = 1
 
     var body: some View {
@@ -422,19 +454,31 @@ private struct LassoHandle: View {
         let y = (box.minY - viewport.minY) * zoom
         let width = box.width * zoom
         let height = box.height * zoom
+        let selection = CGRect(x: x, y: y, width: width, height: height)
+        let corner = CGPoint(x: x + width * ratio, y: y + height * ratio)
+        let controls = layout.lassoControls(corner: corner, paged: board.pages != nil && !board.isFocused)
         ZStack(alignment: .topLeading) {
             Rectangle().stroke(.tint, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                 .frame(width: width * ratio, height: height * ratio)
                 .offset(x: x, y: y).allowsHitTesting(false)
-            Image(systemName: "arrow.up.left.and.arrow.down.right.circle.fill")
-                .font(.title2).foregroundStyle(.white, Color.accentColor).frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(coordinateSpace: .global)
-                    .updating($ratio) { value, current, _ in current = scale(value.translation) }
-                    .onEnded { apply(scale($0.translation)) })
-                .accessibilityLabel("缩放选中笔迹")
-                .accessibilityAdjustableAction { apply($0 == .increment ? 1.1 : 1 / 1.1) }
-                .offset(x: x + width * ratio - 22, y: y + height * ratio - 22)
+            actions()
+                .frame(width: controls.bar.width, height: controls.bar.height)
+                .position(x: controls.bar.midX, y: controls.bar.midY)
+                .opacity(ratio == 1 ? 1 : 0)
+                .allowsHitTesting(ratio == 1)
+            if selection.intersects(layout.work) {
+                Image(systemName: "arrow.up.left.and.arrow.down.right.circle.fill")
+                    .font(.title2).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .foregroundStyle(.white, Color.accentColor).frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(coordinateSpace: .global)
+                        .updating($ratio) { value, current, _ in current = scale(value.translation) }
+                        .onEnded { apply(scale($0.translation)) })
+                    .accessibilityLabel("缩放选中笔迹")
+                    .accessibilityAdjustableAction { apply($0 == .increment ? 1.1 : 1 / 1.1) }
+                    .accessibilityIdentifier("lasso-resize")
+                    .position(x: controls.handle.midX, y: controls.handle.midY)
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
     private func scale(_ delta: CGSize) -> CGFloat {
