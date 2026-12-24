@@ -30,6 +30,163 @@ extension BoardTests {
     }
 
     @MainActor
+    private func scrollPDF(_ board: CanvasController, to point: CGPoint) {
+        // Move the native viewport without using go(to:), which represents
+        // an explicit jump and cancels tracking of the previous drag.
+        let offset = board.canvas.contentOffset, center = board.boardCenter, zoom = board.canvas.zoomScale
+        board.canvas.setContentOffset(CGPoint(x: offset.x + (point.x - center.x) * zoom,
+                                              y: offset.y + (point.y - center.y) * zoom), animated: false)
+        board.scrollViewDidScroll(board.canvas)
+        XCTAssertEqual(board.boardCenter, point)
+    }
+
+    @MainActor
+    func testInactivityDuringHeldPDFDragUpdatesPageAfterViewportAutosaveAndReopens() async throws {
+        let key = CanvasController.lightweightReadingPositionKey
+        let original = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer { restoreReadingFlag(original) }
+
+        var pdf = longPDF(pages: 4)
+        try store.save(Board(drawing: sample(), center: pdf.focusCenter, blocks: [pdf]))
+        let base = try store.journalFiles().base
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        guard board.ready, board.blocks.first?.id == pdf.id else { return XCTFail("Missing reading fixture") }
+        let revision = board.savedContentRevision
+        board.scrollViewWillBeginDragging(board.canvas)
+        pdf.page = 2
+        scrollPDF(board, to: pdf.focusCenter)
+        XCTAssertEqual(board.status, .pending)
+        try await awaitReadingSave(board)
+        let intermediate = try store.load()
+        XCTAssertEqual(intermediate.center, pdf.focusCenter)
+        XCTAssertEqual(intermediate.blocks.first?.page, 0)
+
+        board.saveForInactivity()
+        try await awaitReadingSave(board)
+        let committed = try store.journalFiles()
+        XCTAssertEqual(committed.base, base)
+        XCTAssertNotNil(committed.suffix)
+        XCTAssertEqual(board.savedContentRevision, revision)
+        XCTAssertEqual(board.blocks.first?.page, 2)
+        board.scrollViewDidEndDragging(board.canvas, willDecelerate: false)
+        board.saveForInactivity()
+        XCTAssertEqual(board.status, .saved)
+        XCTAssertEqual(try store.journalFiles(), committed)
+        let reopened = openBoard()
+        if !reopened.ready { reopened.restore() }
+        XCTAssertEqual(reopened.boardCenter, pdf.focusCenter)
+        XCTAssertEqual(reopened.blocks.first?.page, 2)
+        XCTAssertEqual(reopened.blocks.first?.data, pdf.data)
+        XCTAssertEqual(reopened.drawing.strokes.count, 1)
+    }
+
+    @MainActor
+    func testSynchronousSaveDuringPDFDecelerationKeepsPageForRetry() throws {
+        var pdf = longPDF(pages: 4)
+        try store.save(Board(center: pdf.focusCenter, blocks: [pdf]))
+        let before = try store.journalFiles()
+        let diskFull = OSAllocatedUnfairLock(initialState: true)
+        store.beforeWrite = { _ in
+            if diskFull.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        guard board.ready, board.blocks.first?.id == pdf.id else { return XCTFail("Missing reading fixture") }
+        board.scrollViewWillBeginDragging(board.canvas)
+        board.scrollViewDidEndDragging(board.canvas, willDecelerate: true)
+        pdf.page = 3
+        scrollPDF(board, to: pdf.focusCenter)
+        board.save()
+        XCTAssertEqual(board.status, .failed)
+        XCTAssertEqual(board.saveFailure, .space)
+        XCTAssertEqual(try store.journalFiles(), before)
+        XCTAssertEqual(try store.load().blocks.first?.page, 0)
+        XCTAssertEqual(board.blocks.first?.page, 3)
+        diskFull.withLock { $0 = false }
+        board.save()
+        XCTAssertEqual(board.status, .saved)
+        let restored = try store.load()
+        XCTAssertEqual(restored.blocks.first?.page, 3)
+        XCTAssertEqual(restored.center, pdf.focusCenter)
+        XCTAssertEqual(try store.loadPrevious().blocks.first?.page, 0)
+        board.scrollViewDidEndDecelerating(board.canvas)
+        XCTAssertEqual(board.status, .saved)
+    }
+
+    @MainActor
+    func testInterruptedPDFDragDoesNotReinterpretNavigationContactOrNativeWriting() throws {
+        var pdf = longPDF(pages: 4)
+        pdf.page = 1
+        try store.save(Board(center: pdf.focusCenter, blocks: [pdf]))
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        guard board.ready, board.blocks.first?.id == pdf.id else { return XCTFail("Missing reading fixture") }
+        pdf.page = 2
+        board.scrollViewWillBeginDragging(board.canvas)
+        scrollPDF(board, to: pdf.focusCenter)
+        pdf.page = 3
+        board.go(to: pdf.focusCenter, animated: false)
+        board.save()
+        XCTAssertEqual(try store.load().blocks.first?.page, 1)
+        XCTAssertEqual(try store.load().center, pdf.focusCenter)
+
+        // A new contact without motion must not reinterpret the jump.
+        let before = try store.journalFiles()
+        board.scrollViewWillBeginDragging(board.canvas)
+        board.saveForInactivity()
+        XCTAssertEqual(board.status, .saved)
+        XCTAssertEqual(try store.journalFiles(), before)
+
+        // A tap can select a different visible leaf without changing the center.
+        board.scrollViewWillBeginDragging(board.canvas)
+        pdf.page = 2
+        scrollPDF(board, to: pdf.focusCenter)
+        board.setDocumentPage(3, at: 0)
+        board.changed(.readingPage)
+        board.save()
+        XCTAssertEqual(try store.load().blocks.first?.page, 3)
+
+        board.scrollViewWillBeginDragging(board.canvas)
+        pdf.page = 0
+        scrollPDF(board, to: pdf.focusCenter)
+        board.canvasViewDidBeginUsingTool(board.canvas)
+        board.save()
+        XCTAssertEqual(try store.load().blocks.first?.page, 3)
+        board.canvas.drawing = sample().transformed(using: CGAffineTransform(
+            translationX: board.inkOrigin.x, y: board.inkOrigin.y))
+        board.save()
+        board.canvasViewDidEndUsingTool(board.canvas)
+        let written = try store.load()
+        XCTAssertEqual(written.drawing.strokes.count, 1)
+        XCTAssertEqual(written.blocks.first?.page, 3)
+    }
+
+    @MainActor
+    func testInterruptedScrollKeepsRightPageInGutterAndIgnoresEmptyPaper() throws {
+        var pdf = longPDF(pages: 4)
+        pdf.mode = "double"
+        pdf.page = 1
+        pdf.updatePDFFrame()
+        try store.save(Board(center: pdf.focusCenter, blocks: [pdf]))
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        guard board.ready, board.blocks.first?.id == pdf.id else { return XCTFail("Missing reading fixture") }
+        board.scrollViewWillBeginDragging(board.canvas)
+        scrollPDF(board, to: CGPoint(x: pdf.focusCenter.x, y: pdf.focusCenter.y + 20))
+        XCTAssertEqual(board.hit(board.boardCenter, reading: true)?.page, 0)
+        board.save()
+        XCTAssertEqual(try store.load().blocks.first?.page, 1)
+        board.scrollViewWillBeginDragging(board.canvas)
+        scrollPDF(board, to: CGPoint(x: 2200, y: 3400))
+        XCTAssertNil(board.hit(board.boardCenter, reading: true))
+        board.save()
+        XCTAssertEqual(try store.load().blocks.first?.page, 1)
+        XCTAssertEqual(try store.load().center, board.boardCenter)
+    }
+
+    @MainActor
     func testContinuousPDFReadingPositionUsesJournalWithoutCheckpoints() async throws {
         let original = UserDefaults.standard.object(forKey: CanvasController.lightweightReadingPositionKey)
         UserDefaults.standard.set(true, forKey: CanvasController.lightweightReadingPositionKey)

@@ -119,6 +119,7 @@ extension CanvasController {
     @discardableResult
     func showPage(_ index: Int, explicit: Bool = false) -> Bool {
         guard let pages, index >= 0, index < pages.count, !inkBusy else { return false }
+        viewport.cancelReadingScroll()
         let z = canvas.zoomScale, page = pages.frame(index), half = canvas.bounds.height / 2
         var top = page.minY * z - (index == 0 ? topSpace : 72)
         if explicit, pages.index((top + half) / z) != index {

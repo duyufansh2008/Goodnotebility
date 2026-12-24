@@ -11,10 +11,13 @@ final class CanvasViewportState {
     }
     fileprivate var pinchCheckpointViewport: BoardViewportSample?
     fileprivate var endedPinchViewport: BoardViewportSample?
+    fileprivate var readingScrollStart: BoardViewportSample?
     fileprivate var pinchStart: CGFloat = 1
     fileprivate var worldAnchor = CGPoint.zero
     fileprivate var measuredOrigin = CGPoint.zero
     fileprivate var measuredZoom: CGFloat = 1
+
+    func cancelReadingScroll() { readingScrollStart = nil }
 }
 
 extension CanvasController {
@@ -68,6 +71,7 @@ extension CanvasController {
     func applyZoom(_ scale: CGFloat, anchor: CGPoint, at focus: CGPoint) {
         guard scale.isFinite, scale > 0, anchor.x.isFinite, anchor.y.isFinite,
               focus.x.isFinite, focus.y.isFinite else { return }
+        viewport.cancelReadingScroll()
         let range = Board.magnification
         let z = min(range.upperBound, max(canvas.minimumZoomScale, scale))
         applyingViewport = true
@@ -85,6 +89,7 @@ extension CanvasController {
     func beginBoardZoom(at focus: CGPoint) {
         guard ready, !zoomingBoard, focus.x.isFinite, focus.y.isFinite,
               Board.magnification.contains(canvas.zoomScale) else { return }
+        viewport.cancelReadingScroll()
         DeviceEvents.record(.zoom)
         viewport.pinchCheckpointViewport = persistenceViewport
         viewport.endedPinchViewport = nil
@@ -134,10 +139,22 @@ extension CanvasController {
         changed(.viewport)
     }
 
-    func checkpointActivePinchBeforeLeaving() {
+    func checkpointViewportBeforeLeaving() {
+        if !zoomingBoard {
+            // UIKit can suspend before the drag or coast ends, even after
+            // autosave has already committed an intermediate viewport.
+            guard let start = viewport.readingScrollStart else { return }
+            viewport.cancelReadingScroll()
+            guard let now = persistenceViewport, now.zoom == start.zoom, now.size == start.size,
+                  !canvas.isZooming, !inkBusy, !hasNativeContact, !typingOnCanvas,
+                  moving == nil, transformSource == nil else { return }
+            if now.center != start.center { trackPDFPage(interrupted: true) }
+            // Inactive and background can sample different points in the same coast.
+            if canvas.isDragging || canvas.isDecelerating { viewport.readingScrollStart = now }
+            return
+        }
         // Backgrounding or leaving can save before the recognizer sends end.
         // Preserve a real viewport at that point; an identical sample needs no write.
-        guard zoomingBoard else { return }
         let actual = persistenceViewport
         if let actual, actual == viewport.pinchCheckpointViewport { return }
         viewport.pinchCheckpointViewport = actual
@@ -183,6 +200,7 @@ extension CanvasController {
     }
 
     func go(to center: CGPoint, animated: Bool = true) {
+        viewport.cancelReadingScroll()
         canvas.setContentOffset(CGPoint(x: (center.x + inkOrigin.x) * canvas.zoomScale - canvas.bounds.width / 2,
                                          y: (center.y + inkOrigin.y) * canvas.zoomScale - canvas.bounds.height / 2), animated: animated)
     }
@@ -222,11 +240,21 @@ extension CanvasController {
         requestViewportCheckpointFromDelegate()
     }
 
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { trackPDFPage() }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard scrollView === canvas else { return }
+        viewport.readingScrollStart = ready && !inkBusy && !zoomingBoard ? persistenceViewport : nil
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { trackPDFPage() }
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        guard !decelerate else { return }
+        viewport.cancelReadingScroll()
+        trackPDFPage()
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        viewport.cancelReadingScroll()
+        trackPDFPage()
+    }
 
     func resetViewportMeasurement() {
         viewport.measuredOrigin = canvas.bounds.origin
