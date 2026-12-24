@@ -217,7 +217,8 @@ private struct PageNumberEntry: View {
             TextField(text: Binding(get: { text }, set: update)) {
                 Text("页码", tableName: "Documents")
             }
-            .keyboardType(.numberPad)
+            // On iPad the number pad can intercept Return with a second floating keypad.
+            .keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad)
             .submitLabel(.go)
             .focused($editing)
             .onSubmit { submit() }
