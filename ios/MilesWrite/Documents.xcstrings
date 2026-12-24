@@ -69,6 +69,40 @@
         }
       }
     },
+    "按页导入已暂停。请先查看草稿，点助教右上角的 × 关闭助教，再重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page import paused. Review your draft, tap × at the top right of Tutor to close it, then retry."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按頁匯入已暫停。請先查看草稿，點助教右上角的 × 關閉助教，再重試。"
+          }
+        }
+      }
+    },
+    "展开助教": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Tutor"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開助教"
+          }
+        }
+      }
+    },
     "PDF 还未放入笔记。请完成当前操作后再试。": {
       "extractionState": "manual",
       "localizations": {

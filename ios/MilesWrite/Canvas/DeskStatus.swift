@@ -83,22 +83,41 @@ extension WritingDesk {
             Text(verbatim: pending.candidate.block.title).lineLimit(1)
             if pending.status == .inserting {
                 ProgressView("正在处理…")
+            } else if tutorUI.visible {
+                Text("按页导入已暂停。请先查看草稿，点助教右上角的 × 关闭助教，再重试。", tableName: "Documents")
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("PDF 还未放入笔记。请完成当前操作后再试。", tableName: "Documents")
             }
-            HStack {
-                Button("取消", role: .cancel) { cancelPDFPageInsertion(pending.selection.id) }
-                    .accessibilityIdentifier("pdf-import-retry-cancel")
-                    .frame(minHeight: 44)
-                if pending.status == .retry {
-                    Button("重试") { retryPDFPageInsertion(pending.selection.id) }
-                        .accessibilityIdentifier("pdf-import-retry")
-                        .frame(minHeight: 44)
+            HStack(spacing: 16) {
+                Button(role: .cancel) { cancelPDFPageInsertion(pending.selection.id) } label: {
+                    Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
-            }
+                .accessibilityIdentifier("pdf-import-retry-cancel")
+                if pending.status == .retry {
+                    // A collapsed tutor still owns its session. Leave closing it
+                    // to the student, and retry only on a separate explicit tap.
+                    if !tutorUI.visible {
+                        Button { retryPDFPageInsertion(pending.selection.id) } label: {
+                            Text("重试").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("pdf-import-retry")
+                    } else if tutorUI.collapsed {
+                        Button {
+                            guard tutorUI.visible, tutorUI.collapsed,
+                                  imports.pages?.selection.id == pending.selection.id else { return }
+                            showTutor(auto: false)
+                        } label: {
+                            Text("展开助教", tableName: "Documents")
+                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("pdf-import-show-tutor")
+                    }
+                }
+            }.buttonStyle(.borderless).font(.subheadline.weight(.medium))
         }
         .font(.footnote).padding(.horizontal, 12).padding(.vertical, 6)
-        .deskMaterial()
+        .deskGlass(radius: 16)
     }
 }
 

@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "请先结束助教语音输入，等文字出现在草稿里再打开工具面板。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish dictating in Tutor and wait for the text to appear in your draft before opening the tool panel."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先結束助教語音輸入，等文字出現在草稿裡再打開工具面板。"
+          }
+        }
+      }
+    },
     "新文字": {
       "localizations": {
         "en": {
