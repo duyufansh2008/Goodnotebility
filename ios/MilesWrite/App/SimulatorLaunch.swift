@@ -209,7 +209,41 @@ enum SimulatorLaunch {
             }
             return seeded
         }
-        return nil
+        guard ShelfWindowFixture.requested != nil else { return nil }
+        do {
+            let fm = FileManager.default
+            let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let library = Library(root: root)
+            guard library.workspaceIsReadable, library.workspace.isEmpty, library.books.count == 1 else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            try library.create(.notebook(), title: "Geometry", id: UUID())
+            return library
+        } catch {
+            fatalError("Cannot prepare an isolated narrow shelf.")
+        }
+    }
+}
+
+// Constrain the actual shelf, including its scroll view. Do not resize the editor
+// or claim this emulates a phone, system sheets, or a physical split-view window.
+struct ShelfWindowFixture: ViewModifier {
+    enum Size: String { case compact, accessible }
+    static var requested: Size? {
+        ProcessInfo.processInfo.environment["MW_UI_SHELF_WINDOW"].flatMap(Size.init(rawValue:))
+    }
+
+    func body(content: Content) -> some View {
+        if let size = Self.requested {
+            content
+                .environment(\.horizontalSizeClass, .compact)
+                .dynamicTypeSize(size == .compact ? .large : .accessibility2)
+                .frame(width: size == .compact ? 320 : 375, height: 568)
+                .clipped()
+        } else {
+            content
+        }
     }
 }
 

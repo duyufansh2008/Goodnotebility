@@ -25,6 +25,9 @@ extension WritingDesk {
                     accountSettings = accountPage
                     showSettings = true
                 }, search: { panel = .search }, questions: { openFullQuestions { showQuestions = true } })
+                #if DEBUG && targetEnvironment(simulator)
+                .modifier(ShelfWindowFixture())
+                #endif
             } else {
                 PublicHome(account: account, start: {
                     showingIntro = false
