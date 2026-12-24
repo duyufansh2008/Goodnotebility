@@ -264,7 +264,7 @@ extension BoardTests {
     }
 
     @MainActor
-    private func checkReplacementDuringRecovery(replaceManifest: Bool) throws {
+    private func checkReplacementDuringRecovery(replaceManifest: Bool, appendInPlace: Bool = false) throws {
         try store.save(Board())
         let files = try AudioCapture.createDraft(at: store.url.appendingPathExtension("voice"))
         let manifest = files.directory.appending(path: "draft.plist")
@@ -280,6 +280,9 @@ extension BoardTests {
             later.id = "second"
             replacement = try PropertyListEncoder().encode(later)
             target = manifest
+        } else if appendInPlace {
+            target = files.directory.appending(path: "00000.m4a")
+            replacement = clip.audio + Data([0x77])
         } else {
             let other = try AudioCapture.createDraft(at: store.url.appendingPathExtension("other"))
             try writeTone(to: AudioCapture.newSegment(in: other, index: 0), index: 1)
@@ -287,7 +290,16 @@ extension BoardTests {
             XCTAssertNotEqual(replacement, clip.audio)
             target = files.directory.appending(path: "00000.m4a")
         }
-        store.beforeWrite = { _ in try replacement.write(to: target, options: .atomic) }
+        store.beforeWrite = { _ in
+            if appendInPlace {
+                let file = try FileHandle(forWritingTo: target)
+                defer { try? file.close() }
+                try file.seekToEnd()
+                try file.write(contentsOf: Data([0x77]))
+            } else {
+                try replacement.write(to: target, options: .atomic)
+            }
+        }
         let editor = openBoard()
         if !editor.ready { editor.restore() }
         editor.voice.cancelTask()
@@ -307,6 +319,11 @@ extension BoardTests {
     @MainActor
     func testRecoveryDoesNotRetireAReplacementSegmentPublishedDuringSave() throws {
         try checkReplacementDuringRecovery(replaceManifest: false)
+    }
+
+    @MainActor
+    func testRecoveryKeepsAudioAppendedToTheSameFileWhileSavingTheBoard() throws {
+        try checkReplacementDuringRecovery(replaceManifest: false, appendInPlace: true)
     }
 
     @MainActor

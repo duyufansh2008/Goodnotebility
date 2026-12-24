@@ -337,16 +337,23 @@ final class AudioCapture: @unchecked Sendable {
 
         // After capture drains, compare the exact writers. Cold recovery
         // records the regular files it found, then rechecks before removal.
-        func checkSegments(recovery: Bool = false) throws {
+        func checkSegments(recovery: Bool = false) throws -> [String: BoardFileVersion.File] {
             try check()
+            var versions = [String: BoardFileVersion.File]()
             let expected = state.withLock { $0.segments }
             let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
                 .filter { $0.pathExtension == "m4a" }
             guard recovery || urls.count == expected.count else { throw collision() }
             for url in urls {
-                if recovery { try register(url) }
-                else if try regularFile(url) != expected[url.lastPathComponent] { throw collision() }
+                let name = url.lastPathComponent
+                let number = try regularFile(url)
+                if recovery { state.withLock { $0.segments[name] = number } }
+                else if number != expected[name] { throw collision() }
+                let version = try BoardFileVersion.File(url)
+                guard version.inode == number else { throw collision() }
+                versions[name] = version
             }
+            return versions
         }
 
         func collision() -> CocoaError {

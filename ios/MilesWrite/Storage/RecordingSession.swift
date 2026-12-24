@@ -594,7 +594,7 @@ final class RecordingSession: ObservableObject {
         do {
             let files = try AudioCapture.DraftFiles(anchor)
             recoveryFiles = files
-            try files.checkSegments(recovery: true)
+            let segments = try files.checkSegments(recovery: true)
             let manifest = anchor.appending(path: "draft.plist")
             let data: Data
             let version: BoardFileVersion.File
@@ -613,7 +613,7 @@ final class RecordingSession: ObservableObject {
             targetID = draft.id; startPoint = draft.point; appendID = draft.append
             placement = draft.placement; angle = draft.angle ?? 0
             ink = draft.ink; marks = draft.marks; peaks = draft.peaks
-            _ = try commit(files: files, recovering: version)
+            _ = try commit(files: files, segments: segments, recovering: version)
         } catch {
             let isolated = recoveryFiles.flatMap { Self.isolateConflict($0) }
             let message = isolated ?? String(localized: "录音草稿恢复失败，文件已保留。 ") + RecordingFailure.message(error)
@@ -792,10 +792,10 @@ final class RecordingSession: ObservableObject {
             // but never rewrite or import a replaced or conflicted draft.
             guard let draftFiles else { throw CocoaError(.fileWriteNoPermission) }
             _ = try checkedManifest()
-            try draftFiles.checkSegments()
+            let segments = try draftFiles.checkSegments()
             try? checkpoint()
             _ = try checkedManifest()
-            let accepted = try commit(files: draftFiles)
+            let accepted = try commit(files: draftFiles, segments: segments)
             if live && speech != nil && itemID != nil { busy = String(localized: "正在完成转写…") }
             else if itemID == nil { stopTask() }
             return accepted
@@ -883,12 +883,15 @@ final class RecordingSession: ObservableObject {
         String(localized: "部分录音未完成。原始片段已留在这本笔记中。长按录音按钮，打开「录音设置」中的「中断的原始录音」尝试导出。", table: "Recording")
     }
 
-    private func commit(files: AudioCapture.DraftFiles, recovering version: BoardFileVersion.File? = nil) throws -> Bool {
+    private func commit(files: AudioCapture.DraftFiles, segments: [String: BoardFileVersion.File],
+                        recovering version: BoardFileVersion.File? = nil) throws -> Bool {
         guard let board, board.ready, let anchor, files.directory == anchor, !targetID.isEmpty
         else { throw CocoaError(.fileWriteUnknown) }
         let recovery = version != nil
         func retire(complete: Int) throws -> Bool {
-            try files.checkSegments()
+            // A late append keeps the same inode. Retire only the exact
+            // segment versions that were present before reading the audio.
+            guard try files.checkSegments() == segments else { throw files.collision() }
             if let version {
                 guard try BoardFileVersion.File.optional(anchor.appending(path: "draft.plist")) == version
                 else { throw files.collision() }
