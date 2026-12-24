@@ -160,6 +160,64 @@ struct NotePageJump {
     }
 }
 
+/// Keep Return scoped to the first responder. The system keyboard uses the
+/// delegate, while a keyboard command can bypass SwiftUI's submit action.
+private struct PageNumberField: UIViewRepresentable {
+    @Binding var text: String
+    let refocus: Bool
+    let begin: () -> Void
+    let submit: () -> Void
+
+    final class Field: UITextField, UITextFieldDelegate {
+        var entry: PageNumberField?
+        override var keyCommands: [UIKeyCommand]? {
+            guard isFirstResponder, markedTextRange == nil, hasText else { return super.keyCommands }
+            let go = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(goToPage))
+            go.wantsPriorityOverSystemBehavior = true
+            return [go] + (super.keyCommands ?? [])
+        }
+
+        @objc func goToPage() {
+            guard isFirstResponder, markedTextRange == nil, hasText else { return }
+            entry?.submit()
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            goToPage()
+            return false
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) { entry?.begin() }
+        @objc func changed() { entry?.text = text ?? "" }
+    }
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.delegate = field
+        field.keyboardType = UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad
+        field.returnKeyType = .go
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.adjustsFontForContentSizeCategory = true
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.addTarget(field, action: #selector(Field.changed), for: .editingChanged)
+        field.accessibilityIdentifier = "note-jump-number"
+        return field
+    }
+
+    func updateUIView(_ field: Field, context: Context) {
+        let focus = field.entry.map { $0.refocus != refocus } ?? false
+        field.entry = self
+        let label = String(localized: "页码", table: "Documents", locale: context.environment.locale)
+        field.placeholder = label
+        field.accessibilityLabel = label
+        field.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize,
+                                                weight: .regular)
+        if field.text != text, field.markedTextRange == nil { field.text = text }
+        if focus && !field.isFirstResponder { field.becomeFirstResponder() }
+    }
+}
+
 /// Isolate input updates from the thumbnail list, even for a 10,000-page book.
 private struct PageNumberEntry: View {
     let board: CanvasController
@@ -169,7 +227,7 @@ private struct PageNumberEntry: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @FocusState private var editing: Bool
+    @State private var refocus = false
     @State private var source: NotePageJump?
     @State private var text = ""
     @State private var error: String?
@@ -204,42 +262,20 @@ private struct PageNumberEntry: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
         .background(Color(uiColor: .systemGroupedBackground))
-        .onChange(of: editing) { _, active in
-            if active {
-                beginEditing()
-                if text.isEmpty { source = NotePageJump(store: board.store, pages: pages) }
-            }
-        }
     }
 
     private var numberField: some View {
         HStack(spacing: 0) {
-            TextField(text: Binding(get: { text }, set: update)) {
-                Text("页码", tableName: "Documents")
-            }
-            // On iPad the number pad can intercept Return with a second floating keypad.
-            .keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad)
-            .submitLabel(.go)
-            .focused($editing)
-            .onSubmit { submit() }
-            // A hardware Return targets the focused field. Leave shortcuts
-            // with modifiers and keys outside this field to the system.
-            .onKeyPress(.return, phases: .down) { key in
-                guard editing, !text.isEmpty,
-                      key.modifiers.intersection([.command, .control, .option, .shift]).isEmpty
-                else { return .ignored }
-                submit()
-                return .handled
-            }
-            .font(.body.monospacedDigit())
+            PageNumberField(text: Binding(get: { text }, set: update), refocus: refocus, begin: {
+                beginEditing()
+                if text.isEmpty { source = NotePageJump(store: board.store, pages: pages) }
+            }, submit: submit)
             .frame(minHeight: 44)
             .padding(.leading, 12)
-            .accessibilityLabel(Text("页码", tableName: "Documents"))
-            .accessibilityIdentifier("note-jump-number")
             if !text.isEmpty {
                 Button {
                     update("")
-                    editing = true
+                    refocus.toggle()
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
