@@ -44,6 +44,10 @@ extension WritingDesk {
             } else { deskControls }
         }
         .background { RecordingPanel(voice: board.voice, account: account) }
+        .onChange(of: reading) { _, presented in
+            // PencilKit exposes its own UIKit accessibility hierarchy.
+            board.viewIfLoaded?.accessibilityElementsHidden = presented
+        }
         .onChange(of: showLibrary) { _, showing in
             if showing { board.voice.leave() }
             else { board.voice.recover() }
