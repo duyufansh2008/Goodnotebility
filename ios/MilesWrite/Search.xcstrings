@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "仅搜索此分类中的画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search only boards in this category"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅搜尋此分類中的畫板"
+          }
+        }
+      }
+    },
     "已打开整本笔记": {
       "extractionState": "manual",
       "localizations": {

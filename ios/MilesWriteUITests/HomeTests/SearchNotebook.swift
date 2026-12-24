@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 extension HomeTests {
@@ -44,7 +45,7 @@ extension HomeTests {
                                              "Opening fixture " + suffix, "library-board-")).firstMatch
         }
         capture("ready")
-        field.tap()
+        // A fresh, unseeded search must accept keyboard input without another tap.
         field.typeText("fixture\n")
         let a = result("A"), b = result("B")
         XCTAssertTrue(a.becomesHittable(within: 15))
@@ -53,6 +54,9 @@ extension HomeTests {
         XCTAssertGreaterThanOrEqual(a.frame.height, 44)
         let notice = app.staticTexts["search-handwriting-scope"].firstMatch
         XCTAssertTrue(notice.appears(within: 5))
+        let imageScope = app.staticTexts["search-image-scope"].firstMatch
+        XCTAssertTrue(imageScope.appears(within: 5))
+        XCTAssertEqual(a.label.components(separatedBy: "Opening fixture A").count, 2)
         capture("results")
         a.tap()
         XCTAssertTrue(app.buttons["go-home"].firstMatch.hasValue(first, within: 15))
@@ -64,5 +68,37 @@ extension HomeTests {
         XCTAssertTrue(a.becomesHittable(within: 12))
         XCTAssertTrue(b.becomesHittable(within: 6))
         XCTAssertTrue(notice.appears(within: 5))
+
+        // Returning from A must keep the original meaning of “current” (B).
+        let area = app.buttons["search-area"].firstMatch
+        let source = app.buttons["search-source"].firstMatch
+        XCTAssertTrue(area.becomesHittable(within: 5))
+        XCTAssertTrue(source.becomesHittable(within: 5))
+        for control in [area, source] {
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44)
+        }
+        XCTAssertFalse(area.frame.intersects(source.frame.insetBy(dx: 1, dy: 1)))
+        area.tap()
+        let originalBook = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "搜索开始时的画板")).firstMatch
+        XCTAssertTrue(originalBook.becomesHittable(within: 5))
+        originalBook.tap()
+        XCTAssertTrue(a.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(b.becomesHittable(within: 8))
+
+        source.tap()
+        let pictures = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "图片")).firstMatch
+        XCTAssertTrue(pictures.becomesHittable(within: 5))
+        pictures.tap()
+        XCTAssertTrue(app.buttons["查看识别设置"].firstMatch.becomesHittable(within: 6))
+        let reset = app.buttons["改查整个书架"].firstMatch
+        XCTAssertTrue(reset.becomesHittable(within: 8))
+        XCTAssertFalse(b.exists)
+        reset.tap()
+        XCTAssertTrue(a.becomesHittable(within: 10))
+        XCTAssertTrue(b.becomesHittable(within: 6))
+        XCTAssertTrue(imageScope.appears(within: 5))
+        XCTAssertTrue(field.hasValue("fixture", within: 5))
     }
 }
