@@ -319,7 +319,9 @@ extension PencilTests {
         let editor = makeBoard(store.url)
         let original = editor.scene
         XCTAssertEqual(original.pages, pages)
-        XCTAssertEqual(original.drawing.strokes.map(\.randomSeed), [11, 22])
+        XCTAssertEqual(original.drawing.strokes.map { $0.ink.color.inkHex }, ["#FF0000", "#000000"])
+        XCTAssertEqual(original.drawing.strokes.map { $0.renderBounds.midY }, [pages.frame(1).midY, pages.frame(2).midY])
+        XCTAssertEqual(try Documents.document(NoteRenderer(original, pages: pages).pdf()).pageCount, 3)
         XCTAssertFalse(editor.hasUnreportedInk)
         XCTAssertTrue(editor.showPage(2, explicit: true))
         editor.setPattern(.grid)
@@ -331,7 +333,7 @@ extension PencilTests {
         XCTAssertEqual(updated.sheets.first, a)
         XCTAssertFalse(updated.sheets.contains(b))
         let kept = editor.drawing
-        XCTAssertEqual(kept.strokes.map(\.randomSeed), [22])
+        XCTAssertEqual(kept.strokes.map { $0.ink.color.inkHex }, ["#000000"])
         XCTAssertEqual(kept.bounds.midY, updated.frame(1).midY, accuracy: 1)
         var written = try XCTUnwrap(original.drawing.strokes.last)
         written.transform = written.transform.translatedBy(x: 0, y: -NotePages.pitch)
@@ -350,8 +352,45 @@ extension PencilTests {
         let reopened = makeBoard(store.url)
         XCTAssertEqual(reopened.pages, updated)
         XCTAssertEqual(reopened.drawing.strokes.count, 1)
-        XCTAssertTrue(BoardStore.hasPrefix(reopened.drawing.strokes, kept))
+        let savedStroke = try XCTUnwrap(reopened.drawing.strokes.first)
+        XCTAssertEqual(savedStroke.ink.color.inkHex, "#000000")
+        XCTAssertEqual(savedStroke.renderBounds.midY, updated.frame(1).midY, accuracy: 1)
+        let start = try XCTUnwrap(savedStroke.path.first).location.applying(savedStroke.transform)
+        XCTAssertEqual(start, CGPoint(x: 80, y: updated.frame(1).midY))
         XCTAssertEqual(try Documents.document(NoteRenderer(reopened.scene, pages: updated).pdf()).pageCount, 2)
+    }
+
+    func testInterruptedStrokeCrossingTheReserveStaysOnItsStartingSheet() throws {
+        let pages = NotePages(sheets: [.init(), .init(pattern: .lines)])
+        let spare = pages.frame(2).minY
+        func crossing(_ first: CGFloat, _ last: CGFloat) -> PKStroke {
+            let path = [first, last].enumerated().map { offset, y in
+                PKStrokePoint(location: CGPoint(x: 60, y: y), timeOffset: Double(offset) * 0.2,
+                              size: CGSize(width: 5, height: 5), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: path, creationDate: Date()),
+                            transform: CGAffineTransform(translationX: 0, y: spare))
+        }
+        let fromSpare = crossing(25, -140)
+        let fromPage = crossing(-35, 155)
+        XCTAssertEqual(pages.index(fromSpare.renderBounds.midY), 1)
+        XCTAssertEqual(pages.index(fromPage.renderBounds.midY), 2)
+        XCTAssertEqual(pages.inkSheet(fromSpare), 2)
+        XCTAssertEqual(pages.inkSheet(fromPage), 1)
+        let scene = Board(drawing: PKDrawing(strokes: [fromSpare, fromPage]), pages: pages)
+        let after = try XCTUnwrap(pages.reordered(scene, into: [pages.sheets[0]]))
+        XCTAssertEqual(after.pages?.sheets.map(\.pattern), [.blank, .lines])
+        XCTAssertEqual(after.drawing.strokes.count, 1)
+        let stroke = try XCTUnwrap(after.drawing.strokes.first)
+        let start = try XCTUnwrap(stroke.path.first).location.applying(stroke.transform)
+        XCTAssertEqual(start, CGPoint(x: 60, y: pages.frame(1).minY + 25))
+        XCTAssertEqual(stroke.path.count, fromSpare.path.count)
+        let promoted = try XCTUnwrap(after.pages)
+        XCTAssertEqual(promoted.inkSheet(stroke), 1)
+        let moved = try XCTUnwrap(promoted.reordered(after, into: Array(promoted.sheets.reversed())))
+        let movedStroke = try XCTUnwrap(moved.drawing.strokes.first)
+        XCTAssertEqual(try XCTUnwrap(movedStroke.path.first).location.applying(movedStroke.transform),
+                       CGPoint(x: 60, y: 25))
     }
 
     @MainActor
