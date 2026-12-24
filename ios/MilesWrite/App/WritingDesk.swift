@@ -199,6 +199,11 @@ struct WritingDesk: View {
             .onChange(of: board.canHandleQueuedOpen && !showLibrary && !account.workspaceLocked, initial: true) { _, opened in
                 if opened { finishOpen() }
             }
+            #if DEBUG && targetEnvironment(simulator)
+            .onChange(of: board.ready && !showLibrary && !editorBusy, initial: true) { _, ready in
+                if ready { stagePlacementFixtureIfRequested() }
+            }
+            #endif
             .onChange(of: acceptsQuestionPlayback ? destination?.questionPlayback?.id : nil, initial: true) { _, handoff in
                 if handoff != nil { finishOpen() }
             }

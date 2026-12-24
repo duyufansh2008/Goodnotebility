@@ -1,0 +1,67 @@
+#if targetEnvironment(simulator)
+import UIKit
+import XCTest
+
+extension WritingTests {
+    @MainActor
+    func testLandscapeHandoutOriginalPreviewAndCancellation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let book = UUID().uuidString
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES", "-toolbarEdge", "right"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = book
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launchEnvironment["MW_UI_PDF_EXPORT_B"] = book
+        app.launchEnvironment["MW_UI_PLACEMENT_B"] = book
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer {
+            app.terminate()
+            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
+        app.launch()
+        let window = app.windows.firstMatch
+        func button(_ key: String) -> XCUIElement { app.buttons[key].firstMatch }
+        func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(control.becomesHittable(within: 10), file: file, line: line)
+            XCTAssertTrue(control.isEnabled, file: file, line: line)
+            control.tap()
+        }
+        func capture(_ name: String) {
+            guard ProcessInfo.processInfo.environment["MW_CAPTURE_DESK"] == "1" else { return }
+            let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+            image.name = "SyntheticPlacement-" + name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+
+        let notebook = button("library-board-" + book)
+        XCTAssertTrue(notebook.appears(within: 15))
+        let size = window.frame.size
+        let short = min(size.width, size.height), long = max(size.width, size.height)
+        device.orientation = .portrait
+        XCTAssertTrue(window.wait(for: \.frame.size, toEqual: CGSize(width: short, height: long), timeout: 8))
+        tap(notebook)
+        tap(button("保留整份作一份讲义"))
+        let confirm = button("放在这里")
+        let cancel = button("取消")
+        XCTAssertTrue(confirm.becomesHittable(within: 8))
+        // At page-fit zoom this is on the first sheet but below the part
+        // that remains visible when the window rotates to landscape.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.79, dy: 0.89)).tap()
+        XCTAssertTrue(confirm.becomesHittable(within: 6))
+        capture("before-turn")
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(window.wait(for: \.frame.size, toEqual: CGSize(width: long, height: short), timeout: 8))
+        XCTAssertTrue(confirm.becomesHittable(within: 8))
+        XCTAssertTrue(cancel.becomesHittable(within: 8))
+        capture("landscape")
+        tap(cancel)
+        XCTAssertTrue(confirm.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(button("note-page-count").hasValue("第 1 页，共 2 页", within: 8))
+        XCTAssertTrue(button("go-home").hasValue(book, within: 8))
+    }
+}
+#endif

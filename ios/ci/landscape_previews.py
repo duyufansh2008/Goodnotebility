@@ -6,6 +6,8 @@ import sys
 
 CASES = {
     "writing": {
+        "WritingTests/testLandscapeHandoutOriginalPreviewAndCancellation":
+            ("SyntheticPlacement", ["before-turn", "landscape"]),
         "WritingTests/testLandscapeReaderTargetsBothPagesAndTheUnpairedLastPage":
             ("SyntheticSpread", ["pair", "last"]),
         "WritingTests/testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook":
