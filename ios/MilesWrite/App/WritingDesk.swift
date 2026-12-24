@@ -112,8 +112,13 @@ struct WritingDesk: View {
             return account.generation
         }
         self.openingOwner = owner
+        #if DEBUG && targetEnvironment(simulator)
+        let editorStore = SimulatorLaunch.editorStore(book, workspace: workspace)
+        #else
+        let editorStore = book.store
+        #endif
         _board = StateObject(wrappedValue: CanvasController(
-            store: book.store,
+            store: editorStore,
             offerSavedWindow: NotebookWindowWorkset.editorPublisher(for: book, library: library, account: account),
             openingOwnerGeneration: owner))
     }
