@@ -201,7 +201,7 @@ struct BoardSearch: View {
         let index: BoardSearchIndex
         let started: @MainActor (Int) -> Void
         let received: @MainActor (UUID, Int, [UUID], Bool) -> Void
-        let displayed: @MainActor (BoardSearchScope, Int, [UUID], [UUID], Bool, SearchRecognitionCoverage?) -> Void
+        let displayed: @MainActor (BoardSearchScope, Int, [UUID], [UUID], [UUID], Bool, SearchRecognitionCoverage?) -> Void
     }
     var foregroundProbe: ForegroundProbe?
     #endif
@@ -354,6 +354,7 @@ struct BoardSearch: View {
                 #if DEBUG && targetEnvironment(simulator)
                 if result.finished {
                     foregroundProbe?.displayed(key.area, key.revision, visibleHits.map(\.id), visibleHits.map(\.book.id),
+                                               visibleHits.filter { $0.bounds != nil }.map(\.book.id),
                                                searchProgress.isEmpty && !hasReadError, coverage)
                 }
                 #endif

@@ -28,7 +28,8 @@ extension SearchTests {
         preferences.set(false, forKey: "semanticSearch")
         let a = Notebook(id: UUID(), name: "Gyroscope", filename: "a.mwpk", category: "Physics", directory: folder)
         let b = Notebook(id: UUID(), name: "Exercises", filename: "b.mwpk", category: "Math", directory: folder)
-        try a.store.save(Board())
+        let source = Board()
+        try a.store.save(source)
         try b.store.save(Board())
         let index = BoardSearchIndex()
         let target = area == .all ? b : a
@@ -36,10 +37,10 @@ extension SearchTests {
                                          bounds: CGRect(x: 0, y: 0, width: 80, height: 30))
         // Leave exactly the in-scope target missing. The other notebook has finished indexing.
         try await index.seedForegroundRecognition(area == .all ? a : b, rows: area == .all ? [] : [row], fixture: fixture)
-        let title = SearchHit(book: a, snippet: a.name, label: "title", point: .zero, block: nil, page: nil)
+        let title = SearchHit(book: a, snippet: a.name, label: "title", point: source.center, block: nil, page: nil)
         let route = try XCTUnwrap(SearchResume.route(title, bounds: nil, query: "gyroscope", area: area,
             source: .all, current: a.id, document: nil, page: nil, books: [a, b]))
-        var search = BoardSearch(books: [a, b], current: a, navigate: { _, _, _ in
+        var search = BoardSearch(books: [a, b], current: area == .current ? b : a, navigate: { _, _, _ in
             XCTFail("An index notification must not open a result.")
         }, resume: route.1)
         let initial = XCTestExpectation(description: "First title hit in \(area)")
@@ -54,17 +55,19 @@ extension SearchTests {
             XCTAssertTrue(settled, "Result was cleared or became busy in \(area)")
             XCTAssertEqual(queries, [0], "\(area)")
             ignored.fulfill()
-        }, displayed: { scope, revision, ids, owners, ready, coverage in
+        }, displayed: { scope, revision, ids, owners, inkOwners, ready, coverage in
             XCTAssertEqual(scope, area)
             XCTAssertTrue(ready, "Unexpected progress or read error in \(area)")
             if revision == 0 {
                 XCTAssertEqual(owners, [a.id])
+                XCTAssertTrue(inkOwners.isEmpty)
                 XCTAssertEqual(coverage, .paused)
                 firstIDs = ids
                 initial.fulfill()
             } else {
                 XCTAssertEqual(revision, 1)
                 XCTAssertEqual(owners.count, 2)
+                XCTAssertEqual(inkOwners, [target.id])
                 XCTAssertEqual(Set(owners), Set([a.id, target.id]))
                 XCTAssertNil(coverage)
                 refreshed.fulfill()
