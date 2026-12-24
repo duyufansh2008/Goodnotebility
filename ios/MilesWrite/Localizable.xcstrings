@@ -12367,6 +12367,23 @@
         }
       }
     },
+    "套索圈选笔迹": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lasso Handwriting"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套索圈選筆跡"
+          }
+        }
+      }
+    },
     "套索": {
       "extractionState": "manual",
       "localizations": {
@@ -15202,6 +15219,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "檔案"
+          }
+        }
+      }
+    },
+    "选择对象": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Objects"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇物件"
           }
         }
       }
