@@ -30,6 +30,17 @@ extension SettingsNavigationTests {
         XCTAssertTrue(button("file-import").isHittable)
         XCTAssertTrue(button("photo-import").isHittable)
         XCTAssertTrue(button("file-export-board").isHittable)
+        let actions = button("页面操作")
+        let questions = button("file-questions")
+        XCTAssertTrue(actions.isHittable && questions.isHittable)
+        XCTAssertEqual(actions.label, "页面操作")
+        XCTAssertEqual(questions.label, "题目本")
+        XCTAssertFalse(actions.frame.intersects(questions.frame))
+        XCTAssertGreaterThanOrEqual(actions.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(questions.frame.height, 44)
+        let share = button("file-export-notebook-pdf")
+        XCTAssertLessThan(button("photo-import").frame.maxY, share.frame.midY)
+        XCTAssertLessThan(share.frame.maxY, button("file-export-board").frame.midY)
         capture("File panel")
         if ProcessInfo.processInfo.environment["MW_CAPTURE_FILES"] == "1" {
             let shot = XCTAttachment(data: app.windows.firstMatch.screenshot().pngRepresentation,

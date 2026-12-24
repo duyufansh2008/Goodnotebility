@@ -30,10 +30,11 @@ extension WritingDesk {
         let pdf = FilePanelLayout.selected(pdfs, preferred: preferred)
         let maxRows: CGFloat = min(176, CGFloat(items.count + items.filter { $0.kind == .sheet }.count) * 44)
 
+        let paired = width >= 300 && deskTypeSize <= .xLarge
         return ViewThatFits(in: .vertical) {
-            fileSections(items, pdfs, pdf, maxRows)
+            fileSections(items, pdfs, pdf, maxRows, paired: paired)
             ScrollView {
-                fileSections(items, pdfs, pdf, maxRows, expanded: true)
+                fileSections(items, pdfs, pdf, maxRows, paired: paired, expanded: true)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -78,7 +79,7 @@ extension WritingDesk {
     }
 
     private func fileSections(_ items: [BoardBlock], _ pdfs: [BoardBlock],
-                              _ pdf: BoardBlock?, _ height: CGFloat, expanded: Bool = false) -> some View {
+                              _ pdf: BoardBlock?, _ height: CGFloat, paired: Bool, expanded: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if !items.isEmpty {
                 if expanded { fileRows(items) }
@@ -93,22 +94,10 @@ extension WritingDesk {
                 Divider().padding(.horizontal, 6)
             }
 
-            if let pages = board.pages, !board.isFocused {
-                fileAction("页面操作", "plus.circle") {
-                    filesOpen = false
-                    board.showPageTools = true
-                    board.selected = nil
-                    board.inkSelection = nil
-                }
-                fileAction(String(localized: "分享整本 PDF · \(pages.sheets.count) 页"), "doc.richtext",
-                           purpose: "用于交作业或分享") {
-                    filesOpen = false
-                    sharePDF()
-                }
-                .accessibilityIdentifier("file-export-notebook-pdf")
-            }
+            studyActions(paired: paired)
+            Divider().padding(.horizontal, 6)
             let generation = account.generation
-            fileAction("导入文件（可拖入 PDF 或图片）", "square.and.arrow.up", action: beginDeskFileImport)
+            fileAction("导入文件（可拖入 PDF 或图片）", "folder", action: beginDeskFileImport)
             .modifier(AttachmentDropTarget(canAccept: {
                 filesOpen && !showLibrary && !busy && board.ready && staged == nil && imports.choice == nil &&
                     panel == nil && !pickingPhoto && library.current.directory == book.directory && ownsDeskWork(generation)
@@ -124,11 +113,16 @@ extension WritingDesk {
                 pickingPhoto = true
             }
             .accessibilityIdentifier("photo-import")
-            fileAction("题目本", "book.pages") {
-                filesOpen = false
-                openFullQuestions { showQuestions = true }
+
+            if let pages = board.pages, !board.isFocused {
+                Divider().padding(.horizontal, 6)
+                fileAction(String(localized: "分享整本 PDF · \(pages.sheets.count) 页"), "doc.richtext",
+                           purpose: "用于交作业或分享") {
+                    filesOpen = false
+                    sharePDF()
+                }
+                .accessibilityIdentifier("file-export-notebook-pdf")
             }
-            .accessibilityIdentifier("file-questions")
 
             if let pdf {
                 Divider().padding(.horizontal, 6)
@@ -212,6 +206,30 @@ extension WritingDesk {
         }
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func studyActions(paired: Bool) -> some View {
+        let row = paired && board.pages != nil && !board.isFocused
+        let layout = row ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        return layout {
+            if board.pages != nil && !board.isFocused {
+                fileAction("页面操作", "doc.badge.plus") {
+                    filesOpen = false
+                    board.showPageTools = true
+                    board.selected = nil
+                    board.inkSelection = nil
+                }
+                if row {
+                    Rectangle().fill(.secondary.opacity(0.28)).frame(width: 1, height: 22)
+                        .accessibilityHidden(true).allowsHitTesting(false)
+                }
+            }
+            fileAction(String(localized: "题目本"), "book.pages") {
+                filesOpen = false
+                openFullQuestions { showQuestions = true }
+            }
+            .accessibilityIdentifier("file-questions")
+        }
     }
 
     @ViewBuilder private var backupOptions: some View {
