@@ -63,7 +63,7 @@ struct InlineSheet: View {
 
     private var editor: some View {
         let frame = Self.editorFrame(block: block.frame, viewport: viewport, zoom: zoom, work: work)
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             HStack {
                 Button { close(original.id) } label: {
                     Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
