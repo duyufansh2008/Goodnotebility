@@ -75,13 +75,15 @@ extension BoardSearchIndex {
         for item in board.blocks {
             try Task.checkCancellation()
             let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
-            func add(_ value: String, _ label: String, _ page: Int? = nil, recording: RecordingLocation? = nil) {
+            func add(_ value: String, _ label: String, _ page: Int? = nil, recording: RecordingLocation? = nil,
+                     isBlockTitle: Bool? = nil) {
                 if !value.isEmpty {
                     output.append(Entry(text: value, label: label, point: center, block: item.id, page: page,
-                                        localRecording: item.kind == .recording ? true : nil, recording: recording))
+                                        localRecording: item.kind == .recording ? true : nil, recording: recording,
+                                        isBlockTitle: isBlockTitle))
                 }
             }
-            add(item.title, searchText("名称"))
+            add(item.title, searchText("名称"), isBlockTitle: true)
             for (number, note) in item.notes.sorted(by: { $0.key < $1.key }) {
                 if (0..<100000).contains(number) { add(note, searchText("笔记"), number) }
             }

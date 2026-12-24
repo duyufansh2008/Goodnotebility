@@ -248,7 +248,8 @@ final class SearchStore {
             if next.count < 3 { continue }
             let piece = Entry(text: String(next), label: row.label, point: row.point, block: row.block,
                               page: row.page, localRecording: row.localRecording,
-                              recording: row.recording, bounds: row.bounds, graphFormula: row.graphFormula)
+                              recording: row.recording, bounds: row.bounds, graphFormula: row.graphFormula,
+                              isBlockTitle: row.isBlockTitle)
             if !visit(piece) { return false }
         }
         return true

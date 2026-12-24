@@ -55,6 +55,7 @@ struct SearchHit: Identifiable {
     var recording: RecordingLocation?
     var graphFormula: GraphFormulaLocation?
     var scanFragment: SearchScanFragment?
+    var isBlockTitle = false
 
     static func indexed(_ row: BoardSearchIndex.Entry, book: Notebook, snippet: String,
                         recognize: Bool, approximate: Bool = false, relevance: Double? = nil) -> SearchHit {
@@ -69,7 +70,7 @@ struct SearchHit: Identifiable {
         return SearchHit(book: book, snippet: snippet, label: row.label, point: row.point,
                          block: row.block, page: row.page, approximate: approximate, relevance: relevance,
                          bounds: row.bounds, recording: row.recording, graphFormula: row.graphFormula,
-                         scanFragment: fragment)
+                         scanFragment: fragment, isBlockTitle: row.isBlockTitle == true)
     }
 
     /// Exact results from a later book can displace an earlier approximate hit.
@@ -94,5 +95,6 @@ extension BoardSearchIndex {
         var bounds: CGRect?
         var boundary: Int?
         var graphFormula: GraphFormulaLocation?
+        var isBlockTitle: Bool?
     }
 }
