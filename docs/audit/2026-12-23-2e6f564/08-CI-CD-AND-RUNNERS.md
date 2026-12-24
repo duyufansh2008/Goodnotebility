@@ -189,7 +189,8 @@
 
 ### CI-08 · 控制面规模较大（P2）
 
-- 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；`MILES_*` 变量约 40 次；选测至少四套实现。
+- 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；在 `7434e77` 核对工作流、动作、两处 CI 目录，共 40 个不同的 `MILES_*` 词项，含脚本内部变量和临时路径。工作流引用 12 个不同的 `vars.MILES_*`，另有自动合并服务通过 API 读取的 1 项。
+- `pr_scope` 决定平台，`batch_rules` 决定批次，`pr_tests` 决定 XCTest 用例，`auto_merge` 复核工作证据。未发现四套等价选测。
 - 复杂度本身增加了维护成本，也增加了 CI-01 所涉及的维护风险。
 - **建议**：先按文件核对 CI-01 的实际覆盖，再考虑删减（见第六节）。CI-02 已撤回，不作为修复项。
 
@@ -249,7 +250,7 @@
 | `stage-ios-184.yml`、`stage-ios-185.yml`、`ios-18x-device*.yml`（分支上） | 归档 | 一次性发布或构建，带 `contents: write` |
 | `pr119-*.yml`、`qa-fullsim-once.yml`、`ios-swift6-*.yml`、`ios-widget-swift6-source.yml`、`mac-mini-readiness.yml` | 归档 | 一次性诊断 |
 | 自动批次拼批（`batch_rules.py`、`batch_queue.py`、`integration.py`、`merge_batch.py`、`auto_batch.py`、`offline_gate.py` 的批次部分） | **评估**，不立即删除 | 代码量大，协调器有失败；但也有节省 Mac 时间的收益（见第七节） |
-| `MILES_*` 变量（约 40 个） | 精简到 5 至 8 个 | CI-08；多数为历史兼容或过渡 |
+| `MILES_*` 词项 | 撤回数量目标 | CI-08。逐项核对调用链和回退用途 |
 | `docs/` 中的历史排障文档（`ios-*.md` 多份） | 合并进 `macos-runner.md` 或归档 | CI-12 |
 | 仓库外部署的 `auto_merge.py` 副本 | 与 main 哈希比对，保留单一来源 | CI-07 |
 

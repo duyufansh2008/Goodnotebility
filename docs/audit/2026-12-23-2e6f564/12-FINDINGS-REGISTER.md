@@ -133,7 +133,7 @@
 | CI-05 | P1（历史迁移问题；残留登记需清理） | 实测（694 个作业复算） | 迁移前窗口（2026-12-13 至 12-19）的 694 个作业在名称为「GitHub Actions」的托管 runner 上执行（430 个 `ubuntu-24.04`，254 个带 `xcode-27` 标签，10 个 `ubuntu-latest`），与文档「所有任务在专用 Mac 上执行」不符。迁移后 `runs-on` 已改为自托管标签。`xcode-27` 是否为托管 macOS 镜像标签需核对。另有旧分支仍登记 13 个工作流（含带 `contents: write` 的发布工作流），其登记状态待核实 | `evidence/ci.md` §0 第 6 条 | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-06 | P1 | 设置与源码确认；残余风险 | 公开仓库上的自托管 Mac：fork 审批、`pull_request` 来源条件、零仓库 secret 均到位；残余风险是任何写权限者或旧分支 push 都能在 Mac 上执行代码 | `.github/workflows/` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-07 | P1 | 设置与服务配置摘要确认（已修正表述并脱敏） | 合并闸门为：`main` 有 ruleset 要求「简体中文说明检查」一项；**无人工审批要求**。仓库外的定时服务每 20 秒运行 `auto_merge.py`，使用所有者的凭据（权限偏大，覆盖写入与工作流操作） | GitHub ruleset；脱敏后的仓库外服务配置摘要 | [08](08-CI-CD-AND-RUNNERS.md) |
-| CI-08 | P2 | 度量 | CI 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；`MILES_*` 变量在 CI 代码中出现约 40 次，选测至少四套实现 | `tools/ci/`，`ios/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-08 | P2 | 度量 | CI 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；40 个不同的 `MILES_*` 词项含脚本局部变量。平台、批次、用例与合并核验各有职责，个别路径规则存在差异 | `tools/ci/`，`ios/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-09 | P2 | 实测 | 自动批量协调器本身不稳定 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-10 | P2 | 实测 | 失败与取消的作业占用大量 runner 时间（2026-12-19 后 iOS 运行：196 成功、40 取消、36 失败） | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-11 | P2 | 登记已核对 | 28 项登记中 13 项不在主线，主线 15 项中尚无确证可删除配置 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
