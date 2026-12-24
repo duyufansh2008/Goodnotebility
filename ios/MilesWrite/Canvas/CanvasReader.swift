@@ -106,7 +106,7 @@ extension CanvasController {
         if continuous {
             // As with normal PDF scrolling, this changes position, not undo.
             setDocumentPage(page.page, at: liveSlot)
-            changed(navigation: true)
+            changed(.readingPage)
         } else if navigates {
             change(source.id, to: anchored, drawing: anchoredDrawing, navigation: true, inlineCheckpoint: false, fitOnPage: false)
         }

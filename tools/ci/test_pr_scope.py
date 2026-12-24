@@ -132,6 +132,60 @@ class Scope(unittest.TestCase):
             with self.subTest(extra=extra):
                 self.assertFalse(route.maintenance_only(valid + [extra]))
 
+    def test_device_packaging_files_never_use_maintenance_fast_path(self):
+        self.assertTrue(route.DEVICE_FILES.isdisjoint(route.MAINTENANCE))
+        with patch.object(route, "MAINTENANCE", route.MAINTENANCE | route.DEVICE_FILES):
+            for path in sorted(route.DEVICE_FILES):
+                with self.subTest(path=path):
+                    self.assertFalse(route.maintenance_only([("M", path)]))
+                    lanes = route.scope([("M", path)])
+                    self.assertEqual(lanes, {"ci", "device"})
+                    self.assertNotIn("simulator", lanes)
+
+    def test_packaging_script_routes_only_device_and_ci_while_product_keeps_full_lanes(self):
+        package = ("M", "ios/ci/package.sh")
+        self.assertFalse(route.maintenance_only([package]))
+        for other in [("M", "ios/ci/test.sh"), ("M", "tools/ci/pr_scope.py"),
+                      ("M", "ios/MilesWrite/App/HomeCopy.swift"),
+                      ("M", "ios/StudyWidget/StudyWidget.swift"),
+                      ("M", "src/main.ts"), ("M", "server/access.mjs")]:
+            with self.subTest(other=other):
+                self.assertFalse(route.maintenance_only([package, other]))
+        for path in ["ios/MilesWrite/App/HomeCopy.swift", "ios/MilesWrite/Storage/BoardStore.swift",
+                     "ios/StudyWidget/StudyWidget.swift", "ios/MilesWriteTests/BoardTests.swift",
+                     "ios/MilesWriteUITests/HomeTests.swift", "ios/TestPlans/CoreTests.xctestplan",
+                     "src/main.ts", "server/access.mjs", "shared/tutor-prompts.json"]:
+            with self.subTest(path=path):
+                self.assertFalse(route.maintenance_only([("M", path)]))
+                self.assertFalse(route.maintenance_only([("M", "tools/ci/pr_scope.py"), ("M", path)]))
+        self.assertEqual(route.scope([package]), {"ci", "device"})
+        self.assertEqual(route.scope([package, ("M", "ios/StudyWidget/StudyWidget.swift")]),
+                         route.NATIVE | {"ci"})
+        self.assertEqual(route.scope([package, ("M", "src/main.ts")]),
+                         {"device", "ci", "web", "shared"})
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            summary = Path(tmp) / "summary"
+            env = dict(GITHUB_EVENT_NAME="pull_request", GITHUB_REF="refs/pull/9/merge",
+                       GITHUB_SHA="a" * 40, PR_BASE_SHA="b" * 40, PR_HEAD_SHA="c" * 40,
+                       GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary))
+            for diff, mode, expected in [
+                ([package], "native", {"device"}),
+                ([package], "web", {"ci"}),
+                ([package, ("M", "ios/StudyWidget/StudyWidget.swift")], "native", {"simulator", "device"}),
+                ([package, ("M", "src/main.ts")], "web", {"ci", "web", "shared"}),
+            ]:
+                with self.subTest(diff=diff, mode=mode):
+                    output.unlink(missing_ok=True)
+                    summary.unlink(missing_ok=True)
+                    with patch.dict(os.environ, env), patch.object(route.sys, "argv", ["pr_scope.py", mode]), \
+                            patch.object(route, "changes", return_value=diff):
+                        route.main()
+                    selected = {line.split("=")[0] for line in output.read_text().splitlines()
+                                if line.endswith("=true")}
+                    self.assertEqual(selected, expected)
+                    self.assertNotIn("仅维护工程脚本", summary.read_text(encoding="utf-8"))
+
     def test_verified_push_uses_only_the_actual_first_parent(self):
         base, sha, head = "a" * 40, "b" * 40, "c" * 40
         for parents in ([base], [base, head], [head, base], [], [base, head, base]):

@@ -41,6 +41,8 @@ final class CanvasAutosave {
         let native: PKDrawing
         let suffix: BoardStore.InkSuffix
         let contentRevision: Int
+        // Continuous PDF pages stored in the checkpoint this ticket extends.
+        let pages: [String: Int]
     }
     fileprivate var baseline: JournalBase?
     fileprivate var journalGeneration = 0
@@ -53,8 +55,8 @@ final class CanvasAutosave {
         sequence.writer.sync { sequence.bind(files) }
     }
 
-    func installBase(_ id: UUID, native: PKDrawing) {
-        baseline = JournalBase(id: id, native: native, suffix: .init([]), contentRevision: contentRevision)
+    func installBase(_ id: UUID, native: PKDrawing, pages: [String: Int]) {
+        baseline = JournalBase(id: id, native: native, suffix: .init([]), contentRevision: contentRevision, pages: pages)
     }
 
     fileprivate func cancelPending() {
@@ -65,6 +67,53 @@ final class CanvasAutosave {
 }
 
 extension CanvasController {
+    /// Rollback switch: when disabled, reading position changes take the
+    /// original full-checkpoint path without touching stored data.
+    nonisolated static let lightweightReadingPositionKey = "lightweightReadingPosition"
+    nonisolated static var lightweightReadingPositionEnabled: Bool {
+        UserDefaults.standard.object(forKey: lightweightReadingPositionKey) as? Bool ?? true
+    }
+
+    enum SaveIntent: Equatable {
+        case ink(appendable: Bool)
+        case erase
+        case object(scope: NotebookChangeSet.Scope)
+        case content(scope: NotebookChangeSet.Scope)
+        case readingPage
+        case viewport
+        case toolPreference
+        case navigation(scope: NotebookChangeSet.Scope)
+
+        fileprivate var registration: (incremental: Bool, viewportOnly: Bool, navigation: Bool,
+                                      scope: NotebookChangeSet.Scope, contentChange: Bool) {
+            switch self {
+            case .viewport:
+                return (true, true, false, .viewport, false)
+            case .ink(let appendable):
+                return (appendable, false, false, .all, true)
+            case .erase:
+                return (false, false, false, .all, true)
+            case .object(let scope), .content(let scope):
+                return (false, false, false, scope, true)
+            case .toolPreference:
+                return (false, false, false, .all, true)
+            case .navigation(let scope):
+                return (false, false, true, scope, true)
+            case .readingPage:
+                guard CanvasController.lightweightReadingPositionEnabled else {
+                    return (false, false, true, .all, true)
+                }
+                return (true, false, true, .readingPage, false)
+            }
+        }
+    }
+
+    nonisolated static func continuousPages(in blocks: [BoardBlock]) -> [String: Int] {
+        var pages = [String: Int]()
+        for block in blocks where block.continuousPDF { pages[block.id] = block.page }
+        return pages
+    }
+
     enum SaveFailure: Equatable {
         case space, access, conflict, other
         init(_ error: Error) {
@@ -101,16 +150,18 @@ extension CanvasController {
     var durableChanges: [NotebookChangeSet] { autosave.durableChanges }
     var contentRevision: Int { autosave.contentRevision }
 
-    func changed(incremental: Bool = false, viewportOnly: Bool = false, navigation: Bool = false,
-                         scope: NotebookChangeSet.Scope = .all) {
+    func changed(_ intent: SaveIntent) {
         guard ready else { return }
-        if !viewportOnly && !navigation { invalidateReturnHistory() }
-        if !viewportOnly {
-            autosave.pendingScope = autosave.pendingScope.adding(scope)
-            autosave.contentRevision &+= 1
-            voice.invalidateInk()
+        let registration = intent.registration
+        if !registration.viewportOnly && !registration.navigation { invalidateReturnHistory() }
+        if !registration.viewportOnly {
+            autosave.pendingScope = autosave.pendingScope.adding(registration.scope)
+            if registration.contentChange {
+                autosave.contentRevision &+= 1
+                voice.invalidateInk()
+            }
         }
-        if !incremental || isFocused {
+        if !registration.incremental || isFocused {
             autosave.baseline = nil
             autosave.journalGeneration &+= 1
         }
@@ -192,7 +243,10 @@ extension CanvasController {
         let destination = store
         let sequence = autosave.saveSequence
         let generation = autosave.journalGeneration
-        let base = autosave.lastCheckpoint.duration(to: .now) >= .seconds(300) || isFocused ? nil : autosave.baseline
+        let currentPages = Self.continuousPages(in: blocks)
+        let candidate = autosave.lastCheckpoint.duration(to: .now) >= .seconds(300) || isFocused ? nil : autosave.baseline
+        // A tail override can only extend the exact continuous PDF set in its base.
+        let base = candidate.flatMap { Set($0.pages.keys) == Set(currentPages.keys) ? $0 : nil }
         // Do not use the old ticket if this operation replaces the checkpoint.
         // Reinstall a successful ticket only when no incompatible edit intervened.
         autosave.baseline = nil
@@ -207,7 +261,10 @@ extension CanvasController {
         let content = contentRevision
         let scope = autosave.pendingScope
         let pageLayout = pages
-        let viewportOnly = base?.contentRevision == content
+        let contentSaved = base?.contentRevision == content
+        let readingPages = base.map { saved in
+            currentPages.filter { saved.pages[$0.key] != $0.value }
+        } ?? [:]
         let native = canvas.drawing
         let deferred = !isFocused
         let origin = inkOrigin
@@ -226,24 +283,39 @@ extension CanvasController {
             let result = Result<(ticket: CanvasAutosave.JournalBase?, checkpoint: Bool, change: NotebookChangeSet.Commit), Error> {
                 let expected = try sequence.expected()
                 if let base {
-                    // A viewport save carries forward all committed suffix ink.
-                    // Only skip verification when there is no pending content.
-                    let suffix = viewportOnly ? base.suffix : mayAppend
-                        ? BoardStore.cumulativeSuffix(native, after: base.native, keeping: base.suffix.strokes, origin: origin)
-                            .map { BoardStore.InkSuffix($0) }
-                        : nil
+                    // A viewport or reading-position save carries forward all
+                    // committed suffix ink. Only skip verification when there
+                    // is no pending content.
+                    let suffix: BoardStore.InkSuffix?
+                    if contentSaved {
+                        suffix = base.suffix.withReadingPages(readingPages)
+                    } else if mayAppend,
+                              let added = BoardStore.cumulativeSuffix(native, after: base.native,
+                                                                      keeping: base.suffix.strokes, origin: origin) {
+                        suffix = BoardStore.InkSuffix(added, readingPages: readingPages)
+                    } else {
+                        suffix = nil
+                    }
                     if let suffix {
                         let (after, committed) = try destination.saveInkSuffix(suffix, zoom: zoom, center: center,
                                                                                base: base.id, expected: expected)
                         sequence.bind(after)
-                        let ticket = CanvasAutosave.JournalBase(id: base.id, native: viewportOnly ? base.native : native,
-                                                 suffix: committed, contentRevision: content)
+                        let ticket = CanvasAutosave.JournalBase(id: base.id, native: contentSaved ? base.native : native,
+                                                 suffix: committed, contentRevision: content, pages: base.pages)
                         // Only the writer has proved the full saved prefix is
                         // unchanged. Never infer append geometry from a live
                         // delegate callback or a mere difference in counts.
                         let bounds = suffix.strokes.dropFirst(base.suffix.strokes.count).map(\.renderBounds)
                         let region = NotebookChangeSet.Region.make(bounds, pages: pageLayout)
-                        let delta: NotebookChangeSet.Scope = viewportOnly ? .viewport : region.map { .appendedInk($0) } ?? .all
+                        let delta: NotebookChangeSet.Scope
+                        if contentSaved {
+                            delta = readingPages.isEmpty ? .viewport : .readingPage
+                        } else if readingPages.isEmpty {
+                            delta = region.map { .appendedInk($0) } ?? .all
+                        } else {
+                            // Ink and a page override in one tail cannot narrow either consumer.
+                            delta = .all
+                        }
                         return (ticket, false, .init(before: expected, after: after,
                                                     checkpoint: base.id, scope: delta, center: center))
                     }
@@ -255,7 +327,8 @@ extension CanvasController {
                 let (id, after) = try destination.saveRevision(complete, expected: expected)
                 sequence.bind(after)
                 let ticket = deferred
-                    ? CanvasAutosave.JournalBase(id: id, native: native, suffix: .init([]), contentRevision: content) : nil
+                    ? CanvasAutosave.JournalBase(id: id, native: native, suffix: .init([]), contentRevision: content,
+                                                 pages: CanvasController.continuousPages(in: complete.blocks)) : nil
                 return (ticket, true, .init(before: expected, after: after,
                                              checkpoint: id, scope: scope, center: complete.center))
             }
@@ -387,7 +460,8 @@ extension CanvasController {
 
     func acceptSynchronousCheckpoint(_ commit: NotebookChangeSet.Commit) {
         if !isFocused {
-            autosave.installBase(commit.checkpoint, native: canvas.drawing)
+            autosave.installBase(commit.checkpoint, native: canvas.drawing,
+                                 pages: Self.continuousPages(in: blocks))
         }
         autosave.lastCheckpoint = .now
         saved(commit)

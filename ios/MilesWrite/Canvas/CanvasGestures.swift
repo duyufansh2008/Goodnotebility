@@ -236,7 +236,7 @@ extension CanvasController {
         if let touched, touched.pdfSizes != nil, let index = blocks.firstIndex(where: { $0.id == touched.id }),
            blocks[index].page != touched.page {
             setDocumentPage(touched.page, at: index)
-            changed()
+            changed(blocks[index].continuousPDF ? .readingPage : .content(scope: .all))
         }
         selected = touched?.id
         if gesture === double && selected != nil {

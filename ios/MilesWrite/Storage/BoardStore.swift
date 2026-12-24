@@ -157,10 +157,13 @@ struct BoardStore {
                 throw CocoaError(.fileReadCorruptFile)
             }
             guard raw.starts(with: header) else { return board }
-            let extra = try Self.decode(Data(raw.dropFirst(header.count)))
-            board.drawing.strokes.append(contentsOf: extra.drawing.strokes)
-            board.zoom = extra.zoom
-            board.center = extra.center
+            let extra = try decodeLocalRevision(Data(raw.dropFirst(header.count)))
+            board.drawing.strokes.append(contentsOf: extra.board.drawing.strokes)
+            board.zoom = extra.board.zoom
+            board.center = extra.board.center
+            if let pages = extra.readingPages {
+                try applyReadingPages(pages, to: &board)
+            }
             // On reopening, consolidate the recovered suffix before starting another one.
             board.baseline = nil
         }

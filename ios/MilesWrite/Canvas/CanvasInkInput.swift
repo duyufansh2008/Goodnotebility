@@ -387,7 +387,7 @@ extension CanvasController {
         // programmatic edits belong on the full-checkpoint path.
         let mayAppend = (pencilInput.usingTool || pencilInput.settlingTool) && (instrument == .pen || instrument == .marker) &&
             count > priorCount && !history.isUndoing && !history.isRedoing
-        changed(incremental: mayAppend)
+        changed(mayAppend ? .ink(appendable: true) : instrument == .eraser ? .erase : .ink(appendable: false))
         updateHistory()
     }
 

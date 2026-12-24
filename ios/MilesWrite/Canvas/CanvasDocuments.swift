@@ -8,7 +8,7 @@ extension CanvasController {
               let index = blocks.firstIndex(where: { $0.id == item.id }), blocks[index].page != item.page else { return }
         setDocumentPage(item.page, at: index)
         if selected == item.id { positionObjects() }
-        changed()
+        changed(.readingPage)
     }
 
     /// For a new placement, membership (not the selected ID) acknowledges that the canvas accepted it.
@@ -59,7 +59,7 @@ extension CanvasController {
            let index = blocks.firstIndex(where: { $0.id == block.id }) {
             // Navigation doesn't move any ink or consume undo history in a continuous layout.
             setDocumentPage(block.page, at: index)
-            changed(navigation: true)
+            changed(.readingPage)
         } else if let current = existing, current.continuousPDF, current.mode != block.mode,
                   let index = blocks.firstIndex(where: { $0.id == block.id }),
                   let reflowed = Documents.reflowPDF(from: current, to: block, drawing: drawing,
@@ -93,7 +93,11 @@ extension CanvasController {
         instrument = .move
         selected = block.id
         if block.pdfSizes != nil {
-            tools.selectedPDF = block.id
+            // Page-only navigation already selects the block; file panels fall
+            // back to that selection when no PDF preference exists yet. Writing
+            // the same or first passive selection back would count as a tool
+            // preference change and force a full checkpoint while reading.
+            if let current = tools.selectedPDF, current != block.id { tools.selectedPDF = block.id }
             if let existing, existing.page != block.page || existing.mode != block.mode {
                 go(to: block.focusCenter, animated: false)
             }

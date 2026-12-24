@@ -115,7 +115,7 @@ extension CanvasController {
         let actual = persistenceViewport
         viewport.endedPinchViewport = actual
         if let before, before == actual { return }
-        changed(incremental: true, viewportOnly: true)
+        changed(.viewport)
     }
 
     private var persistenceViewport: CanvasViewportState.BoardViewportSample? {
@@ -131,7 +131,7 @@ extension CanvasController {
         guard !zoomingBoard else { return }
         if let ended = viewport.endedPinchViewport, ended == persistenceViewport { return }
         viewport.endedPinchViewport = nil
-        changed(incremental: true, viewportOnly: true)
+        changed(.viewport)
     }
 
     func checkpointActivePinchBeforeLeaving() {
@@ -141,7 +141,7 @@ extension CanvasController {
         let actual = persistenceViewport
         if let actual, actual == viewport.pinchCheckpointViewport { return }
         viewport.pinchCheckpointViewport = actual
-        changed(incremental: true, viewportOnly: true)
+        changed(.viewport)
     }
 
     func highlightSearch(_ bounds: CGRect) {

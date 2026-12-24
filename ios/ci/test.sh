@@ -10,6 +10,23 @@ if [[ ${MILES_SIM_POOL:-} == true && -n ${MILES_SIMULATOR_CACHE:-} && ${MILES_GA
 fi
 mkdir -p build
 out=$(mktemp -d build/Tests.XXXXXXXX)
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'dir=ios/%s\n' "$out" >> "$GITHUB_OUTPUT"; fi
+phase=选择测试
+created_device=
+finish() {
+  local status=$? cleanup=0
+  if [[ -n "$created_device" ]]; then
+    xcrun simctl shutdown "$created_device" >/dev/null 2>&1 || true
+    xcrun simctl delete "$created_device" || cleanup=$?
+    if [[ $status == 0 && $cleanup != 0 ]]; then status=$cleanup; phase=清理模拟器; fi
+  fi
+  if [[ $status != 0 ]]; then
+    python3 -B ci/failure_summary.py "$out" "$suite" "$phase" "$status" ||
+      echo '无法生成失败摘要，请查看本次步骤日志。' >&2
+  fi
+  exit "$status"
+}
+trap finish EXIT
 # "changed" is fail-closed: missing/unrecognized provenance or paths use
 # the ordinary full suite, including all of its normal verification steps.
 if [[ "$suite" == changed ]]; then
@@ -22,8 +39,8 @@ elif [[ "$suite" == focused ]]; then
 fi
 bundle="$out/Test.xcresult"
 printf 'XCTest %s: %s\n' "$suite" "$out"
-if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'dir=ios/%s\n' "$out" >> "$GITHUB_OUTPUT"; fi
 
+phase=准备模拟器
 derived=build/TestData
 if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
   derived="$MILES_SIMULATOR_CACHE/DerivedData"
@@ -37,11 +54,7 @@ if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
     'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
   device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${RECHECK_PART:-0}" "$kind" "$runtime")
   [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
-  cleanup_device() {
-    xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
-    xcrun simctl delete "$device"
-  }
-  trap cleanup_device EXIT
+  created_device=$device
 else
   device=$(xcrun simctl list devices available --json | jq -er '
     [.devices | to_entries[] | select(.key | contains(".iOS-"))
@@ -51,11 +64,13 @@ else
 fi
 
 if [[ "$suite" == ui-peer ]]; then
+  phase=执行界面分片
   [[ ${MILES_GATE_HELD:-} == 1 && ${MILES_UI_SPLIT:-} == true ]] || exit 1
   python3 -B ci/ui_split.py "$device" "$out"
   exit 0
 fi
 
+phase=准备测试参数
 checks=()
 count=0
 live_ocr=MilesWriteTests/SearchTests/testLivePaddleModelsAndVerifiedCacheReuse
@@ -105,6 +120,7 @@ if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     sed 's/^/- /' "$out/focus.txt" >> "$GITHUB_STEP_SUMMARY"
   fi
 fi
+phase=编译与执行
 if [[ -n ${MILES_SIMULATOR_CACHE:-} && ( "$suite" == full || "$suite" == changed || "$suite" == focused ) ]]; then
   mode=--simulator
   if [[ "$suite" == focused ]]; then mode=--focused; fi
@@ -120,6 +136,7 @@ else
 fi
 
 # A stale selector or empty test plan must not silently produce a green check.
+phase=核对结果计数
 if [[ "$suite" == focused && -s "$out/lane-0.json" ]]; then
   [[ -s "$out/summary.json" ]] || exit 1
 elif [[ ${MILES_ADAPTIVE:-} != true || ( "$suite" != full && "$suite" != changed ) ]]; then
@@ -130,6 +147,7 @@ jq -e --argjson count "$count" '
   and .passedTests > 0 and ($count == 0 or .passedTests == $count)
 ' "$out/summary.json" >/dev/null || { cat "$out/summary.json" >&2; exit 1; }
 
+phase=核对测试范围与凭据
 if [[ "$suite" == preview || ( ( "$suite" == full || "$suite" == changed ) && ${MILES_ADAPTIVE:-} != true ) ]]; then
   verification=$(python3 -B ci/parallel_gate.py "$out" "${selection[@]}")
   printf '%s\n' "$verification"
@@ -146,6 +164,7 @@ elif [[ "$suite" == focused ]]; then
 fi
 
 if [[ "$suite" == preview ]]; then
+  phase=导出预览
   xcrun xcresulttool export attachments --path "$bundle" --output-path "$out/Previews"
   xcrun simctl bootstatus "$device" -b
   xcrun simctl install "$device" "$derived/Build/Products/Debug-iphonesimulator/MilesWrite.app"

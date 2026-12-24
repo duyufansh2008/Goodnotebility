@@ -71,6 +71,17 @@ class AutoMergeTests(unittest.TestCase):
         self.assertTrue(m.coverage(diff, None, ios))
         self.assertFalse(m.coverage([("A", diff[0][1])], None, ios))
 
+    def test_packaging_script_requires_device_build_before_merge(self):
+        diff = [("M", "ios/ci/package.sh")]
+        web = {WEB: (1, dict(static="SUCCESS", verify="SKIPPED"))}
+        for device_job in ("build", "verify-device"):
+            ios = {IOS: (2, dict(plan="SUCCESS", **{device_job: "SUCCESS"}))}
+            with self.subTest(device_job=device_job):
+                self.assertTrue(m.coverage(diff, None, {**web, **ios}))
+        self.assertFalse(m.coverage(diff, None, {**web, IOS: (2, dict(plan="SUCCESS"))}))
+        self.assertFalse(m.coverage(diff, None, {**web, IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS"))}))
+        self.assertFalse(m.coverage(diff, None, {IOS: (2, dict(plan="SUCCESS", build="SUCCESS"))}))
+
     def test_order_and_actual_verdict(self):
         rows = {1: pr(check("plan", IOS), check("enqueue", IOS), status(m.BATCH))}
         ready = {1: m.green(rows[1])}

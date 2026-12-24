@@ -208,7 +208,7 @@ extension CanvasController {
             }
             blockIndex = nil
             replaceBlockList(layout)
-            changed()
+            changed(.content(scope: .all))
         }
         for id in Array(rendering.hosts.keys) where rendering.questionCards[id] != nil { refresh(id) }
         positionObjects()

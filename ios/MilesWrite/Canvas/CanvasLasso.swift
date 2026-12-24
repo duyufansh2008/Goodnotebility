@@ -120,7 +120,7 @@ extension CanvasController {
         history.registerUndo(withTarget: self) { $0.setGroups(previous) }
         installGroups(next)
         objectWillChange.send()
-        changed()
+        changed(.content(scope: .all))
         updateHistory()
     }
 
