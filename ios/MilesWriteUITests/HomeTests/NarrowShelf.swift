@@ -24,6 +24,9 @@ extension HomeTests {
                 add(capture)
             }
 
+            if size == "compact" {
+                XCTAssertEqual(create.frame.height, 44, accuracy: 1, "The standard-size new notebook title must fit on one line.")
+            }
             var targets = [CGRect]()
             for name in ["intro", "search", "settings", "create", "create-more", "account"] {
                 let button = app.buttons["library-\(name)"].firstMatch

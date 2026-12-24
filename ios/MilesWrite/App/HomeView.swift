@@ -55,6 +55,8 @@ struct HomeBrand: View {
                 .tracking(personal ? -0.8 : 1)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
+        .frame(minHeight: personal ? 44 : nil)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }

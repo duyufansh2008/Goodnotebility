@@ -116,14 +116,21 @@ jobs:
           path: ${{ steps.tests.outputs.dir }}/
           retention-days: 7
       - name: 仅选取临时书架的两张预览
+        id: shelf
         if: success() && env.RECHECK_SUITE == 'home'
         env:
           RESULTS: ${{ steps.tests.outputs.dir }}
         run: |
+          # Label dispatch runs the merged workflow against the exact PR head.
+          # An older PR can predate the shelf fixture and exporter.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && ! -f ios/MilesWriteUITests/HomeTests/NarrowShelf.swift && ! -f ios/ci/shelf_previews.py ]]; then
+            exit 0
+          fi
           xcrun xcresulttool export attachments --path "$RESULTS/Test.xcresult" --output-path "$RESULTS/attachments"
           python3 -B ios/ci/shelf_previews.py "$RESULTS"
+          echo "captured=true" >> "$GITHUB_OUTPUT"
       - name: 保留窄窗口和大字体的合成样本
-        if: success() && env.RECHECK_SUITE == 'home'
+        if: success() && steps.shelf.outputs.captured == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: iPad-shelf-${{ github.run_attempt }}
