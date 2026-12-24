@@ -1467,34 +1467,98 @@
         }
       }
     },
-    "删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。": {
+    "退出登录只会结束本机登录。断开 Google Drive 会停止同步。删除账户需重新验证当前 Google 账户，随后会清除服务器上的登录和已存授权，并尝试向 Google 撤销授权。本机笔记和 Google Drive 文件会保留。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove your server sessions and stored Google authorizations. Notes on this device and in Google Drive are kept. You will be signed out and must verify the current Google account."
+            "value": "Signing out ends this session. Disconnecting Google Drive stops sync. Deleting your account requires you to verify the current Google account again. It removes server sessions and saved grants and attempts to revoke access with Google. Your local notes and Google Drive files are kept."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "刪除你的伺服器登入階段及已儲存的 Google 授權。不會刪除本機或 Google 雲端硬碟的筆記。你將登出，並須重新驗證目前的 Google 帳戶。"
+            "value": "登出只會結束本機登入。中斷 Google 雲端硬碟連線會停止同步。刪除帳戶須重新驗證目前的 Google 帳戶，隨後會清除伺服器上的登入階段與已儲存的授權，並嘗試向 Google 撤銷授權。本機筆記和 Google 雲端硬碟檔案會保留。"
           }
         }
       }
     },
-    "服务端账户数据已删除。本机和 Google Drive 的笔记未删除。": {
+    "已删除 Goodnotebility 服务器上的账户数据。本机笔记和 Google Drive 文件已保留。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Server account data was deleted. Notes on this device and in Google Drive were kept."
+            "value": "Your account data was deleted from the Goodnotebility server. Your local notes and Google Drive files were kept."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "伺服器帳戶資料已刪除。本機和 Google 雲端硬碟的筆記已保留。"
+            "value": "已刪除 Goodnotebility 伺服器上的帳戶資料。本機筆記和 Google 雲端硬碟檔案已保留。"
+          }
+        }
+      }
+    },
+    "Google 已受理撤销授权的请求，生效可能需要一点时间。其他设备可能需要重新连接。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google accepted the request to revoke access. It may take a little time to take effect. You may need to reconnect on other devices."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google 已受理撤銷授權的要求，生效可能需要一點時間。其他裝置可能需要重新連線。"
+          }
+        }
+      }
+    },
+    "未能撤销 Google 授权。请登录刚验证的 Google 账户，移除与 Goodnotebility 的连接。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google access could not be revoked. Sign in to the Google account you just verified and remove the connection to Goodnotebility."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能撤銷 Google 授權。請登入剛驗證的 Google 帳戶，移除與 Goodnotebility 的連結。"
+          }
+        }
+      }
+    },
+    "无法确认 Google 授权是否已撤销。请检查刚验证的 Google 账户，若仍与 Goodnotebility 相连，请移除连接。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "We could not confirm whether Google access was revoked. Check the Google account you just verified and remove the connection to Goodnotebility if it is still listed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認 Google 授權是否已撤銷。請檢查剛驗證的 Google 帳戶，若仍與 Goodnotebility 相連，請移除連結。"
+          }
+        }
+      }
+    },
+    "前往 Google 账户管理连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage connections in your Google Account"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往 Google 帳戶管理連結"
           }
         }
       }

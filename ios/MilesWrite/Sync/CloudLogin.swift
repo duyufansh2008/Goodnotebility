@@ -46,6 +46,28 @@ struct CloudLogin: Sendable {
         return ["code": code, "state": state, "verifier": verifier]
     }
 
+    // A server deletion is final even when the provider's separate result is
+    // missing or unreadable. Only an explicit boolean can confirm either step.
+    enum GoogleDeletion: Decodable, Equatable {
+        case accepted, failed, unconfirmed
+
+        private enum CodingKeys: String, CodingKey { case deleted, googleRevoked }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            guard try fields.decode(Bool.self, forKey: .deleted) else { throw CloudFailure.invalid }
+            guard let revoked = try? fields.decode(Bool.self, forKey: .googleRevoked) else {
+                self = .unconfirmed
+                return
+            }
+            self = revoked ? .accepted : .failed
+        }
+
+        var reviewURL: URL? {
+            self == .accepted ? nil : URL(string: "https://myaccount.google.com/connections")
+        }
+    }
+
     // Decoded evidence only. CloudAccount alone can install it and advance
     // the account generation after matching the active Apple credential.
     struct Identity: Decodable {

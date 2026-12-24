@@ -22,6 +22,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         didSet { if oldValue && !working { wakeReloadIfUnblocked() } }
     }
     @Published var message = ""
+    // A panel refresh resets transient messages. Keep the deletion result until
+    // it is dismissed or another session opens, without storing an identity.
+    @Published private(set) var googleDeletion: CloudLogin.GoogleDeletion?
+    func dismissGoogleDeletion() { googleDeletion = nil }
+
     @Published private(set) var progress = ""
     @Published private(set) var canCancel = false
     private var operation: Task<Void, Error>?
@@ -200,6 +205,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             generation &+= 1
             stopBackup()
         }
+        if googleDeletion != nil, !next.isEmpty { googleDeletion = nil }
         subject = next
         sessionExpiry = identity.expires ?? 0
         notability = !next.isEmpty && identity.notability == true
@@ -400,12 +406,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
 
     // Only after a destructive confirmation, then re-verify the same Google
     // identity using a single-purpose browser flow. The app never asks for a password.
-    func deleteGoogleAccount(expected owner: String) async throws {
-        guard !usesApple else { throw CloudFailure.identity }
+    func deleteGoogleAccount(expected owner: String, generation started: UInt64) async throws {
+        guard !usesApple, started == generation else { throw CloudFailure.identity }
         guard !owner.isEmpty, owner != "admin", owner == subject, inAccountWorkspace, browser == nil else {
             throw CloudFailure.identity
         }
-        let started = generation
         let login = try CloudLogin()
         let url = login.start.appending(queryItems: [URLQueryItem(name: "mode", value: "delete")])
         let attempt = try beginBrowserAuthorization()
@@ -421,7 +426,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         proof["subject"] = owner
         let data = try await request("account/delete", method: "POST", body: proof)
         guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
-        guard (try? JSONDecoder().decode([String: Bool].self, from: data)["deleted"]) == true else {
+        guard let result = try? JSONDecoder().decode(CloudLogin.GoogleDeletion.self, from: data) else {
             throw CloudFailure.invalid
         }
         // No local notebook files or Google Drive files are deleted.
@@ -436,7 +441,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             cookies?.deleteCookie(cookie)
         }
         clear()
-        message = String(localized: "服务端账户数据已删除。本机和 Google Drive 的笔记未删除。", table: "Sync")
+        googleDeletion = result
     }
 
     func logout() async throws {
