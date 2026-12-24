@@ -59,6 +59,14 @@ enum SearchRecognitionCoverage: Equatable {
         }
     }
 
+    var initialMessage: String {
+        switch self {
+        case .handwritingOff: return searchText("手写识别未开启，搜索不含手写笔迹。")
+        case .imagesOff: return searchText("图片识别未开启，搜索不含图片和扫描页中的文字。")
+        default: return message
+        }
+    }
+
     var offersSettings: Bool {
         switch self {
         case .handwritingOff, .imagesOff, .imageModelUnavailable, .imageModelFailed: return true
@@ -249,8 +257,8 @@ struct BoardSearch: View {
         let visibleHits = showsCurrent ? hits : []
         let hasReadError = showsCurrent && incomplete
         let searchProgress = hasQuery && key.active ? (showsCurrent ? progress : searchText("正在搜索")) : ""
-        let excludesImages = hasQuery && key.source == .all && !key.images
-        let excludesInk = hasQuery && SearchRecognitionCoverage.excludesHandwriting(key.source, handwriting: key.recognize)
+        let excludesImages = key.source == .all && !key.images
+        let excludesInk = SearchRecognitionCoverage.excludesHandwriting(key.source, handwriting: key.recognize)
         let coverage = SearchRecognitionCoverage.notice(source: key.source, handwriting: key.recognize, images: key.images,
             imageModelReady: documents.ready, imageModelFailed: documents.error != nil,
             partialImageCache: showsCurrent && partialImageCache, missingIndex: showsCurrent && pendingInk, paused: key.paused)
@@ -259,8 +267,10 @@ struct BoardSearch: View {
             List {
                 filters(choices)
                     .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
-                if excludesInk || excludesImages || coverage != nil {
-                    recognitionNotice(coverage, excludesInk: excludesInk, excludesImages: excludesImages)
+                if !hasQuery, coverage == nil {
+                    searchHint(excludesInk: excludesInk, excludesImages: excludesImages)
+                } else if excludesInk || excludesImages || coverage != nil {
+                    recognitionNotice(coverage, hasQuery: hasQuery, excludesInk: excludesInk, excludesImages: excludesImages)
                 }
                 if !hasQuery { actions }
                 if !searchProgress.isEmpty {
@@ -279,9 +289,9 @@ struct BoardSearch: View {
                         }
                     } header: {
                         Text(visibleHits.count >= BoardSearchIndex.resultLimit ? searchText("仅显示前 100 条结果") : searchText("找到 %d 条", visibleHits.count))
+                            .accessibilityIdentifier(presentation.didFinish(key) && !hasReadError
+                                ? "search-results-count" : "search-results-partial")
                     }
-                } else if !hasQuery, coverage == nil {
-                    searchHint
                 } else if showsCurrent && presentation.didFinish(key) && !hasReadError {
                     if presentation.canReportNoMatches(for: key, limitedCoverage: coverage != nil) {
                         if excludesInk || excludesImages || area != .all || source != .all {
@@ -352,7 +362,12 @@ struct BoardSearch: View {
                 NavigationStack {
                     Form { controls }
                         .navigationTitle("搜索设置")
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settingsOpen = false } } }
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { settingsOpen = false }
+                                    .accessibilityIdentifier("search-settings-done")
+                            }
+                        }
                 }
             }
             .task(id: opening) {
@@ -462,7 +477,7 @@ struct BoardSearch: View {
         .contentShape(Rectangle())
     }
 
-    private var searchHint: some View {
+    private func searchHint(excludesInk: Bool, excludesImages: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Group {
                 switch area {
@@ -477,40 +492,58 @@ struct BoardSearch: View {
                 }
             }
             .font(.headline)
-            if source == .all {
-                Text("试试搜课程名称或「机会成本」，查找笔记或讲义。")
-                    .font(.subheadline).foregroundStyle(.secondary)
+            Group {
+                if excludesInk && excludesImages {
+                    Text("搜索不含手写笔迹和图片、扫描页中的文字。", tableName: "Search")
+                } else if excludesInk {
+                    Text(verbatim: SearchRecognitionCoverage.handwritingOff.initialMessage)
+                } else if excludesImages {
+                    Text(verbatim: SearchRecognitionCoverage.imagesOff.initialMessage)
+                } else if source == .all {
+                    Text("试试搜课程名称或「机会成本」，查找笔记或讲义。")
+                }
             }
+            .font(.subheadline).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("search-empty-scope")
     }
 
-    private func recognitionNotice(_ coverage: SearchRecognitionCoverage?, excludesInk: Bool,
+    private func recognitionNotice(_ coverage: SearchRecognitionCoverage?, hasQuery: Bool, excludesInk: Bool,
                                    excludesImages: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "info.circle").accessibilityHidden(true)
+            Image(systemName: "info.circle")
+                .font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                if excludesInk {
-                    Text(SearchRecognitionCoverage.handwritingOff.message)
-                        .accessibilityIdentifier("search-handwriting-scope")
-                }
-                if excludesImages {
-                    Text(SearchRecognitionCoverage.imagesOff.message)
-                        .accessibilityIdentifier("search-image-scope")
-                }
-                if let coverage {
-                    Text(coverage.message)
-                    if coverage.offersSettings {
-                        Button(searchText("查看识别设置")) { settingsOpen = true }
-                            .buttonStyle(.borderless)
-                            .frame(minHeight: 44)
+                Group {
+                    if excludesInk {
+                        Text(verbatim: SearchRecognitionCoverage.handwritingOff.message)
+                            .accessibilityIdentifier("search-handwriting-scope")
                     }
+                    if excludesImages {
+                        Text(verbatim: SearchRecognitionCoverage.imagesOff.message)
+                            .accessibilityIdentifier("search-image-scope")
+                    }
+                    if let coverage {
+                        Text(verbatim: hasQuery ? coverage.message : coverage.initialMessage)
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if coverage?.offersSettings == true {
+                    Button { settingsOpen = true } label: {
+                        Text("查看识别设置", tableName: "Search")
+                            .font(.subheadline.weight(.semibold))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.borderless)
                 }
             }
         }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var actions: some View {
@@ -540,7 +573,9 @@ struct BoardSearch: View {
             Toggle(isOn: $recognize) {
                 Label("手写搜索", systemImage: "text.viewfinder")
             }
+            .accessibilityIdentifier("search-local-handwriting")
             Toggle("识别图片与扫描件", isOn: $images)
+                .accessibilityIdentifier("search-local-images")
             if recognize || images {
                 DocumentOCRStatus()
                 Button(searchText("清除已下载的模型与识别缓存"), role: .destructive) {

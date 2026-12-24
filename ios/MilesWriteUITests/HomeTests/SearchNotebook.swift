@@ -44,12 +44,16 @@ extension HomeTests {
             app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND NOT (identifier BEGINSWITH %@)",
                                              "Opening fixture " + suffix, "library-board-")).firstMatch
         }
+        let hint = app.descendants(matching: .any)["search-empty-scope"].firstMatch
+        XCTAssertTrue(hint.appears(within: 5))
+        XCTAssertTrue(hint.label.contains("搜索不含手写笔迹和图片、扫描页中的文字。"))
         capture("ready")
         // A fresh, unseeded search must accept keyboard input without another tap.
         field.typeText("fixture\n")
         let a = result("A"), b = result("B")
         XCTAssertTrue(a.becomesHittable(within: 15))
         XCTAssertTrue(b.becomesHittable(within: 6))
+        XCTAssertFalse(hint.exists)
         XCTAssertFalse(a.frame.intersects(b.frame.insetBy(dx: 1, dy: 1)))
         XCTAssertGreaterThanOrEqual(a.frame.height, 44)
         let notice = app.staticTexts["search-handwriting-scope"].firstMatch
@@ -86,12 +90,31 @@ extension HomeTests {
         originalBook.tap()
         XCTAssertTrue(a.disappearsAfterInteraction(within: 8))
         XCTAssertTrue(b.becomesHittable(within: 8))
+        // The list also clears while the new request is starting.
+        let count = app.descendants(matching: .any)["search-results-count"].firstMatch
+        XCTAssertTrue(count.appears(within: 8))
+        XCTAssertEqual(count.label, "找到 1 条")
+        XCTAssertFalse(a.exists)
+        XCTAssertTrue(b.isHittable)
 
         source.tap()
         let pictures = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "图片")).firstMatch
         XCTAssertTrue(pictures.becomesHittable(within: 5))
         pictures.tap()
-        XCTAssertTrue(app.buttons["查看识别设置"].firstMatch.becomesHittable(within: 6))
+        let settings = app.buttons["查看识别设置"].firstMatch
+        XCTAssertTrue(settings.becomesHittable(within: 6))
+        XCTAssertGreaterThanOrEqual(settings.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(settings.frame.width, 44)
+        // Tap above the glyphs to verify the padded label actually receives touches.
+        settings.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.15)).tap()
+        for identifier in ["search-local-handwriting", "search-local-images"] {
+            let option = app.switches[identifier].firstMatch
+            XCTAssertTrue(option.appears(within: 6))
+            XCTAssertEqual(option.value as? String, "0")
+        }
+        let done = app.buttons["search-settings-done"].firstMatch
+        XCTAssertTrue(done.becomesHittable(within: 6))
+        done.tap()
         let reset = app.buttons["改查整个书架"].firstMatch
         XCTAssertTrue(reset.becomesHittable(within: 8))
         XCTAssertFalse(b.exists)

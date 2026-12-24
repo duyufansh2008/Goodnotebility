@@ -52,6 +52,57 @@
         }
       }
     },
+    "搜索不含手写笔迹和图片、扫描页中的文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search excludes handwriting and text in images or scans."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋不含手寫筆跡和圖片、掃描頁中的文字。"
+          }
+        }
+      }
+    },
+    "手写识别未开启，搜索不含手写笔迹。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handwriting recognition is off. Search excludes handwriting."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫辨識未開啟，搜尋不含手寫筆跡。"
+          }
+        }
+      }
+    },
+    "图片识别未开启，搜索不含图片和扫描页中的文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image recognition is off. Search excludes text in images or scans."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片辨識未開啟，搜尋不含圖片和掃描頁中的文字。"
+          }
+        }
+      }
+    },
     "手写识别未开启，未查找手写笔迹。": {
       "extractionState": "manual",
       "localizations": {
