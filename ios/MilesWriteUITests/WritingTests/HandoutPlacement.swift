@@ -51,6 +51,7 @@ extension WritingTests {
         let palette = app.switches["finger-input"].firstMatch
         XCTAssertTrue(palette.becomesHittable(within: 8))
         XCTAssertFalse(confirm.exists)
+        XCTAssertFalse(button("tool-file").exists)
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.48)).tap()
         XCTAssertTrue(palette.disappearsAfterInteraction(within: 6))
         XCTAssertTrue(confirm.becomesHittable(within: 8))

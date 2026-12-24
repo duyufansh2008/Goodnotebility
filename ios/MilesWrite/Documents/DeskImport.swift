@@ -227,7 +227,7 @@ extension WritingDesk {
 
     func placePDF(_ data: Data) {
         let generation = account.generation
-        guard !busy, ownsDeskWork(generation) else { return }
+        guard staged == nil, imports.choice == nil, !busy, ownsDeskWork(generation) else { return }
         discardPendingPDFPages()
         busy = true
         imports.mediaTask = Task {
@@ -381,7 +381,7 @@ extension WritingDesk {
     }
 
     func importPhoto(_ item: PhotosPickerItem) {
-        guard !busy, let generation = openingOwner() else { return }
+        guard staged == nil, imports.choice == nil, !busy, let generation = openingOwner() else { return }
         discardPendingPDFPages()
         busy = true
         imports.mediaTask = Task {
@@ -415,7 +415,8 @@ extension WritingDesk {
     }
 
     func beginDeskFileImport(fromPageToolbar: Bool) {
-        guard panel == nil, imports.selection == nil, imports.job == nil, !busy, !showLibrary,
+        guard staged == nil, imports.choice == nil,
+              panel == nil, imports.selection == nil, imports.job == nil, !busy, !showLibrary,
               library.current.id == book.id, library.current.directory == book.directory,
               !account.workspaceLocked else { return }
         let origin: DeskFileImportSelection.Origin = fromPageToolbar ? .pageToolbar(board.pdfInsertionPage) : .ordinary

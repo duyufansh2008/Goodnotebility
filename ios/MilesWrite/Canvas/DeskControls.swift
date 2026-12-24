@@ -49,6 +49,8 @@ extension WritingDesk {
             ShapeOfferControl(state: board.inkControls, size: size, apply: board.applyShape)
             noteControls(layout)
             navigationControls(layout)
+                .allowsHitTesting(staged == nil)
+                .accessibilityHidden(staged != nil)
             toolPanels(layout)
             if let staged {
                 // Scale the page sizes once outside the drag, even for a long handout.
