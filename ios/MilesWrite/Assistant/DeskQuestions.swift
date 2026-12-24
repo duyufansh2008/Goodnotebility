@@ -103,7 +103,8 @@ extension WritingDesk {
             draft.source = QuestionSource(book: book.id, block: anchor.block, page: anchor.page,
                                           bounds: anchor.bounds, pageCoordinates: true)
         } else {
-            draft.source = QuestionSource(book: book.id, bounds: ink.bounds)
+            let sheet = board.isFocused ? nil : QuestionSheetAnchor(ink.bounds, in: board.pages)
+            draft.source = QuestionSource(book: book.id, bounds: ink.bounds, sheet: sheet)
         }
         let card = draft
         questionUI.collecting = true

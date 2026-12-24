@@ -7,6 +7,7 @@ struct QuestionPlaybackTarget: Equatable {
     let page: Int?
     let bounds: CGRect?
     let pageCoordinates: Bool
+    let sheet: QuestionSheetAnchor?
 
     init(_ destination: Destination, in notebook: Notebook) {
         book = notebook.id
@@ -15,6 +16,7 @@ struct QuestionPlaybackTarget: Equatable {
         page = destination.page
         bounds = destination.bounds
         pageCoordinates = destination.pageCoordinates
+        sheet = destination.questionSheet
     }
 }
 
@@ -101,7 +103,7 @@ extension WritingDesk {
         }
         let sameLoaded = item.id == book.id && board.ready
         let liveSource = sameLoaded ? QuestionPlaybackLiveSource.capture(target, board: board) : nil
-        if sameLoaded && target.pageCoordinates && liveSource == nil {
+        if sameLoaded && (target.pageCoordinates || target.questionSheet != nil) && liveSource == nil {
             board.issue = String(localized: "录音或位置已变化，请从题卡重新回听。", table: "Recording")
             return
         }
