@@ -106,6 +106,74 @@ extension BoardTests {
     }
 
     @MainActor
+    func testNonregularAutomaticHistoryNamesNeitherThrottleNorEvictRealSnapshots() throws {
+        let fm = FileManager.default
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let saved = try book.store.saveRevision(Board(zoom: 2), sharePDF: false)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try book.store.archiveAutosave(now: start, expected: saved.files)
+        let folder = library.historyFolder(for: book)
+        func entry(_ step: Int) -> URL {
+            let stamp = 1_800_000_000_000 + 301_000 * step
+            return folder.appending(path: "\(stamp)_auto_\(UUID().uuidString).mwpk")
+        }
+        let link = entry(1), directory = entry(2)
+        try fm.createSymbolicLink(at: link, withDestinationURL: book.store.url)
+        let destination = try fm.destinationOfSymbolicLink(atPath: link.path)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        let sentinel = directory.appending(path: "unrelated")
+        try Data([7]).write(to: sentinel, options: .withoutOverwriting)
+
+        for step in 1...13 {
+            let date = start.addingTimeInterval(301 * Double(step))
+            try book.store.archiveAutosave(now: date, expected: saved.files)
+            if step <= 2 {
+                try book.store.archiveAutosave(now: date.addingTimeInterval(1), expected: saved.files)
+                XCTAssertEqual(try library.revisions().count, step + 1)
+            }
+        }
+        let expected = (2...13).reversed().map { start.addingTimeInterval(301 * Double($0)) }
+        XCTAssertEqual(try library.revisions().map(\.created), expected)
+        XCTAssertTrue(try fm.destinationOfSymbolicLink(atPath: link.path) == destination)
+        XCTAssertEqual(try Data(contentsOf: sentinel), Data([7]))
+        XCTAssertEqual(try book.store.journalFiles(), saved.files)
+    }
+
+    @MainActor
+    func testUnreadableCloudAlternativeCannotPublishHistoryAndAValidRetryRestoresACopy() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        let saved = try book.store.saveRevision(Board(zoom: 2), sharePDF: false)
+        let invalid = Board(drawing: sample(), zoom: 0)
+        let encoded = try BoardStore.encode(invalid)
+        XCTAssertThrowsError(try BoardStore.readBackup(encoded))
+        XCTAssertThrowsError(try library.snapshotHistory(reason: "cloud", scene: invalid))
+        XCTAssertTrue(try library.revisions().isEmpty)
+        XCTAssertEqual(try Library.index(at: book.directory), [book])
+
+        // The retry includes one legacy page annotation which will move into
+        // the canvas during decode, beside the original off-page stroke.
+        let page = CGRect(x: 0, y: 0, width: 240, height: 300)
+        let pdf = UIGraphicsPDFRenderer(bounds: page).pdfData { $0.beginPage() }
+        let ink = sample().transformed(using: CGAffineTransform(translationX: -4000, y: -4000))
+        let legacy = BoardBlock(kind: .pdf, frame: page, data: pdf, pageInk: [0: ink.dataRepresentation()])
+        try library.snapshotHistory(reason: "cloud", scene: Board(drawing: sample(), zoom: 3, blocks: [legacy]))
+        let entries = try library.revisions()
+        XCTAssertEqual(entries.map(\.reason), ["cloud"])
+        let copy = try library.restore(XCTUnwrap(entries.first))
+        XCTAssertNotEqual(copy.id, book.id)
+        let restored = try copy.store.load()
+        XCTAssertEqual(restored.zoom, 3)
+        XCTAssertEqual(restored.blocks.first?.pdfSizes, [page.size])
+        XCTAssertNil(restored.blocks.first?.pageInk)
+        XCTAssertEqual(restored.drawing.strokes.map { $0.path.count }, [12, 12])
+        XCTAssertEqual(library.current, book)
+        XCTAssertEqual(try book.store.journalFiles(), saved.files)
+        XCTAssertEqual(try book.store.load().zoom, 2)
+    }
+
+    @MainActor
     func testHistoryPublicationRejectsAReplacedDirectoryEvenAtTheSamePath() throws {
         let fm = FileManager.default
         let library = Library(root: store.url.deletingLastPathComponent())

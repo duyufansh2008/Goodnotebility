@@ -65,6 +65,27 @@ extension Library {
         try checkRecoveryDirectory(folder, matching: descriptor)
     }
 
+    // A cloud alternative can be encodable but invalid on restore. Read the
+    // exact new bytes without the workspace's attachment folders.
+    private static func historyArchive(_ snapshot: Board) throws -> Data {
+        let bytes = try BoardStore.encode(snapshot)
+        let restored = try BoardStore.readBackup(bytes)
+        // Legacy PDF migration may move ink between a page and the canvas.
+        // Account for just the annotations changed by that migration.
+        var expected = snapshot.drawing.strokes.count
+        for (original, decoded) in zip(snapshot.blocks, restored.blocks)
+            where original.kind == .pdf && original.pdfSizes == nil && decoded.pdfSizes != nil {
+            for (page, data) in original.pageInk ?? [:] where data != decoded.pageInk?[page] {
+                expected += try PKDrawing(data: data).strokes.count
+            }
+            for (page, data) in decoded.pageInk ?? [:] where data != original.pageInk?[page] {
+                expected -= try PKDrawing(data: data).strokes.count
+            }
+        }
+        guard expected == restored.drawing.strokes.count else { throw CocoaError(.fileWriteUnknown) }
+        return bytes
+    }
+
     /// History never moves across workspace directories or inherits Drive consent.
     func snapshotHistory(reason: String, scene: Board? = nil, book: Notebook? = nil) throws {
         let target = book ?? current
@@ -103,7 +124,7 @@ extension Library {
         if let files, files.base != nil, files.suffix == nil, snapshot.isSelfContained {
             try fm.copyItem(at: storage.url, to: staged)
         } else {
-            try BoardStore.encode(snapshot).write(to: staged, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
+            try Self.historyArchive(snapshot).write(to: staged, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
         }
         if let files, try storage.journalFiles() != files { throw BoardStore.SaveConflict() }
         try Self.recheckHistoryDirectory(folder, descriptor: destination)

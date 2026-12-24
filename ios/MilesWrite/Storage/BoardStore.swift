@@ -370,20 +370,28 @@ struct BoardStore {
         let fm = FileManager.default
         let destination = try Library.openHistoryDirectory(folder)
         defer { _ = Darwin.close(destination) }
-        let old = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { item in
-                // Only files matching this writer's complete name belong to
-                // automatic retention. Never expire an unrelated backup.
-                let fields = item.deletingPathExtension().lastPathComponent.components(separatedBy: "_")
-                guard item.pathExtension == "mwpk", fields.count == 3, fields[1] == "auto",
-                      let stamp = Int64(fields[0]), stamp >= 0, String(stamp) == fields[0] else { return false }
-                return UUID(uuidString: fields[2]) != nil
+        // Only regular files in the held directory can postpone a new snapshot
+        // or consume a retention slot. A link or directory may look like one.
+        func regularSize(_ name: String) throws -> Int? {
+            var info = stat()
+            guard Darwin.fstatat(destination, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                if errno == ENOENT { return nil }
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
-            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            return info.st_mode & S_IFMT == S_IFREG ? Int(info.st_size) : nil
+        }
+        let names = try fm.contentsOfDirectory(atPath: folder.path)
         try Library.recheckHistoryDirectory(folder, descriptor: destination)
         let time = Int64(now.timeIntervalSince1970 * 1000)
-        if let last = old.first?.lastPathComponent.split(separator: "_").first, let date = Int64(last),
-           time >= date && time - date < 300_000 { return }
+        var old: [(name: String, stamp: Int64)] = []
+        for name in names where name.hasSuffix(".mwpk") {
+            let fields = name.dropLast(5).split(separator: "_", omittingEmptySubsequences: false)
+            guard fields.count == 3, fields[1] == "auto", let stamp = Int64(fields[0]), stamp >= 0,
+                  String(stamp) == fields[0], UUID(uuidString: String(fields[2])) != nil else { continue }
+            // Avoid sorting or statting the whole directory on throttled saves.
+            if time >= stamp, time - stamp < 300_000, try regularSize(name) != nil { return }
+            old.append((name, stamp))
+        }
         let target = "\(time)_auto_\(UUID().uuidString).mwpk"
         // A delayed history callback must not label a newer checkpoint (or
         // only its base when it now has ink in the journal) as this revision.
@@ -398,20 +406,18 @@ struct BoardStore {
         }
         // Use the same directory for accounting and expiry. A replacement at
         // the original path must never receive a link or lose one of its files.
-        func fileSize(_ name: String) throws -> Int {
-            var info = stat()
-            guard Darwin.fstatat(destination, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-            }
-            guard info.st_mode & S_IFMT == S_IFREG else { throw CocoaError(.fileReadNoPermission) }
-            return Int(info.st_size)
-        }
-        var size = try fileSize(target)
-        for (index, item) in old.enumerated() {
-            size += try fileSize(item.lastPathComponent)
-            if index >= 11 || size > 256 * 1024 * 1024 {
+        guard let size = try regularSize(target) else { throw CocoaError(.fileReadNoPermission) }
+        var remaining = 256 * 1024 * 1024 - size
+        var kept = 1
+        for item in old.sorted(by: { $0.stamp > $1.stamp }) {
+            guard let bytes = try regularSize(item.name) else { continue }
+            if kept >= 12 || bytes > remaining {
+                remaining = -1 // Keep only the newest consecutive versions.
                 try Library.recheckHistoryDirectory(folder, descriptor: destination)
-                _ = Darwin.unlinkat(destination, item.lastPathComponent, 0)
+                _ = Darwin.unlinkat(destination, item.name, 0)
+            } else {
+                remaining -= bytes
+                kept += 1
             }
         }
     }
