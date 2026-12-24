@@ -102,6 +102,7 @@ struct RecordingBlock: View {
 struct RecordingPanel: View {
     @ObservedObject var voice: RecordingSession
     @ObservedObject var account: CloudAccount
+    @Environment(\.scenePhase) private var phase
     @State private var detent = PresentationDetent.large
 
     var body: some View {
@@ -112,6 +113,17 @@ struct RecordingPanel: View {
                     .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $voice.settings) { VoiceSettings(voice: voice) }
+            .alert(String(localized: "录音已中断，当前已暂停", table: "Recording"), isPresented: Binding(
+                get: { phase == .active && !account.workspaceLocked && voice.interruptedTake != nil &&
+                    voice.error.isEmpty && !voice.settings && !voice.expanded },
+                set: { if !$0 { voice.interruptedTake = nil } }
+            ), presenting: voice.interruptedTake) { take in
+                Button("继续录音") {
+                    guard phase == .active, !account.workspaceLocked else { return }
+                    voice.perform(.resume, for: take)
+                }
+                Button(role: .cancel) { } label: { Text("保持暂停", tableName: "Recording") }
+            }
             .alert("录音笔记", isPresented: Binding(get: {
                 !voice.error.isEmpty && !voice.expanded && !voice.settings
             }, set: { if !$0 { voice.error = "" } })) {
