@@ -24,6 +24,8 @@ struct BoardStore {
     struct SaveMetrics: Codable, Sendable {
         var checkpoints = 0, journals = 0, reusedInkArchives = 0
         var encodedBytes = 0, writtenBytes = 0, recoveryPointerBytes = 0
+        // Shared files are staged before the checkpoint and can survive a failed save.
+        var sharedPDFWrittenBytes = 0, sharedPDFVerifiedReuses = 0
         var snapshots = 0
         var mainPreparationMS = 0.0, writerQueueMS = 0.0, writerMS = 0.0, callbackQueueMS = 0.0
     }
