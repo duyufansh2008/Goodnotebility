@@ -150,25 +150,21 @@ extension CanvasController {
         first.inkHex == second.inkHex && abs(first.cgColor.alpha - second.cgColor.alpha) < 0.0001
     }
 
-    private func displayDrawing(_ source: PKDrawing, remember: Bool = true) -> PKDrawing {
-        if remember { pencilInput.originalInk.removeAll(keepingCapacity: true) }
-        guard darkPaper else { return source }
+    static func darkDisplayDrawing(_ source: PKDrawing, originals: inout [AppearanceKey: PKInk]) -> PKDrawing {
         var strokes = source.strokes
-        var keys = Set<AppearanceKey>()
-        var ambiguous = Set<AppearanceKey>()
-        for stroke in strokes {
-            let key = AppearanceKey(stroke)
-            if !keys.insert(key).inserted { ambiguous.insert(key) }
-        }
+        // Build the path identity once. A duplicate must never be recolored,
+        // even if it occurs a third time or has a different source color.
+        var slots = [AppearanceKey: Int]()
         for i in strokes.indices {
-            let stroke = strokes[i]
-            let key = AppearanceKey(stroke)
-            let color = Paper.displayInk(stroke.ink.color, dark: true)
-            // The native display can make a black stroke look identical to a
-            // real white one. Fall back to the true color for ambiguous paths.
-            guard !ambiguous.contains(key), !color.isEqual(stroke.ink.color) else { continue }
-            if remember { pencilInput.originalInk[key] = stroke.ink }
-            strokes[i].ink = PKInk(stroke.ink.inkType, color: color)
+            let key = AppearanceKey(strokes[i])
+            if slots.updateValue(i, forKey: key) != nil { slots[key] = -1 }
+        }
+        for (key, i) in slots where i >= 0 {
+            let ink = strokes[i].ink
+            let color = Paper.displayInk(ink.color, dark: true)
+            guard !color.isEqual(ink.color) else { continue }
+            originals[key] = ink
+            strokes[i].ink = PKInk(ink.inkType, color: color)
         }
         return PKDrawing(strokes: strokes)
     }
@@ -287,7 +283,8 @@ extension CanvasController {
 
     private func installNative(_ source: PKDrawing, appearanceOnly: Bool = false) {
         let wasAdapted = !originalInk.isEmpty
-        let display = displayDrawing(source)
+        pencilInput.originalInk.removeAll(keepingCapacity: true)
+        let display = darkPaper ? Self.darkDisplayDrawing(source, originals: &pencilInput.originalInk) : source
         if appearanceOnly && !wasAdapted && originalInk.isEmpty { return }
         if !appearanceOnly { pencilInput.nativeContact = nil }
         publishNative(display.transformed(using: CGAffineTransform(translationX: inkOrigin.x, y: inkOrigin.y)))
