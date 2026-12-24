@@ -51,7 +51,9 @@ extension WritingTests {
         }
         openHandout()
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
-        XCTAssertFalse(button("上一页").isEnabled)
+        XCTAssertEqual(button("reader-page-previous").label, "上一页")
+        XCTAssertEqual(button("reader-page-next").label, "下一页")
+        XCTAssertFalse(button("reader-page-previous").isEnabled)
         let left = button("reader-markup-1"), right = button("reader-markup-2")
         for (number, target) in [(1, left), (2, right)] {
             XCTAssertTrue(target.becomesHittable(within: 8))
@@ -61,9 +63,9 @@ extension WritingTests {
         }
         XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
         capture("pair")
-        tap(button("下一页"))
+        tap(button("reader-page-next"))
         XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
-        XCTAssertFalse(button("下一页").isEnabled)
+        XCTAssertFalse(button("reader-page-next").isEnabled)
         XCTAssertTrue(button("批注").hasValue("第 3 页", within: 8))
         XCTAssertFalse(left.exists)
         XCTAssertFalse(right.exists)
@@ -73,7 +75,7 @@ extension WritingTests {
         XCTAssertTrue(last.appears(within: 8))
         tap(last.buttons["取消"].firstMatch)
         XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
-        tap(button("上一页"))
+        tap(button("reader-page-previous"))
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
         tap(left)
         let first = app.navigationBars["批注第 1 页"].firstMatch
