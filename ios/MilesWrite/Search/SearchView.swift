@@ -28,6 +28,10 @@ enum SearchRecognitionCoverage: Equatable {
         }
     }
 
+    static func excludesHandwriting(_ source: BoardSearchIndex.Source, handwriting: Bool) -> Bool {
+        !handwriting && (source == .all || source == .annotation)
+    }
+
     static func notice(source: BoardSearchIndex.Source, handwriting: Bool, images: Bool,
                        imageModelReady: Bool, imageModelFailed: Bool, partialImageCache: Bool, missingIndex: Bool,
                        paused: Bool) -> Self? {
@@ -241,6 +245,7 @@ struct BoardSearch: View {
         let visibleHits = showsCurrent ? hits : []
         let hasReadError = showsCurrent && incomplete
         let searchProgress = hasQuery && key.active ? (showsCurrent ? progress : searchText("正在搜索")) : ""
+        let excludesInk = hasQuery && SearchRecognitionCoverage.excludesHandwriting(key.source, handwriting: key.recognize)
         let coverage = hasQuery ? SearchRecognitionCoverage.notice(source: key.source, handwriting: key.recognize, images: key.images,
             imageModelReady: documents.ready, imageModelFailed: documents.error != nil,
             partialImageCache: showsCurrent && partialImageCache, missingIndex: showsCurrent && pendingInk, paused: key.paused) : nil
@@ -269,6 +274,11 @@ struct BoardSearch: View {
                         }
                     }
                 }.pickerStyle(.menu).labelsHidden().buttonStyle(.borderless)
+                if excludesInk {
+                    Text(SearchRecognitionCoverage.handwritingOff.message)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("search-handwriting-scope")
+                }
                 if let coverage {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(coverage.message).font(.subheadline).foregroundStyle(.secondary)
@@ -302,9 +312,11 @@ struct BoardSearch: View {
                                            description: Text("试试搜课程名称或「机会成本」，查找笔记或讲义。"))
                 } else if showsCurrent && presentation.didFinish(key) && !hasReadError {
                     if presentation.canReportNoMatches(for: key, limitedCoverage: coverage != nil) {
-                        ContentUnavailableView.search(text: query)
-                        if !recognize && (source == .all || source == .annotation) {
+                        if excludesInk {
+                            ContentUnavailableView(searchText("当前搜索范围内没有匹配结果"), systemImage: "magnifyingglass")
                             Button("启用手写搜索") { recognize = true }
+                        } else {
+                            ContentUnavailableView.search(text: query)
                         }
                     }
                     if area != .all || source != .all {
