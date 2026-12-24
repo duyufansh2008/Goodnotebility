@@ -1,6 +1,6 @@
 # 测试体系审计（TEST）
 基线: main@2e6f564fce4ed88f3f224c7fcbb8cf37a3b333b2 · 只读静态分析 + gh 只读查询；未安装、未编译、未运行任何测试。
-统计脚本: /root/gn-audit/notes/scripts/test_stats.py（python3 -I，只读解析）
+统计脚本: test_stats.py（python3 -I，只读解析）
 
 ## 0. 关键数字（已测量，静态）
 | 项 | 数值 | 证据 |

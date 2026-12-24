@@ -33,7 +33,9 @@ flowchart TD
   IS --> PS[索引原子写]
   IS --> INST[BoardStore.install → publishCheckpoint，同一 CAS]
   INST --> CUR[写同步游标]
-  LEAVE[切本、锁屏、后台] -->|同步保存 writer.sync| WC[writeCheckpoint]
+  LEAVE[切本、离开画板] -->|同步保存 writer.sync| WC[writeCheckpoint]
+  BG[WritingDesk 非活跃：saveForInactivity] -->|beginBackgroundTask 异步 writeSnapshot| WS
+  BG -.后台令牌不可用.-> LEAVE
 ```
 
 ### 1.3 已确认的保留设计
@@ -66,7 +68,7 @@ flowchart TD
 | DATA-03 | P3 | 源码确认 | 普通（非页工具栏）单页 PDF 导入仍使用完成时的当前页（#378 的同类问题） | 页面插入位置可能不符合用户预期 |
 | DATA-04 | P3 | 理论风险 | 同步改名与正文安装不是原子的；回滚失败时标题与正文可能不一致 | 显示名与内容不一致，不丢内容 |
 | DATA-05 | P2 | 待核实 | 共享 PDF 目录没有回收路径（`Storage/BoardArchive.swift`） | 可能导致存储只增不减；是否影响删除语义，需先找到永久删除路径 |
-| DATA-06 | P2 | 源码确认（有意设计） | 切本与锁屏的同步保存在主线程等待完整检查点（与 PERF-03 同源） | 大笔记上可能卡顿；不是数据问题 |
+| DATA-06 | P2 | 源码确认（有意设计） | 切本/离开画板等需要否决权的路径仍用同步 `save()` 在主线程等待完整检查点；`WritingDesk` 非活跃阶段调用 `saveForInactivity()`，请求后台任务并异步加速 `writeSnapshot`，令牌不可用时回退同步 `save()`（与 PERF-03 同源） | 大笔记的同步离开路径可能卡顿；后台路径为异步；不是数据问题 |
 | DATA-07 | P3 | 源码确认 | 录音对象上限硬编码为 10000，与 `blockLimit` 不一致 | 当前不可见 |
 
 ### 2.2 与数据安全直接相关的其他发现
