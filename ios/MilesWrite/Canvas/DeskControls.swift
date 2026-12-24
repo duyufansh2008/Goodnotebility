@@ -344,7 +344,7 @@ extension WritingDesk {
         Button("向右旋转 15°") { board.transformLasso(angle: .pi / 12, includeLabels: includeLabels) }
     }
 
-    private func dismissPlacement(_ item: BoardBlock) {
+    func dismissPlacement(_ item: BoardBlock) {
         guard staged?.id == item.id else { return }
         if item.kind == .pdf { clearPDFImportOffer(item.id) }
         else { staged = nil }
