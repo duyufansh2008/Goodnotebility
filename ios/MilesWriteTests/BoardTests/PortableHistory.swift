@@ -87,6 +87,25 @@ extension BoardTests {
     }
 
     @MainActor
+    func testAutomaticRetentionLeavesUnrelatedBackupsInTheSameFolderAlone() throws {
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let book = library.current
+        try book.store.save(Board(zoom: 2))
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        try book.store.archiveAutosave(now: start)
+        let folder = library.historyFolder(for: book)
+        let backup = folder.appending(path: "0_auto_student.mwpk")
+        let original = try BoardStore.encode(Board(zoom: 3))
+        try original.write(to: backup, options: .withoutOverwriting)
+        for step in 1...13 {
+            try book.store.archiveAutosave(now: start.addingTimeInterval(301 * Double(step)))
+        }
+        XCTAssertEqual(try library.revisions().filter { $0.reason == "auto" }.count, 12)
+        XCTAssertEqual(try Data(contentsOf: backup), original)
+        XCTAssertEqual(try book.store.load().zoom, 2)
+    }
+
+    @MainActor
     func testHistoryPublicationRejectsAReplacedDirectoryEvenAtTheSamePath() throws {
         let fm = FileManager.default
         let library = Library(root: store.url.deletingLastPathComponent())

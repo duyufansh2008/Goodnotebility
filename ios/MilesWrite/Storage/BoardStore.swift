@@ -371,7 +371,14 @@ struct BoardStore {
         let destination = try Library.openHistoryDirectory(folder)
         defer { _ = Darwin.close(destination) }
         let old = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.contains("_auto_") && $0.pathExtension == "mwpk" }
+            .filter { item in
+                // Only files matching this writer's complete name belong to
+                // automatic retention. Never expire an unrelated backup.
+                let fields = item.deletingPathExtension().lastPathComponent.components(separatedBy: "_")
+                guard item.pathExtension == "mwpk", fields.count == 3, fields[1] == "auto",
+                      let stamp = Int64(fields[0]), stamp >= 0, String(stamp) == fields[0] else { return false }
+                return UUID(uuidString: fields[2]) != nil
+            }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
         try Library.recheckHistoryDirectory(folder, descriptor: destination)
         let time = Int64(now.timeIntervalSince1970 * 1000)
