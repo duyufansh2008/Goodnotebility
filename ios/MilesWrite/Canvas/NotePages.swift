@@ -87,17 +87,21 @@ struct NotePages: Codable, Equatable {
 
     /// Move a whole page in one undo transaction. Resolve ownership before
     /// changing any positions, so drawings cannot move twice on a swap.
-    func reordered(_ scene: Board, into updated: [Sheet]) -> Board {
+    func reordered(_ scene: Board, into updated: [Sheet]) -> Board? {
         var result = scene
-        var next = self
-        next.sheets = updated
+        var occupiedReserve = false
         let positions = Dictionary(uniqueKeysWithValues: updated.enumerated().map { ($1.id, $0) })
         func displacement(_ y: CGFloat) -> CGFloat? {
             let i = index(y)
+            // A checkpoint can capture ink before PencilKit ends contact and
+            // promotes the reserve. It has no ID that a page edit could delete.
+            if i == sheets.count {
+                occupiedReserve = true
+                return CGFloat(updated.count - i) * Self.pitch
+            }
             guard sheets.indices.contains(i), let to = positions[sheets[i].id] else { return nil }
             return CGFloat(to - i) * Self.pitch
         }
-        result.pages = next
         result.blocks = scene.blocks.compactMap { item in
             guard let dy = displacement(item.frame.midY) else { return nil }
             var copy = item
@@ -110,6 +114,12 @@ struct NotePages: Codable, Equatable {
             if dy != 0 { copy.transform = stroke.transform.concatenating(CGAffineTransform(translationX: 0, y: dy)) }
             return copy
         }
+        var next = NotePages(sheets: updated)
+        if occupiedReserve {
+            guard updated.count < Self.limit else { return nil }
+            next.sheets.append(Sheet(pattern: pattern(sheets.count)))
+        }
+        result.pages = next
         result.drawing = PKDrawing(strokes: strokes)
         return result
     }

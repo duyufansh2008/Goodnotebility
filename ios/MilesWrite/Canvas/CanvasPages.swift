@@ -2,6 +2,10 @@ import PencilKit
 import SwiftUI
 import PDFKit
 
+private struct PageEditLimit: LocalizedError {
+    var errorDescription: String? { String(localized: "页数或对象数量超过上限。", table: "Canvas") }
+}
+
 @MainActor
 final class CanvasPageGeometry {
     // A short page at a scroll end cannot always reach the centre of a tall
@@ -171,7 +175,7 @@ extension CanvasController {
     func applyPageListAction(_ action: PageListAction) -> Bool {
         guard canEditPages, !committingNotebookEdit, let before = pages else { return false }
         if case .insertAfter = action, before.sheets.count >= NotePages.limit {
-            issue = String(localized: "页数或对象数量超过上限。", table: "Canvas")
+            issue = PageEditLimit().localizedDescription
             return false
         }
         if inlineText != nil {
@@ -189,7 +193,8 @@ extension CanvasController {
         case .delete: sheets.remove(at: source)
         }
         // commitPages checks again after native ink capture and creates one undo transaction.
-        return commitPages(sheets, focus: target, additions: [], replacing: pages, explicitFocus: true)
+        do { return try commitPages(sheets, focus: target, additions: [], replacing: pages, explicitFocus: true) }
+        catch { issue = error.localizedDescription; return false }
     }
 
     func fitPages() {
@@ -280,22 +285,22 @@ extension CanvasController {
     func editPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock] = []) -> Bool {
         finishCanvasText()
         guard canEditPages, let pages else { return false }
-        return commitPages(updated, focus: index, additions: additions, replacing: pages)
+        do { return try commitPages(updated, focus: index, additions: additions, replacing: pages) }
+        catch { issue = error.localizedDescription; return false }
     }
 
+    // A stale plan can be retried. A page limit must reach the importer as
+    // an error so it doesn't ask the student to pick the same file again.
     private func commitPages(_ updated: [NotePages.Sheet], focus index: Int, additions: [BoardBlock],
-                             replacing pages: NotePages, explicitFocus: Bool = false) -> Bool {
+                             replacing pages: NotePages, explicitFocus: Bool = false) throws -> Bool {
         guard !updated.isEmpty, updated.count <= NotePages.limit, blocks.count + additions.count <= 10_000,
-              Set(updated.map(\.id)).count == updated.count else {
-            issue = String(localized: "页数或对象数量超过上限。", table: "Canvas")
-            return false
-        }
+              Set(updated.map(\.id)).count == updated.count else { throw PageEditLimit() }
         captureNativeChanges()
         // Native capture can materialize an additional sheet after the plan
         // was made. The caller must retry instead of overwriting live work.
         guard pages == self.pages, canEditPages, !hasUnreportedInk else { return false }
         let before = scene
-        var next = pages.reordered(before, into: updated)
+        guard var next = pages.reordered(before, into: updated) else { throw PageEditLimit() }
         next.blocks.append(contentsOf: additions)
         next.center.y = pages.frame(index).minY + (canvas.bounds.height / 2 - 72) / canvas.zoomScale
         installPages(next, replacing: before)
@@ -321,7 +326,7 @@ extension CanvasController {
         if sheets.count == 1, blocks.isEmpty, drawing.strokes.isEmpty { sheets.removeAll() }
         let position = min(previousIndex + 1, sheets.count)
         guard sheets.count + files.count <= NotePages.limit, blocks.count + files.count <= 10_000 else {
-            throw DocumentError.large
+            throw PageEditLimit()
         }
         sheets.insert(contentsOf: files.map { _ in NotePages.Sheet() }, at: position)
         var placed = files
@@ -329,7 +334,7 @@ extension CanvasController {
             let box = pages.frame(position + i)
             placed[i].center(at: CGPoint(x: box.midX, y: box.midY))
         }
-        guard commitPages(sheets, focus: position, additions: placed, replacing: pages) else { return false }
+        guard try commitPages(sheets, focus: position, additions: placed, replacing: pages) else { return false }
         instrument = .pen
         return true
     }
