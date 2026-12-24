@@ -1,4 +1,7 @@
-"""Noncompiling model/source contracts for opening a moving complete revision."""
+"""Reference model and static contracts. Only the Swift tests exercise the editor.
+
+See ios/PAGED-OPENING.md for the corresponding BoardTests and their limits.
+"""
 from pathlib import Path
 import re
 import unittest
@@ -30,7 +33,7 @@ def open_trace(attempts, retries=EXTRA_READS):
     raise AssertionError("fixture did not reach a terminal state")
 
 
-class OpeningRetry(unittest.TestCase):
+class OpeningRetryReferenceModel(unittest.TestCase):
     def test_revision_moves_then_stable(self):
         self.assertEqual(open_trace([("ok", "moved", True), ("ok", "stable", True)]), ("install", 2))
 
@@ -51,6 +54,8 @@ class OpeningRetry(unittest.TestCase):
         for terminal in (("ok", "stable", False), ("cancelled", "stable", True)):
             self.assertEqual(open_trace([("ok", "moved", True), terminal]), ("discard", 2))
 
+
+class OpeningRetrySourceContract(unittest.TestCase):
     def test_actual_source_guards_and_handlers_match_contract(self):
         budget = STORE.split("struct CompleteReadBudget", 1)[1].split("static func stableSnapshot", 1)[0]
         self.assertIn("guard error is BoardStore.SaveConflict, retries > 0", budget)

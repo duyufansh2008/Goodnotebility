@@ -9,6 +9,7 @@ import pr_scope
 
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
+SHARED_REQUEST = "【共享模拟器】"
 
 
 def jobs(name):
@@ -17,7 +18,7 @@ def jobs(name):
     return dict(zip(parts[1::2], parts[2::2]))
 
 
-class LightRouting(unittest.TestCase):
+class LightRoutingSourceContract(unittest.TestCase):
     def test_mac_entry_jobs_pin_repository_and_owner_before_assignment(self):
         for path in WORKFLOWS.glob("*.yml"):
             for name, job in jobs(path.stem).items():
@@ -131,8 +132,7 @@ class LightRouting(unittest.TestCase):
 
     def test_shared_full_request_only_changes_simulator_distribution(self):
         tasks = jobs("ios")
-        marker = "【共享模拟器】"
-        lines = [line.strip() for job in tasks.values() for line in job.splitlines() if marker in line]
+        lines = [line.strip() for job in tasks.values() for line in job.splitlines() if SHARED_REQUEST in line]
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith("split: "))
         self.assertIn("steps.batch.outputs.mode == 'full' && vars.MILES_SIM_POOL == 'true' && "
@@ -143,14 +143,6 @@ class LightRouting(unittest.TestCase):
         self.assertIn("needs.plan.outputs.mode != 'full' && 'changed'", tasks["simulator"])
         self.assertIn("MILES_UI_SPLIT: ${{ needs.plan.outputs.split }}", tasks["simulator"])
         self.assertIn("runs-on: [self-hosted, macOS, ARM64, miles-ci]", tasks["verify-device"])
-        pr = dict(title=marker, head=dict(ref="topic"), base=dict(ref="main"), labels=[], draft=False)
-        diff = [("M", "ios/MilesWrite/App/HomeView.swift")]
-        self.assertEqual(batch_rules.route(pr, diff, True), "batch")
-        self.assertEqual(batch_rules.route(pr, [("M", "ios/MilesWrite/Storage/Library.swift")], True), "full")
-        pr["title"] += "【单独验证】"
-        self.assertEqual(batch_rules.route(pr, diff, True), "full")
-        pr["draft"] = True
-        self.assertEqual(batch_rules.route(pr, diff, True), "draft")
 
     def test_web_build_uses_route_and_same_revision(self):
         tasks = jobs("checks")
@@ -184,6 +176,20 @@ class LightRouting(unittest.TestCase):
         self.assertIn('labels="miles-light-$slot"', script)
         self.assertIn('if [[ "$RUNNER_SETUP" == install ]]; then labels="miles-light,$labels"; fi', script)
         self.assertNotIn("miles-ci", install)
+
+
+class LightRoutingBehavior(unittest.TestCase):
+    def test_shared_full_request_preserves_batch_and_full_routing(self):
+        pr = dict(title=SHARED_REQUEST, head=dict(ref="topic"), base=dict(ref="main"), labels=[], draft=False)
+        diff = [("M", "ios/MilesWrite/App/HomeView.swift")]
+        self.assertEqual(batch_rules.route(pr, diff, True), "batch")
+        self.assertEqual(batch_rules.route(pr, [("M", "ios/MilesWrite/Storage/Library.swift")], True), "full")
+        pr["title"] += "【单独验证】"
+        self.assertEqual(batch_rules.route(pr, diff, True), "full")
+        pr["draft"] = True
+        self.assertEqual(batch_rules.route(pr, diff, True), "draft")
+
+    def test_registration_is_maintenance_unless_packaging_also_changes(self):
         changes = [("M", str(path.relative_to(WORKFLOWS.parents[1]))) for path in WORKFLOWS.glob("*.yml")
                    if path.stem in {"ios", "ios-recheck", "ios-split-pilot", "checks", "pr-description", "light-runners"}]
         changes += [("A", "tools/ci/install-light-runners.sh"), ("M", ".github/actionlint.yaml")]
