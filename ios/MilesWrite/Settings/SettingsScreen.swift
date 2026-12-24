@@ -356,21 +356,24 @@ private struct NativeSettings: View {
 
     @ViewBuilder private var writingSettings: some View {
         card("书写与移动") {
+            toggle("单指书写", $fingerDrawing).accessibilityIdentifier("finger-input")
+            toggle("停笔整形", $shapes)
+        }
+        card("Apple Pencil") {
             selection("双击笔身", pencilTap.rawValue) {
                 ForEach(PencilChoice.allCases, id: \.self) { item in
-                    Button(settingText(item.rawValue)) { pencilTap = item }
+                    choice(item.rawValue, active: pencilTap == item) { pencilTap = item }
+                }
+            }
+            selection("挤压笔身", pencilSqueeze.rawValue) {
+                ForEach(PencilChoice.allCases, id: \.self) { item in
+                    choice(item.rawValue, active: pencilSqueeze == item) { pencilSqueeze = item }
                 }
             }
             if #available(iOS 17.5, *), UIDevice.current.userInterfaceIdiom == .pad {
                 toggle("Apple Pencil 操作触觉反馈", $pencilFeedback)
             }
-            selection("挤压笔身", pencilSqueeze.rawValue) {
-                ForEach(PencilChoice.allCases, id: \.self) { item in
-                    Button(settingText(item.rawValue)) { pencilSqueeze = item }
-                }
-            }
-            toggle("单指书写", $fingerDrawing).accessibilityIdentifier("finger-input")
-            toggle("停笔整形", $shapes)
+            note("选择「跟随系统」时使用系统设置。可用手势取决于 Apple Pencil 和 iPad 型号。")
         }
         card("专注模式") {
             toggle("提示进入专注模式", $focusMode).accessibilityIdentifier("settings-focus")
@@ -386,14 +389,7 @@ private struct NativeSettings: View {
         card("最新更新") {
             row("查看最近更新和功能变化。", action: "查看更新日志", id: "settings-journal") { journal = true }
         }
-    }
-
-    @ViewBuilder private var performanceSettings: some View {
-        card("性能") {
-            toggle("省电模式", $lowPower)
-            Divider()
-            toggle("悬停笔尖", $hover).disabled(lowPower)
-            note("双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。")
+        card("开发者选项") {
             // Sampling keeps its own saved state. A collapsed group must never
             // hide how to stop an active measurement.
             if meter && !performanceExpanded {
@@ -404,6 +400,27 @@ private struct NativeSettings: View {
                 toggle("显示性能诊断", $showDiagnostics)
                     .accessibilityIdentifier("performance-toggle")
                 performanceDetails
+            }
+        }
+    }
+
+    @ViewBuilder private var performanceSettings: some View {
+        card("性能") {
+            toggle("省电模式", $lowPower)
+            Divider()
+            // Reflect the effective state without overwriting the student's
+            // hover preference or syncing a temporary change to other devices.
+            toggle("悬停笔尖", Binding(
+                get: { hover && !lowPower },
+                set: { if !lowPower { hover = $0 } }
+            )).disabled(lowPower)
+            if lowPower {
+                note("省电模式已暂停笔尖悬停。关闭省电模式后，悬停会恢复原来的设置。")
+            }
+            // Sampling keeps its own saved state. Keep how to stop an active
+            // measurement visible even though diagnostics live on About.
+            if meter {
+                action("停止采样") { meter = false; board.meter.enabled = false }
             }
         }
         card("设备日志") {

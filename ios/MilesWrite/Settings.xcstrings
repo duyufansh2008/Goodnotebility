@@ -1701,6 +1701,23 @@
         }
       }
     },
+    "开发者选项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Developer options"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開發者選項"
+          }
+        }
+      }
+    },
     "手写识别": {
       "extractionState": "manual",
       "localizations": {
@@ -3095,19 +3112,53 @@
         }
       }
     },
-    "双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。": {
+    "Apple Pencil": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Double-tap and squeeze follow your system settings. Available actions depend on your Apple Pencil and iPad models."
+            "value": "Apple Pencil"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "點兩下和擠壓會依系統偏好設定執行，具體功能取決於 Apple Pencil 和 iPad 機型。"
+            "value": "Apple Pencil"
+          }
+        }
+      }
+    },
+    "选择「跟随系统」时使用系统设置。可用手势取决于 Apple Pencil 和 iPad 型号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose “System” to use your system settings. Available gestures depend on your Apple Pencil and iPad models."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇「跟隨系統」時使用系統設定。可用的手勢取決於 Apple Pencil 和 iPad 機型。"
+          }
+        }
+      }
+    },
+    "省电模式已暂停笔尖悬停。关闭省电模式后，悬停会恢复原来的设置。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low Power Mode pauses Apple Pencil hover. Turn it off to restore your previous hover setting."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "省電模式已暫停筆尖懸停。關閉省電模式後，懸停會回復原來的設定。"
           }
         }
       }
