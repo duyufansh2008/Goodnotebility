@@ -84,7 +84,7 @@ struct DocumentReader: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if block.supportsMarkup && count > 0 && !showOriginal {
-                        markupActions
+                        if !showsSpreadActions { currentPageMarkup }
                         Menu {
                             if block.kind == .pdf, let reference {
                                 Button("在参考窗口打开", systemImage: "rectangle.on.rectangle") {
@@ -196,34 +196,28 @@ struct DocumentReader: View {
         }
     }
 
-    @ViewBuilder private var markupActions: some View {
-        let spread = visiblePages
-        if block.kind == .pdf, spread.count == 2, widthClass == .regular, !typeSize.isAccessibilitySize {
-            // The slider can select either page of the same spread. Offer both targets
-            // in reading order without asking which page is currently selected.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    ForEach(spread, id: \.self) { index in
-                        Button { beginMarkup(at: index) } label: {
-                            Label("第 \(index + 1) 页", systemImage: "pencil.tip.crop.circle")
-                                .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium)).monospacedDigit()
-                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        }
-                        .accessibilityLabel(Text("批注第 \(index + 1) 页"))
-                        .accessibilityIdentifier("reader-markup-\(index + 1)")
-                        .help(Text("批注第 \(index + 1) 页"))
-                    }
+    private var showsSpreadActions: Bool {
+        block.kind == .pdf && visiblePages.count == 2 && widthClass == .regular && !typeSize.isAccessibilitySize
+    }
+
+    private var spreadActions: some View {
+        HStack(spacing: 12) {
+            ForEach(visiblePages, id: \.self) { index in
+                Button { beginMarkup(at: index) } label: {
+                    Label("第 \(index + 1) 页", systemImage: "pencil.tip.crop.circle")
+                        .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium)).monospacedDigit()
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
-                .fixedSize(horizontal: true, vertical: false)
-                currentPageMarkup
+                .accessibilityLabel(Text("批注第 \(index + 1) 页"))
+                .accessibilityIdentifier("reader-markup-\(index + 1)")
+                .help(Text("批注第 \(index + 1) 页"))
             }
-        } else {
-            currentPageMarkup
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var currentPageMarkup: some View {
-        Button { beginMarkup(at: block.page) } label: { Label("批注", systemImage: "pencil.tip.crop.circle") }
+        Button { beginMarkup(at: block.page) } label: { railLabel("批注", "pencil.tip.crop.circle") }
             .accessibilityValue(Text("第 \(block.page + 1) 页"))
             .help(Text("批注第 \(block.page + 1) 页"))
     }
@@ -238,13 +232,28 @@ struct DocumentReader: View {
         markupPage = block
     }
 
+    @ViewBuilder private var inlinePageControls: some View {
+        navigationButtons
+        previous
+        pagePosition
+        next
+    }
+
     private var rail: some View {
         ViewThatFits(in: .horizontal) {
+            // The navigation bar compresses paired buttons to 36 pt. Fit the
+            // entire row together so markup never displaces the page controls.
+            if showsSpreadActions {
+                HStack(spacing: 6) {
+                    inlinePageControls
+                    Divider().frame(height: 24)
+                    spreadActions
+                }
+                .frame(minHeight: 54)
+            }
             HStack(spacing: 6) {
-                navigationButtons
-                previous
-                pagePosition
-                next
+                inlinePageControls
+                if showsSpreadActions { currentPageMarkup }
             }
             .frame(minHeight: 54)
             VStack(spacing: 2) {
@@ -254,13 +263,14 @@ struct DocumentReader: View {
                     Spacer(minLength: 0)
                     previous
                     next
+                    if showsSpreadActions { currentPageMarkup }
                 }
             }
             .padding(.vertical, 6)
         }
         .labelStyle(.iconOnly)
         .padding(.horizontal, 12)
-        .frame(maxWidth: 640)
+        .frame(maxWidth: showsSpreadActions ? 820 : 640)
         .modifier(ReaderGlass())
         .padding(.horizontal, 12)
         .padding(.vertical)

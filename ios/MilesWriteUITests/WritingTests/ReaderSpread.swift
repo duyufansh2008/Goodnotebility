@@ -136,7 +136,9 @@ extension WritingTests {
             XCTAssertGreaterThanOrEqual(target.frame.height, 44)
             XCTAssertGreaterThanOrEqual(target.frame.width, 44)
         }
+        XCTAssertLessThanOrEqual(button("reader-page-next").frame.maxX, left.frame.minX)
         XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
+        XCTAssertLessThanOrEqual(right.frame.maxX, app.windows.firstMatch.frame.maxX)
         capture("pair")
         tap(button("reader-page-next"))
         XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
