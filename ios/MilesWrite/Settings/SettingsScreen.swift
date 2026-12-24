@@ -5,7 +5,14 @@ func settingText(_ key: String) -> String {
 }
 
 extension WritingDesk {
-    var webSettings: some View { settings(startingAt: accountSettings ? .account : .paper) }
+    var webSettings: some View {
+        settings(startingAt: accountSettings ? .account : .paper)
+            .onAppear {
+                // NativeSettings now owns the selected page. Opening this same
+                // notebook from the shelf keeps its WritingDesk alive.
+                if accountSettings { accountSettings = false }
+            }
+    }
 
     private func settings(startingAt page: PreferencePage) -> some View {
         NativeSettings(board: board, account: account, library: library, section: page,

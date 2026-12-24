@@ -85,6 +85,33 @@ extension SettingsNavigationTests {
         XCTAssertTrue(home.hasValue(book.uuidString, within: 10))
         XCTAssertTrue(app.buttons["tool-pencil"].firstMatch.becomesHittable(within: 8))
         XCTAssertTrue(app.scrollViews["writing-surface"].firstMatch.hasValue("0", within: 8))
+
+        // The account shortcut and paper menu share one settings cover. Opening
+        // a different notebook would replace the desk and hide a stale route.
+        tap("go-home")
+        let card = app.buttons["library-board-" + book.uuidString].firstMatch
+        XCTAssertTrue(card.becomesHittable(within: 10))
+        XCTAssertTrue(card.isSelected)
+        tap("library-account")
+        let account = app.scrollViews["settings-content-person"].firstMatch
+        XCTAssertTrue(account.becomesHittable(within: 8))
+        XCTAssertTrue(app.buttons["settings-page-person"].firstMatch.isSelected)
+        tap("settings-close")
+        XCTAssertTrue(card.becomesHittable(within: 10))
+        XCTAssertTrue(card.isSelected)
+        card.tap()
+        XCTAssertTrue(home.hasValue(book.uuidString, within: 10))
+        tap("tool-file")
+        tap("页面操作")
+        tap("本页纸张")
+        tap("纸张设置")
+        let paper = app.scrollViews["settings-content-circle.lefthalf.filled"].firstMatch
+        XCTAssertTrue(paper.buttons["画板纹理"].firstMatch.becomesHittable(within: 8))
+        XCTAssertTrue(app.buttons["settings-page-circle.lefthalf.filled"].firstMatch.isSelected)
+        XCTAssertFalse(account.exists)
+        tap("settings-close")
+        XCTAssertTrue(home.hasValue(book.uuidString, within: 10))
+        XCTAssertTrue(app.scrollViews["writing-surface"].firstMatch.hasValue("0", within: 8))
     }
 
     @MainActor
