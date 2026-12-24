@@ -161,7 +161,7 @@ struct NotePageJump {
 }
 
 /// Keep Return scoped to the first responder. The system keyboard uses the
-/// delegate, while a keyboard command can bypass SwiftUI's submit action.
+/// delegate. Physical Return and keypad Enter arrive as key presses.
 private struct PageNumberField: UIViewRepresentable {
     @Binding var text: String
     let refocus: Bool
@@ -170,20 +170,20 @@ private struct PageNumberField: UIViewRepresentable {
 
     final class Field: UITextField, UITextFieldDelegate {
         var entry: PageNumberField?
-        override var keyCommands: [UIKeyCommand]? {
-            guard isFirstResponder, markedTextRange == nil, hasText else { return super.keyCommands }
-            let go = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(goToPage))
-            go.wantsPriorityOverSystemBehavior = true
-            return [go] + (super.keyCommands ?? [])
-        }
-
-        @objc func goToPage() {
-            guard isFirstResponder, markedTextRange == nil, hasText else { return }
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            // Leave composition, multi-key chords and modified shortcuts to UIKit.
+            guard isFirstResponder, hasText, markedTextRange == nil,
+                  presses.count == 1, let key = presses.first?.key,
+                  key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter,
+                  key.modifierFlags.intersection([.command, .control, .alternate, .shift]).isEmpty else {
+                super.pressesBegan(presses, with: event)
+                return
+            }
             entry?.submit()
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-            goToPage()
+            if isFirstResponder, markedTextRange == nil, hasText { entry?.submit() }
             return false
         }
 
