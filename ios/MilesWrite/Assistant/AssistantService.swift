@@ -546,7 +546,6 @@ enum Tutor {
     static func stream(account: CloudAccount, route: TutorRoute, body: TutorJSON,
                        webDispatch: TutorWeb.DispatchCheck? = nil,
                        update: @MainActor (String) -> Void) async throws -> TutorStream {
-        try webDispatch?()
         // The prompt may outlive the editor. Check the source before persisting
         // any new grant as well as before and after transport.
         let validate = try await route.approve(body, naming: false, account: account, currentSource: webDispatch)

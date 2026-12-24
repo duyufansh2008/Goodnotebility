@@ -279,10 +279,36 @@ struct TutorCatalog {
         return photos.label(index + 1, name: name, english: Tutor.language == "en")
     }
 
-    func isCurrent(_ current: [BoardBlock]) -> Bool {
-        var map = [String: BoardBlock]()
-        for item in current { map[item.id] = item }
-        return items.allSatisfy { map[$0.id] == $0 }
+    /// The adaptive catalog ranks the original blocks and may read them over
+    /// several rounds. New, unrelated blocks never join this request.
+    @MainActor final class Source {
+        private let editor: CanvasController
+        let items: [BoardBlock]
+        private var verifiedRevision: UInt64?
+        var unchanged: Bool { items.isEmpty || editor.blockRevision == verifiedRevision }
+
+        init?(_ editor: CanvasController?, plan: TutorSendPlan) {
+            guard plan.fields.contains(.board), let editor else { return nil }
+            self.editor = editor
+            items = editor.allBlocks
+        }
+
+        func check() throws {
+            guard !unchanged else { return }
+            let current = editor.allBlocks
+            var slots = [String: Int]()
+            for index in current.indices {
+                guard slots.updateValue(index, forKey: current[index].id) == nil else {
+                    throw TutorError("资料已改变，请重新提问")
+                }
+            }
+            for item in items {
+                guard let index = slots[item.id], current[index] == item else {
+                    throw TutorError("资料已改变，请重新提问")
+                }
+            }
+            verifiedRevision = editor.blockRevision
+        }
     }
 
     func check(current: [BoardBlock]) throws {

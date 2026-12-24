@@ -158,8 +158,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var zoomPercent = 100
     var canUndo: Bool { inkControls.canUndo }
     var canRedo: Bool { inkControls.canRedo }
+    // Includes in-place replacements and document page changes. Unlike the
+    // autosave revision this stays stable through unrelated ink and tool edits.
+    private(set) var blockRevision: UInt64 = 0
     @Published private(set) var blocks = [BoardBlock]() {
-        didSet { movingSlot = nil } // Covers removal, reorder, restore and in-place replacements.
+        didSet { movingSlot = nil; blockRevision &+= 1 }
     }
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
     @Published private(set) var typingOnCanvas = false
