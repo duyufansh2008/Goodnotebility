@@ -358,23 +358,6 @@
         }
       }
     },
-    "导入本机文件": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import Local File"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "匯入本機檔案"
-          }
-        }
-      }
-    },
     "导出 PDF": {
       "extractionState": "manual",
       "localizations": {
@@ -422,23 +405,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "匯出附有註記的 PDF"
-          }
-        }
-      }
-    },
-    "导出整个画布": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export Entire Board"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "匯出整個畫布"
           }
         }
       }

@@ -1446,23 +1446,6 @@
         }
       }
     },
-    "点「保存可编辑备份」并保存到「文件」，或在更多操作选择备份文件夹。以后点「从备份恢复为副本」，原笔记不会被覆盖。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap Save Editable Backup and save it to Files, or choose a backup folder under More Actions. To keep editing later, restore the backup as a copy; your original stays unchanged."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點「儲存可編輯備份」並儲存到「檔案」，或在更多操作選擇備份資料夾。之後點「從備份還原為副本」，原筆記不會被覆寫。"
-          }
-        }
-      }
-    },
     "用套索圈住手写题目，点「收进题目本」。可以留在原页继续写，或点「查看」打开刚收录的题。": {
       "extractionState": "manual",
       "localizations": {
@@ -1476,23 +1459,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "用套索圈住手寫題目，點「收進題目本」。可以留在原頁繼續寫，或點「查看」開啟剛收錄的題目。"
-          }
-        }
-      }
-    },
-    "在笔记的文件面板选「导入本机文件」。多页 PDF 可按页写进笔记，也可保留整份讲义，方便从阅读器分享原件。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose Import Local File in the notebook’s file menu. Insert a multipage PDF by page to write on it, or keep the complete handout to share the original from the reader."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在筆記的檔案選單選「匯入本機檔案」。多頁 PDF 可按頁插入再書寫，也可保留整份講義，方便從閱讀器分享原件。"
           }
         }
       }
@@ -6053,23 +6019,6 @@
         }
       }
     },
-    "打开画板的文件面板，点「导入本机文件」，选一份 PDF。把重点直接画在讲义旁，不用另抄一遍。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "From the board’s file panel, tap Import Local File and choose a PDF. Mark the important parts right on the handout without copying them out."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打開畫板的檔案面板，點「匯入本機檔案」，選一份 PDF。直接在講義旁畫重點，不用再抄一遍。"
-          }
-        }
-      }
-    },
     "用套索圈住手写的题目，打开「缩放与旋转」菜单，选「加入题目本」并保存。下次从首页的「题目本」就能找到它。": {
       "extractionState": "manual",
       "localizations": {
@@ -6100,23 +6049,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "點首頁的放大鏡，輸入筆記裡打過的一個詞。點搜尋結果，就能回到那個位置。"
-          }
-        }
-      }
-    },
-    "在文件面板点「导出整个画布」，把 .mwpk 文件存到「文件」。以后点「导入本机文件」，就能把它作为新画板打开，继续编辑。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In the file panel, choose Export Entire Board and save the .mwpk file to Files. Later, use Import Local File to open it as a new board and keep editing."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在檔案面板點「匯出整個畫布」，把 .mwpk 檔案存到「檔案」。之後點「匯入本機檔案」，就能以新畫板開啟，繼續編輯。"
           }
         }
       }
@@ -6372,6 +6304,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "列表讀取時間"
+          }
+        }
+      }
+    },
+    "在笔记的文件面板点「导入文件（可拖入 PDF 或图片）」，选一份 PDF。多页 PDF 可按页写进笔记，也可在导入选项里选「保留整份作一份讲义」，方便从阅读器分享原件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the notebook’s file panel, tap Import a File (or Drop a PDF or Image) and choose a PDF. Insert a multipage PDF by page to write on it, or choose Keep as One Complete Handout in the import options to share the original from a reader."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在筆記的檔案面板點「匯入檔案（可拖入 PDF 或圖片）」，選一份 PDF。多頁 PDF 可按頁寫進筆記，也可在匯入選項裡選「保留整份作為一份講義」，方便從閱讀器分享原件。"
+          }
+        }
+      }
+    },
+    "点「保存可编辑备份」并保存到「文件」，或在「更多操作」选「备份到文件夹（含 iCloud Drive）」。以后点「从备份恢复为副本」，原笔记不会被覆盖。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap Save Editable Backup and save it to Files, or choose Back up to a folder (including iCloud Drive) under More Actions. Later, tap Restore a backup as a copy; your original stays unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點「儲存可編輯備份」並儲存到「檔案」，或在「更多操作」選「備份到資料夾（含 iCloud Drive）」。之後點「從備份還原為副本」，原筆記不會被覆寫。"
           }
         }
       }
