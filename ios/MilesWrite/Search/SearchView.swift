@@ -195,6 +195,17 @@ struct BoardSearch: View {
     @State private var opening: UUID?
     @State private var revision = 0
 
+    #if DEBUG && targetEnvironment(simulator)
+    // Instance-local observations for the hosted search window. No query or note text.
+    struct ForegroundProbe {
+        let index: BoardSearchIndex
+        let started: @MainActor (Int) -> Void
+        let received: @MainActor (UUID, Int, [UUID], Bool) -> Void
+        let displayed: @MainActor (BoardSearchScope, Int, [UUID], [UUID], Bool, SearchRecognitionCoverage?) -> Void
+    }
+    var foregroundProbe: ForegroundProbe?
+    #endif
+
     struct Request: Equatable {
         let directory: URL?
         let text: String
@@ -340,6 +351,12 @@ struct BoardSearch: View {
             }
             .onChange(of: ScrollResults(ids: hits.map(\.id), finished: presentation.didFinish(key))) { _, result in
                 restoreScroll(for: key, finished: result.finished, using: scroll)
+                #if DEBUG && targetEnvironment(simulator)
+                if result.finished {
+                    foregroundProbe?.displayed(key.area, key.revision, visibleHits.map(\.id), visibleHits.map(\.book.id),
+                                               searchProgress.isEmpty && !hasReadError, coverage)
+                }
+                #endif
             }
             .onChange(of: choices) { _, available in
                 if case .category(let name) = area, !available.contains(name) {
@@ -385,6 +402,11 @@ struct BoardSearch: View {
                    let updated = request.indexRevision(after: id, books: books, scopeBook: scopeBook) {
                     revision = updated
                 }
+                #if DEBUG && targetEnvironment(simulator)
+                if let foregroundProbe, let id = notice.object as? UUID {
+                    foregroundProbe.received(id, revision, hits.map(\.id), presentation.didFinish(request) && progress.isEmpty)
+                }
+                #endif
             }
             .task(id: request) { await run(request) }
             .task(id: missingInk, priority: .utility) {
@@ -495,7 +517,12 @@ struct BoardSearch: View {
         // An explicit handwriting/image search must not schedule the other source's index.
         let includeRecognition = SearchRecognitionCoverage.includesRecognition(key.source, handwriting: key.recognize, images: key.images)
         let modes = includeRecognition ? [false, true] : [false]
+        #if DEBUG && targetEnvironment(simulator)
+        foregroundProbe?.started(key.revision)
+        let worker = foregroundProbe?.index ?? BoardSearchIndex.shared
+        #else
         let worker = BoardSearchIndex.shared
+        #endif
         var direct = [SearchHit](), recognized = [SearchHit]()
         var missing = [Notebook]()
         func publish(_ rows: [SearchHit], ink: Bool) {

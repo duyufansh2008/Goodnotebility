@@ -284,6 +284,18 @@ actor BoardSearchIndex {
         scope(book) + ":" + book.id.uuidString + (ink ? ":ink" : ":text")
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    // Exercise cache lookups without starting any recognizer or touching the shared index.
+    func seedForegroundRecognition(_ book: Notebook, rows: [Entry], fixture: UUID) throws {
+        precondition(self !== Self.shared)
+        let folder = URL.temporaryDirectory.appending(path: fixture.uuidString).appending(path: "Index")
+        let cache = try SearchStore(folder: folder)
+        try cache.commit(key(book, ink: true), revision: revision(book, ink: true), center: .zero,
+                         keep: [], changes: ["synthetic": rows])
+        index = cache
+    }
+    #endif
+
     func prune(_ books: [Notebook], includeInk: Bool) throws {
         guard let first = books.first else { return }
         let active = books.filter { !$0.archived && $0.directory == first.directory }
