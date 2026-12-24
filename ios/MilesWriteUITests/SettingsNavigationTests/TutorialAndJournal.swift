@@ -6,6 +6,10 @@ extension SettingsNavigationTests {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        // Isolate the empty notebook and the notebook-name menu from other tests.
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.appears(within: 15))
@@ -25,6 +29,13 @@ extension SettingsNavigationTests {
         XCTAssertTrue(button("photo-import").isHittable)
         XCTAssertTrue(button("file-export-board").isHittable)
         capture("File panel")
+        if ProcessInfo.processInfo.environment["MW_CAPTURE_FILES"] == "1" {
+            let shot = XCTAttachment(data: app.windows.firstMatch.screenshot().pngRepresentation,
+                                    uniformTypeIdentifier: "public.png")
+            shot.name = "SyntheticFiles-panel"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
         button("tool-file").tap()
         button("tool-settings").tap()
         let close = button("settings-close")
