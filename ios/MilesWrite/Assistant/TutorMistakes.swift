@@ -777,6 +777,9 @@ struct TutorCardReview: View {
                       confirmedDraft?.isEmpty == false, confirmedDraft?.answer == attempt, draftDelay == nil {
                 Text("草稿已保存在本机。", tableName: "Questions").font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("question-review-draft-saved")
+                    #if DEBUG && targetEnvironment(simulator)
+                    .accessibilityValue(Text(verbatim: confirmedDraft?.ink == nil ? "no-ink" : "has-ink"))
+                    #endif
             }
         }
     }
@@ -840,7 +843,7 @@ struct TutorCardReview: View {
 
     private func draftEdited() {
         guard draftLoaded, mayUseDraft, draftTicket != nil, !leavingDraft, !requestingGrade else { return }
-        if clearedInk != nil, !scratch.drawing.strokes.isEmpty { clearedInk = nil }
+        if clearedInk != nil, input.canFinishInk, !scratch.drawing.strokes.isEmpty { clearedInk = nil }
         if input.canCheckpoint { inputStillFinishing = false }
         draftDelay?.cancel()
         draftDelay = Task {
