@@ -126,7 +126,7 @@
 
 | 编号 | 严重度 | 证据状态 | 摘要 | 主要位置 | 详细 |
 |---|---|---|---|---|---|
-| CI-01 | P1 | 源码与测试断言确认；未复现漏测 | 快速通道需按文件收窄：部分原生测试驱动与 CI 判定脚本（`ios/ci/test.sh`、`parallel_gate.py`、`pr_tests.py`、`cached_xcodebuild.py`、`native_slot.py`、`recheck*.py`、`.github/workflows/ios.yml` 等 `ios-*.yml`、`tools/ci/auto_batch.py`、`pr_scope.py` 等）被判为 `maintenance_only`，只跑 Python 单测，不跑 XCTest，且可被自动合并。`ios/ci/package.sh` 被明确排除（`test_pr_scope.py:126-133`）；`test_shards.py`、`test_main_simulator.py`、`offline_gate.py`、`ui_split.py`、`full-test-evidence.py`、`main-test-proof.sh` 也不在快速通道内 | `tools/ci/pr_scope.py`，`tools/ci/test_pr_scope.py:118-133` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-01 | P1 | 已修正，未复现实际漏测 | 驱动、维护工具、设备输入和非维护原生脚本有不同检查路径。保留维护路径，单跑八项冒烟无法覆盖自适应或选测逻辑。#440 加固设备输入，#470 补默认方案与真实目标检查 | `tools/ci/pr_scope.py`、`ios/ci/test_pr_tests.py` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-02 | — | **已撤回**（编号保留） | 批次判定已通过 `test.sh` 调用 `offline_gate.py`/`parallel_gate.py` 校验精确期望集合与计数；`pr_tests.py --verify` 校验变更套件/方法；`auto_batch.py` 运行 `test.sh full` 并检查 `full-test-evidence`。`record-batch` 警告只影响回执生成，主线无有效回执时独立重跑全量。未确认新缺口，不建议重新实现已有保护 | `ios/ci/test.sh`，`ios/ci/offline_gate.py`，`ios/ci/parallel_gate.py`，`ios/ci/pr_tests.py`，`tools/ci/auto_batch.py` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-03 | P1 | **实测**（口径：「Goodnotebility iOS / simulator」，n=158，2026-12-19 后，已用原脚本复现）；根因为待核对假设 | 主工作流模拟器排队 P50 5 秒、P90 86 分钟、P95 117 分钟；执行 P50 14.2 分钟。全部自托管模拟器作业合并口径排队 P90 约 20 分钟（n=426）。所有标签共享同一台 Apple Silicon Mac，`miles-ci` 约 13% 占用不能单独证明整机容量；排队数据不能单独证明根因，需 T4-8 准入日志核对 | `evidence/ci.md` §2.2，`docs/macos-runner.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-04 | P2（由 P1 下调） | 实测（58 份失败日志） | 失败日志中 31 份为功能断言，14 份为界面准备问题，其余待分类 | `evidence/ci.md` §失败分类 | [08](08-CI-CD-AND-RUNNERS.md) |
