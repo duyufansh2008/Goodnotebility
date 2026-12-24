@@ -1,6 +1,42 @@
 import PencilKit
 
 enum QuestionLayout {
+    /// Retain just the removed face's geometry, never the note, answers or ink.
+    /// Use all committed blocks, including cards hidden by the current filter.
+    struct Placement {
+        private let faceID: String
+        private let frame: CGRect
+        private let rotation: CGFloat
+        private let depth: Int
+        private let overlaps: Set<String>
+
+        init?(cardID: UUID, blocks: [BoardBlock]) {
+            let id = "q-" + cardID.uuidString
+            guard let index = blocks.firstIndex(where: { $0.id == id }) else { return nil }
+            let face = blocks[index]
+            guard face.kind == .text, face.valid else { return nil }
+            faceID = id
+            frame = face.frame
+            rotation = face.rotation
+            depth = index
+            let bounds = face.canvasBounds
+            overlaps = Set(blocks.lazy.filter { $0.id != id && $0.canvasBounds.intersects(bounds) }.map(\.id))
+        }
+
+        func restore(into blocks: inout [BoardBlock], from additions: inout [TutorMistake]) {
+            guard let index = additions.firstIndex(where: { $0.faceID == faceID }) else { return }
+            let face = BoardBlock(id: faceID, kind: .text, frame: frame, rotation: rotation)
+            let bounds = face.canvasBounds
+            // Existing ink and intentional overlaps belong here. A newly placed
+            // object, even a filtered-out card, takes precedence over a vacancy.
+            guard !blocks.contains(where: { $0.canvasBounds.intersects(bounds) && !overlaps.contains($0.id) }) else {
+                return
+            }
+            blocks.insert(face, at: min(depth, blocks.count))
+            additions.remove(at: index)
+        }
+    }
+
     // Reserve an open gutter below each tile for handwriting. Only fill
     // unoccupied positions. Changing filters never rearranges a notebook.
     static func place(_ cards: [TutorMistake], into blocks: inout [BoardBlock], drawing: PKDrawing) {

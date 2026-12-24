@@ -185,13 +185,14 @@ extension CanvasController {
         for id in Array(rendering.hosts.keys) where rendering.questionCards[id] != nil { refresh(id) }
     }
 
-    func displayQuestions(_ cards: [TutorMistake], matching: Set<String>?) {
+    func displayQuestions(_ cards: [TutorMistake], matching: Set<String>?,
+                          restoring placement: QuestionLayout.Placement? = nil) {
         guard ready else { return }
         rendering.questionMatches = matching
         rendering.questionCards = Dictionary(uniqueKeysWithValues: cards.map { ($0.faceID, $0) })
         let removed = blocks.filter { $0.id.hasPrefix("q-") && rendering.questionCards[$0.id] == nil }
         let existing = Set(blocks.map(\.id))
-        let additions = cards.filter { !existing.contains($0.faceID) }
+        var additions = cards.filter { !existing.contains($0.faceID) }
         if !removed.isEmpty || !additions.isEmpty {
             var layout = blocks.filter { !$0.id.hasPrefix("q-") || rendering.questionCards[$0.id] != nil }
             for item in removed {
@@ -203,6 +204,7 @@ extension CanvasController {
                 history.removeAllActions()
                 updateHistory()
             }
+            placement?.restore(into: &layout, from: &additions)
             if !additions.isEmpty {
                 QuestionLayout.place(additions, into: &layout, drawing: drawing)
             }

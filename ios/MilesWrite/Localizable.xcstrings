@@ -23180,19 +23180,36 @@
         }
       }
     },
-    "题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。": {
+    "题目和复习记录将被移除，白板笔迹保留。离开前可撤销最近一次删除。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The question and its review history will be removed permanently. Ink on the board will stay."
+            "value": "The question and its review history will be removed. Ink on the board stays. You can undo the last deletion before leaving."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "題目和複習記錄將被移除，且無法復原；白板上的筆跡會保留。"
+            "value": "題目和複習記錄將被移除，白板筆跡保留。離開前可復原最近一次刪除。"
+          }
+        }
+      }
+    },
+    "撤销删除题目": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo question deletion"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原刪除題目"
           }
         }
       }

@@ -100,7 +100,31 @@ struct QuestionReviewTicket: Equatable, Sendable {
     }
 }
 
+// Only the presenting view holds the contents. No deleted answers or images
+// are added to the database, history scans, backups, or a global undo stack.
+final class QuestionRemoval: Sendable {
+    let workspace: String
+    let generation: UInt64
+    let card: TutorMistake
+    let pictures: [QuestionPicture]
+    let draft: QuestionReviewDraft?
+    let alias: String?
+    let access: QuestionReviewAccess
+
+    init(workspace: String, generation: UInt64, card: TutorMistake,
+         pictures: [QuestionPicture], draft: QuestionReviewDraft?, alias: String?, access: QuestionReviewAccess) {
+        self.workspace = workspace
+        self.generation = generation
+        self.card = card
+        self.pictures = pictures
+        self.draft = draft
+        self.alias = alias
+        self.access = access
+    }
+}
+
 final class QuestionLedger {
+    weak var lastRemoval: QuestionRemoval?
     private let db: OpaquePointer
     private let directory: URL
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -217,6 +241,7 @@ final class QuestionLedger {
         }
     }
     func transaction<T>(_ operation: () throws -> T) throws -> T {
+        let before = lastRemoval
         try run("BEGIN IMMEDIATE")
         do {
             let result = try operation()
@@ -224,6 +249,7 @@ final class QuestionLedger {
             return result
         } catch {
             try? run("ROLLBACK")
+            lastRemoval = before
             throw error
         }
     }
@@ -325,6 +351,7 @@ final class QuestionLedger {
         return result
     }
     func put(_ card: TutorMistake) throws {
+        if lastRemoval?.card.id == card.id { lastRemoval = nil }
         // Keep review ink, follow-ups and worked solutions off the scrolling path.
         var face = card
         face.attempts = nil
@@ -354,6 +381,13 @@ final class QuestionLedger {
             if let value = sqlite3_column_text(row, 0) { result.insert(String(cString: value)) }
         }
         return result
+    }
+
+    func restorablePictures(_ id: UUID) throws -> [QuestionPicture] {
+        let images = try pictures(id)
+        guard images.allSatisfy({ (1...1_500_000).contains($0.data.count) }),
+              Set(images.map(\.id)) == (try hashes(id)) else { throw failure }
+        return images
     }
 
     func firstPictureData(_ id: UUID) throws -> Data? {
@@ -423,6 +457,7 @@ final class QuestionLedger {
     }
 
     func remove(_ id: UUID) throws {
+        if lastRemoval?.card.id == id { lastRemoval = nil }
         try run("DELETE FROM review_drafts WHERE id=?", [id.uuidString])
         try run("DELETE FROM review_revisions WHERE id=?", [id.uuidString])
         let removed = try hashes(id)

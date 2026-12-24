@@ -178,6 +178,7 @@ struct QuestionBoard: View {
     @State private var loaded = false
     @State private var leased = false
     @State private var saving = false
+    @State private var removal = QuestionUndo()
     @State private var automatic: Bool
     @State private var processing: Task<Void, Never>?
     @State private var completed = 0
@@ -227,6 +228,10 @@ struct QuestionBoard: View {
                     .toolbar { Button("关闭") { dismiss() } }
             }
         }
+        .modifier(QuestionUndoBar(state: removal, busy: $saving, error: $error, library: library, account: account,
+                                  visible: leased && sheet == nil, previews: true) { list in
+            update(list, filter: filter, workspace: scope, restoring: removal.placement)
+        })
         .tint(QuestionText.accent)
         .interactiveDismissDisabled()
         .onAppear {
@@ -572,7 +577,7 @@ struct QuestionBoard: View {
                                         locate: { go(card.origin, returningTo: card.id) }, variation: {
                             if close() { compose(card.variant) }
                         }, save: { revised, draft in save(previous: card, next: revised, reviewDraft: draft) },
-                        remove: { save(previous: card, next: nil) }, closeLabel: "关闭", close: { sheet = nil },
+                        remove: { save(previous: card, next: nil, deletingReview: $0) }, closeLabel: "关闭", close: { sheet = nil },
                         sourceAction: { go($0, returningTo: card.id) }, listen: { go(card.origin, returningTo: card.id, listen: true) },
                         sourceTitle: titleForSource)
                     default: EmptyView()
@@ -736,7 +741,8 @@ struct QuestionBoard: View {
     }
 
     private func save(previous: TutorMistake?, next: TutorMistake?, photo: QuestionPicture? = nil,
-                      initiatedIn: QuestionSaveNavigation? = nil, reviewDraft: QuestionReviewTicket? = nil) {
+                      initiatedIn: QuestionSaveNavigation? = nil, reviewDraft: QuestionReviewTicket? = nil,
+                      deletingReview: QuestionReviewTicket? = nil) {
         guard !saving, let workspace = availableFilterScope else { return }
         let initiated = initiatedIn ?? saveNavigation
         let generation = account.generation
@@ -751,9 +757,17 @@ struct QuestionBoard: View {
                    let memory = try? TutorMemory.load(route.memoryKey), memory.enabled, memory.automatic != false {
                     card?.provider = route.providerID
                 }
-                let list = try await store.change(workspace, previous: previous, new: card,
-                                                   image: initialImage?.jpegData(compressionQuality: 0.72), photo: photo, previews: true,
-                                                   reviewDraft: reviewDraft)
+                let list: [TutorMistake]
+                if let previous, card == nil, reviewDraft == nil {
+                    guard account.generation == generation else { return }
+                    let placement = QuestionLayout.Placement(cardID: previous.id, blocks: board.blocks)
+                    list = try await removal.remove(previous, using: library, account: account, previews: true,
+                                                    review: deletingReview, placement: placement)
+                } else {
+                    list = try await store.change(workspace, previous: previous, new: card,
+                                                  image: initialImage?.jpegData(compressionQuality: 0.72), photo: photo,
+                                                  previews: true, reviewDraft: reviewDraft)
+                }
                 guard workspace == availableFilterScope, reviewDraft == nil || account.generation == generation else { return }
                 let navigation = initiated.afterSave(current: saveNavigation, adding: previous == nil, keepsCard: card != nil)
                 if navigation.closeSheet { sheet = nil }
@@ -795,7 +809,8 @@ struct QuestionBoard: View {
         }
     }
 
-    private func update(_ list: [TutorMistake], filter nextFilter: QuestionFilter, workspace: String, jump: Bool = false) {
+    private func update(_ list: [TutorMistake], filter nextFilter: QuestionFilter, workspace: String, jump: Bool = false,
+                        restoring: QuestionLayout.Placement? = nil) {
         guard workspace == availableFilterScope else { return }
         let snapshot = QuestionFilter.snapshot(list, selected: nextFilter, at: Date())
         if !jump || nextFilter == .all {
@@ -810,7 +825,7 @@ struct QuestionBoard: View {
         let ids = Set(filtered.map(\.faceID))
         if let selected = board.selected, !ids.contains(selected) { board.selected = nil }
         if jump { board.filterQuestions(ids) }
-        else { board.displayQuestions(list, matching: ids) }
+        else { board.displayQuestions(list, matching: ids, restoring: restoring) }
         if jump {
             if let first = filtered.first { focus(first) }
             else { board.selected = nil }
@@ -854,7 +869,7 @@ struct QuestionBoard: View {
     }
 
     private func close(beforeDismiss: () -> Void = {}) -> Bool {
-        guard !board.inkBusy else { return false }
+        guard !saving, !board.inkBusy else { return false }
         board.save()
         guard board.status != .failed else {
             error = String(localized: "保存失败，点按重试")
@@ -942,7 +957,7 @@ private struct QuestionEditor: View {
             }
             .confirmationDialog("删除题目？", isPresented: $deleting, titleVisibility: .visible) {
                 Button("删除题目", role: .destructive) { commit(nil, nil) }
-            } message: { Text("题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。") }
+            } message: { Text("题目和复习记录将被移除，白板笔迹保留。离开前可撤销最近一次删除。") }
         }
     }
 }

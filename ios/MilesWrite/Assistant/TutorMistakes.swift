@@ -206,6 +206,58 @@ actor TutorMistakeStore {
         }
     }
 
+    // Refresh inside the SQLite transaction for removal/undo. If projection
+    // fails the user keeps both the previous list and the matching undo state.
+    func removeForUndo(_ scope: String, generation: UInt64, card: TutorMistake,
+                       previews: Bool, access: QuestionReviewAccess, review: QuestionReviewTicket? = nil)
+        async throws -> ([TutorMistake], QuestionRemoval) {
+        guard await access.admitsCurrentOwner() else { throw CancellationError() }
+        try Task.checkCancellation()
+        let db = try ledger(scope)
+        let route = QuestionReviewTicket.Route(workspace: scope, card: card.id)
+        let result = try db.transaction {
+            guard access.isAllowed, reviewSessions[route]?.ticket == review,
+                  let revision = try db.reviewRevision(card.id, matching: card) else { throw changedReview() }
+            if let review {
+                guard review.route == route, review.access.isAllowed, review.revision == revision else { throw changedReview() }
+            }
+            let ticket = QuestionReviewTicket(route: route, revision: revision, session: UUID(), access: .init())
+            let receipt = QuestionRemoval(workspace: scope, generation: generation, card: card,
+                                          pictures: try db.restorablePictures(card.id), draft: try db.reviewDraft(ticket),
+                                          alias: try db.seen("alias-" + card.id.uuidString), access: access)
+            try db.remove(card.id)
+            let list = try previews ? db.previews() : read(scope)
+            guard access.isAllowed, review?.access.isAllowed != false else { throw CancellationError() }
+            db.lastRemoval = receipt
+            return (list, receipt)
+        }
+        if let active = reviewSessions[route]?.ticket { closeReviewDraft(active) }
+        return result
+    }
+
+    func undoRemoval(_ receipt: QuestionRemoval, scope: String, generation: UInt64,
+                     previews: Bool) async throws -> [TutorMistake] {
+        guard await receipt.access.admitsCurrentOwner() else { throw CancellationError() }
+        try Task.checkCancellation()
+        guard receipt.workspace == scope, receipt.generation == generation else { throw changedReview() }
+        let db = try ledger(scope)
+        let card = receipt.card
+        return try db.transaction {
+            guard receipt.access.isAllowed, db.lastRemoval === receipt, try db.cards(id: card.id).isEmpty,
+                  try db.seen("alias-" + card.id.uuidString) == receipt.alias else { throw changedReview() }
+            // Restore the exact original independently of any newer similar question.
+            try db.saveUnique(card, pictures: receipt.pictures, match: false)
+            if let draft = receipt.draft {
+                guard let revision = try db.reviewRevision(card.id, matching: card) else { throw changedReview() }
+                let route = QuestionReviewTicket.Route(workspace: scope, card: card.id)
+                try db.putReviewDraft(draft, ticket: .init(route: route, revision: revision, session: UUID(), access: .init()))
+            }
+            let list = try previews ? db.previews() : read(scope)
+            guard receipt.access.isAllowed else { throw CancellationError() }
+            return list
+        }
+    }
+
     @discardableResult
     func change(_ scope: String, previous: TutorMistake?, new: TutorMistake?, image: Data? = nil,
                 photo: QuestionPicture? = nil, previews: Bool = false,
@@ -264,6 +316,7 @@ struct TutorMistakeBook: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var workspace: String?
+    @State private var removal = QuestionUndo()
     @State private var cards: [TutorMistake] = []
     @State private var selection: [UUID] = []
     @State private var query = ""
@@ -298,12 +351,14 @@ struct TutorMistakeBook: View {
             }
             .toolbar {
                 if selection.isEmpty {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() }.disabled(busy) }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
         }
-        .interactiveDismissDisabled(!selection.isEmpty)
+        .modifier(QuestionUndoBar(state: removal, busy: $busy, error: $error, library: library, account: account,
+                                  visible: selection.isEmpty, previews: false) { cards = $0 })
+        .interactiveDismissDisabled(busy || !selection.isEmpty)
         .disabled(busy || workspace == nil)
         .task {
             let scope = library.workspace
@@ -385,7 +440,7 @@ struct TutorMistakeBook: View {
                 TutorCardReview(card: card, workspace: workspace, library: library, account: account,
                                 locate: locate == nil ? nil : { open(card) },
                                 variation: { if workspace == library.workspace { dismiss(); compose(card.variant) } },
-                                save: { updated, draft in store(card, updated, reviewDraft: draft) }, remove: { store(card, nil) },
+                                save: { updated, draft in store(card, updated, reviewDraft: draft) }, remove: { store(card, nil, deletingReview: $0) },
                                 closeLabel: "返回", close: { if selection.last == card.id { selection.removeLast() } })
                     .id(id)
             }
@@ -405,7 +460,7 @@ struct TutorMistakeBook: View {
     }
 
     private func store(_ before: TutorMistake?, _ next: TutorMistake?, _ image: Data? = nil,
-                       reviewDraft: QuestionReviewTicket? = nil) {
+                       reviewDraft: QuestionReviewTicket? = nil, deletingReview: QuestionReviewTicket? = nil) {
         guard let workspace, workspace == library.workspace, !account.workspaceLocked, !busy else { return }
         let generation = account.generation
         busy = true
@@ -413,8 +468,14 @@ struct TutorMistakeBook: View {
             defer { busy = false }
             guard library.workspace == workspace, account.generation == generation, !account.workspaceLocked else { return }
             do {
-                let list = try await TutorMistakeStore.shared.change(workspace, previous: before, new: next,
-                                                                   image: image, reviewDraft: reviewDraft)
+                let list: [TutorMistake]
+                if let before, next == nil, reviewDraft == nil {
+                    list = try await removal.remove(before, using: library, account: account, previews: false,
+                                                    review: deletingReview)
+                } else {
+                    list = try await TutorMistakeStore.shared.change(workspace, previous: before, new: next,
+                                                                    image: image, reviewDraft: reviewDraft)
+                }
                 guard library.workspace == workspace, account.generation == generation, !account.workspaceLocked else { return }
                 cards = list
                 selection = []
@@ -544,7 +605,7 @@ struct TutorCardReview: View {
     let locate: (() -> Void)?
     let variation: () -> Void
     let save: (TutorMistake, QuestionReviewTicket) -> Void
-    let remove: () -> Void
+    let remove: (QuestionReviewTicket) -> Void
     let closeLabel: LocalizedStringKey
     let close: () -> Void
     var sourceAction: ((QuestionSource) -> Void)?
@@ -727,8 +788,11 @@ struct TutorCardReview: View {
                     .disabled(leavingDraft || requestingGrade)
             }
             ToolbarItem(placement: .destructiveAction) {
-                QuestionDeleteButton(card: card, action: remove)
-                    .disabled(!mayUseDraft || leavingDraft || requestingGrade)
+                QuestionDeleteButton(card: card) {
+                    guard let ticket = draftTicket, mayUseDraft else { return }
+                    requestDeparture(allowPreviousDraft: false) { remove(ticket) }
+                }
+                .disabled(draftTicket == nil || !mayUseDraft || leavingDraft || requestingGrade)
             }
         }
     }
@@ -781,15 +845,7 @@ struct TutorCardReview: View {
         await QuestionReviewDraftWrites.wait(for: draftRoute)
         guard mayUseDraft, !Task.isCancelled else { return }
         let scope = workspace
-        let currentLibrary = library
-        let currentAccount = account
-        let access = QuestionReviewAccess { [weak currentLibrary, weak currentAccount] in
-            guard let library = currentLibrary, let account = currentAccount,
-                  account.generation == generation, library.workspace == scope,
-                  library.workspaceIsReadable, !account.workspaceLocked, UIApplication.shared.isProtectedDataAvailable else { return false }
-            if scope.isEmpty { return account.subject.isEmpty || account.visitingGuest }
-            return account.inAccountWorkspace && scope == Library.key(account.subject)
-        }
+        let access = QuestionReviewAccess.forQuestion(library: library, account: account, scope: scope, generation: generation)
         draftAccess = access
         do {
             let (ticket, stored) = try await TutorMistakeStore.shared.openReviewDraft(workspace, card: card, access: access)
@@ -871,14 +927,14 @@ struct TutorCardReview: View {
         }
     }
 
-    private func requestDeparture(_ action: @escaping @MainActor () -> Void) {
+    private func requestDeparture(allowPreviousDraft: Bool = true, _ action: @escaping @MainActor () -> Void) {
         guard !leavingDraft, !requestingGrade else { return }
         // A failed read never enabled editing, so leaving cannot overwrite it.
         guard let ticket = draftTicket, mayUseDraft else { action(); return }
         guard prepareInputForCheckpoint() else {
             // A no-op or interrupted native sequence might not deliver another
             // drawing update. Offer an explicit safe exit without authorizing a grade.
-            if input.canLeaveWithPreviousDraft {
+            if allowPreviousDraft && input.canLeaveWithPreviousDraft {
                 pendingDeparture = action
                 offerLeavingWithSavedDraft = true
             }
@@ -1187,7 +1243,7 @@ struct QuestionDeleteButton: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text(verbatim: card.prompt.tutorLimit(100) + "\n" +
-                 String(localized: "题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。"))
+                 String(localized: "题目和复习记录将被移除，白板笔迹保留。离开前可撤销最近一次删除。"))
         }
     }
 }

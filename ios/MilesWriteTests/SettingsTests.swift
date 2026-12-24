@@ -134,7 +134,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(keep.contains("保存可编辑备份"))
         XCTAssertTrue(keep.contains("备份到文件夹（含 iCloud Drive）"))
         XCTAssertTrue(keep.contains("从备份恢复为副本"))
-        let deletion = "题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。"
+        let deletion = "题目和复习记录将被移除，白板笔迹保留。离开前可撤销最近一次删除。"
         for code in ["en", "zh-Hant"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource: code, ofType: "lproj"))
             let locale = try XCTUnwrap(Bundle(path: path))
@@ -142,6 +142,7 @@ final class SettingsTests: XCTestCase {
                 XCTAssertNotEqual(locale.localizedString(forKey: chapter.instructions, value: "NOT_TRANSLATED", table: "Settings"),
                                   "NOT_TRANSLATED", "\(code) tutorial \(chapter.rawValue)")
             }
+            XCTAssertNotEqual(locale.localizedString(forKey: "撤销删除题目", value: "NOT_TRANSLATED", table: nil), "NOT_TRANSLATED")
             XCTAssertNotEqual(locale.localizedString(forKey: deletion, value: "NOT_TRANSLATED", table: nil), "NOT_TRANSLATED")
         }
     }
