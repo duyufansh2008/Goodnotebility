@@ -328,6 +328,44 @@ extension BoardTests {
     }
 
     @MainActor
+    func testLegacyLocalHistoryCanBeRescuedWithoutTheShelfIndexOrSharedFolder() async throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root), book = library.current
+        let peer = try library.appendRemote(Board(), title: "Peer")
+        let pdf = try historyPDF()
+        try peer.store.save(Board(blocks: [pdf]), sharePDF: true)
+        XCTAssertTrue(try peer.store.load().hasSharedAssets)
+
+        let bytes = try BoardStore.encode(Board(drawing: sample(), zoom: 2))
+        var plist = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: bytes, options: [], format: nil) as? [String: Any])
+        plist["version"] = 1
+        let legacy = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        try legacy.write(to: book.store.url, options: .atomic)
+        XCTAssertThrowsError(try BoardStore.readBackup(legacy))
+        XCTAssertEqual(try book.store.load().drawing.strokes.count, 1)
+        try library.snapshotHistory(reason: "manual", book: book)
+        XCTAssertEqual(try Data(contentsOf: book.store.url), legacy)
+        XCTAssertEqual(try peer.store.load().blocks, [pdf])
+
+        let offline = root.appending(path: "Offline")
+        try FileManager.default.moveItem(at: peer.store.assetFolder, to: offline)
+        let index = root.appending(path: "Library.json")
+        try FileManager.default.removeItem(at: index)
+        let reopened = Library(root: root)
+        let entries = try await reopened.recoveryEntries(for: "")
+        let entry = try XCTUnwrap(entries.first { $0.book == book.id })
+        let recovered = try await reopened.recoveryCopy(entry, for: "")
+        let restored = try BoardStore.readBackup(recovered)
+        XCTAssertEqual(restored.zoom, 2)
+        XCTAssertEqual(restored.drawing.strokes.count, 1)
+        XCTAssertEqual(try Data(contentsOf: book.store.url), legacy)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: index.path))
+        try FileManager.default.moveItem(at: offline, to: peer.store.assetFolder)
+        XCTAssertEqual(try peer.store.load().blocks, [pdf])
+    }
+
+    @MainActor
     func testArchivedPeerUsingSharedPDFDoesNotReencodeAnInlineHistory() throws {
         let library = Library(root: store.url.deletingLastPathComponent()), book = library.current
         try book.store.save(Board(drawing: sample()), sharePDF: false)

@@ -20,6 +20,8 @@ struct Board: Sendable {
     var baseline: UUID?
     // Runtime dependency only, never serialized by the native or portable codec.
     var hasSharedAssets = false
+    // A local v1 checkpoint can be self-contained but cannot be imported.
+    var sourceSupportsBackup = false
     var isSelfContained: Bool { !hasSharedAssets && !blocks.contains { $0.kind == .recording } }
 
     func offset(in viewport: CGSize) -> CGPoint {

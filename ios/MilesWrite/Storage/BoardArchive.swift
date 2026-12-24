@@ -121,10 +121,12 @@ extension BoardStore {
 
     // External notebook imports are limited to current native archives. Older
     // on-device files still open in place so upgrading cannot orphan a library.
+    private static func supportsBackup(version: Int) -> Bool { version == 2 || version == 4 }
+
     static func readBackup(_ data: Data) throws -> Board {
         struct Header: Decodable { let version: Int }
         let version = try PropertyListDecoder().decode(Header.self, from: data).version
-        guard version == 2 || version == 4 else { throw DocumentError.unsupported }
+        guard supportsBackup(version: version) else { throw DocumentError.unsupported }
         return try decode(data)
     }
 
@@ -194,7 +196,8 @@ extension BoardStore {
         }
         let board = Board(drawing: drawing, zoom: file.zoom, center: file.center,
                           blocks: blocks, paper: file.paper ?? .plain, pages: file.pages, tools: file.tools ?? ToolSettings(),
-                          inkGroups: groups, baseline: file.baseline, hasSharedAssets: file.assets != nil)
+                          inkGroups: groups, baseline: file.baseline, hasSharedAssets: file.assets != nil,
+                          sourceSupportsBackup: supportsBackup(version: file.version))
         return DecodedFile(board: board, readingPages: file.readingPages)
     }
 

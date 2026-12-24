@@ -121,7 +121,8 @@ extension Library {
                                  appropriateFor: target.directory, create: true)
         defer { try? fm.removeItem(at: staging) }
         let staged = staging.appending(path: name)
-        if let files, files.base != nil, files.suffix == nil, snapshot.isSelfContained {
+        if let files, files.base != nil, files.suffix == nil,
+           snapshot.sourceSupportsBackup, snapshot.isSelfContained {
             try fm.copyItem(at: storage.url, to: staged)
         } else {
             try Self.historyArchive(snapshot).write(to: staged, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
