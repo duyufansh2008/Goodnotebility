@@ -6325,19 +6325,19 @@
         }
       }
     },
-    "去我的画板": {
+    "前往书架": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Go to my boards"
+            "value": "Go to Library"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "前往我的畫板"
+            "value": "前往書架"
           }
         }
       }

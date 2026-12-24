@@ -22,6 +22,8 @@ extension HomeTests {
 
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.becomesHittable(within: 15))
+        let heading = app.descendants(matching: .any)["library-heading"].firstMatch
+        XCTAssertTrue(heading.wait(for: \.label, toEqual: "书架", timeout: 5))
         let bounds = app.frame
         XCTAssertGreaterThan(bounds.width, bounds.height)
         XCTAssertGreaterThanOrEqual(bounds.width, 1024)
@@ -70,10 +72,12 @@ extension HomeTests {
         XCTAssertTrue(physics.becomesHittable(within: 10))
         XCTAssertTrue(physics.isSelected)
         XCTAssertTrue(category.isSelected)
+        XCTAssertTrue(heading.wait(for: \.label, toEqual: "大学物理", timeout: 5))
         XCTAssertEqual(books.allElementsBoundByIndex.map(\.identifier), [prefix + id.uuidString])
         let all = app.buttons.matching(NSPredicate(format: "label == %@", "全部")).firstMatch
         XCTAssertTrue(all.becomesHittable(within: 5))
         all.tap()
+        XCTAssertTrue(heading.wait(for: \.label, toEqual: "书架", timeout: 5))
         XCTAssertTrue(current.becomesHittable(within: 8))
         XCTAssertFalse(current.isSelected)
         XCTAssertTrue(physics.isSelected)

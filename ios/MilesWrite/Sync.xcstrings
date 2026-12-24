@@ -724,19 +724,19 @@
         }
       }
     },
-    "已另存到“我的画板”。打开新副本即可同步，原画板已保留。": {
+    "已在书架另存副本。打开新副本即可同步，原画板已保留。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved to My Boards. Open the new copy to sync it. Your original board is still available."
+            "value": "Saved a copy in your library. Open the new copy to sync it. Your original board is still available."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "已另存到「我的畫板」。開啟新副本即可同步，原畫板已保留。"
+            "value": "已在書架另存副本。開啟新副本即可同步，原畫板已保留。"
           }
         }
       }
