@@ -6,6 +6,8 @@ import sys
 
 CASES = {
     "writing": {
+        "WritingTests/testLandscapeReaderTargetsBothPagesAndTheUnpairedLastPage":
+            ("SyntheticSpread", ["pair", "last"]),
         "WritingTests/testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook":
             ("SyntheticDesk", ["paper", "palette", "files", "pages", "left"]),
         "WritingTests/testLandscapePageNumberRejectsAnInvalidPageAndPreservesTheReserveOnReturn":
@@ -20,6 +22,8 @@ CASES = {
             ("SyntheticSettings", ["compact", "accessible"]),
     },
     "home": {
+        "HomeTests/testLandscapeGridOpensTheSavedQuestionAtBothTextSizes":
+            ("SyntheticGrid", ["wide", "accessible"]),
         "HomeTests/testLandscapeShelfOpensTheSelectedNotebookAndReturnsToItsCategory":
             ("SyntheticShelf", ["landscape"]),
         "HomeTests/testSearchOpensTheChosenNotebookAndRestoresBothTitleMatches":
