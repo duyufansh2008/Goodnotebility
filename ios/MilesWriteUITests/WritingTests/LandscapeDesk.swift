@@ -37,18 +37,28 @@ extension WritingTests {
         XCTAssertTrue(pencil.becomesHittable(within: 8))
         let picker = button("board-picker")
         XCTAssertFalse((picker.value as? String ?? "").isEmpty)
-        let controls = [home, picker, pages, counter, pencil, button("tool-marker"),
-                        button("tool-eraser"), button("tool-file"), button("tool-settings")]
-        for (index, control) in controls.enumerated() {
-            XCTAssertTrue(control.isHittable, control.identifier)
-            let frame = control.frame
-            XCTAssertGreaterThanOrEqual(frame.width, 44, control.identifier)
-            XCTAssertGreaterThanOrEqual(frame.height, 44, control.identifier)
-            for other in controls.prefix(index) {
-                XCTAssertFalse(frame.intersects(other.frame), "\(control.identifier) / \(other.identifier)")
-            }
-        }
         if !pencil.isSelected { pencil.tap() }
+        let quickBlue = button("desk-ink-blue")
+        let quickBlack = button("desk-ink-black")
+        XCTAssertTrue(quickBlue.becomesHittable(within: 5))
+        var controls = [home, picker, pages, counter, pencil, button("tool-marker"),
+                        button("tool-eraser"), button("tool-file"), button("tool-settings"),
+                        quickBlack, quickBlue]
+        let red = button("desk-ink-red")
+        if window.frame.height >= 820 || red.exists { controls.append(red) }
+        var regions: [(String, CGRect)] = []
+        for control in controls {
+            let id = control.identifier
+            XCTAssertTrue(control.isHittable, id)
+            let frame = control.frame
+            XCTAssertGreaterThanOrEqual(frame.width, 44, id)
+            XCTAssertGreaterThanOrEqual(frame.height, 44, id)
+            for (other, occupied) in regions {
+                XCTAssertFalse(frame.intersects(occupied), "\(id) / \(other)")
+            }
+            regions.append((id, frame))
+        }
+        XCTAssertGreaterThan(picker.frame.width, 112)
         capture("paper")
         pencil.tap()
         let finger = app.switches["finger-input"].firstMatch
@@ -64,6 +74,25 @@ extension WritingTests {
         XCTAssertTrue(blue.isSelected)
         pencil.tap()
         XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
+
+        XCTAssertTrue(quickBlue.isSelected)
+        button("tool-marker").tap()
+        let green = button("desk-ink-green")
+        XCTAssertTrue(green.becomesHittable(within: 5))
+        green.tap()
+        XCTAssertTrue(green.isSelected)
+        XCTAssertTrue(button("tool-marker").isSelected)
+        pencil.tap()
+        XCTAssertTrue(quickBlue.becomesHittable(within: 5))
+        XCTAssertTrue(quickBlue.isSelected, "A highlighter edit must not recolor the pencil")
+        button("tool-eraser").tap()
+        XCTAssertTrue(button("tool-eraser").isSelected)
+        quickBlack.tap()
+        XCTAssertTrue(pencil.isSelected)
+        XCTAssertTrue(quickBlack.isSelected)
+        XCTAssertFalse(finger.exists)
+        quickBlue.tap()
+        XCTAssertTrue(quickBlue.isSelected)
 
         let files = button("tool-file")
         files.tap()
@@ -81,5 +110,22 @@ extension WritingTests {
         XCTAssertTrue(counter.hasValue("第 2 页，共 2 页", within: 8))
         XCTAssertEqual(UUID(uuidString: home.value as? String ?? ""), book)
         XCTAssertTrue(pencil.isSelected)
+        home.tap()
+        let saved = button("library-board-" + book.uuidString)
+        XCTAssertTrue(saved.becomesHittable(within: 10))
+        // Reopen from disk. Tapping the current notebook without terminating
+        // can reuse an editor that is still mounted underneath the shelf.
+        app.terminate()
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
+        app.launch()
+        XCTAssertTrue(saved.becomesHittable(within: 12))
+        saved.tap()
+        XCTAssertTrue(quickBlue.becomesHittable(within: 10))
+        XCTAssertTrue(quickBlue.isSelected)
+        XCTAssertTrue(pencil.isSelected)
+        XCTAssertEqual(UUID(uuidString: home.value as? String ?? ""), book)
+        button("tool-marker").tap()
+        XCTAssertTrue(green.becomesHittable(within: 5))
+        XCTAssertTrue(green.isSelected)
     }
 }
