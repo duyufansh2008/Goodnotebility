@@ -508,8 +508,11 @@ final class AudioCapture: @unchecked Sendable {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             // A torn middle container cannot be skipped without changing
             // the timeline. Preserve the entire take for separate export.
-            if let draft, url != urls.last, !Recording.Clip.hasContainerHeader(data) {
-                throw draft.collision()
+            if let draft, url != urls.last {
+                // The ftyp signature alone can survive a truncated first box.
+                // Zero and one are special sizes, leave them to the decoder.
+                let size = data.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+                guard Recording.Clip.hasContainerHeader(data), size <= data.count else { throw draft.collision() }
             }
             // A terminated app can leave the last AAC container unfinished.
             guard let file = try? AVAudioFile(forReading: url), file.length > 0 else {

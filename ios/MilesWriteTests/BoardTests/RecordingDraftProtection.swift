@@ -514,7 +514,7 @@ extension BoardTests {
 
     @MainActor
     private func checkUnusableDraft(take: String = "draft", second: String = "00001.m4a",
-                                    damagedFirst: Bool = false) throws {
+                                    damagedFirst: Data? = nil) throws {
         let original = BoardBlock(kind: .text, text: "Keep the lesson")
         try store.save(Board(blocks: [original]))
         let baseline = try store.journalFiles()
@@ -528,7 +528,7 @@ extension BoardTests {
             try writeTone(to: AudioCapture.newSegment(in: files, index: index), index: index)
         }
         let first = folder.appending(path: "00000.m4a")
-        if damagedFirst { try Data("damaged".utf8).write(to: first) }
+        if let damagedFirst { try damagedFirst.write(to: first) }
         if second != "00001.m4a" {
             try FileManager.default.moveItem(at: folder.appending(path: "00001.m4a"), to: folder.appending(path: second))
         }
@@ -570,7 +570,14 @@ extension BoardTests {
 
     @MainActor
     func testColdRecoveryKeepsEveryClipWhenANonfinalContainerIsDamaged() throws {
-        try checkUnusableDraft(damagedFirst: true)
+        try checkUnusableDraft(damagedFirst: Data("damaged".utf8))
+    }
+
+    @MainActor
+    func testColdRecoveryPreservesAnIncompleteMiddleBoxEvenWithItsSignature() throws {
+        let torn = Data([0, 0, 0, 32]) + Data("ftypM4A  ".utf8)
+        XCTAssertTrue(Recording.Clip.hasContainerHeader(torn))
+        try checkUnusableDraft(damagedFirst: torn)
     }
 
     @MainActor
