@@ -49,13 +49,17 @@ extension WritingTests {
         let cancel = button("placement-cancel")
         let recenter = button("placement-recenter")
         let palette = app.switches["finger-input"].firstMatch
+        let filePanel = app.descendants(matching: .any)["file-panel"].firstMatch
         XCTAssertTrue(palette.becomesHittable(within: 8))
         XCTAssertFalse(confirm.exists)
         XCTAssertFalse(button("tool-file").exists)
+        XCTAssertFalse(filePanel.exists)
+        XCTAssertFalse(button("go-home").exists)
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.48)).tap()
         XCTAssertTrue(palette.disappearsAfterInteraction(within: 6))
         XCTAssertTrue(confirm.becomesHittable(within: 8))
         XCTAssertTrue(cancel.isHittable)
+        XCTAssertFalse(button("tool-file").exists)
         // At page-fit zoom this is on the first sheet but below the part
         // that remains visible when the window rotates to landscape.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.79, dy: 0.89)).tap()
@@ -65,6 +69,7 @@ extension WritingTests {
         XCTAssertTrue(window.wait(for: \.frame.size, toEqual: CGSize(width: long, height: short), timeout: 8))
         XCTAssertTrue(recenter.becomesHittable(within: 8))
         XCTAssertFalse(confirm.exists)
+        XCTAssertFalse(button("tool-file").exists)
         XCTAssertTrue(cancel.isHittable)
         XCTAssertFalse(cancel.frame.intersects(recenter.frame))
         capture("landscape")
@@ -78,6 +83,8 @@ extension WritingTests {
         tap(confirm)
         XCTAssertTrue(confirm.disappearsAfterInteraction(within: 6))
         XCTAssertTrue(button("打开或编辑").becomesHittable(within: 8))
+        XCTAssertTrue(button("tool-file").becomesHittable(within: 8))
+        XCTAssertFalse(filePanel.exists)
         let home = button("go-home")
         XCTAssertTrue(home.hasValue(book, within: 8))
         capture("placed")
