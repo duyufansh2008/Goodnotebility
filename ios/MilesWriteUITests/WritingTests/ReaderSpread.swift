@@ -60,21 +60,29 @@ extension WritingTests {
         }
         let position = app.sliders["页码"].firstMatch
         let home = button("go-home")
+        let surface = app.scrollViews["writing-surface"].firstMatch
+        let fileTool = button("tool-file")
         func closeHandout() {
             tap(app.navigationBars["运动学.pdf"].buttons["完成"].firstMatch)
             XCTAssertTrue(position.disappearsAfterInteraction(within: 8))
             XCTAssertTrue(home.becomesHittable(within: 8))
             XCTAssertTrue(home.hasValue(book, within: 8))
+            XCTAssertTrue(surface.appears(within: 8))
+            XCTAssertTrue(fileTool.becomesHittable(within: 8))
         }
         func openHandout() {
             tap(button("library-board-" + book))
             XCTAssertTrue(home.hasValue(book, within: 10))
-            tap(button("tool-file"))
+            XCTAssertTrue(surface.appears(within: 8))
+            tap(fileTool)
             let files = app.descendants(matching: .any)["file-panel"].firstMatch
             tap(files.buttons["运动学.pdf"].firstMatch)
             XCTAssertTrue(files.disappearsAfterInteraction(within: 6))
             tap(button("打开或编辑"))
             XCTAssertTrue(position.appears(within: 8))
+            XCTAssertTrue(fileTool.disappearsAfterInteraction(within: 6))
+            XCTAssertTrue(surface.disappearsAfterInteraction(within: 6))
+            XCTAssertFalse(button("打开或编辑").exists)
         }
         openHandout()
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))

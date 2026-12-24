@@ -47,11 +47,14 @@ extension WritingDesk {
                 Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             }
             ShapeOfferControl(state: board.inkControls, size: size, apply: board.applyShape)
-            noteControls(layout)
-            navigationControls(layout)
-                .allowsHitTesting(staged == nil)
-                .accessibilityHidden(staged != nil)
-            toolPanels(layout)
+            // Keep the tutor and inline table mounted with their drafts.
+            if !reading {
+                noteControls(layout)
+                navigationControls(layout)
+                    .allowsHitTesting(staged == nil)
+                    .accessibilityHidden(staged != nil)
+                toolPanels(layout)
+            }
             if let staged {
                 // Scale the page sizes once outside the drag, even for a long handout.
                 let prepared = board.pages?.fitted(staged) ?? staged
@@ -65,7 +68,7 @@ extension WritingDesk {
             if let point = board.pencilMenu {
                 pencilWheel(point, size: size)
             }
-            contextualControls(layout)
+            if !reading { contextualControls(layout) }
             QuestionPlaybackChoices(voice: board.voice, pages: board.pages, visible: acceptsQuestionPlayback,
                                     work: layout.work, choose: chooseQuestionPlayback) {
                 if questionUI.collected == nil, let studyReturn, !editorBusy {

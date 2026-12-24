@@ -37,7 +37,7 @@ extension WritingDesk {
             }
             // Keep the mounted canvas and its SwiftUI controls in one accessibility
             // group. The shelf, recovery UI and reader are presented outside it.
-            .accessibilityElement(children: .contain)
+            .accessibilityElement(children: reading ? .ignore : .contain)
             .accessibilityHidden(showLibrary || account.workspaceLocked || reading)
             .allowsHitTesting(!showLibrary && !reading)
             .overlay(alignment: .topLeading) {
