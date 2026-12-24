@@ -93,6 +93,8 @@ jobs:
     env:
       MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
       RECHECK_PART: ${{ matrix.part }}
+      TEST_RUNNER_MW_CAPTURE_SPREAD: ${{ inputs.suite == 'writing' && '1' || '0' }}
+      TEST_RUNNER_MW_CAPTURE_GRID: ${{ inputs.suite == 'home' && '1' || '0' }}
       TEST_RUNNER_MW_CAPTURE_DESK: ${{ inputs.suite == 'writing' && '1' || '0' }}
       TEST_RUNNER_MW_CAPTURE_FILES: ${{ inputs.suite == 'settings' && '1' || '0' }}
       TEST_RUNNER_MW_CAPTURE_SHELF: ${{ (inputs.suite == 'home' || github.event.label.name == 'ios-recheck-home') && '1' || '0' }}
