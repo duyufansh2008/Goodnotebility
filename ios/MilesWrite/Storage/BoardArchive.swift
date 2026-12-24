@@ -94,8 +94,10 @@ extension BoardStore {
         return (decoded.board, decoded.readingPages)
     }
 
+    static let readingPageLimit = 1024
+
     static func validReadingPages(_ pages: [String: Int]) -> Bool {
-        pages.count <= 1024 && pages.allSatisfy { key, page in
+        pages.count <= readingPageLimit && pages.allSatisfy { key, page in
             key.utf8.count <= 96 &&
             key.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil &&
             (0..<100000).contains(page)
