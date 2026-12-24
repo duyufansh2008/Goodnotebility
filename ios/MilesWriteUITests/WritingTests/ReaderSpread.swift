@@ -4,6 +4,26 @@ import XCTest
 extension WritingTests {
     @MainActor
     func testLandscapeReaderTargetsBothPagesAndTheUnpairedLastPage() {
+        exerciseHandout(profile: "full")
+    }
+
+    @MainActor
+    func testReaderContinuousSpreadReopensTheAnnotatedPage() {
+        exerciseHandout(profile: "continuous")
+    }
+
+    @MainActor
+    func testReaderCompactWindowKeepsTheReturnAndPageControls() {
+        exerciseHandout(profile: "small")
+    }
+
+    @MainActor
+    func testReaderLargeTextKeepsTheReturnAndPageControls() {
+        exerciseHandout(profile: "large-type")
+    }
+
+    @MainActor
+    private func exerciseHandout(profile: String) {
         continueAfterFailure = false
         let app = XCUIApplication()
         let book = UUID().uuidString
@@ -13,6 +33,7 @@ extension WritingTests {
         app.launchEnvironment["MW_UI_OPENING_B"] = book
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
         app.launchEnvironment["MW_UI_SPREAD_B"] = book
+        app.launchEnvironment["MW_UI_SPREAD_WINDOW"] = profile
         let device = XCUIDevice.shared
         let original = device.orientation
         defer {
@@ -33,7 +54,7 @@ extension WritingTests {
             XCTAssertGreaterThan(window.frame.width, window.frame.height)
             guard ProcessInfo.processInfo.environment["MW_CAPTURE_SPREAD"] == "1" else { return }
             let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
-            image.name = "SyntheticSpread-" + stage
+            image.name = (profile == "continuous" ? "SyntheticContinuous-" : "SyntheticSpread-") + stage
             image.lifetime = .keepAlways
             add(image)
         }
@@ -57,10 +78,51 @@ extension WritingTests {
         }
         openHandout()
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
-        XCTAssertFalse(home.exists)
+        XCTAssertTrue(home.disappearsAfterInteraction(within: 6))
         for target in [button("reader-page-previous"), button("reader-page-next"), button("目录"), button("书签")] {
             XCTAssertGreaterThanOrEqual(target.frame.height, 44)
             XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+        }
+        if profile == "small" || profile == "large-type" {
+            capture(profile + "-start")
+            XCTAssertFalse(button("reader-markup-2").exists)
+            tap(button("reader-page-next"))
+            XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
+            tap(button("目录"))
+            let destination = button("reader-thumbnail-1")
+            tap(destination)
+            XCTAssertTrue(destination.disappearsAfterInteraction(within: 8))
+            XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
+            let back = button("返回跳转前的位置")
+            XCTAssertTrue(back.becomesHittable(within: 8))
+            capture(profile + "-return")
+            let window = app.windows.firstMatch.frame
+            let bounds = window.insetBy(dx: (window.width - (profile == "small" ? 320 : 375)) / 2,
+                                        dy: (window.height - 568) / 2)
+            let targets = [back, button("目录"), button("书签"), button("reader-page-previous"), button("reader-page-next")]
+            var previous = bounds.minX
+            for target in targets {
+                let frame = target.frame
+                XCTAssertTrue(bounds.contains(frame))
+                XCTAssertGreaterThanOrEqual(frame.width, 44)
+                XCTAssertGreaterThanOrEqual(frame.height, 44)
+                XCTAssertLessThanOrEqual(position.frame.maxY, frame.minY)
+                XCTAssertGreaterThanOrEqual(frame.minX, previous)
+                previous = frame.maxX
+            }
+            XCTAssertTrue(bounds.contains(position.frame))
+            tap(back)
+            XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
+            tap(button("reader-page-previous"))
+            XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
+            tap(button("阅读方式"))
+            tap(button("批注第 2 页"))
+            let markup = app.navigationBars["批注第 2 页"].firstMatch
+            tap(markup.buttons["取消"].firstMatch)
+            XCTAssertTrue(markup.disappearsAfterInteraction(within: 8))
+            XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
+            closeHandout()
+            return
         }
         XCTAssertLessThanOrEqual(button("reader-page-previous").frame.maxX, position.frame.minX)
         XCTAssertLessThanOrEqual(position.frame.maxX, button("reader-page-next").frame.minX)

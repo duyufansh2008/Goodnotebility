@@ -6,6 +6,12 @@ import sys
 
 CASES = {
     "writing": {
+        "WritingTests/testReaderContinuousSpreadReopensTheAnnotatedPage":
+            ("SyntheticContinuous", ["pair", "last"]),
+        "WritingTests/testReaderCompactWindowKeepsTheReturnAndPageControls":
+            ("SyntheticSpread", ["small-start", "small-return"]),
+        "WritingTests/testReaderLargeTextKeepsTheReturnAndPageControls":
+            ("SyntheticSpread", ["large-type-start", "large-type-return"]),
         "WritingTests/testLandscapeReaderTargetsBothPagesAndTheUnpairedLastPage":
             ("SyntheticSpread", ["pair", "last"]),
         "WritingTests/testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook":
