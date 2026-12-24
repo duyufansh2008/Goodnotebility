@@ -52,10 +52,21 @@ extension WritingTests {
         openHandout()
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
         XCTAssertFalse(button("上一页").isEnabled)
+        let left = button("reader-markup-1"), right = button("reader-markup-2")
+        for (number, target) in [(1, left), (2, right)] {
+            XCTAssertTrue(target.becomesHittable(within: 8))
+            XCTAssertEqual(target.label, "批注第 \(number) 页")
+            XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+        }
+        XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX)
         capture("pair")
         tap(button("下一页"))
         XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
         XCTAssertFalse(button("下一页").isEnabled)
+        XCTAssertTrue(button("批注").hasValue("第 3 页", within: 8))
+        XCTAssertFalse(left.exists)
+        XCTAssertFalse(right.exists)
         capture("last")
         tap(button("批注"))
         let last = app.navigationBars["批注第 3 页"].firstMatch
@@ -64,6 +75,47 @@ extension WritingTests {
         XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
         tap(button("上一页"))
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
+        tap(left)
+        let first = app.navigationBars["批注第 1 页"].firstMatch
+        tap(first.buttons["取消"].firstMatch)
+        XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
+        tap(right)
+        let second = app.navigationBars["批注第 2 页"].firstMatch
+        let save = second.buttons["保存"].firstMatch
+        XCTAssertTrue(save.becomesEnabled(within: 10))
+        app.coordinate(withNormalizedOffset: .init(dx: 0.42, dy: 0.47)).press(forDuration: 0.1,
+            thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.58, dy: 0.54)))
+        tap(save)
+        XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 10))
+        tap(button("完成"))
+        XCTAssertTrue(home.hasValue(book, within: 8))
+        tap(home)
+        XCTAssertTrue(button("library-board-" + book).becomesHittable(within: 10))
+
+        // A live reader can retain the edited page even when the checkpoint is wrong.
+        // Relaunch on the same UUIDs, without reseeding the file or opening an ink draft.
+        app.terminate()
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
+        app.launch()
+        device.orientation = .landscapeRight
+        openHandout()
+        XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
+        XCTAssertTrue(right.becomesHittable(within: 8))
+        tap(button("目录"))
+        let filter = app.segmentedControls.buttons["批注"].firstMatch
+        tap(filter)
+        XCTAssertTrue(filter.wait(for: \.isSelected, toEqual: true, timeout: 6))
+        func thumbnail(_ page: Int) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 \(page) 页")).firstMatch
+        }
+        let annotated = thumbnail(2)
+        XCTAssertTrue(annotated.becomesHittable(within: 8))
+        XCTAssertTrue(annotated.label.contains("批注"))
+        XCTAssertFalse(thumbnail(1).exists)
+        XCTAssertFalse(thumbnail(3).exists)
+        tap(annotated)
+        XCTAssertTrue(filter.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
         tap(button("完成"))
         XCTAssertTrue(home.hasValue(book, within: 8))
     }
