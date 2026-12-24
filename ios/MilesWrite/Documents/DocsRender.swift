@@ -713,6 +713,12 @@ struct PDFRasterIdleWindow {
 /// The actor limits peak bitmap memory and cancelled tasks skip decoding entirely.
 actor DocumentRasterizer {
     static let shared = DocumentRasterizer()
+    #if DEBUG
+    private let onRasterStart: (@Sendable (Int) -> Void)?
+    init(onRasterStart: (@Sendable (Int) -> Void)? = nil) {
+        self.onRasterStart = onRasterStart
+    }
+    #endif
     private struct OpenFile {
         let id: String
         let bytes: Data
@@ -807,6 +813,9 @@ actor DocumentRasterizer {
         guard !Task.isCancelled else { return nil }
         let interval = BoardSignposts.begin("Render document page")
         defer { BoardSignposts.end("Render document page", interval) }
+        #if DEBUG
+        onRasterStart?(block.page)
+        #endif
         let image = autoreleasepool {
             Documents.preview(block, maxSize: CGSize(width: edge, height: edge), cachedPDF: pdf)
         }
@@ -859,7 +868,12 @@ final class PDFPageTile: UIImageView {
     private var source: Data?
     private var ink: Data?
     private var displayedInk: Data?
-    private var waitingForNeighbour = false
+    private enum Neighbour { case waiting, admitted }
+    private var neighbour: Neighbour?
+    #if DEBUG
+    var renderFixture: (scheduler: LocalWorkScheduler, worker: DocumentRasterizer)?
+    var renderTask: Task<Void, Never>? { task }
+    #endif
 
     deinit { task?.cancel() }
 
@@ -867,7 +881,15 @@ final class PDFPageTile: UIImageView {
         refinements.clear()
         task?.cancel()
         task = nil
-        waitingForNeighbour = false
+        neighbour = nil
+    }
+
+    func cancelNeighbour() {
+        // An admitted task can still be queued on the raster actor. Leave
+        // completed pixels in place and retry only the cancelled request.
+        guard neighbour != nil else { return }
+        cancel()
+        tier = 0
     }
 
     private func startRefinement(_ work: PDFTileRefinementSlot<Render>.Work) {
@@ -883,7 +905,7 @@ final class PDFPageTile: UIImageView {
             : min(CGFloat(2048), max(128, pow(CGFloat(2), ceil(log2(max(1, edge))))))
         let sameSource = source == file.data
         let pageInk = file.pageInk?[page]
-        let promoted = demanded && waitingForNeighbour
+        let promoted = demanded && neighbour == .waiting
         guard promoted || !sameSource || tier != next || ink != pageInk else { return }
         let refinementOnly = sameSource && image != nil && displayedInk == pageInk
         if !sameSource { image = nil; displayedInk = nil; source = file.data }
@@ -894,7 +916,7 @@ final class PDFPageTile: UIImageView {
         let refineAfter = demanded && refinementOnly ? ContinuousClock.now + .milliseconds(100) : nil
         tier = next
         ink = pageInk
-        waitingForNeighbour = !demanded
+        neighbour = demanded ? nil : .waiting
         var leaf = file
         leaf.mode = "single"
         leaf.page = page
@@ -903,7 +925,13 @@ final class PDFPageTile: UIImageView {
         isAccessibilityElement = true
         accessibilityLabel = file.title + " · " + String(page + 1)
         let render: Render = { [weak self] in
+            #if DEBUG
+            let scheduler = self?.renderFixture?.scheduler ?? LocalWorkScheduler.shared
+            let worker = self?.renderFixture?.worker ?? DocumentRasterizer.shared
+            #else
             let scheduler = LocalWorkScheduler.shared
+            let worker = DocumentRasterizer.shared
+            #endif
             var hasPermit = false
             defer { if hasPermit { scheduler.endNeighbourPDF() } }
             do {
@@ -911,7 +939,7 @@ final class PDFPageTile: UIImageView {
                     try await scheduler.beginNeighbourPDF()
                     hasPermit = true
                     try Task.checkCancellation()
-                    self?.waitingForNeighbour = false
+                    self?.neighbour = .admitted
                 } else if let refineAfter {
                     // Keep the original visible while strokes are active. New
                     // visible content (including changed ink) must not wait.
@@ -920,7 +948,6 @@ final class PDFPageTile: UIImageView {
                 }
                 try Task.checkCancellation()
             } catch { return }
-            let worker = DocumentRasterizer.shared
             if demanded, next > 128, !refinementOnly,
                let level = await worker.visibleLevel(leaf, edge: next) {
                 // Awaiting the actor can span a pan, a source swap, or an ink edit.
@@ -932,6 +959,7 @@ final class PDFPageTile: UIImageView {
             guard !Task.isCancelled else { return }
             let raster = await worker.image(leaf, preferredEdge: next)
             guard !Task.isCancelled else { return }
+            self?.neighbour = nil
             if let raster {
                 self?.image = raster
                 self?.displayedInk = pageInk
