@@ -1,0 +1,85 @@
+import XCTest
+
+extension WritingTests {
+    @MainActor
+    func testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launch()
+
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+        func capture(_ stage: String) {
+            XCTAssertGreaterThan(window.frame.width, window.frame.height)
+            guard ProcessInfo.processInfo.environment["MW_CAPTURE_DESK"] == "1" else { return }
+            let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+            image.name = "SyntheticDesk-" + stage
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let create = button("library-create")
+        XCTAssertTrue(create.becomesHittable(within: 15))
+        create.tap()
+        let home = button("go-home"), pencil = button("tool-pencil")
+        XCTAssertTrue(home.becomesHittable(within: 10))
+        let book = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
+        let pages = button("note-pages"), counter = button("note-page-count")
+        XCTAssertTrue(counter.hasValue("第 1 页，共 2 页", within: 8))
+        XCTAssertTrue(pencil.becomesHittable(within: 8))
+        let picker = button("board-picker")
+        XCTAssertFalse((picker.value as? String ?? "").isEmpty)
+        let controls = [home, picker, pages, counter, pencil, button("tool-marker"),
+                        button("tool-eraser"), button("tool-file"), button("tool-settings")]
+        for (index, control) in controls.enumerated() {
+            XCTAssertTrue(control.isHittable, control.identifier)
+            let frame = control.frame
+            XCTAssertGreaterThanOrEqual(frame.width, 44, control.identifier)
+            XCTAssertGreaterThanOrEqual(frame.height, 44, control.identifier)
+            for other in controls.prefix(index) {
+                XCTAssertFalse(frame.intersects(other.frame), "\(control.identifier) / \(other.identifier)")
+            }
+        }
+        if !pencil.isSelected { pencil.tap() }
+        capture("paper")
+        pencil.tap()
+        let finger = app.switches["finger-input"].firstMatch
+        XCTAssertTrue(finger.becomesHittable(within: 5))
+        let blue = button("蓝")
+        XCTAssertTrue(blue.becomesHittable(within: 5))
+        capture("palette")
+        blue.tap()
+        XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(pencil.isSelected)
+        pencil.tap()
+        XCTAssertTrue(blue.becomesHittable(within: 5))
+        XCTAssertTrue(blue.isSelected)
+        pencil.tap()
+        XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
+
+        let files = button("tool-file")
+        files.tap()
+        let export = button("file-export-board")
+        XCTAssertTrue(export.becomesHittable(within: 5))
+        capture("files")
+        files.tap()
+        XCTAssertTrue(export.waitForNonExistence(timeout: 5))
+        pages.tap()
+        let last = button("前往末尾空白页")
+        XCTAssertTrue(last.becomesHittable(within: 8))
+        capture("pages")
+        last.tap()
+        XCTAssertTrue(last.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(counter.hasValue("第 2 页，共 2 页", within: 8))
+        XCTAssertEqual(UUID(uuidString: home.value as? String ?? ""), book)
+        XCTAssertTrue(pencil.isSelected)
+    }
+}
