@@ -454,9 +454,9 @@ private struct LassoHandle<Actions: View>: View {
     @GestureState private var ratio: CGFloat = 1
 
     var body: some View {
-        let viewport = viewport ?? board.visible
-        let x = (box.minX - viewport.minX) * zoom
-        let y = (box.minY - viewport.minY) * zoom
+        let visible = viewport ?? board.visible
+        let x = (box.minX - visible.minX) * zoom
+        let y = (box.minY - visible.minY) * zoom
         let width = box.width * zoom
         let height = box.height * zoom
         let selection = CGRect(x: x, y: y, width: width, height: height)
