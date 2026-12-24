@@ -55,7 +55,7 @@ extension WritingDesk {
                     String(localized: "画板对象已满，录音尚未结束。请先腾出一个对象位置，或在工具栏点「结束录音」，再决定是否离开。", table: "Recording")
                 return false
             }
-        }, checkDraftOnDeparture: ordinary)
+        }, departingNotebook: ordinary)
         guard saved else { return false }
         guard ordinary, let failure = board.voice.pendingDraftFailure else { return true }
         guard let source = recordingLeaveIntent(for: failure.take, to: destination),
@@ -110,18 +110,20 @@ extension WritingDesk {
         saveCurrent(beforeFinishingRecording: { true })
     }
 
-    private func saveCurrent(beforeFinishingRecording: () -> Bool, checkDraftOnDeparture: Bool = false) -> Bool {
+    private func saveCurrent(beforeFinishingRecording: () -> Bool, departingNotebook: Bool = false) -> Bool {
         guard !board.committingNotebookEdit else { return false }
         board.finishCanvasText()
         guard beforeFinishingRecording() else { return false }
+        let readingDeparture = departingNotebook && !board.voice.locked && board.voice.pendingDraftFailure == nil
         board.voice.cancelPendingStart()
         let finished = board.voice.finish()
-        guard finished || (checkDraftOnDeparture && board.status != .failed &&
+        guard finished || (departingNotebook && board.status != .failed &&
                            board.voice.pendingDraftFailure != nil) else { return false }
         guard board.ready else { return canLeaveDesk }
         guard !board.inkBusy else { return false }
         let prior = board.savedContentRevision
-        board.save()
+        if readingDeparture { board.saveBeforeNotebookDeparture() }
+        else { board.save() }
         if board.status == .failed {
             board.issue = board.saveFailure.guidance
             return false
