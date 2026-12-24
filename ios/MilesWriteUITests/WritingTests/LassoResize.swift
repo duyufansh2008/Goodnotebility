@@ -38,12 +38,17 @@ extension WritingTests {
             image.lifetime = .keepAlways
             add(image)
         }
-        // End the diagonal at the old action bar's center, above the footer.
-        let corner = window.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 1))
-            .withOffset(.init(dx: -33, dy: -106))
-        corner.withOffset(.init(dx: -220, dy: -180)).press(forDuration: 0.08, thenDragTo: corner)
-        XCTAssertTrue(paper.hasValue("1", within: 8))
         let undo = app.buttons["undo-action"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 6))
+        // The old bar was 86 pt above the work area's bottom, the history
+        // row 24 pt above it. PencilKit can leave a different bottom inset
+        // after dismissing the keyboard without moving the actual ink.
+        func oldBarY() -> CGFloat { undo.frame.midY - (86 - 24) }
+        let corner = window.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0))
+            .withOffset(.init(dx: -33, dy: oldBarY() - window.frame.minY))
+        let diagonal = CGVector(dx: 220, dy: 180)
+        corner.withOffset(.init(dx: -diagonal.dx, dy: -diagonal.dy)).press(forDuration: 0.08, thenDragTo: corner)
+        XCTAssertTrue(paper.hasValue("1", within: 8))
         XCTAssertTrue(undo.becomesEnabled(within: 6))
         let lasso = app.buttons["tool-lasso"].firstMatch
         XCTAssertTrue(lasso.becomesHittable(within: 6))
@@ -77,10 +82,17 @@ extension WritingTests {
             return frame
         }
         let before = selectStroke()
-        XCTAssertEqual(before.midY, window.frame.maxY - 106, accuracy: 16)
+        let originalY = oldBarY()
+        XCTAssertEqual(before.midY, originalY, accuracy: 16)
+        let middleAction = app.buttons["lasso-add-question"].firstMatch.frame
+        let oldAction = middleAction.offsetBy(dx: 0, dy: originalY - middleAction.midY)
+        XCTAssertTrue(oldAction.contains(CGPoint(x: before.midX, y: before.midY)))
+        XCTAssertLessThanOrEqual(before.maxY, undo.frame.minY)
         capture("lower")
-        handle.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.12,
-            thenDragTo: corner.withOffset(.init(dx: -72, dy: -60)))
+        // Shrink by half from the visible grip, even when its position is
+        // constrained above the footer. The first quarter remains selectable.
+        let grip = handle.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.12, thenDragTo: grip.withOffset(.init(dx: -diagonal.dx / 2, dy: -diagonal.dy / 2)))
         XCTAssertTrue(handle.waitForNonExistence(timeout: 6))
         let smaller = selectStroke()
         XCTAssertLessThan(smaller.midX, before.midX - 36)
