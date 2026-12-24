@@ -144,6 +144,7 @@ struct WritingDesk: View {
                 } else {
                     liveNavigation = nil
                     abandonQuestionPlayback()
+                    cancelLessonExport()
                     cancelNotebookPDFExport()
                     board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()
                 }

@@ -7,7 +7,7 @@ import PDFKit
 final class DeskExportState {
     var progress: NotebookPDFExportProgress?
     @ObservationIgnored var task: Task<Void, Never>?
-    @ObservationIgnored var lessonTask: Task<Void, Never>?
+    let lesson = DeskLessonExport()
 }
 
 struct NotebookPDFExportSurface: Equatable {

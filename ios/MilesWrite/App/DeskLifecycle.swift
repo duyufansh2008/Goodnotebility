@@ -150,7 +150,7 @@ extension WritingDesk {
 
     func cancelTransientWork() {
         tutorUI.namingTask?.cancel()
-        exportUI.lessonTask?.cancel()
+        cancelLessonExport()
         questionUI.cancelPending()
         imports.cancelTransient()
     }
