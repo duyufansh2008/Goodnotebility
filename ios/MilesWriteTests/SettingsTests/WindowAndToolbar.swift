@@ -192,7 +192,7 @@ extension SettingsTests {
     }
 
     func testLandscapeColorShortcutsNeverPushExistingToolsOutOfView() {
-        for height: CGFloat in [623, 624, 711, 712, 744, 755, 756, 820, 1024] {
+        for height: CGFloat in [623, 624, 681, 682, 711, 712, 744, 755, 756, 769, 770, 813, 814, 820, 1024] {
             let safe = CGRect(x: 14, y: 24, width: 1338, height: height)
             for edge in ToolbarEdge.allCases {
                 let layout = DeskLayout(safe: safe, edge: edge, paged: true, focused: false)
@@ -201,8 +201,10 @@ extension SettingsTests {
                 XCTAssertFalse(layout.pageActions.intersects(layout.navigation))
                 XCTAssertFalse(layout.pageActions.intersects(layout.dock))
                 XCTAssertTrue(safe.contains(layout.dock))
-                XCTAssertEqual(layout.scrolls, !edge.horizontal && height < 624)
-                let expected = edge.horizontal || height >= 756 ? 3 : (height >= 712 ? 2 : 0)
+                // The left rail starts below the 48 pt picker and its 10 pt clearance.
+                let laneHeight = edge == .left ? height - 58 : height
+                XCTAssertEqual(layout.scrolls, !edge.horizontal && laneHeight < 624)
+                let expected = edge.horizontal || laneHeight >= 756 ? 3 : (laneHeight >= 712 ? 2 : 0)
                 XCTAssertEqual(layout.quickInkCount, expected)
                 XCTAssertGreaterThanOrEqual(layout.step, 44)
                 if !layout.scrolls {
