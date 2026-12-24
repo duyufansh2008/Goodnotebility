@@ -70,6 +70,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var openingTask: Task<Void, Never>?
     private var openingEpoch = UUID()
     private let openingOwnerGeneration: @MainActor () -> UInt64?
+    // The same notebook can be reopened with a replacement editor after a sync.
+    var editorOwnerGeneration: UInt64? { ready && !openingReadOnly ? openingOwnerGeneration() : nil }
     private weak var openingSurface: OpeningPaperView?
     private var observingHistory = false
     private var restoring = false

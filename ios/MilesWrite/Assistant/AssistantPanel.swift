@@ -841,6 +841,7 @@ struct AssistantPanel: View {
 
     private var hasActiveBoard: Bool {
         ready && !account.workspaceLocked && draftID == boardID &&
+            controller?.editorOwnerGeneration == account.generation &&
             activeWorkspace == library.workspace && activeBook == library.current.id
     }
 
@@ -1398,8 +1399,9 @@ struct AssistantPanel: View {
 
     private func start(_ title: String, action: @escaping @MainActor () async throws -> Void) {
         guard !request.isRunning, let scope = activeScope else { return }
+        let threadID = thread.id
         errorText = ""
-        request.start(title, active: { activeScope == scope }, action: action) { error in
+        request.start(title, active: { activeScope == scope && thread.id == threadID }, action: action) { error in
             errorText = error.localizedDescription
         }
     }
@@ -1419,10 +1421,10 @@ struct AssistantPanel: View {
     }
 
     private func checkLookup(_ outgoing: TutorInput, plan: TutorSendPlan) throws {
-        try Task.checkCancellation()
+        try plan.checkSource(in: controller, focus: focus?.id)
         guard hasActiveBoard,
               sendIdentity(plan.identity.target) == plan.identity, !contextRequested,
-              focus?.id == plan.selection, selectedID == plan.selectedObject, pinScreenshot == plan.pinned,
+              pinScreenshot == plan.pinned,
               request.pending?.id == outgoing.id, let intent = try outgoing.checkedLookup(lookupIntent),
               let permit = intent.permit else { throw CloudFailure.identity }
         try TutorPermissions.shared.checkWeb(permit)
@@ -1805,6 +1807,7 @@ struct AssistantPanel: View {
         let previousID = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0.id : nil }
         let validate: TutorWeb.DispatchCheck = {
             try route.check(account)
+            try sendPlan.checkSource(in: controller, focus: focus?.id)
             guard sendIdentity(sendPlan.identity.target) == sendPlan.identity,
                   request.pending?.id == outgoing.id, hasActiveBoard,
                   focus?.id == sendPlan.selection, selectedID == object,
@@ -1818,6 +1821,9 @@ struct AssistantPanel: View {
                 try Task.checkCancellation()
                 guard request.id == runID, activeScope == scope, thread.id == sendPlan.identity.thread else {
                     throw CloudFailure.identity
+                }
+                if request.pending?.id == outgoing.id {
+                    try sendPlan.checkSource(in: controller, focus: focus?.id)
                 }
             }
             // Let the sent message render before encoding the reviewed capture.

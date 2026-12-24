@@ -208,6 +208,17 @@ struct TutorSendPlan: Equatable {
         return []
     }
 
+    /// An escaping SwiftUI action retains the original selected ID. Read the live
+    /// editor when the selection determines the catalog or eligibility for web search.
+    @MainActor func checkSource(in editor: CanvasController?, focus: UUID?) throws {
+        try Task.checkCancellation()
+        guard let editor, editor.editorOwnerGeneration == identity.generation else { throw CloudFailure.identity }
+        let followsObject = fields.contains(.board) || lookup != nil
+        guard selection == focus, !followsObject || editor.selected == selectedObject else {
+            throw TutorError("发送范围已变化。请查看当前范围后再发送。", table: "Assistant")
+        }
+    }
+
     @MainActor init(identity: Identity, access: Access, input: TutorInput, forced: Bool, canvas: Bool,
          privateContext: Bool, pendingEdit: Bool, selection: UUID?, selectedObject: String?,
          hasAttachment: Bool, pinned: Bool, textOnly: Bool, includeBoard: Bool, inspect: Bool,
