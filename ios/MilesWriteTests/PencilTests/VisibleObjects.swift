@@ -119,6 +119,10 @@ extension PencilTests {
             }
         }
         XCTAssertEqual(CanvasRenderState.departedIDs([], hosts: ["both"], pdfs: ["both"]), ["both"])
+        let shared = objects[0], replacement = objects[1]
+        XCTAssertTrue(CanvasRenderState.departedIDs([shared, shared], hosts: [shared.1.id], pdfs: [shared.1.id]).isEmpty)
+        XCTAssertEqual(CanvasRenderState.departedIDs([replacement], hosts: [shared.1.id],
+                                                      pdfs: [shared.1.id, replacement.1.id]), [shared.1.id])
         #if targetEnvironment(simulator)
         let target = "simulator"
         #else
