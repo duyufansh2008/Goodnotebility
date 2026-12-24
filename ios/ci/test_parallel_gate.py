@@ -405,6 +405,28 @@ class Gates(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.candidate(D, A, B, get)
 
+        # The old successful job and receipt are still readable if a new
+        # attempt or another PR run on the same head starts during the lookup.
+        for latest in [[], [dict(run, run_attempt=3)], [dict(run, id=31)],
+                       [dict(run, status="in_progress", conclusion=None)],
+                       [dict(run, conclusion="failure")], [dict(run, triggering_actor=None)],
+                       [dict(run, head_sha=A)], [dict(run, path=".github/workflows/other.yml")]]:
+            merge_checked = False
+
+            def changed_after_merge(path, binary=False):
+                nonlocal merge_checked
+                if merge_checked and path.startswith("actions/workflows/"):
+                    self.assertEqual(path, f"actions/workflows/ios.yml/runs?event=pull_request&head_sha={B}&per_page=1")
+                    return dict(workflow_runs=latest)
+                if path == f"git/commits/{C}":
+                    merge_checked = True
+                return get(path, binary)
+
+            with self.subTest(latest=latest):
+                with self.assertRaises(ValueError):
+                    gate.candidate(D, A, TREE, changed_after_merge)
+                self.assertTrue(merge_checked, "the original receipt must reach the merge lookup")
+
     def test_main_only_and_changed_dependencies_fail_closed(self):
         with tempfile.TemporaryDirectory() as d:
             receipt = Path(d) / "proof"
