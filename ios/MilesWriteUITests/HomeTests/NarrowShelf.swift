@@ -38,7 +38,14 @@ extension HomeTests {
             }
 
             let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
-            let initialIDs = Set(cards.allElementsBoundByIndex.map(\.identifier))
+            var initialIDs = Set(cards.allElementsBoundByIndex.map(\.identifier))
+            // The single-column grid may not have materialized its second card.
+            if initialIDs.count < 2 {
+                shelf.swipeUp()
+                initialIDs.formUnion(cards.allElementsBoundByIndex.map(\.identifier))
+                shelf.swipeDown()
+                XCTAssertTrue(create.becomesHittable(within: 5))
+            }
             XCTAssertEqual(initialIDs.count, 2)
             if size == "compact" {
                 createInfiniteWhiteboard(in: app)
