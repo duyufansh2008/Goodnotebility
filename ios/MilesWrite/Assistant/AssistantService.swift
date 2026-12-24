@@ -239,6 +239,24 @@ struct TutorDisclosure: OptionSet {
         return result
     }
 
+    // The grant is incremental. The student still needs to see the full scope
+    // of this particular request, without disclosing unused prior permissions.
+    func consentMessage(destination: String, adding: Self) -> String {
+        let purpose: String
+        if contains(.naming) {
+            purpose = String(localized: "建议笔记名称", table: "Assistant")
+        } else if self == .transcript {
+            purpose = String(localized: "整理录音要点", table: "Assistant")
+        } else {
+            purpose = String(localized: "回答问题或协助编辑", table: "Assistant")
+        }
+        let known = subtracting(adding)
+        let scope = known.isEmpty
+            ? String(localized: "本次发送：\(message)", table: "Assistant")
+            : String(localized: "新增授权：\(adding.message)\n本次还会发送（已授权）：\(known.message)", table: "Assistant")
+        return String(localized: "接收方：\(destination)\n用途：\(purpose)\n\(scope)\n\n本空间会记住对此接收方的授权，可在「AI 模型」撤回。", table: "Assistant")
+    }
+
     var message: String {
         var types: [String] = []
         if contains(.question) { types.append(String(localized: "问题文字", table: "Assistant")) }
@@ -366,10 +384,10 @@ final class TutorPermissions {
         }
     }
 
-    static func ask(destination: String, types: TutorDisclosure) async throws -> Bool {
+    static func ask(destination: String, sending: TutorDisclosure, adding: TutorDisclosure) async throws -> Bool {
         let prompt = TutorConsentPrompt()
         return try await withTaskCancellationHandler {
-            try await prompt.present(destination: destination, types: types)
+            try await prompt.present(details: sending.consentMessage(destination: destination, adding: adding))
         } onCancel: {
             Task { @MainActor in prompt.finish(false, dismiss: true) }
         }
@@ -381,7 +399,7 @@ private final class TutorConsentPrompt {
     private var answer: CheckedContinuation<Bool, any Error>?
     private weak var alert: UIAlertController?
 
-    func present(destination: String, types: TutorDisclosure) async throws -> Bool {
+    func present(details: String) async throws -> Bool {
         try Task.checkCancellation()
         let presenters = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive }
@@ -391,7 +409,6 @@ private final class TutorConsentPrompt {
         guard !(view is UIAlertController), !view.isBeingDismissed,
               view.viewIfLoaded?.window != nil else { throw TutorError("请关闭其他提示后重试。", table: "Assistant") }
         let title = String(localized: "允许发送给外部 AI？", table: "Assistant")
-        let details = String(localized: "接收方：\(destination)\n资料：\(types.message)\n仅在你使用这些功能时发送。可在「AI 模型」撤回。")
         let alert = UIAlertController(title: title, message: details, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "保持本机", table: "Assistant"), style: .cancel) { [weak self] _ in
             self?.finish(false)
@@ -680,6 +697,7 @@ struct TutorRoute {
     let scope: String
     let personal: TutorProfile?
     var providerID: String { personal?.id.uuidString ?? "managed-admin-v1" }
+    static let managedRecipient = "miles.bar → To-Tokens"
     var disclosureReceiver: String { personal?.base.absoluteString ?? "managed:miles.bar:to-tokens:v1" }
 
     @MainActor init(account: CloudAccount) throws {
@@ -711,7 +729,7 @@ struct TutorRoute {
                             currentSource: (@MainActor () throws -> Void)? = nil) async throws -> @MainActor () throws -> Void {
         let data = TutorDisclosure.content(body, naming: naming)
         let receiver = disclosureReceiver
-        let label = personal?.base.absoluteString ?? "miles.bar → To-Tokens"
+        let label = personal?.base.absoluteString ?? Self.managedRecipient
         let permissions = TutorPermissions.shared, epoch = TutorPermissions.shared.epoch(scope)
         let validate: @MainActor () throws -> Void = {
             try self.check(account)
@@ -732,7 +750,9 @@ struct TutorRoute {
             }
         }
         return try await permissions.approve(data, scope: scope, receiver: receiver, label: label,
-            validate: validate, prompt: TutorPermissions.ask)
+            validate: validate, prompt: { destination, adding in
+                try await TutorPermissions.ask(destination: destination, sending: data, adding: adding)
+            })
     }
 
     @MainActor func check(_ account: CloudAccount) throws {

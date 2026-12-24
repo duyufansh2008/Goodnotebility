@@ -1,6 +1,108 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "建议笔记名称": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suggest a notebook name"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建議筆記名稱"
+          }
+        }
+      }
+    },
+    "整理录音要点": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarize a recording"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理錄音重點"
+          }
+        }
+      }
+    },
+    "回答问题或协助编辑": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer questions or help edit notes"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答問題或協助編輯"
+          }
+        }
+      }
+    },
+    "本次发送：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending now: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次傳送：%@"
+          }
+        }
+      }
+    },
+    "新增授权：%@\n本次还会发送（已授权）：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New permission: %@\nAlso sending now (already allowed): %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增授權：%@\n本次也會傳送（已授權）：%@"
+          }
+        }
+      }
+    },
+    "接收方：%@\n用途：%@\n%@\n\n本空间会记住对此接收方的授权，可在「AI 模型」撤回。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recipient: %@\nPurpose: %@\n%@\n\nThis workspace remembers permissions for this recipient. Revoke them in AI Models."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接收方：%@\n用途：%@\n%@\n\n此空間會記住對此接收方的授權，可在「AI 模型」撤回。"
+          }
+        }
+      }
+    },
     "请回到原画板再加入讲义。": {
       "extractionState": "manual",
       "localizations": {

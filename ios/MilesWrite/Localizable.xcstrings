@@ -22208,22 +22208,6 @@
         }
       }
     },
-    "接收方：%@\n资料：%@\n仅在你使用这些功能时发送。可在「AI 模型」撤回。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recipient: %@\nData: %@\nOnly sent when you use these features. Revoke in AI Models."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "接收方：%@\n資料：%@\n只在你使用這些功能時傳送。可在「AI 模型」撤回。"
-          }
-        }
-      }
-    },
     "本机笔记与隐私": {
       "localizations": {
         "en": {
