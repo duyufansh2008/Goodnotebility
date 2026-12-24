@@ -35,7 +35,7 @@ extension HomeTests {
         func capture(_ stage: String) {
             XCTAssertGreaterThan(app.frame.width, app.frame.height)
             guard ProcessInfo.processInfo.environment["MW_CAPTURE_SHELF"] == "1" else { return }
-            let image = XCTAttachment(data: app.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+            let image = XCTAttachment(data: app.windows.firstMatch.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
             image.name = "SyntheticSearch-\(stage)"
             image.lifetime = .keepAlways
             add(image)
