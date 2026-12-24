@@ -239,28 +239,79 @@ struct DocumentReader: View {
     }
 
     private var rail: some View {
-        let bookmarked = block.bookmarks?.contains(block.page) == true
-        return HStack(spacing: 12) {
-            if let previousPage, (0..<count).contains(previousPage) {
-                Button {
-                    block.page = previousPage
-                    self.previousPage = nil
-                    pdfPosition.restore()
-                } label: { Label("返回跳转前的位置", systemImage: "arrow.uturn.backward.circle.fill") }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                navigationButtons
+                previous
+                pagePosition
+                next
             }
-            Button { navigator = true } label: { Label("目录", systemImage: "list.bullet") }
+            .frame(minHeight: 54)
+            VStack(spacing: 2) {
+                pagePosition
+                HStack(spacing: 3) {
+                    navigationButtons
+                    Spacer(minLength: 0)
+                    previous
+                    next
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .labelStyle(.iconOnly)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: 640)
+        .modifier(ReaderGlass())
+        .padding(.horizontal, 12)
+        .padding(.vertical)
+    }
+
+    private func railLabel(_ title: LocalizedStringKey, _ symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var navigationButtons: some View {
+        let bookmarked = block.bookmarks?.contains(block.page) == true
+        if let previousPage, (0..<count).contains(previousPage) {
             Button {
-                var bookmarks = block.bookmarks ?? []
-                if !bookmarks.insert(block.page).inserted { bookmarks.remove(block.page) }
-                block.bookmarks = bookmarks.isEmpty ? nil : bookmarks
-            } label: { Label("书签", systemImage: bookmarked ? "bookmark.fill" : "bookmark") }
-            .accessibilityValue(Text("第 \(block.page + 1) 页"))
-            .accessibilityAddTraits(bookmarked ? .isSelected : [])
-            Button { block.page = max(0, visiblePages.lowerBound - (paired ? 2 : 1)) } label: { Label("上一页", systemImage: "chevron.left") }
-                .disabled(visiblePages.lowerBound == 0)
-                .accessibilityIdentifier("reader-page-previous")
+                block.page = previousPage
+                self.previousPage = nil
+                pdfPosition.restore()
+            } label: { railLabel("返回跳转前的位置", "arrow.uturn.backward.circle.fill") }
+        }
+        Button { navigator = true } label: { railLabel("目录", "list.bullet") }
+        Button {
+            var bookmarks = block.bookmarks ?? []
+            if !bookmarks.insert(block.page).inserted { bookmarks.remove(block.page) }
+            block.bookmarks = bookmarks.isEmpty ? nil : bookmarks
+        } label: { railLabel("书签", bookmarked ? "bookmark.fill" : "bookmark") }
+        .accessibilityValue(Text("第 \(block.page + 1) 页"))
+        .accessibilityAddTraits(bookmarked ? .isSelected : [])
+    }
+
+    private var previous: some View {
+        Button { block.page = max(0, visiblePages.lowerBound - (paired ? 2 : 1)) } label: {
+            railLabel("上一页", "chevron.left")
+        }
+        .disabled(visiblePages.lowerBound == 0)
+        .accessibilityIdentifier("reader-page-previous")
+    }
+
+    private var next: some View {
+        Button { block.page = min(count - 1, visiblePages.upperBound) } label: {
+            railLabel("下一页", "chevron.right")
+        }
+        .disabled(visiblePages.upperBound >= count)
+        .accessibilityIdentifier("reader-page-next")
+    }
+
+    private var pagePosition: some View {
+        HStack(spacing: 8) {
             Slider(value: Binding(get: { Double(block.page) }, set: { block.page = Int($0) }),
                    in: 0...Double(count - 1), step: 1)
+                .frame(minWidth: 100)
                 .accessibilityLabel(Text("页码", tableName: "Documents"))
                 .accessibilityValue(Text("第 \(block.page + 1) 页，共 \(count) 页"))
             Group {
@@ -268,14 +319,7 @@ struct DocumentReader: View {
                 else { Text("\(block.page + 1) / \(count)") }
             }.monospacedDigit().font(.footnote)
                 .accessibilityHidden(visiblePages.count == 1)
-            Button { block.page = min(count - 1, visiblePages.upperBound) } label: { Label("下一页", systemImage: "chevron.right") }
-                .disabled(visiblePages.upperBound >= count)
-                .accessibilityIdentifier("reader-page-next")
         }
-        .labelStyle(.iconOnly).padding(.horizontal, 20).frame(height: 54)
-        .frame(maxWidth: 640)
-        .modifier(ReaderGlass())
-        .padding()
     }
 
     private func open() async {
@@ -378,9 +422,9 @@ private struct ReaderGlass: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: Capsule())
+            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
         } else {
-            content.background(.regularMaterial, in: Capsule())
+            content.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
         }
     }
 }

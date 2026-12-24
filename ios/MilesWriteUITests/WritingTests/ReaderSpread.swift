@@ -39,6 +39,12 @@ extension WritingTests {
         }
         let position = app.sliders["页码"].firstMatch
         let home = button("go-home")
+        func closeHandout() {
+            tap(app.navigationBars["运动学.pdf"].buttons["完成"].firstMatch)
+            XCTAssertTrue(position.disappearsAfterInteraction(within: 8))
+            XCTAssertTrue(home.becomesHittable(within: 8))
+            XCTAssertTrue(home.hasValue(book, within: 8))
+        }
         func openHandout() {
             tap(button("library-board-" + book))
             XCTAssertTrue(home.hasValue(book, within: 10))
@@ -51,6 +57,13 @@ extension WritingTests {
         }
         openHandout()
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
+        XCTAssertFalse(home.exists)
+        for target in [button("reader-page-previous"), button("reader-page-next"), button("目录"), button("书签")] {
+            XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+        }
+        XCTAssertLessThanOrEqual(button("reader-page-previous").frame.maxX, position.frame.minX)
+        XCTAssertLessThanOrEqual(position.frame.maxX, button("reader-page-next").frame.minX)
         XCTAssertEqual(button("reader-page-previous").label, "上一页")
         XCTAssertEqual(button("reader-page-next").label, "下一页")
         XCTAssertFalse(button("reader-page-previous").isEnabled)
@@ -74,12 +87,14 @@ extension WritingTests {
         let last = app.navigationBars["批注第 3 页"].firstMatch
         XCTAssertTrue(last.appears(within: 8))
         tap(last.buttons["取消"].firstMatch)
+        XCTAssertTrue(last.disappearsAfterInteraction(within: 8))
         XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
         tap(button("reader-page-previous"))
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
         tap(left)
         let first = app.navigationBars["批注第 1 页"].firstMatch
         tap(first.buttons["取消"].firstMatch)
+        XCTAssertTrue(first.disappearsAfterInteraction(within: 8))
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
         tap(right)
         let second = app.navigationBars["批注第 2 页"].firstMatch
@@ -87,10 +102,11 @@ extension WritingTests {
         XCTAssertTrue(save.becomesEnabled(within: 10))
         app.coordinate(withNormalizedOffset: .init(dx: 0.42, dy: 0.47)).press(forDuration: 0.1,
             thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.58, dy: 0.54)))
+        XCTAssertTrue(save.hasValue("edited", within: 8))
         tap(save)
+        XCTAssertTrue(second.disappearsAfterInteraction(within: 10))
         XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 10))
-        tap(button("完成"))
-        XCTAssertTrue(home.hasValue(book, within: 8))
+        closeHandout()
         tap(home)
         XCTAssertTrue(button("library-board-" + book).becomesHittable(within: 10))
 
@@ -103,22 +119,33 @@ extension WritingTests {
         openHandout()
         XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
         XCTAssertTrue(right.becomesHittable(within: 8))
+        tap(button("reader-page-next"))
+        XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
         tap(button("目录"))
+        func thumbnail(_ page: Int) -> XCUIElement { button("reader-thumbnail-\(page)") }
+        for page in 1...3 {
+            XCTAssertTrue(thumbnail(page).becomesHittable(within: 8))
+            XCTAssertTrue(thumbnail(page).label.contains("第 \(page) 页"))
+        }
         let filter = app.segmentedControls.buttons["批注"].firstMatch
         tap(filter)
         XCTAssertTrue(filter.wait(for: \.isSelected, toEqual: true, timeout: 6))
-        func thumbnail(_ page: Int) -> XCUIElement {
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "第 \(page) 页")).firstMatch
-        }
         let annotated = thumbnail(2)
         XCTAssertTrue(annotated.becomesHittable(within: 8))
         XCTAssertTrue(annotated.label.contains("批注"))
-        XCTAssertFalse(thumbnail(1).exists)
-        XCTAssertFalse(thumbnail(3).exists)
+        XCTAssertTrue(thumbnail(1).disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(thumbnail(3).disappearsAfterInteraction(within: 8))
         tap(annotated)
         XCTAssertTrue(filter.disappearsAfterInteraction(within: 8))
         XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
-        tap(button("完成"))
-        XCTAssertTrue(home.hasValue(book, within: 8))
+        let back = button("返回跳转前的位置")
+        XCTAssertTrue(back.becomesHittable(within: 8))
+        XCTAssertGreaterThanOrEqual(back.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+        XCTAssertLessThanOrEqual(back.frame.maxX, button("目录").frame.minX)
+        tap(back)
+        XCTAssertTrue(back.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
+        closeHandout()
     }
 }
