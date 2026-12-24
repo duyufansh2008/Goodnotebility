@@ -93,7 +93,7 @@ jobs:
     env:
       MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
       RECHECK_PART: ${{ matrix.part }}
-      TEST_RUNNER_MW_CAPTURE_FILES: ${{ (inputs.suite == 'settings' || github.event.label.name == 'ios-recheck-settings') && '1' || '0' }}
+      TEST_RUNNER_MW_CAPTURE_FILES: ${{ (inputs.suite == 'settings' || inputs.suite == 'editor' || github.event.label.name == 'ios-recheck-settings') && '1' || '0' }}
       TEST_RUNNER_MW_CAPTURE_SHELF: ${{ (inputs.suite == 'home' || github.event.label.name == 'ios-recheck-home') && '1' || '0' }}
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
@@ -117,14 +117,28 @@ jobs:
           path: ${{ steps.tests.outputs.dir }}/
           retention-days: 7
       - name: 只选取该专项的合成书架或空白笔记面板
-        if: success() && (env.RECHECK_SUITE == 'home' || env.RECHECK_SUITE == 'settings')
+        id: previews
+        if: success() && (env.RECHECK_SUITE == 'home' || env.RECHECK_SUITE == 'settings' || env.RECHECK_SUITE == 'editor')
         env:
           RESULTS: ${{ steps.tests.outputs.dir }}
         run: |
+          # Labels use the merged workflow on an older PR head. Keep the
+          # diagnostics optional only when both the fixture and exporter predate it.
+          kind="$RECHECK_SUITE"
+          if [[ "$kind" == editor ]]; then kind=settings; fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            if [[ "$kind" == home && ! -f ios/MilesWriteUITests/HomeTests/NarrowShelf.swift && ! -f ios/ci/shelf_previews.py ]]; then
+              exit 0
+            fi
+            if [[ "$kind" == settings ]] && ! grep -qs 'SyntheticFiles-panel' ios/MilesWriteUITests/SettingsNavigationTests/TutorialAndJournal.swift && ! grep -qs 'SyntheticFiles-' ios/ci/shelf_previews.py; then
+              exit 0
+            fi
+          fi
           xcrun xcresulttool export attachments --path "$RESULTS/Test.xcresult" --output-path "$RESULTS/attachments"
-          python3 -B ios/ci/shelf_previews.py "$RESULTS" "$RECHECK_SUITE"
+          python3 -B ios/ci/shelf_previews.py "$RESULTS" "$kind"
+          echo "captured=$kind" >> "$GITHUB_OUTPUT"
       - name: 保留临时空白笔记的文件面板
-        if: success() && env.RECHECK_SUITE == 'settings'
+        if: success() && steps.previews.outputs.captured == 'settings'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: iPad-files-${{ github.run_attempt }}
@@ -132,7 +146,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: 保留窄窗口和大字体的合成样本
-        if: success() && env.RECHECK_SUITE == 'home'
+        if: success() && steps.previews.outputs.captured == 'home'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: iPad-shelf-${{ github.run_attempt }}

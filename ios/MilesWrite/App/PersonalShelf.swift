@@ -128,7 +128,7 @@ struct PersonalShelf: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if !showsSidebar { header(compact: width <= 570) }
-                        shelfHeading(compact: width <= 570, title: categoryLabels.caption(for: filter, defaultName: copy.boards))
+                        shelfHeading(width: width, title: categoryLabels.caption(for: filter, defaultName: copy.boards))
                         if !account.workspaceLocked { TutorialShelfOffer() }
                         if !showsSidebar {
                             questionButton
@@ -279,8 +279,9 @@ struct PersonalShelf: View {
         } catch { restoreFailure = error.localizedDescription }
     }
 
-    private func shelfHeading(compact: Bool, title: ShelfCategoryLabels.Caption) -> some View {
-        let layout = typeSize.isAccessibilitySize || (compact && typeSize >= .xxLarge)
+    private func shelfHeading(width: CGFloat, title: ShelfCategoryLabels.Caption) -> some View {
+        let compact = width <= 570
+        let layout = width < 400 || typeSize.isAccessibilitySize || (compact && typeSize >= .xxLarge)
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
             : AnyLayout(HStackLayout(spacing: 12))
         return VStack(alignment: .leading, spacing: 6) {
@@ -305,7 +306,7 @@ struct PersonalShelf: View {
                             do { try createWhiteboard() } catch { failure = error.localizedDescription }
                         }.accessibilityIdentifier("library-create-whiteboard")
                     } label: {
-                        Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44).deskMaterial()
+                        Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).deskMaterial()
                     }.accessibilityLabel(Text("更多新建选项", tableName: "Library"))
                      .accessibilityIdentifier("library-create-more")
                 }
@@ -492,7 +493,7 @@ struct PersonalShelf: View {
     }
 
     private func brandButton(compact: Bool) -> some View {
-        Button(action: intro) { HomeBrand(personal: true, compact: compact).frame(minHeight: 44) }
+        Button(action: intro) { HomeBrand(personal: true, compact: compact) }
             .accessibilityIdentifier("library-intro").accessibilityLabel(copy.introMenu)
     }
 
@@ -502,10 +503,10 @@ struct PersonalShelf: View {
                 DeskIcon("search", size: 21)
                 if !compact && !typeSize.isAccessibilitySize { Text("搜索").font(.subheadline.weight(.medium)) }
             }.padding(.horizontal, compact ? 0 : 17)
-                .frame(minWidth: 44, minHeight: 44).deskMaterial()
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).deskMaterial()
         }.accessibilityLabel("搜索").accessibilityIdentifier("library-search")
         Button { settings(false) } label: {
-            DeskIcon("settings", size: 21).frame(width: 44, height: 44).deskMaterial()
+            DeskIcon("settings", size: 21).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
         }.accessibilityLabel("设置").accessibilityIdentifier("library-settings")
     }
 
@@ -541,7 +542,7 @@ struct PersonalShelf: View {
         return ShelfPreviewGrid(directory: scope.enabled ? scope.directory : nil) { worker, revision in
             LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 14 : 20) {
                 ForEach(visible) { item in
-                    shelfItem(item, categories: categories,
+                    shelfItem(item, categories: categories, narrowCard: compact && !singleColumn,
                               worker: worker, revision: revision, scope: scope)
                 }
             }
@@ -549,7 +550,7 @@ struct PersonalShelf: View {
         }.id(scope)
     }
 
-    private func shelfItem(_ item: Notebook, categories: [String], worker: ShelfThumbnailWorker,
+    private func shelfItem(_ item: Notebook, categories: [String], narrowCard: Bool, worker: ShelfThumbnailWorker,
                            revision: UInt, scope: PreviewScope) -> some View {
         let current = item.id == library.current.id
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -577,18 +578,23 @@ struct PersonalShelf: View {
                         .clipped()
                         .accessibilityHidden(true)
                     Divider()
-                    VStack(alignment: .leading, spacing: 4) {
+                    // On two-column phone shelves put the menu next to the
+                    // metadata so even a short title has the full row.
+                    VStack(alignment: .leading, spacing: narrowCard ? 0 : 4) {
                         Text(verbatim: item.name).font(.headline)
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                             .fixedSize(horizontal: false, vertical: true)
-                        if current || item.category != nil {
-                            HStack(spacing: 5) {
+                        HStack(spacing: 5) {
+                            if current || item.category != nil {
                                 if current { Image(systemName: "bookmark.fill").foregroundStyle(accent) }
                                 Text(verbatim: item.category ?? String(localized: "当前画板")).lineLimit(1)
-                            }.font(.caption).foregroundStyle(.secondary)
+                            }
                         }
+                        .font(.caption).foregroundStyle(.secondary)
+                        .padding(.trailing, narrowCard ? 36 : 0)
+                        .frame(minHeight: narrowCard ? 44 : nil)
                     }
-                    .padding(.leading, 12).padding(.trailing, 48).padding(.vertical, 6)
+                    .padding(.leading, 12).padding(.trailing, narrowCard ? 12 : 48).padding(.vertical, 6)
                     .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 }
                 .multilineTextAlignment(.leading).contentShape(Rectangle())
