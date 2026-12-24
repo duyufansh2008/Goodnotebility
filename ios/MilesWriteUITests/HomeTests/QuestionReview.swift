@@ -247,6 +247,22 @@ extension HomeTests {
         XCTAssertTrue(scratch.hasValue("2", within: 6))
         showUnrevealedAnswer()
 
+        // Let the cleared draft reach disk before undoing it. A stale saved
+        // snapshot must not hide a failed restoration on the next cold launch.
+        let clear = app.buttons["question-review-clear-ink"].firstMatch
+        let restore = app.buttons["question-review-restore-ink"].firstMatch
+        XCTAssertTrue(clear.becomesHittable(within: 6))
+        XCTAssertTrue(clear.isEnabled)
+        clear.tap()
+        XCTAssertTrue(scratch.hasValue("0", within: 6))
+        XCTAssertTrue(restore.becomesHittable(within: 6))
+        XCTAssertTrue(saved.appears(within: 8))
+        restore.tap()
+        XCTAssertTrue(scratch.hasValue("2", within: 6))
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(clear.becomesHittable(within: 6))
+        XCTAssertTrue(saved.appears(within: 8))
+
         app.terminate()
         app.launch()
         openBoard()

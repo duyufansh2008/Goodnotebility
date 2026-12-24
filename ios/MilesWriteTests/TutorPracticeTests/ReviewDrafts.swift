@@ -62,6 +62,34 @@ extension TutorPracticeTests {
     }
 
     @MainActor
+    func testClearHandwritingCanOnlyRestoreOntoAnEmptyAnswerInItsOwnLiveReviewSession() throws {
+        let access = QuestionReviewAccess()
+        let session = UUID(), card = UUID()
+        func ticket(_ id: UUID, sessionID: UUID, access: QuestionReviewAccess) -> QuestionReviewTicket {
+            .init(route: .init(workspace: "student", card: id), revision: "v1", session: sessionID, access: access)
+        }
+        let owner = ticket(card, sessionID: session, access: access)
+        let points = (0..<4).map {
+            PKStrokePoint(location: CGPoint(x: 15 + 6 * CGFloat($0), y: 20), timeOffset: Double($0) / 60,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let ink = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .blue),
+            path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 60)))])
+        let blank = PKDrawing()
+        XCTAssertNil(QuestionReviewInkClear(drawing: blank, ticket: owner))
+        let undo = try XCTUnwrap(QuestionReviewInkClear(drawing: ink, ticket: owner))
+        let restored = try XCTUnwrap(undo.restore(over: blank, ticket: owner))
+        XCTAssertEqual(restored.dataRepresentation(), ink.dataRepresentation())
+        XCTAssertNil(undo.restore(over: ink, ticket: owner), "Never overwrite handwriting added since clearing")
+        XCTAssertNil(undo.restore(over: blank, ticket: ticket(UUID(), sessionID: session, access: access)))
+        XCTAssertNil(undo.restore(over: blank, ticket: ticket(card, sessionID: UUID(), access: access)))
+        XCTAssertNil(undo.restore(over: blank, ticket: ticket(card, sessionID: session, access: QuestionReviewAccess())))
+        access.revoke()
+        XCTAssertNil(undo.restore(over: blank, ticket: owner))
+        XCTAssertNil(QuestionReviewInkClear(drawing: ink, ticket: owner))
+    }
+
+    @MainActor
     func testReviewInputDoesNotCheckpointAnActiveOrEndedButUncommittedPencilStroke() {
         let input = QuestionReviewInput()
         XCTAssertTrue(input.canCheckpoint)

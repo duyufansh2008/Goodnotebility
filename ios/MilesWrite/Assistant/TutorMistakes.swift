@@ -553,6 +553,7 @@ struct TutorCardReview: View {
 
     @State private var revealed = false
     @State private var scratch = PKCanvasView()
+    @State private var clearedInk: QuestionReviewInkClear?
     @State private var input = QuestionReviewInput()
     @State private var attempt = ""
     @State private var inputStillFinishing = false
@@ -741,13 +742,22 @@ struct TutorCardReview: View {
         Section("手写解答") {
             QuestionScratch(view: scratch, input: input, pending: $inkPending, didFinishEdit: draftEdited).frame(height: 210)
                 .allowsHitTesting(draftLoaded && mayUseDraft && !requestingGrade && !leavingDraft)
-            Button("清空手写解答") {
-                guard !input.usingInk else { inputStillFinishing = true; return }
-                input.clearInk()
-                inkPending = false
-                scratch.drawing = PKDrawing()
-                draftEdited()
-            }.disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft)
+            if clearedInk != nil {
+                Button {
+                    replaceReviewInk(restoring: true)
+                } label: {
+                    Label { Text("撤销清空手写解答", tableName: "Questions") } icon: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                }
+                .accessibilityIdentifier("question-review-restore-ink")
+                .disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft)
+            } else {
+                Button("清空手写解答", role: .destructive) { replaceReviewInk() }
+                    .accessibilityIdentifier("question-review-clear-ink")
+                    .disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft ||
+                              (!inkPending && scratch.drawing.strokes.isEmpty))
+            }
             if inputStillFinishing {
                 Label("请先完成当前输入，再试一次。", systemImage: "pencil.and.outline").font(.footnote)
             }
@@ -769,6 +779,23 @@ struct TutorCardReview: View {
                     .accessibilityIdentifier("question-review-draft-saved")
             }
         }
+    }
+
+    private func replaceReviewInk(restoring: Bool = false) {
+        guard draftLoaded, mayUseDraft, !requestingGrade, !leavingDraft,
+              let ticket = draftTicket, ticket.route == draftRoute, ticket.access.isAllowed else { return }
+        guard input.canFinishInk else { inputStillFinishing = true; return }
+        if restoring {
+            guard let drawing = clearedInk?.restore(over: scratch.drawing, ticket: ticket) else { return }
+            clearedInk = nil
+            scratch.drawing = drawing
+        } else {
+            guard let undo = QuestionReviewInkClear(drawing: scratch.drawing, ticket: ticket) else { return }
+            clearedInk = undo
+            scratch.drawing = PKDrawing()
+        }
+        inkPending = false
+        draftEdited()
     }
 
     private func snapshotDraft() -> QuestionReviewDraft {
@@ -813,6 +840,7 @@ struct TutorCardReview: View {
 
     private func draftEdited() {
         guard draftLoaded, mayUseDraft, draftTicket != nil, !leavingDraft, !requestingGrade else { return }
+        if clearedInk != nil, !scratch.drawing.strokes.isEmpty { clearedInk = nil }
         if input.canCheckpoint { inputStillFinishing = false }
         draftDelay?.cancel()
         draftDelay = Task {
@@ -826,7 +854,7 @@ struct TutorCardReview: View {
         draftDelay?.cancel()
         draftDelay = nil
         guard let ticket = draftTicket else { return }
-        if closing { draftTicket = nil }
+        if closing { clearedInk = nil; draftTicket = nil }
         let snapshot = mayUseDraft && input.canCheckpoint ? snapshotDraft() : nil
         let changed = snapshot != nil && (snapshot != lastEnqueued || draftFailed)
         if changed { lastEnqueued = snapshot; draftSequence &+= 1 }
@@ -856,6 +884,7 @@ struct TutorCardReview: View {
         draftDelay = nil
         let ticket = draftTicket
         draftTicket = nil
+        clearedInk = nil
         input.redact()
         offerLeavingWithSavedDraft = false
         pendingDeparture = nil
@@ -960,6 +989,24 @@ struct TutorCardReview: View {
     }
 }
 
+/// Retain one native drawing only while its original review session is open.
+/// A later stroke or a different card must never be replaced by a stale button.
+struct QuestionReviewInkClear {
+    private let drawing: PKDrawing
+    private let owner: QuestionReviewTicket
+
+    init?(drawing: PKDrawing, ticket: QuestionReviewTicket) {
+        guard !drawing.strokes.isEmpty, ticket.access.isAllowed else { return nil }
+        self.drawing = drawing
+        owner = ticket
+    }
+
+    func restore(over current: PKDrawing, ticket: QuestionReviewTicket) -> PKDrawing? {
+        guard ticket == owner, owner.access.isAllowed, current.strokes.isEmpty else { return nil }
+        return drawing
+    }
+}
+
 @MainActor
 final class QuestionReviewInput {
     fileprivate weak var textView: UITextView?
@@ -984,7 +1031,6 @@ final class QuestionReviewInput {
     func inkChanged(strokeCount: Int) {
         if ink == .waitingForFinalChange && strokeCount >= expectedStrokeCount { ink = .idle }
     }
-    func clearInk() { if !usingInk { ink = .idle } }
 
     fileprivate func finishText(fallback: String) -> String? {
         guard let textView else { return fallback }
