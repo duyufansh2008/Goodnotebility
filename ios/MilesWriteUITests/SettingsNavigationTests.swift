@@ -25,6 +25,11 @@ final class SettingsNavigationTests: XCTestCase {
         // the first page itself and use its title to locate the blank paper.
         let title = button("note-title")
         XCTAssertTrue(title.becomesHittable(within: 6))
+        // iPadOS can propagate the enclosing strip's identifier to each child.
+        let pageActions = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR identifier == %@ OR label == %@",
+            "note-new-content", "note-add-following-page", "加一页同样的纸")).firstMatch
+        XCTAssertTrue(pageActions.becomesHittable(within: 6))
         let tool = button("tool-text")
         XCTAssertTrue(tool.becomesEnabled(within: 6))
         tool.tap()
@@ -43,7 +48,7 @@ final class SettingsNavigationTests: XCTestCase {
             XCTFail("Text tap \(point), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists), focus=\(paper.label)\n\(app.debugDescription)")
             return
         }
-        XCTAssertFalse(app.buttons["note-add-following-page"].exists)
+        XCTAssertTrue(pageActions.disappearsAfterInteraction(within: 4))
         XCTAssertFalse(app.buttons["text-done"].exists)
         XCTAssertFalse(app.buttons["text-cancel"].exists)
         let term = "Miles\(Int.random(in: 100000...999999))"
