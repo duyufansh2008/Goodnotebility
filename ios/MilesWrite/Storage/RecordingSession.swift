@@ -2,6 +2,7 @@ import SwiftUI
 import Combine
 import Observation
 import AVFoundation
+import CryptoKit
 import PencilKit
 
 /// Only index the recorded groups on the current revision. Several surviving
@@ -324,6 +325,7 @@ final class RecordingSession: ObservableObject {
     private var microphoneRequest = RecordingWorkSlot()
     private var targetID = ""
     private var appendID: String?
+    private var appendSource: AppendSource?
     private var durationBefore = 0.0
     private var captureStarted = Date.distantFuture
     private var previousPartial = false
@@ -496,6 +498,29 @@ final class RecordingSession: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
 
+    // A block ID survives replacement and sync. Bind new append drafts to the
+    // ordered audio timeline, without persisting audio or rehashing it at each
+    // checkpoint. Editing marks or fixing a transcript can still unblock retry.
+    struct AppendSource: Codable, Equatable {
+        let take: String?
+        let timeline: Data
+
+        init(_ recording: Recording) {
+            take = recording.take
+            timeline = Self.fingerprint(recording.clips[...])
+        }
+
+        static func fingerprint(_ clips: ArraySlice<Recording.Clip>) -> Data {
+            var hash = SHA256()
+            for clip in clips {
+                // Fixed-width digest followed by the exact playback duration.
+                hash.update(data: Data(clip.digest.utf8))
+                withUnsafeBytes(of: clip.duration.bitPattern.bigEndian) { hash.update(bufferPointer: $0) }
+            }
+            return Data(hash.finalize())
+        }
+    }
+
     // Only committed clips and the small timing manifest survive a crash.
     struct Draft: Codable {
         var id: String
@@ -506,12 +531,14 @@ final class RecordingSession: ObservableObject {
         var peaks: [UInt8]
         var placement: CGRect?
         var angle: CGFloat?
+        var source: AppendSource? = nil
     }
 
-    func claimDraft() throws -> AudioCapture.DraftFiles {
+    func claimDraft(continuing recording: Recording? = nil) throws -> AudioCapture.DraftFiles {
         guard let anchor, !capturing, draftFiles == nil else { throw CocoaError(.fileWriteNoPermission) }
         let files = try AudioCapture.createDraft(at: anchor)
         draftFiles = files
+        appendSource = recording.map(AppendSource.init)
         targetID = UUID().uuidString
         manifestVersion = nil
         return files
@@ -526,7 +553,8 @@ final class RecordingSession: ObservableObject {
     }
 
     private func checkpoint() throws {
-        let draft = Draft(id: targetID, append: appendID, point: startPoint, ink: ink, marks: marks, peaks: peaks, placement: placement, angle: angle)
+        let draft = Draft(id: targetID, append: appendID, point: startPoint, ink: ink, marks: marks, peaks: peaks,
+                          placement: placement, angle: angle, source: appendSource)
         let bytes = try PropertyListEncoder().encode(draft)
         let url = try checkedManifest()
         try bytes.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
@@ -609,9 +637,11 @@ final class RecordingSession: ObservableObject {
             }
             guard try BoardFileVersion.File.optional(manifest) == version,
                   let draft = try? PropertyListDecoder().decode(Draft.self, from: data),
-                  !draft.id.isEmpty, draft.append?.isEmpty != true else { throw files.collision() }
+                  !draft.id.isEmpty, draft.append?.isEmpty != true,
+                  draft.source == nil || draft.append != nil else { throw files.collision() }
             recoveryTake = draft.id
             targetID = draft.id; startPoint = draft.point; appendID = draft.append
+            appendSource = draft.source
             placement = draft.placement; angle = draft.angle ?? 0
             ink = draft.ink; marks = draft.marks; peaks = draft.peaks
             _ = try commit(files: files, segments: segments, recovering: version)
@@ -663,7 +693,8 @@ final class RecordingSession: ObservableObject {
     // A synthetic take uses the same finalizer without a microphone or permission prompt.
     func stageCaptureForTesting(bytes: Data, append: String? = nil) throws {
         guard !locked, let board, board.ready else { throw CocoaError(.fileWriteUnknown) }
-        let files = try claimDraft()
+        let original = board.allBlocks.first { $0.id == append }?.recording
+        let files = try claimDraft(continuing: original)
         defer { if !capturing { draftFiles = nil } }
         close()
         marks = []; ink = [:]; peaks = []; error = ""; commitFailure = nil
@@ -693,7 +724,7 @@ final class RecordingSession: ObservableObject {
         previousPartial = old?.recording?.partial ?? false
         marks = []; peaks = []; ink = [:]; elapsed = 0; caption = ""; error = ""; commitFailure = nil
         do {
-            let files = try claimDraft()
+            let files = try claimDraft(continuing: old?.recording)
             let token = targetID
             try checkpoint()
             let session = AVAudioSession.sharedInstance()
@@ -939,9 +970,18 @@ final class RecordingSession: ObservableObject {
                 let clips = try readClips()
                 guard saved.clips.suffix(clips.count).map(\.digest) == clips.map(\.digest)
                 else { throw files.collision() }
+                // After a successful append the saved take is the new one,
+                // but the prefix must still belong to the original timeline.
+                if let appendSource {
+                    guard appendSource.timeline == AppendSource.fingerprint(saved.clips.dropLast(clips.count))
+                    else { throw files.collision() }
+                }
                 finishSaved(complete: clips.count, restored: false)
                 return commitFailure?.take != targetID
             }
+            if let appendSource, appendSource != AppendSource(saved) { throw files.collision() }
+        } else if appendSource != nil {
+            throw files.collision()
         }
         // Never let change(_:to:) turn a new recording into a replacement,
         // or append an old take whose only surviving owner is a copy.

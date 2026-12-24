@@ -399,6 +399,72 @@ extension BoardTests {
     }
 
     @MainActor
+    private func checkAppendSource(replacement: (Recording, Recording.Clip, String) -> Recording,
+                                   alreadySaved: Bool = false) throws {
+        let source = try AudioCapture.createDraft(at: store.url.appendingPathExtension("audio"))
+        for index in 0..<2 {
+            try writeTone(to: AudioCapture.newSegment(in: source, index: index), index: index)
+        }
+        let samples = try AudioCapture.clips(in: source.directory)
+        let first = try XCTUnwrap(samples.first)
+        let second = try XCTUnwrap(samples.last)
+        XCTAssertNotEqual(first.digest, second.digest)
+        let original = Recording(clips: [first], take: "earlier")
+        let block = BoardBlock(id: "lecture", kind: .recording, recording: original)
+        try store.save(Board(blocks: [block]))
+        let writer = openBoard()
+        if !writer.ready { writer.restore() }
+        try writer.voice.stageCaptureForTesting(bytes: second.audio, append: block.id)
+        let take = try XCTUnwrap(writer.voice.activeTakeForControls)
+        let folder = store.url.appendingPathExtension("voice")
+        let draft = try PropertyListDecoder().decode(RecordingSession.Draft.self,
+            from: Data(contentsOf: folder.appending(path: "draft.plist")))
+        XCTAssertEqual(try XCTUnwrap(draft.source), RecordingSession.AppendSource(original))
+
+        // Simulate a cold reopen after a revision with the same block ID was
+        // published, leaving the original draft and segment in place.
+        var newer = replacement(original, second, take)
+        newer.summary = [.init(time: 0, text: "preserve my summary")]
+        var changed = block
+        changed.recording = newer
+        try store.save(Board(blocks: [changed]))
+        let receipt = try store.journalFiles()
+        let reader = openBoard()
+        if !reader.ready { reader.restore() }
+        reader.voice.cancelTask()
+        reader.voice.recover()
+        XCTAssertTrue(reader.ready)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertEqual(reader.allBlocks, [changed])
+        XCTAssertEqual(try store.load().blocks, [changed])
+        XCTAssertEqual(try store.journalFiles(), receipt)
+        let preserved = try reader.voice.interruptedFiles.map { try Data(contentsOf: $0) }
+        XCTAssertEqual(preserved, alreadySaved ? [] : [second.audio])
+    }
+
+    @MainActor
+    func testAppendRefusesOtherAudioUnderSameBlockAndTake() throws {
+        try checkAppendSource { original, other, _ in Recording(clips: [other], take: original.take) }
+    }
+
+    @MainActor
+    func testAppendRefusesAnotherTakeWithIdenticalAudio() throws {
+        try checkAppendSource { original, _, _ in Recording(clips: original.clips, take: "replacement") }
+    }
+
+    @MainActor
+    func testInterruptedAppendCleanupCannotMatchJustTheSuffix() throws {
+        try checkAppendSource { _, other, take in Recording(clips: [other, other], take: take) }
+    }
+
+    @MainActor
+    func testCompletedAppendCleansUpOnceAfterAnEditToTheSummary() throws {
+        try checkAppendSource(replacement: { original, other, take in
+            Recording(clips: original.clips + [other], take: take)
+        }, alreadySaved: true)
+    }
+
+    @MainActor
     func testFullDayTargetKeepsItsEditedTranscriptAndIsolatesTheAppendDraft() throws {
         _ = try checkOldDraft(take: "later", append: "original") { clip in
             var recording = Recording(clips: [.init(duration: 86400, audio: clip.audio)], take: "previous")
