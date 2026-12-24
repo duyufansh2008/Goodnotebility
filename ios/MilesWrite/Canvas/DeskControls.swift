@@ -1,6 +1,12 @@
 import PencilKit
 import SwiftUI
 
+extension CanvasController {
+    // Empty pages keep their quick actions across a failed save. Give recovery
+    // the footer until a successful write releases it, without clearing that state.
+    var pageFooterShowsStatus: Bool { !showPageTools || status == .failed }
+}
+
 extension WritingDesk {
     var deskControls: some View {
         // Canvas coordinates span the whole window. Measure the unobscured area
@@ -132,7 +138,7 @@ extension WritingDesk {
                 }.accessibilityLabel("页面缩略图").accessibilityIdentifier("note-pages")
             }.foregroundStyle(.primary)
              .offset(x: layout.work.maxX - 142, y: layout.work.minY + (layout.workWidth < 248 ? 52 : 0))
-            if !board.showPageTools || board.status == .failed {
+            if board.pageFooterShowsStatus {
                 statusBar(width: min(288, max(48, layout.workWidth - 104)))
                     .position(x: layout.workCenter, y: layout.work.maxY - 24)
             }
