@@ -87,7 +87,7 @@ extension WritingDesk {
             if tutorUI.visible { tutor(in: layout) }
             if let block = sheetInPlace {
                 InlineSheet(block: block, owner: inlineSheetOwnerGeneration, viewport: board.visible,
-                            zoom: board.canvas.zoomScale, close: { id in
+                            zoom: board.canvas.zoomScale, work: layout.work, close: { id in
                     if sheetInPlace?.id == id { sheetInPlace = nil }
                 }, commit: { original, draft, admittedOwner in
                     let current = sheetInPlace == original ? board.blocks.first(where: { $0.id == original.id }) : nil
