@@ -7114,23 +7114,6 @@
         }
       }
     },
-    "题目和复习记录将被移除，白板上的笔迹会保留。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The question and its review history will be removed. Ink on the board will stay."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "題目和複習記錄將被移除，白板上的筆跡會保留。"
-          }
-        }
-      }
-    },
     "题目和白板只保存在当前用户的本机。识别不确定的题目会放入待确认。": {
       "extractionState": "manual",
       "localizations": {
@@ -23193,6 +23176,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "暫時無法核對已儲存的設定。請關閉後再開啟。"
+          }
+        }
+      }
+    },
+    "题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The question and its review history will be removed permanently. Ink on the board will stay."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "題目和複習記錄將被移除，且無法復原；白板上的筆跡會保留。"
           }
         }
       }
