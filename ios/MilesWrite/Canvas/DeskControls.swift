@@ -103,6 +103,23 @@ extension WritingDesk {
         }
         .coordinateSpace(name: "writing-desk")
         .buttonStyle(.plain)
+        // Pencil shortcuts can open the palette without going through a dock button.
+        .onChange(of: board.palette) { _, showing in
+            if showing { filesOpen = false }
+        }
+        .onChange(of: filesOpen || board.palette) { _, showing in
+            guard showing, tutorUI.visible, !tutorUI.collapsed else { return }
+            // Minimizing would cancel live dictation before its text reaches the draft.
+            guard !board.voice.dictating else {
+                filesOpen = false
+                board.palette = false
+                if board.issue == nil {
+                    board.issue = String(localized: "请先结束助教语音输入，等文字出现在草稿里再打开工具面板。", table: "Canvas")
+                }
+                return
+            }
+            collapseTutor()
+        }
     }
 
     @ViewBuilder private func navigationControls(_ layout: DeskLayout) -> some View {
@@ -176,9 +193,18 @@ extension WritingDesk {
                 contextualBar.frame(width: layout.workWidth)
                     .position(x: layout.workCenter, y: layout.work.midY)
             } else if let pending = imports.pages {
-                pdfPageInsertionStatus(pending)
-                    .frame(maxWidth: min(392, layout.workWidth))
-                    .position(x: layout.workCenter, y: layout.work.maxY - 86)
+                let status = pdfPageInsertionStatus(pending)
+                // Leave the page tools and the narrow window's page stepper reachable.
+                let width = min(392, layout.workWidth)
+                let besideStepper = layout.workCenter - width / 2 >= layout.pageStepper.maxX + 8
+                let bottom = min(max(0, layout.work.height - 64), besideStepper ? 84 : layout.pageStepper.height + 8)
+                ViewThatFits(in: .vertical) {
+                    status.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { status }
+                }
+                .frame(maxWidth: width)
+                .frame(height: max(1, layout.work.height - bottom), alignment: .bottom)
+                .position(x: layout.workCenter, y: layout.work.midY - bottom / 2)
             } else if staged == nil, board.instrument == .lasso, let ink = board.inkSelection {
                 ViewThatFits(in: .horizontal) {
                     lassoActions(ink, words: true).fixedSize(horizontal: true, vertical: false)
