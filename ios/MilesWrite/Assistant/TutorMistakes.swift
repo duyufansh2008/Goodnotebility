@@ -1268,8 +1268,9 @@ private struct QuestionScratch: UIViewRepresentable {
 
         @objc func drawingGestureChanged(_ gesture: UIGestureRecognizer) {
             if gesture.state == .cancelled || gesture.state == .failed {
-                // A two-finger pan can fail the drawing gesture before any ink began.
-                guard !input.canFinishInk else { return }
+                // A two-finger pan can fail a new gesture before it began.
+                // It must not release the preceding stroke's pending save.
+                guard !input.canFinishInk, gesture.state != .failed || input.usingInk else { return }
                 input.cancelledInk()
                 pending.wrappedValue = false
                 didFinishEdit()
