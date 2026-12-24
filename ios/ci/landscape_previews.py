@@ -6,6 +6,8 @@ import sys
 
 CASES = {
     "writing": {
+        "WritingTests/testLandscapeBlankPageRecoversAfterTheFirstWriteFails":
+            ("SyntheticRecovery", ["failed", "retried"]),
         "WritingTests/testReaderContinuousSpreadReopensTheAnnotatedPage":
             ("SyntheticContinuous", ["pair", "last"]),
         "WritingTests/testReaderCompactWindowKeepsTheReturnAndPageControls":
