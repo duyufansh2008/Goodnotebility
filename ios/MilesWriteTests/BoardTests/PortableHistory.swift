@@ -1,3 +1,4 @@
+import Darwin
 import PDFKit
 import PencilKit
 import UIKit
@@ -5,6 +6,61 @@ import XCTest
 @testable import MilesWrite
 
 extension BoardTests {
+    @MainActor
+    private func redirectedHistory(atRoot: Bool) throws -> (library: Library, outside: URL, link: URL) {
+        let root = store.url.deletingLastPathComponent().appending(path: UUID().uuidString)
+        let library = Library(root: root)
+        try library.activate(subject: "history-links")
+        let book = library.current
+        try book.store.save(Board(zoom: 3), sharePDF: false)
+        let outside = root.appending(path: "unrelated")
+        let history = book.directory.appending(path: "History")
+        let fm = FileManager.default
+        try fm.createDirectory(at: outside, withIntermediateDirectories: false)
+        if !atRoot { try fm.createDirectory(at: history, withIntermediateDirectories: false) }
+        let link = atRoot ? history : history.appending(path: book.id.uuidString)
+        try fm.createSymbolicLink(at: link, withDestinationURL: outside)
+        return (library, outside, link)
+    }
+
+    @MainActor
+    func testPortableHistoryAndSyncRefuseLinksAtBothHistoryDirectoryLevels() throws {
+        let fm = FileManager.default
+        for atRoot in [true, false] {
+            let (library, outside, link) = try redirectedHistory(atRoot: atRoot)
+            let book = library.current
+            let files = try book.store.journalFiles()
+            XCTAssertThrowsError(try library.revisions())
+            XCTAssertThrowsError(try library.snapshotHistory(reason: "manual"))
+            XCTAssertThrowsError(try library.snapshotHistory(reason: "cloud", scene: Board(zoom: 4)))
+            XCTAssertThrowsError(try library.installSync(Board(zoom: 2), title: "Incoming", expected: book,
+                                                         reason: "merge", replacing: files))
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
+            XCTAssertEqual(try book.store.journalFiles(), files)
+            XCTAssertEqual(try book.store.load().zoom, 3)
+            XCTAssertEqual(try Library.index(at: book.directory), [book])
+            XCTAssertEqual(library.current, book)
+
+            try fm.moveItem(at: link, to: book.directory.appending(path: "detached-link"))
+            try library.snapshotHistory(reason: "manual")
+            XCTAssertEqual(try library.revisions().map(\.reason), ["manual"])
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
+        }
+    }
+
+    @MainActor
+    func testHistoryPublicationRejectsAReplacedDirectoryEvenAtTheSamePath() throws {
+        let fm = FileManager.default
+        let library = Library(root: store.url.deletingLastPathComponent())
+        let folder = library.historyFolder(for: library.current)
+        let descriptor = try Library.openHistoryDirectory(folder)
+        defer { _ = Darwin.close(descriptor) }
+        try Library.recheckHistoryDirectory(folder, descriptor: descriptor)
+        try fm.moveItem(at: folder, to: library.current.directory.appending(path: "held"))
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try Library.recheckHistoryDirectory(folder, descriptor: descriptor))
+    }
+
     @MainActor
     private func historyPDF() throws -> BoardBlock {
         let page = CGRect(x: 0, y: 0, width: 240, height: 300)

@@ -18,15 +18,8 @@ extension Library {
         // An unreadable history directory is not an empty history. Only ENOENT
         // means absent; do not follow a history-directory link or hide ENOTDIR.
         for directory in [folder.deletingLastPathComponent(), folder] {
-            var metadata = stat()
-            var path = directory.path
-            // The URL has a directory hint; a trailing slash makes POSIX follow
-            // even the final component of lstat. These are both non-root child paths.
-            if path.hasSuffix("/") { path.removeLast() }
-            let result = path.withCString { Darwin.lstat($0, &metadata) == 0 ? Int32(0) : errno }
-            if result == ENOENT { return [] }
-            guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(result)) }
-            guard metadata.st_mode & S_IFMT == S_IFDIR else { throw CocoaError(.fileReadNoPermission) }
+            do { try Self.checkRecoveryDirectory(directory) }
+            catch CocoaError.fileReadNoSuchFile { return [] }
         }
         // If a directory/row disappears while listing, let the user retry. Never
         // turn a partially-read listing into "no versions".
@@ -40,6 +33,36 @@ extension Library {
             return History(id: url.lastPathComponent, created: Date(timeIntervalSince1970: time / 1000),
                            size: properties.fileSize ?? 0, reason: parts[1], boardID: current.id, folder: folder)
         }.sorted { $0.created > $1.created }
+    }
+
+    // Each child is opened relative to the verified parent. Keep the returned
+    // descriptor open until the last write so a later symlink cannot redirect it.
+    nonisolated static func openHistoryDirectory(_ folder: URL) throws -> Int32 {
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let history = folder.deletingLastPathComponent()
+        var root = history.deletingLastPathComponent().path
+        while root.count > 1 && root.hasSuffix("/") { root.removeLast() }
+        let workspace = Darwin.open(root, flags)
+        guard workspace >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { _ = Darwin.close(workspace) }
+        func openChild(_ directory: URL, under parent: Int32) throws -> Int32 {
+            let name = directory.lastPathComponent
+            if Darwin.mkdirat(parent, name, 0o700) != 0 && errno != EEXIST {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            try Self.checkRecoveryDirectory(directory)
+            let descriptor = openat(parent, name, flags)
+            guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            return descriptor
+        }
+        let parent = try openChild(history, under: workspace)
+        defer { _ = Darwin.close(parent) }
+        return try openChild(folder, under: parent)
+    }
+
+    nonisolated static func recheckHistoryDirectory(_ folder: URL, descriptor: Int32) throws {
+        try checkRecoveryDirectory(folder.deletingLastPathComponent())
+        try checkRecoveryDirectory(folder, matching: descriptor)
     }
 
     /// History never moves across workspace directories or inherits Drive consent.
@@ -67,22 +90,26 @@ extension Library {
         }
         let fm = FileManager.default
         let folder = historyFolder(for: target)
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let destination = try Self.openHistoryDirectory(folder)
+        defer { _ = Darwin.close(destination) }
         let time = Int64(Date().timeIntervalSince1970 * 1000)
-        let path = folder.appending(path: "\(time)_\(reason)_\(UUID().uuidString).mwpk")
+        let name = "\(time)_\(reason)_\(UUID().uuidString).mwpk"
         // Keep a clone private until the source pair is rechecked. A writer
         // may have replaced the path with a different checkpoint since load().
         let staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                 appropriateFor: folder, create: true)
+                                 appropriateFor: target.directory, create: true)
         defer { try? fm.removeItem(at: staging) }
-        let staged = staging.appending(path: path.lastPathComponent)
+        let staged = staging.appending(path: name)
         if let files, files.base != nil, files.suffix == nil, snapshot.isSelfContained {
             try fm.copyItem(at: storage.url, to: staged)
         } else {
             try BoardStore.encode(snapshot).write(to: staged, options: [.withoutOverwriting, .completeFileProtectionUnlessOpen])
         }
         if let files, try storage.journalFiles() != files { throw BoardStore.SaveConflict() }
-        try fm.moveItem(at: staged, to: path)
+        try Self.recheckHistoryDirectory(folder, descriptor: destination)
+        guard Darwin.renameatx_np(AT_FDCWD, staged.path, destination, name, UInt32(RENAME_EXCL)) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
     }
 
     private func checkedHistoryURL(_ entry: History) throws -> URL {
@@ -149,9 +176,21 @@ extension Library {
         var id: String { book.uuidString + "/" + name }
     }
 
-    nonisolated static func checkRecoveryDirectory(_ url: URL) throws {
-        let meta = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
-        guard meta.isSymbolicLink == false, meta.isDirectory == true else { throw CocoaError(.fileReadNoPermission) }
+    nonisolated static func checkRecoveryDirectory(_ url: URL, matching descriptor: Int32? = nil) throws {
+        // Re-read the path on every check. A trailing slash makes lstat follow
+        // even the final symlink, and URL resource values may have been cached.
+        var path = url.path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        var current = stat()
+        let result = path.withCString { Darwin.lstat($0, &current) == 0 ? Int32(0) : errno }
+        if result == ENOENT { throw CocoaError(.fileReadNoSuchFile) }
+        guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(result)) }
+        guard current.st_mode & S_IFMT == S_IFDIR else { throw CocoaError(.fileReadNoPermission) }
+        if let descriptor {
+            var held = stat()
+            guard Darwin.fstat(descriptor, &held) == 0, held.st_dev == current.st_dev,
+                  held.st_ino == current.st_ino else { throw CocoaError(.fileWriteNoPermission) }
+        }
     }
 
     nonisolated private static func recoveryEntry(_ url: URL, book: UUID, key: String) throws -> RecoveryEntry? {
