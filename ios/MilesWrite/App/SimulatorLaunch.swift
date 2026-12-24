@@ -3,6 +3,8 @@ import PencilKit
 import PDFKit
 
 #if DEBUG && targetEnvironment(simulator)
+import os
+
 private extension OpeningUITestFixture {
     @MainActor func library(pagedExport: Bool) throws -> Library {
         let fm = FileManager.default
@@ -192,19 +194,40 @@ private struct LastNotebookRemovalUITestFixture {
 }
 
 enum SimulatorLaunch {
+    private static let saveFailureID = ProcessInfo.processInfo.environment["MW_UI_SAVE_FAILURE_B"]
+
+    // Fail one real checkpoint on the isolated guest notebook, never on reopen.
+    @MainActor static func editorStore(_ book: Notebook, workspace: String) -> BoardStore {
+        var store = book.store
+        guard let saveFailureID, workspace.isEmpty, let fixture = OpeningUITestFixture.active,
+              fixture.holdA, saveFailureID == fixture.b.uuidString, book.id == fixture.b,
+              fixture.matches(store, book: fixture.b), store.beforeWrite == nil else { return store }
+        let armed = OSAllocatedUnfairLock(initialState: true)
+        store.beforeWrite = { point in
+            guard case .checkpoint = point else { return }
+            let fail = armed.withLock { value in
+                defer { value = false }
+                return value
+            }
+            if fail { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        return store
+    }
+
     @MainActor static func libraryIfRequested() -> Library? {
         if LastNotebookRemovalUITestFixture.isRequested {
-            guard !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
+            guard saveFailureID == nil, !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
                   let seeded = try? LastNotebookRemovalUITestFixture.library() else {
                 fatalError("Cannot prepare the isolated last-notebook removal UI test fixture.")
             }
             return seeded
         }
         let pdfExportUI = NotebookPDFExportUITestGate.isRequested
-        if OpeningUITestFixture.isRequested || pdfExportUI {
+        if OpeningUITestFixture.isRequested || pdfExportUI || saveFailureID != nil {
             guard let fixture = OpeningUITestFixture.active,
                   !pdfExportUI || NotebookPDFExportUITestGate.matches(fixture),
-                  let seeded = try? fixture.library(pagedExport: pdfExportUI) else {
+                  saveFailureID == nil || (!pdfExportUI && fixture.holdA && saveFailureID == fixture.b.uuidString),
+                  let seeded = try? fixture.library(pagedExport: pdfExportUI || saveFailureID != nil) else {
                 fatalError("Cannot prepare the isolated opening UI test fixture.")
             }
             return seeded
