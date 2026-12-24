@@ -101,6 +101,15 @@ extension BoardTests {
         XCTAssertEqual(loaded.blocks.first?.page, 0)
         XCTAssertEqual(loaded.center, board.boardCenter)
         XCTAssertEqual(loaded.drawing.strokes.count, 1)
+
+        // A previously journaled stroke is still a reason to compact when
+        // leaving. Both the new base and the previous pair must contain it.
+        board.setZoom(1.5)
+        board.saveBeforeNotebookDeparture()
+        XCTAssertEqual(board.status, .saved)
+        XCTAssertNotEqual(try store.journalFiles().base, checkpoint)
+        XCTAssertEqual(try store.load().drawing.strokes.count, 1)
+        XCTAssertEqual(try store.loadPrevious().drawing.strokes.count, 1)
     }
 
     @MainActor
@@ -153,5 +162,106 @@ extension BoardTests {
         XCTAssertNotNil(loaded.baseline)
         XCTAssertEqual(loaded.blocks.map(\.page), Array(repeating: 1, count: limit + 1))
         XCTAssertEqual(loaded.drawing.strokes.count, 1)
+    }
+}
+
+extension BoardTests {
+    @MainActor
+    func testDeparturePreservesSavedTailOnDiskFullAndRefusesAnExternalReplacement() throws {
+        let key = CanvasController.lightweightReadingPositionKey
+        let original = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.set(original, forKey: key) }
+
+        let pdf = journalPDF()
+        try store.save(Board(drawing: sample(), center: pdf.focusCenter, blocks: [pdf]))
+        let fail = OSAllocatedUnfairLock(initialState: false)
+        store.beforeWrite = { point in
+            if case .journal = point, fail.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        board.setZoom(1.5)
+        board.saveBeforeNotebookDeparture()
+        let saved = try store.journalFiles()
+        XCTAssertEqual(board.status, .saved)
+        XCTAssertNotNil(saved.suffix)
+        XCTAssertEqual(try store.load().zoom, 1.5)
+
+        fail.withLock { $0 = true }
+        board.setZoom(2)
+        board.saveBeforeNotebookDeparture()
+        XCTAssertEqual(board.status, .failed)
+        XCTAssertEqual(board.saveFailure, .space)
+        XCTAssertEqual(try store.journalFiles(), saved)
+        XCTAssertEqual(try store.load().zoom, 1.5)
+        XCTAssertEqual(board.canvas.zoomScale, 2)
+        fail.withLock { $0 = false }
+        board.saveBeforeNotebookDeparture()
+        XCTAssertEqual(board.status, .saved)
+        XCTAssertNotEqual(try store.journalFiles().base, saved.base)
+        XCTAssertEqual(try store.load().zoom, 2)
+        XCTAssertEqual(try store.loadPrevious().zoom, 1.5)
+        XCTAssertEqual(try store.load().drawing.strokes.count, 1)
+
+        board.setZoom(1)
+        let replacement = BoardBlock(kind: .text, text: "Replacement")
+        try store.save(Board(blocks: [replacement]))
+        let external = try store.journalFiles()
+        board.saveBeforeNotebookDeparture()
+        XCTAssertEqual(board.status, .failed)
+        XCTAssertEqual(board.saveFailure, .conflict)
+        XCTAssertEqual(try store.journalFiles(), external)
+        XCTAssertEqual(try store.load().blocks, [replacement])
+        XCTAssertEqual(board.blocks.first?.id, pdf.id)
+        XCTAssertEqual(board.drawing.strokes.count, 1)
+    }
+
+    @MainActor
+    func testDepartureCompactsInFlightSaveAndPendingInkThenPreservesUndoAndRedo() async throws {
+        let key = CanvasController.lightweightReadingPositionKey
+        let original = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.set(original, forKey: key) }
+
+        let pdf = journalPDF()
+        try store.save(Board(center: pdf.focusCenter, blocks: [pdf], paper: .plain))
+        let initial = try store.journalFiles()
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        board.setZoom(1.5)
+        board.saveForInactivity()
+        // Keep the main actor until the synchronous save returns, guaranteeing
+        // that the older journal callback cannot run first.
+        board.setZoom(2)
+        board.saveBeforeNotebookDeparture()
+        let second = try store.journalFiles()
+        XCTAssertNotEqual(second.base, initial.base)
+        XCTAssertEqual(try store.loadPrevious().zoom, 1.5)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { done.resume() }
+        }
+        XCTAssertEqual(board.status, .saved)
+        XCTAssertEqual(try store.journalFiles(), second)
+        XCTAssertEqual(try store.load().zoom, 2)
+
+        board.appendInk(try XCTUnwrap(sample().strokes.first))
+        board.setZoom(1.5)
+        board.saveBeforeNotebookDeparture()
+        XCTAssertNotEqual(try store.journalFiles().base, second.base)
+        XCTAssertEqual(try store.load().drawing.strokes.count, 1)
+        board.undo()
+        board.saveBeforeNotebookDeparture()
+        XCTAssertTrue(try store.load().drawing.strokes.isEmpty)
+        board.redo()
+        board.saveBeforeNotebookDeparture()
+        XCTAssertEqual(try store.load().drawing.strokes.count, 1)
+
+        let edited = try store.journalFiles()
+        UserDefaults.standard.set(false, forKey: key)
+        board.setZoom(1)
+        board.saveBeforeNotebookDeparture()
+        XCTAssertNotEqual(try store.journalFiles().base, edited.base)
+        XCTAssertEqual(try store.load().zoom, 1)
     }
 }

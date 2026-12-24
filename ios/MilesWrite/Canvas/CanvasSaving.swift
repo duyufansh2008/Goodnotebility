@@ -43,6 +43,21 @@ final class CanvasAutosave {
         let contentRevision: Int
         // Continuous PDF pages stored in the checkpoint this ticket extends.
         let pages: [String: Int]
+
+        // Position-only saves have the same commit and receipt semantics on
+        // both paths. The caller has proved there is no new content.
+        func writePosition(_ overrides: [String: Int], zoom: CGFloat, center: CGPoint,
+                           to destination: BoardStore, on sequence: CanvasSaveSequence) throws
+            -> (ticket: Self, change: NotebookChangeSet.Commit) {
+            let expected = try sequence.expected()
+            guard expected.base != nil else { throw BoardStore.SaveConflict() }
+            let (after, committed) = try destination.saveInkSuffix(suffix.withReadingPages(overrides),
+                zoom: zoom, center: center, base: id, expected: expected)
+            sequence.bind(after)
+            let ticket = Self(id: id, native: native, suffix: committed, contentRevision: contentRevision, pages: pages)
+            let delta: NotebookChangeSet.Scope = overrides == suffix.readingPages ? .viewport : .readingPage
+            return (ticket, .init(before: expected, after: after, checkpoint: id, scope: delta, center: center))
+        }
     }
     fileprivate var baseline: JournalBase?
     fileprivate var journalGeneration = 0
@@ -232,6 +247,17 @@ extension CanvasController {
         }
     }
 
+    private func journalCandidate() -> (base: CanvasAutosave.JournalBase, overrides: [String: Int])? {
+        guard !isFocused, let base = autosave.baseline,
+              autosave.lastCheckpoint.duration(to: .now) < .seconds(300) else { return nil }
+        // Every continuous PDF must still belong to this exact checkpoint.
+        let current = Self.continuousPages(in: blocks)
+        guard current.count == base.pages.count, current.keys.allSatisfy({ base.pages[$0] != nil }) else { return nil }
+        let overrides = current.filter { base.pages[$0.key] != $0.value }
+        guard overrides.count <= BoardStore.readingPageLimit else { return nil }
+        return (base, overrides)
+    }
+
     private func writeSnapshot() {
         guard !committingNotebookEdit else { return }
         #if DEBUG
@@ -246,10 +272,8 @@ extension CanvasController {
         let destination = store
         let sequence = autosave.saveSequence
         let generation = autosave.journalGeneration
-        let currentPages = Self.continuousPages(in: blocks)
-        let candidate = autosave.lastCheckpoint.duration(to: .now) >= .seconds(300) || isFocused ? nil : autosave.baseline
-        // A tail override can only extend the exact continuous PDF set in its base.
-        let base = candidate.flatMap { Set($0.pages.keys) == Set(currentPages.keys) ? $0 : nil }
+        let candidate = journalCandidate()
+        let base = candidate?.base
         // Do not use the old ticket if this operation replaces the checkpoint.
         // Reinstall a successful ticket only when no incompatible edit intervened.
         autosave.baseline = nil
@@ -265,9 +289,7 @@ extension CanvasController {
         let scope = autosave.pendingScope
         let pageLayout = pages
         let contentSaved = base?.contentRevision == content
-        let readingPages = base.map { saved in
-            currentPages.filter { saved.pages[$0.key] != $0.value }
-        } ?? [:]
+        let readingPages = candidate?.overrides ?? [:]
         let native = canvas.drawing
         let deferred = !isFocused
         let origin = inkOrigin
@@ -287,28 +309,20 @@ extension CanvasController {
             defer { BoardSignposts.end("Autosave", interval) }
             let started = ProcessInfo.processInfo.systemUptime
             let result = Result<(ticket: CanvasAutosave.JournalBase?, checkpoint: Bool, change: NotebookChangeSet.Commit), Error> {
-                let expected = try sequence.expected()
-                // The journal is bounded independently of the notebook. When
-                // it fills, checkpoint all pages under the same writer receipt.
-                if let base, readingPages.count <= BoardStore.readingPageLimit {
-                    // A viewport or reading-position save carries forward all
-                    // committed suffix ink. Only skip verification when there
-                    // is no pending content.
-                    let suffix: BoardStore.InkSuffix?
+                if let base {
                     if contentSaved {
-                        suffix = base.suffix.withReadingPages(readingPages)
-                    } else if mayAppend,
-                              let added = BoardStore.cumulativeSuffix(native, after: base.native,
-                                                                      keeping: base.suffix.strokes, origin: origin) {
-                        suffix = BoardStore.InkSuffix(added, readingPages: readingPages)
-                    } else {
-                        suffix = nil
+                        let position = try base.writePosition(readingPages, zoom: zoom, center: center,
+                                                              to: destination, on: sequence)
+                        return (position.ticket, false, position.change)
                     }
-                    if let suffix {
+                    if mayAppend, let added = BoardStore.cumulativeSuffix(native, after: base.native,
+                                                                          keeping: base.suffix.strokes, origin: origin) {
+                        let expected = try sequence.expected()
+                        let suffix = BoardStore.InkSuffix(added, readingPages: readingPages)
                         let (after, committed) = try destination.saveInkSuffix(suffix, zoom: zoom, center: center,
                                                                                base: base.id, expected: expected)
                         sequence.bind(after)
-                        let ticket = CanvasAutosave.JournalBase(id: base.id, native: contentSaved ? base.native : native,
+                        let ticket = CanvasAutosave.JournalBase(id: base.id, native: native,
                                                  suffix: committed, contentRevision: content, pages: base.pages)
                         // Only the writer has proved the full saved prefix is
                         // unchanged. Never infer append geometry from a live
@@ -319,9 +333,7 @@ extension CanvasController {
                         // The tail is relative to the checkpoint, but a change
                         // receipt is relative to the preceding committed tail.
                         let pageChanged = readingPages != base.suffix.readingPages
-                        if contentSaved {
-                            delta = pageChanged ? .readingPage : .viewport
-                        } else if !pageChanged {
+                        if !pageChanged {
                             delta = region.map { .appendedInk($0) } ?? .all
                         } else {
                             // Ink and a page change cannot narrow either consumer.
@@ -331,6 +343,7 @@ extension CanvasController {
                                                     checkpoint: base.id, scope: delta, center: center))
                     }
                 }
+                let expected = try sequence.expected()
                 var complete = snapshot
                 if deferred {
                     complete.drawing = Self.canonicalInk(native, origin: origin, originalInk: palette)
@@ -447,17 +460,48 @@ extension CanvasController {
         return scene
     }
 
-    func save() {
+    private var canCommitReadingPosition: Bool {
+        guard status == .pending, Self.lightweightReadingPositionEnabled, !store.practiceLayout,
+              !inkBusy, !hasNativeContact, !voice.locked, !typingOnCanvas, !zoomingBoard,
+              !canvas.isZooming, !canvas.isDragging, !canvas.isTracking, !canvas.isDecelerating,
+              moving == nil, transformSource == nil, autosave.snapshotInFlight == nil,
+              autosave.backgroundSave == .invalid else { return false }
+        return autosave.pendingScope == .viewport || autosave.pendingScope == .readingPage
+    }
+
+    func save() { saveSynchronously(leavingNotebook: false) }
+
+    func saveBeforeNotebookDeparture() { saveSynchronously(leavingNotebook: true) }
+
+    private func saveSynchronously(leavingNotebook: Bool) {
         guard ready, !committingNotebookEdit else { return }
         flushCanvasText()
         captureNativeChanges()
         checkpointActivePinchBeforeLeaving()
         guard status != .saved else { return }
         defer { endBackgroundSave() }
+        // The shelf and notebook picker must observe a synchronous success
+        // before navigating. Keep full compaction for ink (even committed
+        // journal ink), failures, in-flight writes and all other boundaries.
+        if leavingNotebook, canCommitReadingPosition,
+           let candidate = journalCandidate(), candidate.base.contentRevision == contentRevision,
+           candidate.base.suffix.strokes.isEmpty {
+            let zoom = canvas.zoomScale, center = boardCenter
+            let sequence = autosave.saveSequence, destination = store
+            prepareSynchronousCheckpoint()
+            do {
+                let position = try sequence.writer.sync {
+                    try candidate.base.writePosition(candidate.overrides, zoom: zoom, center: center,
+                                                     to: destination, on: sequence)
+                }
+                autosave.baseline = position.ticket
+                saved(position.change)
+            } catch { retry(error) }
+            return
+        }
         prepareSynchronousCheckpoint()
-        // Switch/lock remains a synchronous full checkpoint. It supersedes
-        // any queued completion without allowing that completion to restore
-        // its older ticket after this serial write.
+        // The full checkpoint supersedes any queued completion. A late
+        // callback must not restore its older ticket after this serial write.
         do { acceptSynchronousCheckpoint(try writeCheckpoint(scene, scope: autosave.pendingScope)) }
         catch { retry(error) }
     }

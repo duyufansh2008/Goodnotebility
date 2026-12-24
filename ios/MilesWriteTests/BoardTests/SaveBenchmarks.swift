@@ -213,6 +213,76 @@ extension BoardTests {
     }
 
     @MainActor
+    func testReadingDepartureAndFullSaveOnTheSameAnnotatedPDF() async throws {
+        let key = CanvasController.lightweightReadingPositionKey
+        let original = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.set(original, forKey: key) }
+        let frame = CGRect(x: 3900, y: 2600, width: 400, height: 600)
+        let bytes = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: frame.size)).pdfData { context in
+            for i in 0...8 {
+                context.beginPage()
+                context.cgContext.fill(CGRect(x: 30, y: i * 30, width: 160, height: 12))
+            }
+        }
+        var pdf = BoardBlock(kind: .pdf, frame: frame, data: bytes, pdfSizes: Array(repeating: frame.size, count: 9))
+        let ink = benchmarkInk(2000)
+        try store.save(Board(drawing: ink, center: pdf.focusCenter, blocks: [pdf], paper: .plain))
+        let samples = SaveSamples()
+        store.saveMeter = samples.meter
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        XCTAssertTrue(board.ready)
+        for page in 1...8 {
+            let before = try store.journalFiles()
+            pdf.page = page
+            board.go(to: pdf.focusCenter, animated: false)
+            board.scrollViewDidEndDecelerating(board.canvas)
+            XCTAssertEqual(board.blocks.first?.page, page)
+            XCTAssertEqual(board.status, .pending)
+            // Counterbalance the order of both paths in successive pairs.
+            let journal = [1, 4, 5, 8].contains(page)
+            let name = journal ? "reading-departure" : "reading-full"
+            try await samples.capture(name, (page + 1) / 2) {
+                if journal { board.saveBeforeNotebookDeparture() }
+                else { board.save() }
+            }
+            XCTAssertEqual(board.status, .saved)
+            let metrics = samples.meter.withLock { $0 }
+            XCTAssertEqual(metrics.checkpoints, journal ? 0 : 1)
+            XCTAssertEqual(metrics.journals, journal ? 1 : 0)
+            XCTAssertEqual(metrics.encodedBytes, metrics.writtenBytes)
+            let after = try store.journalFiles()
+            XCTAssertEqual(before.base == after.base, journal)
+            let size = try XCTUnwrap(journal ? after.suffix?.size : after.base?.size)
+            XCTAssertEqual(metrics.writtenBytes, Int(size))
+            if journal { XCTAssertLessThan(size, try XCTUnwrap(before.base?.size)) }
+            let loaded = try store.load()
+            XCTAssertEqual(loaded.blocks.first?.page, page)
+            XCTAssertEqual(loaded.blocks.first?.data, bytes)
+            XCTAssertEqual(loaded.center, board.boardCenter)
+            XCTAssertEqual(loaded.drawing.strokes.count, 2000)
+            if !journal { XCTAssertEqual(try store.loadPrevious().blocks.first?.page, page - 1) }
+        }
+        try samples.report(in: self)
+        let committed = try store.journalFiles()
+        board.saveBeforeNotebookDeparture()
+        XCTAssertEqual(try store.journalFiles(), committed)
+        let reopened = openBoard()
+        if !reopened.ready { reopened.restore() }
+        XCTAssertEqual(reopened.blocks.first?.page, 8)
+        XCTAssertEqual(reopened.boardCenter, board.boardCenter)
+        XCTAssertEqual(reopened.drawing.strokes.count, 2000)
+        // Replayed journals have no live append ticket until compaction.
+        reopened.setZoom(1.5)
+        reopened.saveBeforeNotebookDeparture()
+        XCTAssertNotEqual(try store.journalFiles().base, committed.base)
+        XCTAssertEqual(try store.load().blocks.first?.page, 8)
+        XCTAssertEqual(try store.load().zoom, 1.5)
+        XCTAssertEqual(try store.loadPrevious().blocks.first?.page, 8)
+    }
+
+    @MainActor
     func testSyntheticStorageOpenAndCheckpointSamples() async throws {
         let samples = SaveSamples()
         store.saveMeter = samples.meter
