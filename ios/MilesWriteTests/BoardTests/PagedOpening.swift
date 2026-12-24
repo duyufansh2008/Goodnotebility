@@ -6,6 +6,28 @@ import UIKit
 
 extension BoardTests {
     @MainActor
+    func testStateWaitChecksImmediatelyAndReportsFinalObservationAtTimeout() async throws {
+        var observations = 0
+        try await waitForTestState("ready", within: .zero, observed: "checks=\(observations)") {
+            observations += 1
+            return true
+        }
+        XCTAssertEqual(observations, 1)
+        do {
+            try await waitForTestState("opening", within: .zero, observed: "checks=\(observations)",
+                                       file: "PagedOpening.swift", line: 42) {
+                observations += 1
+                return false
+            }
+            XCTFail("A missing prerequisite must stop the test")
+        } catch let failure as TestStateTimeout {
+            XCTAssertTrue(failure.description.contains("PagedOpening.swift:42"))
+            XCTAssertTrue(failure.description.contains("opening"))
+            XCTAssertTrue(failure.description.contains("checks=2"))
+        }
+    }
+
+    @MainActor
     func testOpeningWindowIsBoundedAndCannotReplaceTheCompleteNotebook() throws {
         var target = try XCTUnwrap(store)
         target.bookID = UUID()
@@ -138,14 +160,14 @@ extension BoardTests {
         XCTAssertFalse(editor.openingReadOnly)
         editor.restore()
         session.generation = nil
-        for _ in 0..<200 where editor.openingReadOnly { try await Task.sleep(for: .milliseconds(10)) }
+        try await editor.waitForOpeningEnd(within: .seconds(2))
         XCTAssertFalse(editor.openingReadOnly)
         XCTAssertFalse(editor.ready)
         XCTAssertEqual(offers, 0)
 
         session.generation = 2
         editor.restore()
-        for _ in 0..<500 where editor.openingReadOnly { try await Task.sleep(for: .milliseconds(10)) }
+        try await editor.waitForOpeningEnd()
         XCTAssertTrue(editor.ready)
         XCTAssertTrue(editor.canvas.isUserInteractionEnabled)
         XCTAssertTrue(editor.canHandleQueuedOpen)

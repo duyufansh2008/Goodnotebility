@@ -21,11 +21,9 @@ extension BoardTests {
     }
 
     @MainActor
-    private func awaitReadingSave(_ board: CanvasController, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let start = ContinuousClock.now
-        while board.status != .saved && start.duration(to: .now) < .seconds(10) {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+    private func awaitReadingSave(_ board: CanvasController, file: StaticString = #fileID, line: UInt = #line) async throws {
+        try await waitForTestState("reading position save", within: .seconds(10), every: .milliseconds(20),
+            observed: "status=\(board.status), inkBusy=\(board.inkBusy)", file: file, line: line) { board.status == .saved }
         XCTAssertEqual(board.status, .saved, file: file, line: line)
     }
 
@@ -121,7 +119,7 @@ extension BoardTests {
         board.canvasViewDrawingDidChange(board.canvas)
         board.canvasViewDidEndUsingTool(board.canvas)
         // Let PencilKit tool-end settling finish before the journaled append.
-        try await Task.sleep(for: .milliseconds(50))
+        try await board.waitForInkIdle()
         XCTAssertFalse(board.inkBusy)
         var item = try XCTUnwrap(board.blocks.first)
         item.page = 8
@@ -235,10 +233,8 @@ extension BoardTests {
         item.page = 7
         board.apply(item, centerNew: false)
         board.saveForInactivity()
-        let start = ContinuousClock.now
-        while board.status != .failed && start.duration(to: .now) < .seconds(8) {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await waitForTestState("reading position write failure", within: .seconds(8), every: .milliseconds(20),
+            observed: "status=\(board.status), error=\(board.saveFailure)") { board.status == .failed }
         XCTAssertEqual(board.status, .failed)
         XCTAssertEqual(board.saveFailure, .space)
         XCTAssertEqual(try store.load().blocks.first?.page, 0)
@@ -264,10 +260,8 @@ extension BoardTests {
         try store.save(Board(blocks: [external]))
         let externalFiles = try store.journalFiles()
         board.saveForInactivity()
-        let start = ContinuousClock.now
-        while board.status != .failed && start.duration(to: .now) < .seconds(8) {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await waitForTestState("reading position write failure", within: .seconds(8), every: .milliseconds(20),
+            observed: "status=\(board.status), error=\(board.saveFailure)") { board.status == .failed }
         XCTAssertEqual(board.status, .failed)
         XCTAssertEqual(board.saveFailure, .conflict)
         XCTAssertEqual(try store.journalFiles(), externalFiles)

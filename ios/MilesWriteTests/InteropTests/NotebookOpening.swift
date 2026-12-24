@@ -97,7 +97,7 @@ extension InteropTests {
             openingOwnerGeneration: { session.value.owns(reopenedToken) ? 2 : nil })
         deliberateReopen.view.frame = CGRect(x: 0, y: 0, width: 768, height: 1024)
         deliberateReopen.restore()
-        for _ in 0..<500 where deliberateReopen.openingReadOnly { try await Task.sleep(for: .milliseconds(10)) }
+        try await deliberateReopen.waitForOpeningEnd()
         XCTAssertTrue(deliberateReopen.ready)
         XCTAssertEqual(deliberateReopen.blocks.map(\.id), [original.id])
         XCTAssertEqual(deliberateReopen.canvas.drawing.strokes.count, 1)

@@ -376,18 +376,16 @@ extension BoardTests {
             }
             // A main-queue turn drains the app reveal, but keyboard and TextKit
             // layout can still be pending. Observe only, never scroll for the app.
-            let deadline = ContinuousClock.now + .seconds(1)
-            while input.isFirstResponder, input.selectedRange == selection,
-                  let pending = input.selectedTextRange {
-                let rect = input.caretRect(for: pending.end)
+            var rect = CGRect.zero
+            try await waitForTestState("caret at UTF-16 offset \(location)", within: .seconds(1), every: .milliseconds(16),
+                observed: "caret=\(rect), bounds=\(input.bounds), focused=\(input.isFirstResponder)") {
+                guard input.isFirstResponder, input.selectedRange == selection, let pending = input.selectedTextRange
+                    else { return true } // The following assertions diagnose lost selection immediately.
+                rect = input.caretRect(for: pending.end)
                 let center = CGPoint(x: rect.midX, y: rect.midY)
-                if !rect.isEmpty && input.bounds.insetBy(dx: -1, dy: -1).contains(center) { break }
-                guard ContinuousClock.now < deadline else {
-                    print("Caret at UTF-16 offset \(location) timed out, \(rect), bounds: \(input.bounds)")
-                    break
-                }
-                try await Task.sleep(for: .milliseconds(16))
+                return !rect.isEmpty && input.bounds.insetBy(dx: -1, dy: -1).contains(center)
             }
+            XCTAssertTrue(input.isFirstResponder)
             XCTAssertEqual(input.selectedRange, selection)
             let range = try XCTUnwrap(input.selectedTextRange)
             let caret = input.caretRect(for: range.end)

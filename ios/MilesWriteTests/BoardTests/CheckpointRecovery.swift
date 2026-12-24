@@ -231,10 +231,7 @@ extension BoardTests {
                     editor.canvas.drawing = drawing
                     editor.canvasViewDrawingDidChange(editor.canvas)
                     editor.canvasViewDidEndUsingTool(editor.canvas)
-                    let deadline = ContinuousClock.now + .seconds(5)
-                    while editor.status == .pending && ContinuousClock.now < deadline {
-                        try await Task.sleep(for: .milliseconds(20))
-                    }
+                    try await editor.waitForSaveEnd(within: .seconds(5))
                 }
                 XCTAssertEqual(editor.status, .failed)
                 XCTAssertEqual(attempts.withLock { $0 }, 1)
@@ -248,10 +245,8 @@ extension BoardTests {
                 XCTAssertEqual(attempts.withLock { $0 }, 2)
                 XCTAssertEqual(try store.journalFiles(), old)
                 editor.saveForInactivity()
-                let limit = ContinuousClock.now + .seconds(5)
-                while attempts.withLock({ $0 }) < 3 && ContinuousClock.now < limit {
-                    try await Task.sleep(for: .milliseconds(20))
-                }
+                try await waitForTestState("third write attempt", within: .seconds(5), every: .milliseconds(20),
+                    observed: "writes=\(attempts.withLock { $0 }), status=\(editor.status)") { attempts.withLock { $0 } >= 3 }
                 XCTAssertEqual(attempts.withLock { $0 }, 3)
                 XCTAssertEqual(try store.journalFiles(), old)
                 let text = point == .checkpoint ? "after" : "before"

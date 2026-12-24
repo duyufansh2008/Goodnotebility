@@ -12,10 +12,7 @@ extension BoardTests {
         controller.canvas.zoomScale = 2
         controller.canvas.contentOffset = CGPoint(x: 500, y: 650)
         controller.canvasViewDrawingDidChange(controller.canvas)
-        let start = ContinuousClock.now
-        while controller.status == .pending && start.duration(to: .now) < .seconds(15) {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await controller.waitForSaveEnd(within: .seconds(15))
         XCTAssertEqual(controller.status, .saved)
         let restored = openBoard()
         XCTAssertEqual(restored.canvas.drawing.strokes.count, 1)
@@ -77,11 +74,7 @@ extension BoardTests {
         block.text = "latest after first save started"
         controller.apply(block, centerNew: false)
         controller.saveForInactivity()
-        for _ in 0..<80 {
-            if controller.status == .saved { break }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTAssertEqual(controller.status, .saved)
+        try await awaitAutosave(controller, within: .seconds(2))
         XCTAssertEqual(try store.load().blocks.map(\.text), [block.text])
     }
 
@@ -125,11 +118,7 @@ extension BoardTests {
         var model = InkModel(zoom: 1, size: 4, angle: 0, instrument: .pen)
         model.update([InkSample(point: point, time: 0, force: 0.5, altitude: .pi / 2, azimuth: 0, roll: 0)], ending: true)
         c.appendInk(try XCTUnwrap(model.stroke(color: .blue)))
-        for _ in 0..<100 {
-            if c.status == .saved { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertEqual(c.status, .saved)
+        try await awaitAutosave(c, within: .seconds(5))
         let loaded = try store.load()
         XCTAssertNil(loaded.blocks.first?.pageInk)
         XCTAssertEqual(loaded.drawing.strokes.count, 2)
@@ -153,11 +142,11 @@ extension BoardTests {
     }
 
     @MainActor
-    private func awaitAutosave(_ board: CanvasController) async throws {
-        for _ in 0..<100 where board.status != .saved {
-            try await Task.sleep(for: .milliseconds(30))
-        }
-        XCTAssertEqual(board.status, .saved)
+    private func awaitAutosave(_ board: CanvasController, within timeout: Duration = .seconds(3),
+                               file: StaticString = #fileID, line: UInt = #line) async throws {
+        try await waitForTestState("autosave", within: timeout, every: .milliseconds(25),
+            observed: "status=\(board.status), inkBusy=\(board.inkBusy)", file: file, line: line) { board.status == .saved }
+        XCTAssertEqual(board.status, .saved, file: file, line: line)
     }
 
     @MainActor
@@ -326,10 +315,7 @@ extension BoardTests {
         XCTAssertEqual(try store.load().zoom, 2, accuracy: 0.01)
         board.replaceInk(sample())
         board.setZoom(1.5)
-        let start = ContinuousClock.now
-        while board.status == .pending && start.duration(to: .now) < .seconds(8) {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await board.waitForSaveEnd(within: .seconds(8))
         XCTAssertEqual(board.status, .saved)
         XCTAssertGreaterThan(board.savedContentRevision, 0)
         let saved = try store.load()

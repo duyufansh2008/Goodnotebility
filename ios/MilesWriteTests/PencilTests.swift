@@ -188,10 +188,8 @@ extension PencilTests {
         defer { meter.stop() }
         meter.tick(lowPower: false)
         XCTAssertTrue(meter.driving)
-        let deadline = ContinuousClock.now + .seconds(3)
-        while meter.driving && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitForTestState("frame monitor to stop", within: .seconds(3),
+            observed: "driving=\(meter.driving), fps=\(meter.fps)") { !meter.driving }
         XCTAssertFalse(meter.driving)
         XCTAssertEqual(meter.fps, 0)
         meter.setActive(false)
