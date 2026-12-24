@@ -54,6 +54,16 @@ extension WritingTests {
             // Cross the first quarter, common to the original and resized stroke.
             corner.withOffset(.init(dx: -204, dy: -96)).press(forDuration: 0.08,
                 thenDragTo: corner.withOffset(.init(dx: -126, dy: -174)))
+            // PencilKit's selection can acquire keyboard focus over the
+            // bottom half of a landscape iPad. Keep the actual ink selected.
+            XCTAssertTrue(app.buttons["lasso-more"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+            let keyboard = app.keyboards.firstMatch
+            if keyboard.exists {
+                let hide = keyboard.buttons["隐藏键盘"].firstMatch
+                XCTAssertTrue(hide.becomesHittable(within: 5))
+                hide.tap()
+                XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            }
             XCTAssertTrue(handle.becomesHittable(within: 6), app.debugDescription)
             let frame = handle.frame
             XCTAssertTrue(window.frame.contains(frame))
