@@ -6,6 +6,8 @@ import sys
 
 CASES = {
     "writing": {
+        "WritingTests/testLandscapeTableOriginalEditorAfterReopening":
+            ("SyntheticTable", ["opened", "typing"]),
         "WritingTests/testLandscapeHandoutOriginalPreviewAndCancellation":
             ("SyntheticPlacement", ["before-turn", "landscape"]),
         "WritingTests/testLandscapeReaderTargetsBothPagesAndTheUnpairedLastPage":
