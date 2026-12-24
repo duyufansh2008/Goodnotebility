@@ -1,6 +1,7 @@
 import Combine
 import Observation
 import os
+import PaperKit
 import PDFKit
 import PencilKit
 import UIKit
@@ -193,6 +194,91 @@ extension PencilTests {
         XCTAssertEqual(try store.load().blocks.map(\.id), [separate.id, lower.id, upper.id])
         let reopened = makeBoard(url)
         try verify(reopened)
+    }
+
+    @MainActor
+    func testRemovingEditedFocusRestoresLastSavedPictureBeforeUndoingSession() async throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BoardStore(url: directory.appending(path: "picture.mwpk"))
+        let frame = CGRect(x: 200, y: 180, width: 240, height: 180)
+        let bounds = CGRect(x: 0, y: 0, width: 64, height: 48)
+        @MainActor
+        func picture(_ color: UIColor, id: String) async throws -> BoardBlock {
+            let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
+                color.setFill()
+                context.fill(bounds)
+            }
+            var block = BoardBlock(id: id, kind: .image, frame: frame, data: try XCTUnwrap(image.pngData()))
+            if #available(iOS 26, *) {
+                var page = PaperMarkup(bounds: bounds)
+                page.insertNewImage(try XCTUnwrap(image.cgImage), frame: bounds, rotation: 0)
+                block.milesPaper = try await page.dataRepresentation()
+            }
+            return block
+        }
+        let old = try await picture(.blue, id: UUID().uuidString)
+        let edited = try await picture(.red, id: old.id)
+        XCTAssertNotEqual(edited.data, old.data)
+        if #available(iOS 26, *) { XCTAssertNotEqual(edited.milesPaper, old.milesPaper) }
+        let below = BoardBlock(kind: .text, frame: frame.offsetBy(dx: -260, dy: 0), text: "Below")
+        let above = BoardBlock(kind: .text, frame: frame.offsetBy(dx: 260, dy: 0), text: "Above")
+        let hidden = mark(above.focusCenter, PKInk(.pen, color: .black), seed: 11)
+        try store.save(Board(drawing: PKDrawing(strokes: [hidden]), center: old.focusCenter, blocks: [below, old, above]))
+        let board = makeBoard(store.url)
+        XCTAssertTrue(board.ready)
+        board.enterFocus(old)
+        XCTAssertTrue(board.isFocused)
+        XCTAssertTrue(board.drawing.strokes.isEmpty)
+        board.apply(edited, centerNew: false)
+        board.appendInk(mark(old.focusCenter, PKInk(.pen, color: .blue), seed: 12))
+        board.save()
+        XCTAssertEqual(board.status, .saved)
+        let saved = try store.load()
+        XCTAssertEqual(saved.blocks, [below, edited, above])
+        XCTAssertEqual(saved.drawing.strokes.map(\.randomSeed), [11, 12])
+
+        // One Remove event exits focus and deletes the edited picture.
+        board.change(old.id, to: nil)
+        XCTAssertFalse(board.isFocused)
+        XCTAssertEqual(board.blocks, [below, above])
+        board.save()
+        XCTAssertEqual(try store.load().blocks, [below, above])
+        board.undo()
+        XCTAssertFalse(board.isFocused)
+        XCTAssertEqual(board.blocks, saved.blocks)
+        XCTAssertEqual(board.drawing.strokes.map(\.randomSeed), [11, 12])
+        board.undo()
+        XCTAssertEqual(board.blocks, [below, old, above])
+        XCTAssertEqual(board.drawing.strokes.map(\.randomSeed), [11])
+        XCTAssertFalse(board.history.canUndo)
+        board.redo()
+        XCTAssertEqual(board.blocks, saved.blocks)
+        board.redo()
+        XCTAssertEqual(board.blocks, [below, above])
+        board.undo()
+        board.save()
+        XCTAssertEqual(board.status, .saved)
+        let reopened = makeBoard(store.url)
+        XCTAssertTrue(reopened.ready)
+        XCTAssertEqual(reopened.blocks, saved.blocks)
+        XCTAssertEqual(reopened.drawing.strokes.map(\.randomSeed), [11, 12])
+        if #available(iOS 26, *) {
+            let layer = try XCTUnwrap(reopened.blocks.first { $0.id == old.id }?.milesPaper)
+            XCTAssertEqual(try PaperMarkup(dataRepresentation: layer).bounds, bounds)
+        }
+
+        // Entering and leaving an unedited focus must not add an empty undo.
+        reopened.enterFocus(edited)
+        XCTAssertTrue(reopened.isFocused)
+        reopened.change(edited.id, to: nil)
+        XCTAssertFalse(reopened.isFocused)
+        XCTAssertEqual(reopened.blocks, [below, above])
+        reopened.undo()
+        XCTAssertEqual(reopened.blocks, saved.blocks)
+        XCTAssertFalse(reopened.history.canUndo)
+        reopened.save()
+        XCTAssertEqual(reopened.status, .saved)
     }
 
     @MainActor

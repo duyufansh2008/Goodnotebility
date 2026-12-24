@@ -777,6 +777,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func change(_ id: String, to incoming: BoardBlock?, drawing: PKDrawing? = nil, navigation: Bool = false, inlineCheckpoint: Bool = false) {
+        if incoming == nil, drawing == nil, !navigation, !inlineCheckpoint, focus?.id == id {
+            // Merge while the edited object still exists. Ordinary Remove can
+            // then restore its latest contents and its slot on the full board.
+            guard ready, !inkBusy else { return }
+            exitFocus(editAlreadyRecorded: true)
+            guard !isFocused else { return }
+            // Both operations happen in the same menu/keyboard event. Keep the
+            // session's undo separate from Remove without closing a nested group.
+            if history.groupsByEvent, history.groupingLevel == 1 { history.endUndoGrouping() }
+        }
         change(id, to: incoming, drawing: drawing, navigation: navigation, inlineCheckpoint: inlineCheckpoint, fitOnPage: true)
     }
 
