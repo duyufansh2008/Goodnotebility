@@ -326,6 +326,7 @@ final class RecordingSession: ObservableObject {
     private var targetID = ""
     private var appendID: String?
     private var appendSource: AppendSource?
+    private var previousBookmarks = 0
     private var durationBefore = 0.0
     private var captureStarted = Date.distantFuture
     private var previousPartial = false
@@ -539,6 +540,7 @@ final class RecordingSession: ObservableObject {
         let files = try AudioCapture.createDraft(at: anchor)
         draftFiles = files
         appendSource = recording.map(AppendSource.init)
+        previousBookmarks = recording?.marks.count ?? 0
         targetID = UUID().uuidString
         manifestVersion = nil
         return files
@@ -1066,8 +1068,12 @@ final class RecordingSession: ObservableObject {
     }
 
     func mark() {
+        let used = capturing ? previousBookmarks + marks.count : (note?.marks.count ?? 0)
+        guard used < Recording.bookmarkLimit else {
+            error = String(localized: "这段录音的书签已满。请在「书签」中移除不再需要的标记，或开始新录音。", table: "Recording")
+            return
+        }
         if capturing {
-            guard marks.count < 9999 else { return }
             marks.append(elapsed); try? checkpoint()
         } else {
             update { $0.marks.append(elapsed); $0.marks.sort() }

@@ -107,6 +107,7 @@ struct Recording: Codable, Equatable {
     var partial = false
     var locked = false
     var duration: Double { clips.reduce(0) { $0 + $1.duration } }
+    static let bookmarkLimit = 10_000
     var fitsClipLimits: Bool {
         clips.count <= 2048 && clips.reduce(0, { $0 + $1.audio.count }) <= 512 * 1024 * 1024
     }
@@ -115,7 +116,7 @@ struct Recording: Codable, Equatable {
         let inRange: (Double) -> Bool = { (0...length).contains($0) }
         guard !clips.isEmpty, fitsClipLimits, length.isFinite, (0...86400).contains(length),
               clips.allSatisfy({ $0.duration > 0 && Clip.hasContainerHeader($0.audio) }),
-              peaks.count <= 1_000_000, ink.count <= 500_000, marks.count <= 10000,
+              peaks.count <= 1_000_000, ink.count <= 500_000, marks.count <= Self.bookmarkLimit,
               ink.allSatisfy({ $0.key.utf8.count <= 128 && inRange($0.value) }),
               marks.allSatisfy(inRange) else { return false }
         for rows in [transcript, summary] {

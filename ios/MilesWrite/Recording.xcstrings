@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "这段录音的书签已满。请在「书签」中移除不再需要的标记，或开始新录音。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This recording has reached its bookmark limit. Remove an unused bookmark in Bookmarks or start a new recording."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這段錄音的書籤已滿。請在「書籤」中移除不再需要的標記，或開始新錄音。"
+          }
+        }
+      }
+    },
     "普通话": {
       "extractionState": "manual",
       "localizations": {
