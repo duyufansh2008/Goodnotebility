@@ -114,6 +114,8 @@ struct PersonalShelf: View {
     private var shelfLayout: some View {
         GeometryReader { frame in
             let width = frame.size.width
+            let compact = width <= 570
+            let rows = width < 420 || typeSize.isAccessibilitySize || (compact && typeSize >= .xxLarge)
             let inventory = ShelfInventory(library.books, selected: filter)
             let categoryLabels = ShelfCategoryLabels(inventory, copy: copy, locale: shelfLocale)
             // Long labels and narrow iPad windows use the same single-pane
@@ -126,30 +128,19 @@ struct PersonalShelf: View {
                     Divider()
                 }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if !showsSidebar { header(compact: width <= 570) }
-                        shelfHeading(width: width, title: categoryLabels.caption(for: filter, defaultName: copy.boards))
+                    VStack(alignment: .leading, spacing: compact ? 10 : 16) {
+                        if !showsSidebar { header(compact: compact) }
+                        shelfHeading(compact: compact, title: categoryLabels.caption(for: filter, defaultName: copy.boards))
+                        if !showsSidebar { shelfShortcuts }
                         if !account.workspaceLocked { TutorialShelfOffer() }
                         if !showsSidebar {
-                            questionButton
+                            recentlyRemovedButton
                             if !inventory.categories.isEmpty { filters(inventory, labels: categoryLabels) }
                         }
-                        if let context = removalContext,
-                           library.books.contains(where: { $0.archived && $0.directory == context.directory }) {
-                            Button {
-                                removedShelf = RemovedShelfRoute(context: context)
-                            } label: {
-                                Label(settingText("最近移除"), systemImage: "archivebox")
-                                    .frame(minHeight: 44).contentShape(Rectangle())
-                            }
-                            .foregroundStyle(accent)
-                            .accessibilityIdentifier("library-recently-removed")
-                        }
-                        shelf(visible: inventory.visible, categories: inventory.categories, compact: width <= 570,
-                              singleColumn: width < 320 || typeSize.isAccessibilitySize)
+                        shelf(visible: inventory.visible, categories: inventory.categories, compact: compact, rows: rows)
                     }
-                    .padding(.horizontal, width <= 570 ? 16 : 24)
-                    .padding(.top, width <= 570 ? 12 : 20)
+                    .padding(.horizontal, compact ? 16 : 24)
+                    .padding(.top, compact ? 12 : 20)
                     .padding(.bottom, 48)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -279,59 +270,113 @@ struct PersonalShelf: View {
         } catch { restoreFailure = error.localizedDescription }
     }
 
-    private func shelfHeading(width: CGFloat, title: ShelfCategoryLabels.Caption) -> some View {
-        let compact = width <= 570
-        let layout = width < 400 || typeSize.isAccessibilitySize || (compact && typeSize >= .xxLarge)
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 12))
-        return VStack(alignment: .leading, spacing: 6) {
-            layout {
-                categoryCaption(title, lines: nil)
-                    .font(compact ? .title.bold() : .largeTitle.bold())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: title.spokenName))
-                    .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 8) {
-                Button(action: newBook) {
-                    HStack(spacing: 7) {
-                        DeskIcon("plus", size: 20)
-                        Text("新建笔记本", tableName: "Library").font(.subheadline.weight(.semibold))
-                    }
-                    .padding(.horizontal, compact ? 14 : 20).padding(.vertical, 6)
-                    .frame(minHeight: 44).foregroundStyle(.white).background(buttonBlue, in: Capsule())
-                }.layoutPriority(1).accessibilityIdentifier("library-create")
-                    Menu {
-                        Button("新建无限白板", systemImage: "rectangle.on.easel") {
-                            do { try createWhiteboard() } catch { failure = error.localizedDescription }
-                        }.accessibilityIdentifier("library-create-whiteboard")
-                    } label: {
-                        Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).deskMaterial()
-                    }.accessibilityLabel(Text("更多新建选项", tableName: "Library"))
-                     .accessibilityIdentifier("library-create-more")
-                }
+    private func shelfHeading(compact: Bool, title: ShelfCategoryLabels.Caption) -> some View {
+        let heading = categoryCaption(title, lines: nil)
+            .font(compact ? .title.bold() : .largeTitle.bold())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: title.spokenName))
+            .accessibilityAddTraits(.isHeader)
+        // Measure the actual category and localized actions together. Neither a
+        // long class name nor a wider font should squeeze the primary action.
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                heading.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 12)
+                creationButtons(compact: compact).fixedSize(horizontal: true, vertical: false)
             }
-            Button { settings(true) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                heading
+                creationButtons(compact: compact)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func creationButtons(compact: Bool) -> some View {
+        HStack(spacing: 0) {
+            Button(action: newBook) {
                 HStack(spacing: 7) {
-                    Image(systemName: account.subject.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(workspaceLabel)
-                        if !account.backupMessage.isEmpty {
-                            Text(account.backupMessage).font(.footnote)
-                        }
-                    }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                    Image(systemName: "chevron.right").font(.caption2)
+                    DeskIcon("plus", size: 20)
+                    Text("新建笔记本", tableName: "Library").font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.subheadline).foregroundStyle(muted)
-                .frame(minHeight: 44).contentShape(Rectangle())
-            }.accessibilityIdentifier("library-account")
-            if account.inAccountWorkspace && !account.workspaceLocked && localNotesAvailable {
-                Button("查看本机笔记", systemImage: "iphone") {
-                    do { try account.changeWorkspace(guest: true) }
-                    catch { failure = error.localizedDescription }
-                }.buttonStyle(.bordered).frame(minHeight: 44)
-                 .accessibilityHint(Text("切换到本机笔记，不会上传", tableName: "Library"))
+                .padding(.leading, compact ? 14 : 20).padding(.trailing, compact ? 10 : 16)
+                .padding(.vertical, 6).frame(minHeight: 44).foregroundStyle(.white).contentShape(Rectangle())
             }
+            .accessibilityIdentifier("library-create")
+            Color.white.opacity(0.45).frame(width: 1, height: 22).accessibilityHidden(true)
+            Menu {
+                Button("新建无限白板", systemImage: "rectangle.on.easel") {
+                    do { try createWhiteboard() } catch { failure = error.localizedDescription }
+                }.accessibilityIdentifier("library-create-whiteboard")
+            } label: {
+                Image(systemName: "chevron.down").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .fixedSize()
+            .accessibilityLabel(Text("更多新建选项", tableName: "Library"))
+            .accessibilityHint("新建无限白板")
+            .accessibilityIdentifier("library-create-more")
+            .help("新建无限白板")
+        }
+        .background(buttonBlue, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+
+    private var shelfShortcuts: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    accountButton.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 12)
+                    questionButton.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    accountButton
+                    questionButton
+                }
+            }
+            localNotesButton
+        }
+    }
+
+    private var accountButton: some View {
+        Button { settings(true) } label: {
+            HStack(spacing: 7) {
+                Image(systemName: account.subject.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(workspaceLabel)
+                    if !account.backupMessage.isEmpty {
+                        Text(account.backupMessage).font(.footnote)
+                    }
+                }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.right").font(.caption2)
+            }
+            .font(.subheadline).foregroundStyle(muted)
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }.accessibilityIdentifier("library-account")
+    }
+
+    @ViewBuilder private var localNotesButton: some View {
+        if account.inAccountWorkspace && !account.workspaceLocked && localNotesAvailable {
+            Button("查看本机笔记", systemImage: "iphone") {
+                do { try account.changeWorkspace(guest: true) }
+                catch { failure = error.localizedDescription }
+            }.buttonStyle(.bordered).frame(minHeight: 44)
+             .accessibilityHint(Text("切换到本机笔记，不会上传", tableName: "Library"))
+        }
+    }
+
+    @ViewBuilder private var recentlyRemovedButton: some View {
+        if let context = removalContext,
+           library.books.contains(where: { $0.archived && $0.directory == context.directory }) {
+            Button {
+                removedShelf = RemovedShelfRoute(context: context)
+            } label: {
+                Label(settingText("最近移除"), systemImage: "archivebox")
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .foregroundStyle(accent)
+            .accessibilityIdentifier("library-recently-removed")
         }
     }
 
@@ -352,17 +397,23 @@ struct PersonalShelf: View {
     }
 
     private var questionButton: some View {
-        Button(action: questions) { Label("题目本", systemImage: "book.pages").frame(minHeight: 44) }
-            .font(.headline)
-            .accessibilityIdentifier("library-questions")
+        Button(action: questions) {
+            Label("题目本", systemImage: "book.pages").frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .font(.subheadline.weight(.semibold)).foregroundStyle(accent)
+        .accessibilityIdentifier("library-questions")
     }
 
     private func sidebar(_ inventory: ShelfInventory, labels: ShelfCategoryLabels) -> some View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 brandButton(compact: true)
-                HStack(spacing: 8) { navigationButtons(compact: false) }
+                HStack(spacing: 8) { navigationButtons(compact: false, fillSearch: true) }
+                accountButton
+                localNotesButton
+                Divider()
                 questionButton
+                recentlyRemovedButton
                 Divider().padding(.vertical, 4)
                 Text("画板分类").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
@@ -374,7 +425,7 @@ struct PersonalShelf: View {
                     sidebarRow("", title: labels.caption(for: "", defaultName: ""), count: count)
                 }
             }
-            .padding(14)
+            .padding(.horizontal, 14).padding(.vertical, 20)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
@@ -384,8 +435,9 @@ struct PersonalShelf: View {
         Button { filter = value } label: {
             HStack(spacing: 8) {
                 Image(systemName: value == nil ? "square.grid.2x2" : "folder")
+                    .symbolVariant(filter == value ? .fill : .none)
                     .foregroundStyle(accent).accessibilityHidden(true)
-                categoryCaption(title, lines: 2)
+                categoryCaption(title, lines: 2).fontWeight(filter == value ? .semibold : .regular)
                 Spacer(minLength: 4)
                 Text(count, format: .number).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
@@ -419,8 +471,8 @@ struct PersonalShelf: View {
                 Text(count, format: .number).font(.footnote.monospacedDigit())
             }
             .padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 36)
-            .foregroundStyle(filter == value ? accent : muted)
-            .background(filter == value ? accent.opacity(0.11) : .clear, in: Capsule())
+            .foregroundStyle(filter == value ? Color.white : muted)
+            .background(filter == value ? buttonBlue : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
             .frame(minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(Text(verbatim: title.spokenName))
@@ -497,13 +549,14 @@ struct PersonalShelf: View {
             .accessibilityIdentifier("library-intro").accessibilityLabel(copy.introMenu)
     }
 
-    @ViewBuilder private func navigationButtons(compact: Bool) -> some View {
+    @ViewBuilder private func navigationButtons(compact: Bool, fillSearch: Bool = false) -> some View {
         Button(action: search) {
             HStack(spacing: 7) {
                 DeskIcon("search", size: 21)
                 if !compact && !typeSize.isAccessibilitySize { Text("搜索").font(.subheadline.weight(.medium)) }
             }.padding(.horizontal, compact ? 0 : 17)
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).deskMaterial()
+                .frame(minWidth: 44, maxWidth: fillSearch ? .infinity : nil, minHeight: 44)
+                .contentShape(Rectangle()).deskMaterial()
         }.accessibilityLabel("搜索").accessibilityIdentifier("library-search")
         Button { settings(false) } label: {
             DeskIcon("settings", size: 21).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
@@ -533,16 +586,16 @@ struct PersonalShelf: View {
         }
     }
 
-    private func shelf(visible: [Notebook], categories: [String], compact: Bool, singleColumn: Bool) -> some View {
-        let columns = singleColumn ? [GridItem(.flexible())] : compact
+    private func shelf(visible: [Notebook], categories: [String], compact: Bool, rows: Bool) -> some View {
+        let columns = rows ? [GridItem(.flexible())] : compact
             ? [GridItem(.flexible(), spacing: 16), GridItem(.flexible())]
             : [GridItem(.adaptive(minimum: 192), spacing: 18)]
         let scope = PreviewScope(workspace: library.workspace, directory: library.current.directory,
                                  generation: account.generation, enabled: !account.workspaceLocked && shelfPhase == .active)
         return ShelfPreviewGrid(directory: scope.enabled ? scope.directory : nil) { worker, revision in
-            LazyVGrid(columns: columns, alignment: .leading, spacing: compact ? 14 : 20) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: rows ? 10 : 18) {
                 ForEach(visible) { item in
-                    shelfItem(item, categories: categories, narrowCard: compact && !singleColumn,
+                    shelfItem(item, categories: categories, row: rows,
                               worker: worker, revision: revision, scope: scope)
                 }
             }
@@ -550,63 +603,97 @@ struct PersonalShelf: View {
         }.id(scope)
     }
 
-    private func shelfItem(_ item: Notebook, categories: [String], narrowCard: Bool, worker: ShelfThumbnailWorker,
+    private func shelfItem(_ item: Notebook, categories: [String], row: Bool, worker: ShelfThumbnailWorker,
                            revision: UInt, scope: PreviewScope) -> some View {
         let current = item.id == library.current.id
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return ZStack(alignment: .bottomTrailing) {
+        let layout = row ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(ZStackLayout(alignment: .bottomTrailing))
+        let title = item.name.isEmpty ? settingText("未命名笔记") : item.name
+        let cover = shelfCover(item, row: row, worker: worker, revision: revision, scope: scope)
+        let caption = shelfCaption(title: title, category: item.category, current: current)
+        return layout {
             Button {
                 do { try open(item) } catch { failure = error.localizedDescription }
             } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    Rectangle()
-                        .fill(Color(uiColor: .tertiarySystemGroupedBackground))
-                        .aspectRatio(1.05, contentMode: .fit)
-                        .overlay {
-                            Image(systemName: "doc")
-                                .font(.largeTitle.weight(.light)).foregroundStyle(.tertiary)
+                Group {
+                    if row {
+                        // The title belongs alongside the cover, never below a
+                        // screen-wide thumbnail at accessibility text sizes.
+                        HStack(spacing: 12) {
+                            cover.frame(width: 56, height: 72)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
+                                        .allowsHitTesting(false)
+                                }
+                            caption
                         }
-                        .overlay {
-                            if scope.enabled {
-                                ShelfThumbnailTile(book: item, dark: scheme == .dark, worker: worker, revision: revision) {
-                                    !account.workspaceLocked && account.generation == scope.generation &&
-                                    library.workspace == scope.workspace && library.current.directory == item.directory &&
-                                    library.books.contains { $0.id == item.id && !$0.archived }
-                                }.id(scheme == .dark)
-                            }
+                        .padding(.leading, 10).padding(.vertical, 10)
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            // Preserve the full cover width and show further down
+                            // the first page without requesting a larger bitmap.
+                            cover.aspectRatio(0.92, contentMode: .fit)
+                            Divider()
+                            caption
+                                .padding(.leading, 12).padding(.trailing, 52)
+                                .padding(.vertical, 8).frame(minHeight: 64)
                         }
-                        .clipped()
-                        .accessibilityHidden(true)
-                    Divider()
-                    // On two-column phone shelves put the menu next to the
-                    // metadata so even a short title has the full row.
-                    VStack(alignment: .leading, spacing: narrowCard ? 0 : 4) {
-                        Text(verbatim: item.name).font(.headline)
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 5) {
-                            if current || item.category != nil {
-                                if current { Image(systemName: "bookmark.fill").foregroundStyle(accent) }
-                                Text(verbatim: item.category ?? String(localized: "当前画板")).lineLimit(1)
-                            }
-                        }
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(.trailing, narrowCard ? 36 : 0)
-                        .frame(minHeight: narrowCard ? 44 : nil)
                     }
-                    .padding(.leading, 12).padding(.trailing, narrowCard ? 12 : 48).padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 }
                 .multilineTextAlignment(.leading).contentShape(Rectangle())
             }
-            .accessibilityLabel(Text(verbatim: item.name))
+            .accessibilityLabel(Text(verbatim: title))
             .accessibilityValue(Text(verbatim: item.category ?? ""))
             .accessibilityAddTraits(current ? .isSelected : [])
             .accessibilityIdentifier("library-board-\(item.id)")
-            categoryMenu(item, categories: categories).padding(4)
+            categoryMenu(item, categories: categories).fixedSize().padding(4)
         }
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .clipShape(shape)
-        .overlay { shape.strokeBorder(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5).allowsHitTesting(false) }
+        .overlay {
+            shape.strokeBorder(current ? accent : Color(uiColor: .separator).opacity(0.5),
+                               lineWidth: current ? 1.5 : 0.5).allowsHitTesting(false)
+        }
+    }
+
+    private func shelfCaption(title: String, category: String?, current: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(verbatim: title).font(.headline)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+            if current || category != nil {
+                HStack(spacing: 5) {
+                    Image(systemName: current ? "bookmark.fill" : "folder")
+                    Text(verbatim: category ?? String(localized: "当前画板"))
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.footnote.weight(.medium)).foregroundStyle(current ? accent : muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func shelfCover(_ item: Notebook, row: Bool, worker: ShelfThumbnailWorker,
+                            revision: UInt, scope: PreviewScope) -> some View {
+        Rectangle()
+            .fill(Color(uiColor: .tertiarySystemGroupedBackground))
+            .overlay {
+                Image(systemName: "doc")
+                    .font(row ? .title2.weight(.light) : .largeTitle.weight(.light)).foregroundStyle(.tertiary)
+            }
+            .overlay {
+                if scope.enabled {
+                    ShelfThumbnailTile(book: item, dark: scheme == .dark, worker: worker, revision: revision) {
+                        !account.workspaceLocked && account.generation == scope.generation &&
+                        library.workspace == scope.workspace && library.current.directory == item.directory &&
+                        library.books.contains { $0.id == item.id && !$0.archived }
+                    }.id(scheme == .dark)
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
     }
 }

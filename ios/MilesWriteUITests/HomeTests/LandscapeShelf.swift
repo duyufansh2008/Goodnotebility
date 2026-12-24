@@ -36,6 +36,11 @@ extension HomeTests {
         XCTAssertFalse(physics.isSelected)
         XCTAssertTrue(category.becomesHittable(within: 5))
         XCTAssertLessThan(category.frame.maxX, current.frame.minX, "The category belongs in the iPad sidebar.")
+        let account = app.buttons["library-account"].firstMatch
+        XCTAssertTrue(account.becomesHittable(within: 5))
+        XCTAssertLessThan(account.frame.maxX, current.frame.minX)
+        XCTAssertLessThan(current.frame.minY - create.frame.maxY, 44,
+                          "Account controls must not consume a second row above the notebooks.")
         XCTAssertTrue(bounds.contains(current.frame))
         XCTAssertTrue(bounds.contains(physics.frame))
         let id = try XCTUnwrap(UUID(uuidString: String(physics.identifier.dropFirst(prefix.count))))
