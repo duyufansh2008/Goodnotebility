@@ -118,7 +118,7 @@ struct AccountPanel: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             googleButton
-            Text("使用系统浏览器登录 Google。登录后可分别开启画板和设置同步。", tableName: "Sync")
+            Text("使用系统浏览器登录 Google。登录后可分别同步画板和常用偏好。", tableName: "Sync")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             DisclosureGroup("管理员登录") {
@@ -185,8 +185,7 @@ struct AccountPanel: View {
                 Toggle("Google Drive 画板同步", isOn: binding(.boards))
                     .accessibilityIdentifier("sync-all-boards")
                 Divider()
-                Toggle("同步所有设置", isOn: binding(.settings))
-                    .accessibilityIdentifier("sync-all-settings")
+                DrivePreferenceControl(enabled: binding(.settings))
                 Text("这些开关只控制 Google Drive 同步。要单独保存可编辑备份，请使用笔记中的文件菜单。", tableName: "Sync")
                     .font(.footnote).foregroundStyle(.secondary)
                 Divider()
@@ -251,6 +250,21 @@ struct AccountPanel: View {
                 }
             }
         })
+    }
+}
+
+struct DrivePreferenceControl: View {
+    @Binding var enabled: Bool
+
+    var body: some View {
+        Toggle(isOn: $enabled) {
+            Text("同步常用偏好", tableName: "Sync")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityIdentifier("sync-all-settings")
+        Text("Google Drive 会同步外观、Apple Pencil 操作、阅读字号等偏好，包括打开助教的手势和性能采样开关。权限、识别设置、长按发送截图开关、助教密钥和对话、采样记录不随偏好同步。", tableName: "Sync")
+            .font(.footnote).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
