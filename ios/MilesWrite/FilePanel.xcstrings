@@ -188,6 +188,40 @@
         }
       }
     },
+    "备份与恢复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup and Restore"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份與還原"
+          }
+        }
+      }
+    },
+    "预览备份或恢复为副本": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview a backup or restore a copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預覽備份或還原為副本"
+          }
+        }
+      }
+    },
     "保存可编辑备份": {
       "extractionState": "manual",
       "localizations": {
@@ -358,23 +392,6 @@
         }
       }
     },
-    "导入本机文件": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Import Local File"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "匯入本機檔案"
-          }
-        }
-      }
-    },
     "导出 PDF": {
       "extractionState": "manual",
       "localizations": {
@@ -422,23 +439,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "匯出附有註記的 PDF"
-          }
-        }
-      }
-    },
-    "导出整个画布": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export Entire Board"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "匯出整個畫布"
           }
         }
       }

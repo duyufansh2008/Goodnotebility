@@ -160,8 +160,9 @@ extension WritingDesk {
         }
         if filesOpen {
             let slot = 8 + layout.quickInkCount
-            let origin = layout.panelOrigin(width: layout.panelWidth, slot: slot)
-            webFiles(width: layout.panelWidth)
+            let width: CGFloat = layout.workWidth >= 720 ? 320 : layout.panelWidth
+            let origin = layout.panelOrigin(width: width, slot: slot)
+            webFiles(width: width)
                 .frame(height: layout.work.height, alignment: layout.edge == .top ? .top : layout.edge == .bottom ? .bottom : .center)
                 .offset(x: origin.x, y: layout.work.minY)
                 .transition(reduceMotion || lowPower ? .identity : .scale(scale: 0.96).combined(with: .opacity))

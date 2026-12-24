@@ -125,12 +125,36 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(sample.p99, 0.08, accuracy: 0.00001)
     }
 
+    func testTutorialNamesMatchCurrentControlsAndDeletionIsPermanent() throws {
+        let markup = TutorialChapter.markup.instructions
+        XCTAssertTrue(markup.contains("导入文件（可拖入 PDF 或图片）"))
+        XCTAssertTrue(markup.contains("保留整份作一份讲义"))
+        XCTAssertFalse(markup.contains("导入本机文件"))
+        let keep = TutorialChapter.keep.instructions
+        XCTAssertTrue(keep.contains("保存可编辑备份"))
+        XCTAssertTrue(keep.contains("备份与恢复"))
+        XCTAssertTrue(keep.contains("备份到文件夹（含 iCloud Drive）"))
+        XCTAssertTrue(keep.contains("从备份恢复为副本"))
+        let deletion = "题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。"
+        for code in ["en", "zh-Hant"] {
+            let path = try XCTUnwrap(Bundle.main.path(forResource: code, ofType: "lproj"))
+            let locale = try XCTUnwrap(Bundle(path: path))
+            for chapter in TutorialChapter.allCases {
+                XCTAssertNotEqual(locale.localizedString(forKey: chapter.instructions, value: "NOT_TRANSLATED", table: "Settings"),
+                                  "NOT_TRANSLATED", "\(code) tutorial \(chapter.rawValue)")
+            }
+            XCTAssertNotEqual(locale.localizedString(forKey: deletion, value: "NOT_TRANSLATED", table: nil), "NOT_TRANSLATED")
+        }
+    }
+
     func testSettingsLanguageBundles() throws {
         for code in ["en", "zh-Hant"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource: code, ofType: "lproj"))
             let locale = try XCTUnwrap(Bundle(path: path))
-            XCTAssertNotEqual(locale.localizedString(forKey: "导出整个画布", value: "NOT_TRANSLATED", table: "FilePanel"), "NOT_TRANSLATED")
-            for key in ["纸张", "性能", "搜索", "账户", "奶黄护眼色", "写下第一笔", "开发者选项"] {
+            for key in ["保存可编辑备份", "备份与恢复", "预览备份或恢复为副本"] {
+                XCTAssertNotEqual(locale.localizedString(forKey: key, value: "NOT_TRANSLATED", table: "FilePanel"), "NOT_TRANSLATED")
+            }
+            for key in ["纸张", "性能", "搜索", "账户", "奶黄护眼色", "写下第一笔", "开发者选项", "关于与帮助", "账户与备份", "画板与助教"] {
                 XCTAssertNotEqual(locale.localizedString(forKey: key, value: "NOT_TRANSLATED", table: "Settings"), "NOT_TRANSLATED")
             }
         }
