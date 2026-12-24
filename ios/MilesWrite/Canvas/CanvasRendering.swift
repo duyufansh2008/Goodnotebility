@@ -17,14 +17,21 @@ final class CanvasRenderState {
     static func departedIDs(_ candidates: [(Int, BoardBlock)], hosts: some Collection<String>,
                             pdfs: some Collection<String>) -> Set<String> {
         guard !hosts.isEmpty || !pdfs.isEmpty else { return [] }
+        guard !candidates.isEmpty else { return Set(hosts).union(pdfs) }
         let visible: Set<String>? = candidates.count > 1 ? Set(candidates.lazy.map { $0.1.id }) : nil
         func departed(_ id: String) -> Bool {
             if let visible { return !visible.contains(id) }
             return candidates.first?.1.id != id
         }
         var removed = Set<String>()
-        for id in hosts where departed(id) { removed.insert(id) }
-        for id in pdfs where departed(id) { removed.insert(id) }
+        func record(_ id: String) {
+            // A page jump can replace every host. Allocate once on the first
+            // departure, leaving a stationary viewport allocation-free here.
+            if removed.isEmpty { removed.reserveCapacity(hosts.count + pdfs.count) }
+            removed.insert(id)
+        }
+        for id in hosts where departed(id) { record(id) }
+        for id in pdfs where departed(id) { record(id) }
         return removed
     }
 }
