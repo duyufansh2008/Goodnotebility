@@ -93,7 +93,7 @@ jobs:
     env:
       MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
       RECHECK_PART: ${{ matrix.part }}
-      TEST_RUNNER_MW_CAPTURE_SHELF: ${{ inputs.suite == 'home' && '1' || '0' }}
+      TEST_RUNNER_MW_CAPTURE_SHELF: ${{ (inputs.suite == 'home' || github.event.label.name == 'ios-recheck-home') && '1' || '0' }}
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
     steps:
@@ -116,14 +116,14 @@ jobs:
           path: ${{ steps.tests.outputs.dir }}/
           retention-days: 7
       - name: 仅选取临时书架的两张预览
-        if: success() && inputs.suite == 'home'
+        if: success() && env.RECHECK_SUITE == 'home'
         env:
           RESULTS: ${{ steps.tests.outputs.dir }}
         run: |
           xcrun xcresulttool export attachments --path "$RESULTS/Test.xcresult" --output-path "$RESULTS/attachments"
           python3 -B ios/ci/shelf_previews.py "$RESULTS"
       - name: 保留窄窗口和大字体的合成样本
-        if: success() && inputs.suite == 'home'
+        if: success() && env.RECHECK_SUITE == 'home'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: iPad-shelf-${{ github.run_attempt }}

@@ -37,6 +37,9 @@ extension HomeTests {
                 targets.append(frame)
             }
 
+            let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "library-board-"))
+            let initialIDs = Set(cards.allElementsBoundByIndex.map(\.identifier))
+            XCTAssertEqual(initialIDs.count, 2)
             if size == "compact" {
                 createInfiniteWhiteboard(in: app)
             } else {
@@ -45,6 +48,7 @@ extension HomeTests {
             let home = app.buttons["go-home"].firstMatch
             XCTAssertTrue(home.becomesHittable(within: 10))
             let id = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
+            XCTAssertFalse(initialIDs.contains("library-board-\(id)"))
             let canvas = app.descendants(matching: .any)["writing-surface"].firstMatch
             XCTAssertTrue(canvas.becomesHittable(within: 8))
             let pages = app.buttons["note-page-count"].firstMatch
