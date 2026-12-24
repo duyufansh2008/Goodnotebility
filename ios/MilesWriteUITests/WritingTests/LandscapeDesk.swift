@@ -5,8 +5,9 @@ extension WritingTests {
     func testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
-                               "-nativePrivacyNoticeSeen", "YES"]
+        let defaults = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                        "-nativePrivacyNoticeSeen", "YES"]
+        app.launchArguments = defaults + ["-toolbarEdge", "right"]
         app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
@@ -36,6 +37,9 @@ extension WritingTests {
         XCTAssertTrue(counter.hasValue("第 1 页，共 2 页", within: 8))
         XCTAssertTrue(pencil.becomesHittable(within: 8))
         let picker = button("board-picker")
+        let handle = app.descendants(matching: .any)["toolbar-handle"].firstMatch
+        XCTAssertTrue(handle.hasValue("右侧", within: 5))
+        XCTAssertGreaterThan(handle.frame.midX, window.frame.midX)
         XCTAssertFalse((picker.value as? String ?? "").isEmpty)
         if !pencil.isSelected { pencil.tap() }
         let quickBlue = button("desk-ink-blue")
@@ -117,6 +121,9 @@ extension WritingTests {
         // can reuse an editor that is still mounted underneath the shelf.
         app.terminate()
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
+        // Exercise the opposite rotation and the shorter rail below the book picker.
+        app.launchArguments = defaults + ["-toolbarEdge", "left"]
+        device.orientation = .landscapeRight
         app.launch()
         XCTAssertTrue(saved.becomesHittable(within: 12))
         saved.tap()
@@ -127,5 +134,12 @@ extension WritingTests {
         button("tool-marker").tap()
         XCTAssertTrue(green.becomesHittable(within: 5))
         XCTAssertTrue(green.isSelected)
+        XCTAssertTrue(handle.hasValue("左侧", within: 5))
+        XCTAssertLessThan(handle.frame.midX, window.frame.midX)
+        XCTAssertGreaterThanOrEqual(handle.frame.minY, picker.frame.maxY)
+        XCTAssertTrue(home.isHittable && picker.isHittable)
+        XCTAssertFalse(counter.frame.intersects(green.frame))
+        XCTAssertTrue(counter.hasValue("第 2 页，共 2 页", within: 8))
+        capture("left")
     }
 }
