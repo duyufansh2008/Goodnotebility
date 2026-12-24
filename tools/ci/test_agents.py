@@ -308,6 +308,12 @@ class Advisory(unittest.TestCase):
         for key in ("3", "4"):
             self.assertNotIn("validation_step_seconds", rows[key])
         self.assertNotIn("ui_seconds", rows["3"])
+        with patch.object(subprocess, "check_output", return_value=json.dumps(job)), \
+                patch.object(health, "job_text", return_value=log.replace("passed", "failed")):
+            failed = health.compare_jobs(["1"])["jobs"]["1"]
+            self.assertEqual(failed["status"], "success")
+            self.assertNotIn("ui_seconds", failed)
+            self.assertNotIn("total", failed)
         with patch.object(subprocess, "check_output", return_value=json.dumps(dict(job, workflow_name="other"))):
             with self.assertRaises(ValueError):
                 health.compare_jobs(["1"])
