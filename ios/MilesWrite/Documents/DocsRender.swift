@@ -520,6 +520,7 @@ extension Documents {
         let transform = ref.getDrawingTransform(.cropBox, rect: display, rotate: 0, preserveAspectRatio: true).inverted()
         let pageTransform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height).concatenating(transform)
         var wrote = false
+        var lastNib: (key: PDFNib, diameter: CGFloat)?
         for stroke in drawing.strokes where !stroke.path.isEmpty && stroke.renderBounds.intersects(display) {
             try Task.checkCancellation()
             if usesInkAppearance(stroke) {
@@ -540,8 +541,19 @@ extension Documents {
             let ranges = stroke.visibleCenterline
             let pathTransform = stroke.transform.concatenating(pageTransform)
             let strokeScale = hypot(pathTransform.a, pathTransform.b)
-            let line = stroke.path.reduce(CGFloat.zero) { $0 + max($1.size.width, $1.size.height) }
-            let width = min(2048, max(0.2, line * strokeScale / CGFloat(stroke.path.count)))
+            let diameter: CGFloat
+            if let nib = PDFNib(stroke, transform: pathTransform) {
+                if let lastNib, lastNib.key == nib {
+                    diameter = lastNib.diameter
+                } else {
+                    diameter = autoreleasepool { nib.diameter(ink: stroke.ink) }
+                    lastNib = (nib, diameter)
+                }
+            } else {
+                let line = stroke.path.reduce(CGFloat.zero) { $0 + max($1.size.width, $1.size.height) }
+                diameter = line / CGFloat(stroke.path.count)
+            }
+            let width = min(2048, max(0.2, diameter * strokeScale))
             let bounds = stroke.renderBounds.applying(pageTransform).standardized.insetBy(dx: -width, dy: -width)
             guard bounds.width.isFinite, bounds.height.isFinite, bounds.minX.isFinite, bounds.minY.isFinite,
                   bounds.width <= 1_000_000, bounds.height <= 1_000_000 else { throw DocumentError.pdf }
@@ -576,6 +588,61 @@ extension Documents {
             if hasPath { page.addAnnotation(annotation); wrote = true }
         }
         return wrote
+    }
+
+    // A point's size is a brush input. Neither it nor the padded render bounds
+    // reliably gives PDF /Ink the visible diameter of a round pen.
+    private struct PDFNib: Equatable {
+        let monoline: Bool
+        let size, force, altitude, azimuth: CGFloat
+
+        init?(_ stroke: PKStroke, transform t: CGAffineTransform) {
+            // Restrict measurement to the brush sizes covered by the export
+            // comparison. Some old synthetic points at size 2 render no ink.
+            // usesInkAppearance already checked point opacity before this.
+            guard let first = stroke.path.first, first.size.width == first.size.height,
+                  first.size.width > 2, first.size.width <= 16,
+                  stroke.ink.color.cgColor.alpha == 1,
+                  abs(hypot(t.a, t.b) - hypot(t.c, t.d)) < 0.0001, abs(t.a * t.c + t.b * t.d) < 0.0001,
+                  stroke.path.allSatisfy({ $0.size == first.size && $0.opacity == first.opacity &&
+                      $0.force == first.force && $0.altitude == first.altitude && $0.azimuth == first.azimuth })
+            else { return nil }
+            monoline = stroke.ink.inkType == .monoline
+            size = first.size.width
+            force = first.force
+            altitude = first.altitude
+            azimuth = first.azimuth
+        }
+
+        func diameter(ink: PKInk) -> CGFloat {
+            // Sample a one-point strip through the middle of a straight probe.
+            // Only the probe is rendered here. The original remains a vector
+            // annotation and its page transform is applied exactly once.
+            let radius = ceil(size * 2)
+            let points = (0...8).map { i in
+                PKStrokePoint(location: CGPoint(x: CGFloat(i) * radius, y: radius), timeOffset: Double(i) / 60,
+                              size: CGSize(width: size, height: size), opacity: 1, force: force,
+                              azimuth: azimuth, altitude: altitude)
+            }
+            let path = PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 0))
+            let probe = PKDrawing(strokes: [PKStroke(ink: ink, path: path, mask: nil, randomSeed: 42)])
+            let strip = CGRect(x: 4 * radius, y: 0, width: 1, height: 2 * radius)
+            let scale: CGFloat = 4
+            let height = Int(strip.height * scale)
+            guard let image = probe.image(from: strip, scale: scale).cgImage, image.height == height,
+                  let context = CGContext(data: nil, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                              CGBitmapInfo.byteOrder32Big.rawValue),
+                  let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return size }
+            context.setBlendMode(.copy)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: CGFloat(height)))
+            // Integrate alpha, including anti-aliased edges. Never use an
+            // empty or clipped sample to hide or expand a legacy stroke.
+            guard bytes[3] == 0, bytes[height * 4 - 1] == 0 else { return size }
+            let coverage = (0..<height).reduce(0) { $0 + Int(bytes[$1 * 4 + 3]) }
+            return coverage > 0 ? CGFloat(coverage) / (255 * scale) : size
+        }
     }
 
     private static func usesInkAppearance(_ stroke: PKStroke) -> Bool {
