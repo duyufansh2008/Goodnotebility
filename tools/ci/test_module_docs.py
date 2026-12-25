@@ -20,12 +20,14 @@ def local_links(document, text):
             yield posixpath.normpath(posixpath.join(posixpath.dirname(document), unquote(parts.path)))
 
 
-class ModuleDocs(unittest.TestCase):
+class ModuleDocsLinkBehavior(unittest.TestCase):
     def test_relative_links(self):
         self.assertEqual(list(local_links("docs/a.md", "[入口](../AGENTS.md#标题) [站点](https://example.org) "
                                            "[锚点](#内部) [目录](../ios/) [资源](a%20b)")),
                          ["AGENTS.md", "ios", "docs/a b"])
 
+
+class ModuleDocsSourceContract(unittest.TestCase):
     def test_entry_points_and_local_guides(self):
         tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0"))
         paths = tracked | {str(parent) for p in tracked for parent in PurePosixPath(p).parents}

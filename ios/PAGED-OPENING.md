@@ -18,6 +18,16 @@
 
 ## 验证与限制
 
-`python3 -B ios/ci/test_paged_opening_retry.py` 检查重试状态和源码约束。Apple 测试见 `MilesWriteTests/BoardTests/PagedOpening.swift` 中的 `testOpening*`、`testLargeOpening*`、`testNewRevisionBetweenOpening*` 和 `testSharedV5AndColdPDF*`。真机还需核对分屏、锁定、首笔、内存峰值和耗时。
+[Python 检查](ci/test_paged_opening_retry.py)分别标注参考模型和静态源码约束。以下五组模型场景与 XCTest 分开记录。仅按实际运行过的 Swift 路径统计客户端行为。
+
+| 模型场景 | 可驱动的 Swift 用例与边界 |
+| --- | --- |
+| 版本变化后稳定 | [OpeningRevisionChanges](MilesWriteTests/BoardTests/OpeningRevisionChanges.swift) 的 `testOpeningInstallsOnlyTheReplacementAfterARevisionChanges` 检查编辑器只发布新版本，恢复对象和笔迹 |
+| 新版本损坏或缺失 | 同文件的 `testOpeningKeepsCorruptReplacementAndRefusesEdits` 检查真实坏文件、禁写与原件保留。缺失错误由 [PagedOpening](MilesWriteTests/BoardTests/PagedOpening.swift) 的 `testOpeningSnapshotSeparatesRevisionChangeFromStableCorruptOrMissingData` 在快照层验证 |
+| 旧版本损坏且版本已变 | 同一快照测试注入错误，确认版本冲突优先。未在编辑器中串联损坏和恢复 |
+| 持续变化 | `testOpeningCountsInlineReadTowardRetryLimitAndWaitsForExplicitRetry` 从同步读进入异步重试，核对三次上限、待导入状态和手动重试 |
+| 取消或所有者变化 | `testLargeOpeningWaitsForWholeRevisionAndDiscardsCancelledOrLockedReads` 检查真实取消和锁定，尚未覆盖恰好第二次读取时换人 |
+
+新用例在 Debug 模拟器用合成录音触发解码中途的文件替换，只读写 XCTest 自己的临时目录。真机还需核对分屏、锁定、首笔、内存峰值和耗时。
 
 原草稿 [9cf97f3](https://github.com/duyufansh2008/Goodnotebility/commit/9cf97f341ff12952866d1b6eec6f304c529efd5e) 的分片写入实验在 Apple 运行时无法保证拆页重组后的原生笔迹字节一致。[当时的两项测试](https://github.com/duyufansh2008/Goodnotebility/actions/runs/50252183700) 走了只读回退。这次不引入该实验数据库或第二套写入、撤销和恢复流程。若要实现按页写入，还需证明整本笔序和未知字段无损，并验证跨页橡皮、套索、撤销、迟到笔迹与强制退出恢复。

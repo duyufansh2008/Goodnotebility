@@ -16,6 +16,22 @@
 
 原生修改在 macOS 上使用 [XCTest](../ios/README.md#验证)。跨平台工作先核对[生成文件](compatibility.md)。报告运行环境及可观测的行为，分别列出未验证的真实硬件、授权或线上链路。
 
+## 原生测试证据和调试入口
+
+客户端行为统计以实际执行并断言结果的 XCTest 为准，跳过和未执行另列。Python 类名中的 `SourceContract` 检查源码、配置或文档结构，`ReferenceModel` 检查参考模型，`Behavior` 调用脚本自身的逻辑。三者都不计入客户端行为覆盖。保留配置约束的失败门槛。示例见[分页打开用例对照](../ios/PAGED-OPENING.md#验证与限制)。
+
+下表记录主应用内测试和实验所需的条件编译入口。工程的标准 Release 配置未定义 Swift 的 `DEBUG`，这些入口按源码条件不启用。此结论未核对发布二进制。
+
+| 范围 | 入口和用途 |
+| --- | --- |
+| Debug | `BoardStore.beforeWrite` 在日志或检查点发布前模拟磁盘故障，`Library.beforeIndexWrite` 在书架索引替换前验证失败回滚。均仅作用于单个实例 |
+| Debug | `NotebookChunkLab` 实验开关和 `DeskLifecycle` 的影子检查点用于对照存档版本。实验结果另记 |
+| Debug 模拟器 | `SimulatorLaunch`、`MilesWriteApp` 准备临时书架，隔离最后一本删除、开本与 PDF 导出用例。`WritingDesk`、`DeskLifecycle`、`PagedOpening.Loader` 协调切本后的迟到结果 |
+| Debug 模拟器 | `BoardStore`、`BoardArchive`、`Recording.Clip` 只在指定音频摘要验证后触发回调，用于复现解码中的停顿和文件替换 |
+| Debug 模拟器 | `NotePages` 和 `DeskPDFExport` 在第一页完成时暂停，给取消和清理提供可重复的测试时机 |
+| Debug 模拟器 | `SettingsTutorial` 重置初次引导偏好，`AssistantPanel` 准备合成公式表格，复现第一次使用和公式编辑 |
+| Debug 模拟器 | `DeskControls`、`DeskTable` 提供笔记和表格标识，`DeskToolbar`、`GraphTutor` 提供公式和样条点数量，便于 UI 测试核对实际对象 |
+
 ## 拉取请求的测试影响范围
 
 普通同仓 iPad PR 能核实合并提交的双亲、影响落在已登记的单一领域时，可在八项核心测试上追加测试组。跨领域文件、未登记源码、共享配置、改名、删除或改到不相关的测试都回退到完整离线套件。新增 Swift 文件仅在已登记测试类的同名目录、类声明和目标成员均吻合时允许选测。改动触及整个 `SearchTests` 时也回退，避免整组包含与联网 OCR 的单项排除相互冲突。完整离线套件只排除联网 OCR。
