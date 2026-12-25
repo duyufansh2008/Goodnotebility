@@ -24,18 +24,42 @@ extension WritingDesk {
     private func controls(size: CGSize, layout: DeskLayout) -> some View {
         ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
-            if board.palette || filesOpen {
+            if board.palette || (filesOpen && staged == nil) {
                 Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             }
-            ShapeOfferControl(state: board.inkControls, size: size, apply: board.applyShape)
-            noteControls(layout)
-            navigationControls(layout)
+            // Remove the dock's individual accessibility actions during placement.
+            // The Pencil palette and the paper target keep their own lifetimes.
+            if staged == nil {
+                ShapeOfferControl(state: board.inkControls, size: size, apply: board.applyShape)
+                noteControls(layout)
+                navigationControls(layout)
+            } else if board.status == .failed {
+                // Retain the warning without offering a notebook switch mid-placement.
+                Text(verbatim: board.saveFailure.guidance)
+                    .font(.caption).lineLimit(2).padding(.horizontal, 12)
+                    .frame(maxWidth: layout.workWidth, minHeight: 44, maxHeight: 48)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .position(x: layout.workCenter, y: layout.work.maxY - 24)
+                    .allowsHitTesting(false)
+            }
             toolPanels(layout)
-            if let staged { placement(staged, size: size) }
+            if let staged {
+                // Scale the page sizes once outside the drag, even for a long handout.
+                let prepared = board.pages?.fitted(staged) ?? staged
+                AttachmentPlacement(board: board, item: prepared, layout: layout, size: size,
+                                    showsActions: !board.palette && board.pencilMenu == nil &&
+                                        !board.requiresReadRetry && imports.pages == nil,
+                                    cancel: { dismissPlacement(staged) },
+                                    confirm: { placeAttachment(staged, at: $0) })
+                    .id(staged.id)
+                    .onAppear { filesOpen = false }
+                PlacementRecordingControl(voice: board.voice, closePopups: closePopups)
+                    .position(x: layout.dock.midX, y: layout.dock.midY)
+            }
             if let point = board.pencilMenu {
                 pencilWheel(point, size: size)
             }
-            if board.instrument == .lasso, let ink = board.inkSelection {
+            if staged == nil, board.instrument == .lasso, let ink = board.inkSelection {
                 LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
             }
             contextualControls(layout)
@@ -158,7 +182,7 @@ extension WritingDesk {
                        alignment: bottom ? .bottom : .top)
                 .offset(x: origin.x, y: bottom ? layout.work.minY : origin.y)
         }
-        if filesOpen {
+        if filesOpen && staged == nil {
             let slot = 8
             let origin = layout.panelOrigin(width: layout.panelWidth, slot: slot)
             webFiles(width: layout.panelWidth)
@@ -170,8 +194,8 @@ extension WritingDesk {
 
     @ViewBuilder private func contextualControls(_ layout: DeskLayout) -> some View {
         if !filesOpen && !board.palette && board.pencilMenu == nil &&
-            (board.requiresReadRetry || imports.pages != nil || staged != nil ||
-             board.inkSelection != nil || board.activeBlock != nil) {
+            (board.requiresReadRetry || imports.pages != nil ||
+             (staged == nil && (board.inkSelection != nil || board.activeBlock != nil))) {
             if board.requiresReadRetry {
                 contextualBar.frame(width: layout.workWidth)
                     .position(x: layout.workCenter, y: layout.work.midY)
@@ -179,7 +203,7 @@ extension WritingDesk {
                 pdfPageInsertionStatus(pending)
                     .frame(maxWidth: min(392, layout.workWidth))
                     .position(x: layout.workCenter, y: layout.work.maxY - 86)
-            } else if staged == nil, board.instrument == .lasso, let ink = board.inkSelection {
+            } else if board.instrument == .lasso, let ink = board.inkSelection {
                 ViewThatFits(in: .horizontal) {
                     lassoActions(ink, words: true).fixedSize(horizontal: true, vertical: false)
                     lassoActions(ink, words: false).fixedSize(horizontal: true, vertical: false)
@@ -269,25 +293,6 @@ extension WritingDesk {
                     Button("恢复上次保存的副本") { perform { try library.recoverPrevious(book) } }
                 }
             }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-        } else if let staged {
-            HStack {
-                Button("取消", role: .cancel) {
-                    if staged.kind == .pdf { clearPDFImportOffer(staged.id) }
-                    else { self.staged = nil }
-                }.frame(minWidth: 44, minHeight: 44)
-                Text(verbatim: staged.title).lineLimit(1).truncationMode(.middle).font(.footnote).frame(maxWidth: 120)
-                Button("放在这里") {
-                    var copy = staged
-                    if let p = imports.point {
-                        copy.center(at: CGPoint(x: board.visible.minX + p.x / board.canvas.zoomScale,
-                                                y: board.visible.minY + p.y / board.canvas.zoomScale))
-                    }
-                    if copy.kind == .pdf, !canPlaceImportedPDF(copy.id) { return }
-                    guard board.placeStagedBlock(copy, centerNew: imports.point == nil) else { return }
-                    if copy.kind == .pdf { clearPDFImportOffer(copy.id) }
-                    else { self.staged = nil }
-                }.frame(minHeight: 44)
-            }.padding(.horizontal, 16).frame(height: 48).deskMaterial()
         } else if let item = board.activeBlock { selection(item) }
     }
 
@@ -353,16 +358,33 @@ extension WritingDesk {
         Button("向左旋转 15°") { board.transformLasso(angle: -.pi / 12, includeLabels: includeLabels) }
         Button("向右旋转 15°") { board.transformLasso(angle: .pi / 12, includeLabels: includeLabels) }
     }
-    private func placement(_ item: BoardBlock, size: CGSize) -> some View {
-        let zoom = board.canvas.zoomScale
-        let center = imports.point ?? CGPoint(x: size.width / 2, y: size.height / 2)
-        return ZStack {
-            Color.clear.contentShape(Rectangle()).gesture(DragGesture(minimumDistance: 0).onChanged {
-                imports.point = CGPoint(x: max(0, min(size.width, $0.location.x)), y: max(0, min(size.height, $0.location.y)))
-            })
-            BlockLayer(item: item, selected: true)
-                .scaleEffect(zoom).opacity(0.68).position(center).allowsHitTesting(false)
-        }.clipped().frame(width: size.width, height: size.height)
+
+    func dismissPlacement(_ item: BoardBlock) {
+        guard staged?.id == item.id else { return }
+        if item.kind == .pdf { clearPDFImportOffer(item.id) }
+        else { staged = nil }
+    }
+
+    private func placeAttachment(_ item: BoardBlock, at point: CGPoint?) {
+        guard staged?.id == item.id else { return }
+        if item.kind == .pdf, !canPlaceImportedPDF(item.id) { return }
+        var copy = item
+        if let point { copy.center(at: point) }
+        guard board.placeStagedBlock(copy, centerNew: point == nil) else { return }
+        dismissPlacement(item)
+    }
+}
+
+// Keep an active microphone visible and stoppable while the dock is absent.
+private struct PlacementRecordingControl: View {
+    @ObservedObject var voice: RecordingSession
+    let closePopups: () -> Void
+
+    var body: some View {
+        if voice.capturing || voice.preparing {
+            RecordButton(voice: voice, step: 48, horizontal: true, closePopups: closePopups)
+                .deskMaterial()
+        }
     }
 }
 
