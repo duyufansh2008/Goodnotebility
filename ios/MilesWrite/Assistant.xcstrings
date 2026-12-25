@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "笔记已有其他修改，无法单独撤销这次助教操作。可用画布的撤销按钮按顺序撤销。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The note has changed since this assistant edit. Use Undo on the canvas to undo changes in order."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記已有其他修改，無法單獨復原這次助教操作。可用畫布的復原按鈕依序復原。"
+          }
+        }
+      }
+    },
     "请回到原画板再加入讲义。": {
       "extractionState": "manual",
       "localizations": {
