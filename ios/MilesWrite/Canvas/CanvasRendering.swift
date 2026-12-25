@@ -11,6 +11,29 @@ final class CanvasRenderState {
     fileprivate var questionCards = [String: TutorMistake]()
     fileprivate var questionMatches: Set<String>?
     fileprivate var questionButtons = [String: UIButton]()
+
+    // Finish traversing both dictionaries before unloading mutates them.
+    // A stable frame needs no copy or union of the mounted keys.
+    static func departedIDs(_ candidates: [(Int, BoardBlock)], hosts: some Collection<String>,
+                            pdfs: some Collection<String>) -> Set<String> {
+        guard !hosts.isEmpty || !pdfs.isEmpty else { return [] }
+        guard !candidates.isEmpty else { return Set(hosts).union(pdfs) }
+        let visible: Set<String>? = candidates.count > 1 ? Set(candidates.lazy.map { $0.1.id }) : nil
+        func departed(_ id: String) -> Bool {
+            if let visible { return !visible.contains(id) }
+            return candidates.first?.1.id != id
+        }
+        var removed = Set<String>()
+        func record(_ id: String) {
+            // A page jump can replace every host. Allocate once on the first
+            // departure, leaving a stationary viewport allocation-free here.
+            if removed.isEmpty { removed.reserveCapacity(hosts.count + pdfs.count) }
+            removed.insert(id)
+        }
+        for id in hosts where departed(id) { record(id) }
+        for id in pdfs where departed(id) { record(id) }
+        return removed
+    }
 }
 
 extension CanvasController {
@@ -114,8 +137,9 @@ extension CanvasController {
         let screen = visible
         let viewport = screen.insetBy(dx: -120/z, dy: -120/z)
         let visibleItems = candidates(in: viewport, includeMoving: true)
-        let ids = Set(visibleItems.map { $0.1.id })
-        for id in Set(rendering.hosts.keys).union(rendering.pdfPages.mountedIDs) where !ids.contains(id) { unload(id) }
+        let departed = CanvasRenderState.departedIDs(visibleItems, hosts: rendering.hosts.keys,
+                                                     pdfs: rendering.pdfPages.mountedIDs)
+        for id in departed { unload(id) }
         for (depth, item) in visibleItems {
             if item.pdfSizes != nil {
                 rendering.pdfPages.position(item, in: viewport, screen: screen, depth: CGFloat(depth),
