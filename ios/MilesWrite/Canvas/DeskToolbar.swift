@@ -171,14 +171,25 @@ extension WritingDesk {
 
     func dockButton(_ name: String, _ label: LocalizedStringKey, _ step: CGFloat,
                             _ active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ToolbarGlyph(name: name, active: active).frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step).contentShape(Rectangle())
-                .background {
-                    if active && name == "search" { Lens() }
-                    else if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
-                }
+        let opensPanel = name == "file" || name == "search"
+        return Button(action: action) {
+            ToolbarGlyph(name: name, active: active)
+                .frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step)
+                .contentShape(Rectangle())
         }.accessibilityLabel(Text(label)).accessibilityIdentifier("tool-" + name)
             .accessibilityAddTraits(active ? .isSelected : [])
+            // A moving lens inside the label can pull its accessibility hit
+            // point into the next slot. Keep it decorative and only move it
+            // between tools. Opening a panel doesn't change the instrument.
+            .background {
+                if active {
+                    Group {
+                        if opensPanel { Lens() }
+                        else { Lens().matchedGeometryEffect(id: "tool", in: lens) }
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
     }
     func pencilWheel(_ point: CGPoint, size: CGSize) -> some View {
         let p = CGPoint(x: min(size.width - 110, max(110, point.x - board.canvas.bounds.minX)),
