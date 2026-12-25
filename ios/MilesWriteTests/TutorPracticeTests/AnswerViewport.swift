@@ -22,7 +22,13 @@ extension TutorPracticeTests {
         let size = CGSize(width: 240, height: 210)
         pad.frame = CGRect(origin: .zero, size: size)
         var viewport = QuestionScratchViewport()
+        let emptyWidth = pad.contentSize.width
         viewport.fit(pad, to: size)
+        XCTAssertEqual(pad.contentSize.width, emptyWidth, "Do not scroll a blank pad for an uninstalled drawing")
+        var installedOffsets: [CGPoint] = []
+        pad.didInstallDraft = { [weak pad] in
+            if let pad { installedOffsets.append(pad.contentOffset) }
+        }
         pad.layoutIfNeeded()
         XCTAssertFalse(pad.point(inside: CGPoint(x: pad.bounds.midX, y: pad.bounds.midY), with: nil))
         XCTAssertTrue(pad.drawing.strokes.isEmpty)
@@ -36,6 +42,8 @@ extension TutorPracticeTests {
         DispatchQueue.main.async { installed.fulfill() }
         wait(for: [installed], timeout: 3)
         XCTAssertTrue(pad.bounds.contains(stroke.renderBounds))
+        XCTAssertEqual(installedOffsets, [pad.contentOffset])
+        XCTAssertGreaterThan(pad.contentOffset.x, 0)
         XCTAssertEqual(pad.drawing.strokes.map(\.renderBounds), [stroke.renderBounds])
         XCTAssertTrue(pad.point(inside: CGPoint(x: pad.bounds.midX, y: pad.bounds.midY), with: nil))
         let added = PKStroke(ink: stroke.ink, path: stroke.path,
@@ -47,6 +55,7 @@ extension TutorPracticeTests {
         pad.setNeedsLayout()
         pad.layoutIfNeeded()
         XCTAssertEqual(pad.drawing.strokes.count, 2)
+        XCTAssertEqual(installedOffsets.count, 1)
         XCTAssertEqual(pad.draftInk, edited, "Reusing the form row must not replace a later edit")
 
         // Revocation before the row mounts must discard the queued bytes.
