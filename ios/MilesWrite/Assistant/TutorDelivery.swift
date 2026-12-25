@@ -192,6 +192,7 @@ struct TutorSendPlan: Equatable {
     let selection: UUID?
     let selectedObject: String?
     let pinned: Bool
+    private let generatedQuestion: Bool
 
     var lookup: TutorLookupIntent? {
         if case .publicLookup(let lookup) = mode { return lookup }
@@ -216,6 +217,10 @@ struct TutorSendPlan: Equatable {
         self.selection = selection
         self.selectedObject = selectedObject
         self.pinned = pinned
+        // A retry no longer comes from the canvas button. Retain its original intent
+        // even if the visible prompt is translated or edited in the string catalog.
+        let generated = canvas || input.text.tutorTrim.isEmpty || input.frozenPlan?.generatedQuestion == true
+        generatedQuestion = generated
 
         let local = identity.target == .apple
         let explicit = canvas || input.forbidsWebSearch ? nil :
@@ -256,7 +261,7 @@ struct TutorSendPlan: Equatable {
                 fields.insert(.picture)
                 if includeBoard && selection == nil {
                     fields.insert(.board)
-                    if inspect { fields.insert(.workspace) }
+                    if inspect && !generated { fields.insert(.workspace) }
                 }
             }
             if !input.pages.isEmpty { fields.insert(.attachments) }
