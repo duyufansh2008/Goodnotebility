@@ -64,6 +64,7 @@ extension WritingDesk {
             }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
             .onChange(of: library.workspace) { _, _ in
+                cancelLessonExport()
                 abandonQuestionPlayback()
                 questionUI.cancelPending()
                 closeUnownedReader()
@@ -73,12 +74,14 @@ extension WritingDesk {
                 if !readable {
                     abandonQuestionPlayback()
                     questionUI.cancelPending()
+                    cancelLessonExport()
                     cancelNotebookPDFExport()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
                             .receive(on: RunLoop.main)) { _ in
                 abandonQuestionPlayback()
+                cancelLessonExport()
                 cancelNotebookPDFExport()
             }
             .onReceive(library.$current) { current in
@@ -90,6 +93,7 @@ extension WritingDesk {
             }
             .onChange(of: showLibrary) { _, showing in
                 if showing {
+                    cancelLessonExport()
                     abandonQuestionPlayback()
                     cancelDeskFileImport()
                     cancelNotebookPDFExport()
