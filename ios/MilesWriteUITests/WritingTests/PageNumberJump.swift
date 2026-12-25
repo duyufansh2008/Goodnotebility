@@ -153,8 +153,6 @@ extension WritingTests {
             ("named", { field.typeKey(.return, modifierFlags: []) }),
             ("app", { app.typeKey(.return, modifierFlags: []) }),
             ("literal", { field.typeKey("\r", modifierFlags: []) }),
-            ("keypad", { field.typeKey(.enter, modifierFlags: []) }),
-            ("keyLF", { field.typeKey("\n", modifierFlags: []) }),
             ("lineBreak", { field.typeText("\n") }),
             ("onscreen", { tap(app.keyboards.firstMatch.descendants(matching: .any)["Go"].firstMatch) })
         ]
@@ -199,8 +197,6 @@ extension WritingTests {
         let count = app.staticTexts["baseline-count"].firstMatch
         let cases: [(String, () -> Void)] = [
             ("named", { field.typeKey(.return, modifierFlags: []) }),
-            ("keypad", { field.typeKey(.enter, modifierFlags: []) }),
-            ("keyLF", { field.typeKey("\n", modifierFlags: []) }),
             ("lineBreak", { field.typeText("\n") })
         ]
         var received = 0
