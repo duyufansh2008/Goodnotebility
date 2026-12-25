@@ -1193,10 +1193,11 @@ private struct QuestionReviewAnswer: UIViewRepresentable {
 
 // Form may not have attached or sized the answer row when the draft arrives.
 // Keep the original bytes available to a text-only edit or early departure.
-// Only transfer ownership to PencilKit on the first in-window layout.
+// Transfer ownership after the form cell finishes its first in-window layout.
 @MainActor
 final class QuestionAnswerCanvas: PKCanvasView {
     private var opening: (bytes: Data, ink: PKDrawing)?
+    private var scheduled = false
     private(set) var installingDraft = false
 
     func openDraft(_ bytes: Data?) throws {
@@ -1226,6 +1227,15 @@ final class QuestionAnswerCanvas: PKCanvasView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard opening != nil, !scheduled, window != nil, !bounds.isEmpty else { return }
+        scheduled = true
+        // Don't change PencilKit's drawing from inside its own layout pass.
+        // Re-read opening so a lock, clear or edit supersedes queued work.
+        DispatchQueue.main.async { [weak self] in self?.installIfVisible() }
+    }
+
+    private func installIfVisible() {
+        scheduled = false
         guard let opening, window != nil, !bounds.isEmpty else { return }
         installingDraft = true
         answer = opening.ink
@@ -1339,6 +1349,9 @@ private struct QuestionScratch: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(input, pending: $pending, edit: didFinishEdit, didPan: didPan) }
 
     func makeUIView(context: Context) -> PKCanvasView {
+        // Let the form supply the paper, as in the journal and page editor.
+        view.backgroundColor = .clear
+        view.isOpaque = false
         view.drawingPolicy = .anyInput
         view.tool = PKInkingTool(.pen, color: .black, width: 3)
         view.bounces = false
