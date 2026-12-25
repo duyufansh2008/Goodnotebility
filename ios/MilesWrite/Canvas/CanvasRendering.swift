@@ -14,6 +14,12 @@ final class CanvasRenderState {
 }
 
 extension CanvasController {
+    func setPDFCoveredByShelf(_ covered: Bool) {
+        guard rendering.pdfPages.coveredByShelf != covered else { return }
+        rendering.pdfPages.setCoveredByShelf(covered)
+        if !covered, ready { positionObjects() }
+    }
+
     // The object hosts sit below PencilKit and intentionally ignore touches.
     // Put just the disclosure control above the canvas in screen coordinates.
     private func positionQuestionButton(_ id: String, layer: UIView, depth: Int) {

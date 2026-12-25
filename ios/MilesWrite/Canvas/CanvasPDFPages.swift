@@ -5,6 +5,16 @@ import PencilKit
 final class CanvasPDFPages {
     private var pdfStrips = [String: PDFPageStrip]()
     private var pdfViews = [String: [Int: PDFPageTile]]()
+    private(set) var coveredByShelf = false
+
+    func setCoveredByShelf(_ covered: Bool) {
+        coveredByShelf = covered
+        if covered {
+            for tiles in pdfViews.values {
+                for tile in tiles.values { tile.cancelNeighbour() }
+            }
+        }
+    }
 
     var mountedIDs: Dictionary<String, [Int: PDFPageTile]>.Keys { pdfViews.keys }
 
@@ -29,6 +39,9 @@ final class CanvasPDFPages {
     func position(_ item: BoardBlock, in viewport: CGRect, screen: CGRect, depth: CGFloat,
                   canvas: PKCanvasView, offset: CGPoint, objects: UIView, view: UIView,
                   moving: BoardBlock?, selected: String?) {
+        // A decelerating scroll view can still deliver layout callbacks under
+        // the shelf. Recompute demand from the actual viewport on return.
+        guard !coveredByShelf else { return }
         let current = item.id == moving?.id ? moving! : item
         let z = canvas.zoomScale
         let scale = current.frame.width / item.frame.width
