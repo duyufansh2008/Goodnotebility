@@ -7,7 +7,7 @@ extension DocsTests {
     @MainActor
     func testEditablePDFInkFollowsNativeBrushWidthAndScale() throws {
         // Vary the stored point size independently of the drawing transform.
-        // Sample the middle of each horizontal line well clear of its caps.
+        // Sample the middle of each line well clear of its caps.
         let box = CGRect(x: 0, y: 0, width: 240, height: 96)
         let original = UIGraphicsPDFRenderer(bounds: box).pdfData { context in
             context.beginPage()
@@ -19,18 +19,24 @@ extension DocsTests {
         format.scale = 4
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: box.size, format: format)
-        let slice = CGRect(x: 120, y: 0, width: 1 / format.scale, height: box.height)
+        let cases: [(scale: CGFloat, rotated: Bool, force: CGFloat)] = [
+            (0.5, false, 1), (1, false, 1), (2, false, 1), (0.5, true, 0.4)
+        ]
         for ink in [PKInk(.pen, color: .blue), PKInk(.monoline, color: .blue)] {
-            for width: CGFloat in [2, 4, 8, 16] {
-                let points = (0...18).map { index in
-                    PKStrokePoint(location: CGPoint(x: CGFloat(index - 9) * 5, y: 0),
-                                  timeOffset: Double(index) / 60, size: CGSize(width: width, height: width),
-                                  opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
-                }
-                let path = PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 1))
-                for scale: CGFloat in [0.5, 1, 2] {
+            for width: CGFloat in [2, 3, 4, 8, 16] {
+                for (scale, rotated, force) in cases {
+                    let points = (0...18).map { index in
+                        PKStrokePoint(location: CGPoint(x: CGFloat(index - 9) * 5, y: 0),
+                                      timeOffset: Double(index) / 60, size: CGSize(width: width, height: width),
+                                      opacity: 1, force: force, azimuth: 0, altitude: .pi / 2)
+                    }
+                    let path = PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 1))
                     let transform = CGAffineTransform(translationX: box.midX, y: box.midY)
+                        .rotated(by: rotated ? .pi / 2 : 0)
                         .scaledBy(x: scale, y: scale)
+                    let slice = rotated
+                        ? CGRect(x: 0, y: box.midY, width: box.width, height: 1 / format.scale)
+                        : CGRect(x: box.midX, y: 0, width: 1 / format.scale, height: box.height)
                     let stroke = PKStroke(ink: ink, path: path, transform: transform, mask: nil, randomSeed: 42)
                     let drawing = PKDrawing(strokes: [stroke])
                     let native = renderer.image { context in
@@ -56,16 +62,53 @@ extension DocsTests {
                     let actual = try inkPixelCount(copy, in: slice)
                     let kind = ink.inkType == .pen ? "pen" : "monoline"
                     let detail = "ink=\(kind) point=\(width) scale=\(scale)" +
+                        " rotated=\(rotated) force=\(force)" +
                         " bounds=\(stroke.renderBounds.height) border=\(border)" +
                         " pxPerPoint=\(format.scale) nativePx=\(expected) pdfPx=\(actual)"
                     print("native-pdf-width-v1 \(detail)")
-                    XCTAssertGreaterThan(expected, 0, detail)
                     XCTAssertGreaterThan(actual, 0, detail)
+                    // At a sample size of 2 both synthetic brushes produced
+                    // an empty native image on iOS 27.3 (all three scales).
+                    // Keep the existing editable line for such legacy inputs.
+                    if width == 2 && expected == 0 {
+                        XCTAssertEqual(border, width * scale, accuracy: 0.5, detail)
+                        XCTAssertEqual(CGFloat(actual), width * scale * format.scale, accuracy: 1, detail)
+                        continue
+                    }
+                    XCTAssertGreaterThan(expected, 0, detail)
                     XCTAssertEqual(border, CGFloat(expected) / format.scale, accuracy: 0.5, detail)
                     XCTAssertLessThanOrEqual(abs(actual - expected), 4, detail)
                 }
             }
         }
+    }
+
+    @MainActor
+    func testPDFWidthMeasurementDoesNotReclassifyOtherInk() throws {
+        let box = CGRect(x: 0, y: 0, width: 240, height: 180)
+        let bytes = UIGraphicsPDFRenderer(bounds: box).pdfData { $0.beginPage() }
+        let file = BoardBlock(kind: .pdf, frame: box, data: bytes, pdfSizes: [box.size])
+        let strokes = (0...3).map { row in
+            let points = (0...8).map { index -> PKStrokePoint in
+                let width: CGFloat = row == 3 ? CGFloat(index + 4) : 8
+                return PKStrokePoint(location: CGPoint(x: 40 + index * 10, y: 24 + row * 40),
+                                     timeOffset: Double(index) / 60, size: CGSize(width: width, height: width),
+                                     opacity: row == 2 ? 0.5 : 1, force: row == 0 ? CGFloat(index + 1) / 10 : 1,
+                                     azimuth: 0, altitude: 1)
+            }
+            let ink = PKInk(.pen, color: row == 1 ? UIColor.blue.withAlphaComponent(0.5) : .blue)
+            let path = PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 1))
+            return PKStroke(ink: ink, path: path)
+        }
+        let pdf = try Documents.document(Documents.annotatedPDF(file, drawing: PKDrawing(strokes: strokes)))
+        let page = try XCTUnwrap(pdf.page(at: 0))
+        let editable = page.annotations.filter { $0.type == "Ink" }
+        XCTAssertEqual(editable.count, 2)
+        for annotation in editable {
+            XCTAssertEqual(try XCTUnwrap(annotation.border).lineWidth, 8, accuracy: 0.5)
+        }
+        XCTAssertEqual(page.annotations.filter { $0.type == "Stamp" && $0.hasAppearanceStream }.count, 2)
+        XCTAssertEqual(file.data, bytes)
     }
 
     @MainActor
@@ -97,7 +140,8 @@ extension DocsTests {
         let page = try XCTUnwrap(attachment.page(at: 0))
         let paths = page.annotations.filter { $0.type == "Ink" }
         XCTAssertEqual(paths.count, 1)
-        XCTAssertEqual(try XCTUnwrap(paths.first?.border).lineWidth, 16, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(drawing.strokes.last?.path.first).size.width, 16)
+        let border = try XCTUnwrap(paths.first?.border).lineWidth
         XCTAssertEqual(page.annotations.filter { $0.type == "Stamp" && $0.hasAppearanceStream }.count, 1)
 
         let pages = NotePages()
@@ -142,6 +186,13 @@ extension DocsTests {
         let annotated = try render(page, notebook: false, annotations: true)
         let flattened = try render(sheet, notebook: true, annotations: false)
 
+        // The original 16-point sample has a different visible diameter.
+        // Measure it on the opposite, unmasked end of the native reference.
+        let nativeWidth = try inkPixelCount(reference, in: CGRect(x: 168, y: 110, width: 0.5, height: 32))
+        XCTAssertGreaterThan(nativeWidth, 0)
+        XCTAssertLessThan(nativeWidth, 64, "Reference width must fit inside the measurement strip")
+        XCTAssertEqual(border, CGFloat(nativeWidth) / format.scale, accuracy: 0.5)
+
         #if targetEnvironment(simulator)
         let target = "simulator"
         #else
@@ -173,7 +224,7 @@ extension DocsTests {
             rows.append("\(label) gapPx=\(gapPixels) maskedWidthPx=\(masked) solidWidthPx=\(solid)")
             // Check the native fixture against its geometry first. Compare each
             // export to the measured native profile, allowing for resampling.
-            let expected = native ?? (gap: 104, masked: 32, solid: 32)
+            let expected = native ?? (gap: 104, masked: nativeWidth, solid: nativeWidth)
             XCTAssertLessThanOrEqual(abs(gapPixels - expected.gap), 4, label)
             XCTAssertLessThanOrEqual(abs(masked - expected.masked), 4, label)
             XCTAssertLessThanOrEqual(abs(solid - expected.solid), 4, label)
