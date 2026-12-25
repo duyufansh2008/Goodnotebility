@@ -22,6 +22,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         didSet { if oldValue && !working { wakeReloadIfUnblocked() } }
     }
     @Published var message = ""
+    // A panel refresh resets transient messages. Keep the deletion result until
+    // it is dismissed or another session opens, without storing an identity.
+    @Published private(set) var googleDeletion: CloudLogin.GoogleDeletion?
+    func dismissGoogleDeletion() { googleDeletion = nil }
+
     @Published private(set) var progress = ""
     @Published private(set) var canCancel = false
     private var operation: Task<Void, Error>?
@@ -200,6 +205,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             generation &+= 1
             stopBackup()
         }
+        if googleDeletion != nil, switched { googleDeletion = nil }
         subject = next
         sessionExpiry = identity.expires ?? 0
         notability = !next.isEmpty && identity.notability == true
@@ -391,21 +397,32 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             } else { _ = try await request("drive-token", method: "DELETE") }
         }
         catch { startAutomaticSync(); throw error }
-        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.boards))
-        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.settings))
+        syncScope.disableAutomaticSync()
         UserDefaults.standard.removeObject(forKey: syncScope.preferenceKey)
         generation &+= 1
         drive = false
     }
 
+    #if DEBUG
+    // Replace only the system sheet in offline tests. The callback, identity
+    // checks, one-time proof and HTTP request use the normal deletion path.
+    var deletionSheetForTesting: (@MainActor (URL) throws -> URL)?
+    #endif
+
+    private func deletionResponse(to url: URL, attempt: CloudBrowserAuthorization) async throws -> URL {
+        #if DEBUG
+        if let deletionSheetForTesting { return try deletionSheetForTesting(url) }
+        #endif
+        return try await browserResponse(to: url, attempt: attempt)
+    }
+
     // Only after a destructive confirmation, then re-verify the same Google
     // identity using a single-purpose browser flow. The app never asks for a password.
-    func deleteGoogleAccount(expected owner: String) async throws {
-        guard !usesApple else { throw CloudFailure.identity }
+    func deleteGoogleAccount(expected owner: String, generation started: UInt64) async throws {
+        guard !usesApple, started == generation else { throw CloudFailure.identity }
         guard !owner.isEmpty, owner != "admin", owner == subject, inAccountWorkspace, browser == nil else {
             throw CloudFailure.identity
         }
-        let started = generation
         let login = try CloudLogin()
         let url = login.start.appending(queryItems: [URLQueryItem(name: "mode", value: "delete")])
         let attempt = try beginBrowserAuthorization()
@@ -414,29 +431,38 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
             browser = nil
             if generation == started { startAutomaticSync() }
         }
-        let response = try await browserResponse(to: url, attempt: attempt)
+        let response = try await deletionResponse(to: url, attempt: attempt)
         try Task.checkCancellation()
         guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
         var proof = try login.exchange(response)
         proof["subject"] = owner
-        let data = try await request("account/delete", method: "POST", body: proof)
-        guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
-        guard (try? JSONDecoder().decode([String: Bool].self, from: data)["deleted"]) == true else {
-            throw CloudFailure.invalid
+        // A lost response can follow a committed deletion. Stop automatic
+        // uploads before submitting, including legacy per-notebook opt-ins.
+        // Cancelling the browser before this point leaves both choices intact.
+        syncScope.disableAutomaticSync()
+        // A save while the browser was open may have resumed the workers.
+        stopBackup()
+        let result: CloudLogin.GoogleDeletion
+        do {
+            let data = try await request("account/delete", method: "POST", body: proof)
+            result = try JSONDecoder().decode(CloudLogin.GoogleDeletion.self, from: data)
+        } catch {
+            guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
+            googleDeletion = .unknownOutcome
+            return
         }
+        guard owner == subject, started == generation, inAccountWorkspace else { throw CloudFailure.identity }
         // No local notebook files or Google Drive files are deleted.
         // Drop local authentication and explicit network authorizations for this workspace.
         let scope = TutorVault.scope(subject: owner, personal: true)
         TutorPermissions.shared.revoke(scope)
-        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.boards))
-        UserDefaults.standard.set(false, forKey: syncScope.syncKey(.settings))
         if nativeLogin != nil { NativeGoogle.clear(); nativeLogin = nil }
         let cookies = session.configuration.httpCookieStorage
         for cookie in cookies?.cookies(for: CloudLogin.endpoint) ?? [] where cookie.name == "write_session" {
             cookies?.deleteCookie(cookie)
         }
         clear()
-        message = String(localized: "服务端账户数据已删除。本机和 Google Drive 的笔记未删除。", table: "Sync")
+        googleDeletion = result
     }
 
     func logout() async throws {

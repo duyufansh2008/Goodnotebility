@@ -8,7 +8,12 @@ struct AccountPanel: View {
     @State private var username = ""
     @State private var password = ""
     @State private var disconnecting = false
-    @State private var deletionOwner: String?
+    private struct DeletionTarget {
+        let owner: String
+        let generation: UInt64
+        let usesApple: Bool
+    }
+    @State private var deletion: DeletionTarget?
     @State private var appleScene = AppleSceneProbe.Reference()
     @State private var showingJournal = false
     @State private var recovering: CloudRecovery?
@@ -29,6 +34,10 @@ struct AccountPanel: View {
                 SettingsCard { DriveProgress(account: account) }
             } else if !account.message.isEmpty {
                 Text(account.message).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            if let result = account.googleDeletion {
+                GoogleDeletionNotice(result: result) { account.dismissGoogleDeletion() }
+                    .disabled(account.working)
             }
             if CloudAccount.cloudAccountsEnabled {
                 Group {
@@ -77,25 +86,29 @@ struct AccountPanel: View {
         }
         .background(AppleSceneProbe(reference: appleScene).frame(width: 0, height: 0))
         .confirmationDialog("删除 Goodnotebility 账户？", isPresented: Binding(
-            get: { deletionOwner != nil }, set: { if !$0 { deletionOwner = nil } }), titleVisibility: .visible,
-            presenting: deletionOwner) { owner in
-                if account.usesApple {
+            get: { deletion != nil }, set: { if !$0 { deletion = nil } }), titleVisibility: .visible,
+            presenting: deletion) { target in
+                if target.usesApple {
                     Button("确认并验证 Apple 账户", role: .destructive) {
-                        deletionOwner = nil
-                        Task { await account.perform { try await account.deleteAppleAccount(expected: owner, anchor: appleScene.view?.window) } }
+                        deletion = nil
+                        Task { await account.perform { try await account.deleteAppleAccount(expected: target.owner, anchor: appleScene.view?.window) } }
                     }
                 } else {
                     Button("确认并验证 Google 账户", role: .destructive) {
-                        deletionOwner = nil
-                        Task { await account.perform { try await account.deleteGoogleAccount(expected: owner) } }
+                        deletion = nil
+                        Task {
+                            await account.perform {
+                                try await account.deleteGoogleAccount(expected: target.owner, generation: target.generation)
+                            }
+                        }
                     }
                 }
-                Button("取消", role: .cancel) { deletionOwner = nil }
-            } message: { _ in
-                if account.usesApple {
+                Button("取消", role: .cancel) { deletion = nil }
+            } message: { target in
+                if target.usesApple {
                     Text("删除后无法通过 Apple 登录取回此空间。请先导出要保留的笔记。此操作不会删除 iCloud 或 Google Drive 中的文件。", tableName: "Sync")
                 } else {
-                    Text("删除所有服务器登录和保存的 Google 授权。本机及 Google Drive 的笔记不会被删除。你将退出登录，并需重新验证当前 Google 账户。", tableName: "Sync")
+                    Text("退出登录会结束当前会话。断开 Google Drive 会停止同步。验证当前 Google 账户并提交删除后，Google Drive 自动同步将关闭，应用会请求服务器清除会话和已存授权。请在删除后核对 Google 授权。本机笔记和 Google Drive 文件会保留。", tableName: "Sync")
                 }
             }
         .fullScreenCover(isPresented: $showingJournal) { WebJournal(account: account) }
@@ -171,7 +184,9 @@ struct AccountPanel: View {
                     }
                     if account.drive { Button("断开 Google Drive", role: .destructive) { disconnecting = true } }
                     if account.inAccountWorkspace && account.subject != "admin" {
-                        Button("删除 Goodnotebility 账户", role: .destructive) { deletionOwner = account.subject }
+                        Button("删除 Goodnotebility 账户", role: .destructive) {
+                            deletion = DeletionTarget(owner: account.subject, generation: account.generation, usesApple: account.usesApple)
+                        }
                     }
                     Button("退出登录", role: .destructive) {
                         Task { await account.perform { try await account.logout() } }
@@ -685,6 +700,36 @@ private struct DriveProgress: View {
             Spacer(minLength: 4)
             if account.canCancel { Button("取消") { account.cancelOperation() }.buttonStyle(.borderless) }
         }.frame(minHeight: 44)
+    }
+}
+
+struct GoogleDeletionNotice: View {
+    let result: CloudLogin.GoogleDeletion
+    let dismiss: () -> Void
+
+    var body: some View {
+        SettingsCard {
+            if result != .unknownOutcome {
+                Text("已删除 Goodnotebility 服务器上的账户数据。本机笔记和 Google Drive 文件已保留。", tableName: "Sync")
+                    .font(.headline).accessibilityAddTraits(.isHeader)
+            }
+            switch result {
+            case .accepted:
+                Text("Google 已受理撤销授权的请求，生效可能需要一点时间。其他设备可能需要重新连接。", tableName: "Sync")
+            case .unknownOutcome:
+                Text("无法确认账户是否已删除。提交时已关闭 Google Drive 自动同步，本机笔记已保留。请检查网络和 Google 连接。若仍需删除，请在账户中重新验证并重试。", tableName: "Sync")
+            case .unconfirmed:
+                Text("无法确认 Google 授权是否已撤销。请检查刚验证的账户。若你没有重新授权且仍与 Goodnotebility 相连，可手动移除连接。", tableName: "Sync")
+            }
+            if let url = result.reviewURL {
+                Link(destination: url) {
+                    Text("前往 Google 账户管理连接", tableName: "Sync")
+                }
+                .accessibilityIdentifier("google-deletion-review")
+            }
+            Button("完成", action: dismiss)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
