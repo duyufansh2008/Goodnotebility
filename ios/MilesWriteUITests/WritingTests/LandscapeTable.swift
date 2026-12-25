@@ -64,10 +64,17 @@ extension WritingTests {
         XCTAssertGreaterThanOrEqual(done.frame.minY, button("undo-action").frame.maxY)
         capture("opened")
         tap(last)
+        let keyboard = app.keyboards.firstMatch
+        #if targetEnvironment(simulator)
+        XCTAssertTrue(keyboard.appears(within: 6))
+        #endif
+        // Ensure the keyboard transition did not remove the focused row from
+        // the lazy grid. Don't scroll or refocus to recover a lost input.
+        XCTAssertTrue(last.becomesHittable(within: 6))
+        if keyboard.exists { XCTAssertLessThanOrEqual(last.frame.maxY, keyboard.frame.minY) }
         last.typeText("87")
         XCTAssertTrue(last.hasValue("87", within: 6))
         capture("typing")
-        let keyboard = app.keyboards.firstMatch
         #if targetEnvironment(simulator)
         XCTAssertTrue(keyboard.appears(within: 6))
         #endif

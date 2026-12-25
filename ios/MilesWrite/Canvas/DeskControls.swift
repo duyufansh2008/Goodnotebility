@@ -1,6 +1,17 @@
 import PencilKit
 import SwiftUI
 
+extension DeskLayout {
+    static func controlInsets(window: CGRect, region: CGRect, edges: EdgeInsets) -> EdgeInsets {
+        // A docked keyboard can both shorten the proposed region and appear
+        // in its safe area. Both describe the same occluded strip.
+        EdgeInsets(top: region.minY - window.minY + edges.top,
+                   leading: region.minX - window.minX + edges.leading,
+                   bottom: max(0, window.maxY - region.maxY, edges.bottom),
+                   trailing: window.maxX - region.maxX + edges.trailing)
+    }
+}
+
 extension WritingDesk {
     var deskControls: some View {
         // Canvas coordinates span the whole window. Measure the unobscured area
@@ -10,14 +21,11 @@ extension WritingDesk {
                 let window = canvas.frame(in: .global)
                 let region = available.frame(in: .global)
                 let edges = available.safeAreaInsets
-                let insets = EdgeInsets(top: region.minY - window.minY + edges.top,
-                                        leading: region.minX - window.minX + edges.leading,
-                                        bottom: window.maxY - region.maxY + edges.bottom,
-                                        trailing: window.maxX - region.maxX + edges.trailing)
+                let insets = DeskLayout.controlInsets(window: window, region: region, edges: edges)
                 controls(size: canvas.size, layout: DeskLayout(size: canvas.size, insets: insets, edge: toolbarEdge,
                                                               paged: board.pages != nil, focused: board.isFocused))
             }
-            .ignoresSafeArea(.container)
+            .ignoresSafeArea()
         }
     }
 
