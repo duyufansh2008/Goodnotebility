@@ -2,6 +2,18 @@ import Darwin
 import PDFKit
 import PencilKit
 import SwiftUI
+#if DEBUG
+import os
+
+/// Opt-in, scoped to a single measured call. No notebook, path or content.
+struct ShelfThumbnailMetrics: Encodable, Sendable {
+    @TaskLocal static var meter: OSAllocatedUnfairLock<ShelfThumbnailMetrics>?
+    enum Lookup: String, Encodable, Sendable { case miss, exact, carried, invalidated }
+    var lookup: Lookup = .miss
+    var baseReadBytes = 0, journalReadBytes = 0
+    var baseDecodes = 0, journalDecodes = 0, encodedInkBytes = 0
+}
+#endif
 
 /// The grid owns this worker, never the account, editor, or a process-wide singleton.
 /// Replacing the grid on a workspace, lock or scene transition drops its cache.
@@ -29,7 +41,12 @@ actor ShelfThumbnailWorker {
         let version = try BoardFileVersion(book)
         let key = (book.store.url.path + "/" + book.id.uuidString + (dark ? "/dark" : "/light")) as NSString
         if let entry = entries.object(forKey: key) {
-            if entry.version == version { return entry.image }
+            if entry.version == version {
+                #if DEBUG
+                ShelfThumbnailMetrics.meter?.withLock { $0.lookup = .exact }
+                #endif
+                return entry.image
+            }
             // A renamed notebook has a new sync title digest, not a new cover.
             // Only a witnessed page projection (including a proven blank) may
             // cross versions; a failed render is not proof of an empty page.
@@ -40,8 +57,14 @@ actor ShelfThumbnailWorker {
                try BoardFileVersion(book) == version {
                 let cost = entry.image?.cgImage.map { $0.bytesPerRow * $0.height } ?? 1
                 entries.setObject(Entry(version, entry.image, pagedCover: cover), forKey: key, cost: cost)
+                #if DEBUG
+                ShelfThumbnailMetrics.meter?.withLock { $0.lookup = .carried }
+                #endif
                 return entry.image
             }
+            #if DEBUG
+            ShelfThumbnailMetrics.meter?.withLock { $0.lookup = .invalidated }
+            #endif
         }
         var cover: CGRect?
         let image = try autoreleasepool {
@@ -304,14 +327,26 @@ enum ShelfCheckpoint {
                       pagedCover: (CGRect) -> Void = { _ in }) throws -> UIImage? {
         guard withinBudget(version) else { return nil }
         let data = try read(store.url, bytes: version.base.size, limit: baseLimit)
+        #if DEBUG
+        ShelfThumbnailMetrics.meter?.withLock { $0.baseReadBytes += data.count }
+        #endif
         let decoder = PropertyListDecoder()
         let base = try decoder.decode(Header.self, from: data)
         guard (1...5).contains(base.version) else { return nil }
         var drawings = [try PKDrawing(data: base.strokes)]
+        #if DEBUG
+        ShelfThumbnailMetrics.meter?.withLock {
+            $0.baseDecodes += 1
+            $0.encodedInkBytes += base.strokes.count
+        }
+        #endif
         var zoom = base.zoom, center = base.center
         var matchingJournal = version.suffix == nil
         if let id = base.baseline, let suffix = version.suffix {
             let bytes = try read(store.url.appendingPathExtension("ink"), bytes: suffix.size, limit: journalLimit)
+            #if DEBUG
+            ShelfThumbnailMetrics.meter?.withLock { $0.journalReadBytes += bytes.count }
+            #endif
             let prefix = Data(id.uuidString.utf8)
             guard bytes.count >= prefix.count,
                   UUID(uuidString: String(decoding: bytes.prefix(prefix.count), as: UTF8.self)) != nil
@@ -321,6 +356,12 @@ enum ShelfCheckpoint {
                 let delta = try decoder.decode(Header.self, from: Data(bytes.dropFirst(prefix.count)))
                 guard delta.version == 2 else { return nil }
                 drawings.append(try PKDrawing(data: delta.strokes))
+                #if DEBUG
+                ShelfThumbnailMetrics.meter?.withLock {
+                    $0.journalDecodes += 1
+                    $0.encodedInkBytes += delta.strokes.count
+                }
+                #endif
                 matchingJournal = true
                 center = delta.center
                 zoom = delta.zoom
