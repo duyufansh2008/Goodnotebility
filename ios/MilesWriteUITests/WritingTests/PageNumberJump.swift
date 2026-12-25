@@ -103,7 +103,9 @@ extension WritingTests {
         XCTAssertTrue(reserve.becomesHittable(within: 8))
         enter("2")
         XCTAssertTrue(keyboardGo.becomesHittable(within: 6))
-        field.typeKey(.return, modifierFlags: [])
+        // Use the physical Return character here and the named key below.
+        // Both must submit from the focused number field without a button tap.
+        field.typeKey("\r", modifierFlags: [])
         XCTAssertTrue(field.waitForNonExistence(timeout: 8))
         XCTAssertTrue(number.hasValue(last, within: 8))
 
