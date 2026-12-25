@@ -1191,13 +1191,29 @@ private struct QuestionReviewAnswer: UIViewRepresentable {
     }
 }
 
-// Form may not have attached or sized the answer row when the draft arrives.
+// A Form can size and attach a row during a presentation transition. Wait for
+// its appearance before giving the stored ink to PencilKit's drawing layer.
+@MainActor
+final class QuestionAnswerHost: UIViewController {
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        (viewIfLoaded as? QuestionAnswerCanvas)?.visibleInForm = true
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        (viewIfLoaded as? QuestionAnswerCanvas)?.visibleInForm = false
+        super.viewWillDisappear(animated)
+    }
+}
+
 // Keep the original bytes available to a text-only edit or early departure.
-// Transfer ownership after the form cell finishes its first in-window layout.
 @MainActor
 final class QuestionAnswerCanvas: PKCanvasView {
     private var opening: (bytes: Data, ink: PKDrawing)?
     private var scheduled = false
+    fileprivate var visibleInForm = false {
+        didSet { if visibleInForm && opening != nil { setNeedsLayout() } }
+    }
     private(set) var installingDraft = false
 
     func openDraft(_ bytes: Data?) throws {
@@ -1227,7 +1243,7 @@ final class QuestionAnswerCanvas: PKCanvasView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard opening != nil, !scheduled, window != nil, !bounds.isEmpty else { return }
+        guard visibleInForm, opening != nil, !scheduled, window != nil, !bounds.isEmpty else { return }
         scheduled = true
         // Don't change PencilKit's drawing from inside its own layout pass.
         // Re-read opening so a lock, clear or edit supersedes queued work.
@@ -1236,7 +1252,7 @@ final class QuestionAnswerCanvas: PKCanvasView {
 
     private func installIfVisible() {
         scheduled = false
-        guard let opening, window != nil, !bounds.isEmpty else { return }
+        guard visibleInForm, let opening, window != nil, !bounds.isEmpty else { return }
         installingDraft = true
         answer = opening.ink
         accessibilityValue = String(drawing.strokes.count)
@@ -1289,7 +1305,7 @@ struct QuestionScratchViewport {
     }
 }
 
-private struct QuestionScratch: UIViewRepresentable {
+private struct QuestionScratch: UIViewControllerRepresentable {
     let view: PKCanvasView
     let input: QuestionReviewInput
     @Binding var pending: Bool
@@ -1348,7 +1364,7 @@ private struct QuestionScratch: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(input, pending: $pending, edit: didFinishEdit, didPan: didPan) }
 
-    func makeUIView(context: Context) -> PKCanvasView {
+    func makeUIViewController(context: Context) -> QuestionAnswerHost {
         // Let the form supply the paper, as in the journal and page editor.
         view.backgroundColor = .clear
         view.isOpaque = false
@@ -1362,17 +1378,20 @@ private struct QuestionScratch: UIViewRepresentable {
         view.accessibilityLabel = String(localized: "手写解答")
         view.accessibilityIdentifier = "question-review-scratch"
         view.accessibilityValue = String(view.drawing.strokes.count)
-        return view
+        let host = QuestionAnswerHost()
+        host.view = view
+        return host
     }
 
-    func updateUIView(_ view: PKCanvasView, context: Context) {
+    func updateUIViewController(_ host: QuestionAnswerHost, context: Context) {
         context.coordinator.didFinishEdit = didFinishEdit
         context.coordinator.didPan = didPan
         context.coordinator.pending = $pending
         view.accessibilityValue = String(view.drawing.strokes.count)
     }
 
-    static func dismantleUIView(_ view: PKCanvasView, coordinator: Coordinator) {
+    static func dismantleUIViewController(_ host: QuestionAnswerHost, coordinator: Coordinator) {
+        guard let view = host.viewIfLoaded as? PKCanvasView else { return }
         view.drawingGestureRecognizer.removeTarget(coordinator, action: #selector(Coordinator.drawingGestureChanged(_:)))
         if view.delegate === coordinator { view.delegate = nil }
         coordinator.input.cancelledInk()
