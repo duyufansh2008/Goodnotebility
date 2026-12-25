@@ -5,6 +5,70 @@ import XCTest
 
 extension DocsTests {
     @MainActor
+    func testEditablePDFInkFollowsNativeBrushWidthAndScale() throws {
+        // Vary the stored point size independently of the drawing transform.
+        // Sample the middle of each horizontal line well clear of its caps.
+        let box = CGRect(x: 0, y: 0, width: 240, height: 96)
+        let original = UIGraphicsPDFRenderer(bounds: box).pdfData { context in
+            context.beginPage()
+            context.cgContext.setFillColor(UIColor.white.cgColor)
+            context.cgContext.fill(box)
+        }
+        let file = BoardBlock(kind: .pdf, frame: box, data: original, pdfSizes: [box.size])
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 4
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: box.size, format: format)
+        let slice = CGRect(x: 120, y: 0, width: 1 / format.scale, height: box.height)
+        for ink in [PKInk(.pen, color: .blue), PKInk(.monoline, color: .blue)] {
+            for width: CGFloat in [2, 4, 8, 16] {
+                let points = (0...18).map { index in
+                    PKStrokePoint(location: CGPoint(x: CGFloat(index - 9) * 5, y: 0),
+                                  timeOffset: Double(index) / 60, size: CGSize(width: width, height: width),
+                                  opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+                }
+                let path = PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 1))
+                for scale: CGFloat in [0.5, 1, 2] {
+                    let transform = CGAffineTransform(translationX: box.midX, y: box.midY)
+                        .scaledBy(x: scale, y: scale)
+                    let stroke = PKStroke(ink: ink, path: path, transform: transform, mask: nil, randomSeed: 42)
+                    let drawing = PKDrawing(strokes: [stroke])
+                    let native = renderer.image { context in
+                        context.cgContext.setFillColor(UIColor.white.cgColor)
+                        context.cgContext.fill(box)
+                        drawing.image(from: box, scale: format.scale).draw(in: box)
+                    }
+                    let exported = try Documents.document(Documents.annotatedPDF(file, drawing: drawing))
+                    let page = try XCTUnwrap(exported.page(at: 0))
+                    let paths = page.annotations.filter { $0.type == "Ink" }
+                    XCTAssertEqual(paths.count, 1)
+                    let border = try XCTUnwrap(paths.first?.border).lineWidth
+                    page.displaysAnnotations = true
+                    let copy = renderer.image { context in
+                        let g = context.cgContext
+                        g.setFillColor(UIColor.white.cgColor)
+                        g.fill(box)
+                        g.translateBy(x: 0, y: box.height)
+                        g.scaleBy(x: 1, y: -1)
+                        page.draw(with: .mediaBox, to: g)
+                    }
+                    let expected = try inkPixelCount(native, in: slice)
+                    let actual = try inkPixelCount(copy, in: slice)
+                    let kind = ink.inkType == .pen ? "pen" : "monoline"
+                    let detail = "ink=\(kind) point=\(width) scale=\(scale)" +
+                        " bounds=\(stroke.renderBounds.height) border=\(border)" +
+                        " pxPerPoint=\(format.scale) nativePx=\(expected) pdfPx=\(actual)"
+                    print("native-pdf-width-v1 \(detail)")
+                    XCTAssertGreaterThan(expected, 0, detail)
+                    XCTAssertGreaterThan(actual, 0, detail)
+                    XCTAssertEqual(border, CGFloat(expected) / format.scale, accuracy: 0.5, detail)
+                    XCTAssertLessThanOrEqual(abs(actual - expected), 4, detail)
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testPartialErasureAndLineWeightSurviveAttachmentAndNotebookPDF() async throws {
         let local = CGRect(x: 0, y: 0, width: 240, height: 180)
         let frame = local.offsetBy(dx: 128, dy: 160)
