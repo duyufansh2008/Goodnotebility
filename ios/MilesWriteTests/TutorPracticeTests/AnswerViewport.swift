@@ -5,8 +5,59 @@ import XCTest
 
 extension TutorPracticeTests {
     @MainActor
+    func testReviewInkSurvivesDepartureBeforeLayoutAndOnlyInstallsOnce() throws {
+        let points = (0...4).map {
+            PKStrokePoint(location: CGPoint(x: 390 + CGFloat($0) * 10, y: 70), timeOffset: Double($0) / 60,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+        }
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black),
+                              path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 100)))
+        let bytes = PKDrawing(strokes: [stroke]).dataRepresentation()
+        let pad = QuestionAnswerCanvas()
+        pad.contentInsetAdjustmentBehavior = .never
+        try pad.openDraft(bytes)
+        XCTAssertTrue(pad.drawing.strokes.isEmpty)
+        XCTAssertEqual(pad.draftInk, bytes, "Closing or typing before the row appears must keep the original ink")
+        XCTAssertEqual(pad.answer.strokes.map(\.renderBounds), [stroke.renderBounds])
+        let size = CGSize(width: 240, height: 210)
+        pad.frame = CGRect(origin: .zero, size: size)
+        var viewport = QuestionScratchViewport()
+        viewport.fit(pad, to: size)
+        pad.layoutIfNeeded()
+        XCTAssertFalse(pad.point(inside: CGPoint(x: pad.bounds.midX, y: pad.bounds.midY), with: nil))
+        XCTAssertTrue(pad.drawing.strokes.isEmpty)
+        XCTAssertEqual(pad.draftInk, bytes)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.addSubview(pad)
+        pad.layoutIfNeeded()
+        XCTAssertTrue(pad.bounds.contains(stroke.renderBounds))
+        XCTAssertEqual(pad.drawing.strokes.map(\.renderBounds), [stroke.renderBounds])
+        XCTAssertTrue(pad.point(inside: CGPoint(x: pad.bounds.midX, y: pad.bounds.midY), with: nil))
+        let added = PKStroke(ink: stroke.ink, path: stroke.path,
+                             transform: CGAffineTransform(translationX: 0, y: 36), mask: nil)
+        pad.drawing = PKDrawing(strokes: pad.drawing.strokes + [added])
+        let edited = pad.drawing.dataRepresentation()
+        pad.removeFromSuperview()
+        window.addSubview(pad)
+        pad.setNeedsLayout()
+        pad.layoutIfNeeded()
+        XCTAssertEqual(pad.drawing.strokes.count, 2)
+        XCTAssertEqual(pad.draftInk, edited, "Reusing the form row must not replace a later edit")
+
+        // Revocation happens before this second row is ever mounted.
+        let locked = QuestionAnswerCanvas(frame: CGRect(origin: .zero, size: size))
+        try locked.openDraft(bytes)
+        locked.answer = PKDrawing()
+        window.addSubview(locked)
+        locked.layoutIfNeeded()
+        XCTAssertTrue(locked.drawing.strokes.isEmpty)
+        XCTAssertNil(locked.draftInk)
+    }
+
+    @MainActor
     func testNarrowReviewCanReachBothEndsWithoutScalingOrRewritingTheDraft() throws {
-        let canvas = PKCanvasView()
+        let canvas = QuestionAnswerCanvas()
         var viewport = QuestionScratchViewport()
         let wide = CGSize(width: 920, height: 210)
         let compact = CGSize(width: 240, height: 210)
