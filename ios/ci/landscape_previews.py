@@ -9,7 +9,7 @@ CASES = {
         "WritingTests/testLandscapeSwitchesSameTitleCoursesWithoutLosingTheOriginalNotebook":
             ("SyntheticCourse", ["switch"]),
         "WritingTests/testLandscapeLassoResizesAtTheActionBarAndUndoRestoresTheInk":
-            ("SyntheticLasso", ["lower", "resized-ink", "smaller", "restored-ink"]),
+            ("SyntheticLasso", ["lower", "resized-ink", "smaller", "restored-ink", "restored"]),
         "WritingTests/testLandscapeTableKeepsTheLastRowAboveTheKeyboardAfterReopening":
             ("SyntheticTable", ["opened", "typing"]),
         "WritingTests/testLandscapeHandoutRecoversAnOffscreenPreviewAndReopensBothPages":
