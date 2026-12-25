@@ -93,10 +93,9 @@ extension PencilTests {
         c.canvas.isRulerActive = false
         c.configureTool()
         try write(c, at: CGPoint(x: 20, y: 100), delayNotification: true)
-        for _ in 0..<120 {
-            if c.status == .saved && !c.inkBusy { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await waitForTestState("ruler autosave and ink idle", within: .seconds(6),
+            observed: "status=\(c.status), inkBusy=\(c.inkBusy)") { c.status == .saved && !c.inkBusy }
+        XCTAssertFalse(c.inkBusy)
         XCTAssertEqual(c.status, .saved)
         let disk = try store.load()
         XCTAssertEqual(disk.drawing.strokes.count, 2)
@@ -135,7 +134,7 @@ extension PencilTests {
                 try write(c, at: c.boardCenter, delayNotification: i.isMultiple(of: 2))
                 c.canvasViewDrawingDidChange(c.canvas)
             }
-            try await Task.sleep(for: .milliseconds(15))
+            try await c.waitForInkIdle()
         }
         XCTAssertEqual(c.drawing.strokes.count, 24)
         c.instrument = .lasso
@@ -169,7 +168,7 @@ extension PencilTests {
         switchPaper(.dark)
         XCTAssertTrue(c.darkPaper)
         try write(c, at: c.boardCenter)
-        try await Task.sleep(for: .milliseconds(20))
+        try await c.waitForInkIdle()
         XCTAssertEqual(c.drawing.strokes.first?.ink.color.inkHex, "#000000")
         XCTAssertEqual(c.canvas.drawing.strokes.first?.ink.color.inkHex, "#FFFFFF")
         switchPaper(.light)

@@ -5,12 +5,13 @@ import XCTest
 
 extension CloudTests {
     @MainActor
-    private func eventually(_ check: () -> Bool) async throws {
-        let stop = ContinuousClock.now + .seconds(8)
-        while !check() {
-            if ContinuousClock.now > stop { throw URLError(.timedOut) }
-            try await Task.sleep(for: .milliseconds(10))
+    private func eventually(file: StaticString = #fileID, line: UInt = #line, _ check: () -> Bool) async throws {
+        func snapshot() -> String {
+            let transfers = DriveSessionStub.transfers
+            return "reads=\(DriveSessionStub.reads), held=\(transfers.held), cancelled=\(transfers.cancelled)"
         }
+        try await waitForTestState("Drive fixture condition", within: .seconds(8),
+            observed: snapshot(), file: file, line: line, until: check)
     }
 
     @MainActor

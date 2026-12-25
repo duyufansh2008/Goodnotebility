@@ -185,10 +185,7 @@ extension PencilTests {
         XCTAssertNotEqual(inactiveZoom, earlyZoom)
         XCTAssertEqual(c.status, .saved, "Only the real inactivity entry may checkpoint this active move")
         c.saveForInactivity()
-        let start = ContinuousClock.now
-        while c.status == .pending && start.duration(to: .now) < .seconds(8) {
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await c.waitForSaveEnd(within: .seconds(8))
         XCTAssertEqual(c.status, .saved)
         XCTAssertEqual(try store.load().center, inactiveCenter)
         XCTAssertEqual(try store.load().zoom, inactiveZoom)
@@ -219,10 +216,7 @@ extension PencilTests {
         let middle = c.boardCenter, middleZoom = c.canvas.zoomScale
         XCTAssertNotEqual(middleZoom, zoom)
 
-        let start = ContinuousClock.now
-        while c.status == .pending && start.duration(to: .now) < .seconds(8) {
-            try await Task.sleep(for: .milliseconds(30))
-        }
+        try await c.waitForSaveEnd(within: .seconds(8))
         let written = try store.load()
         XCTAssertEqual(c.status, .saved)
         XCTAssertEqual(written.drawing.strokes.count, 1)

@@ -84,10 +84,7 @@ extension BoardTests {
             editor.view.setNeedsLayout()
             editor.view.layoutIfNeeded()
             if !editor.ready && !editor.openingReadOnly { editor.restore() }
-            let deadline = ContinuousClock.now + .seconds(8)
-            while editor.openingReadOnly && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            try await editor.waitForOpeningEnd(within: .seconds(8))
             return try XCTUnwrap(editor.ready && !editor.openingReadOnly ? editor : nil, "Complete note never opened")
         }
 

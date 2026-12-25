@@ -52,8 +52,7 @@ extension InteropTests {
             store.url.appendingPathExtension("audio").appending(path: clip.digest + ".m4a")
         }
         func checkAdmitted(_ editor: CanvasController) async throws {
-            let deadline = ContinuousClock.now + .seconds(5)
-            while editor.openingReadOnly && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            try await editor.waitForOpeningEnd()
             XCTAssertFalse(editor.openingReadOnly)
             XCTAssertTrue(editor.ready)
         }
@@ -200,8 +199,7 @@ extension InteropTests {
             editor.view.frame = replacement.view.frame
             editor.restore()
             XCTAssertTrue(editor.openingReadOnly)
-            let deadline = ContinuousClock.now + .seconds(5)
-            while editor.openingReadOnly && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            try await editor.waitForOpeningEnd()
             XCTAssertFalse(editor.openingReadOnly)
             XCTAssertFalse(editor.ready)
             XCTAssertEqual(editor.status, .unreadable)
@@ -269,8 +267,7 @@ extension InteropTests {
         deferred.restore()
         XCTAssertTrue(deferred.openingReadOnly, "An orphan/empty directory can cause a harmless conservative deferral.")
         XCTAssertFalse(deferred.ready)
-        let deadline = ContinuousClock.now + .seconds(5)
-        while deferred.openingReadOnly && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try await deferred.waitForOpeningEnd()
         XCTAssertTrue(deferred.ready)
         XCTAssertEqual(deferred.blocks.map(\.id), [block.id])
     }
