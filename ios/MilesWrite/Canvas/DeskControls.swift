@@ -28,9 +28,14 @@ extension WritingDesk {
                 Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             }
             ShapeOfferControl(state: board.inkControls, size: size, apply: board.applyShape)
-            noteControls(layout)
-            navigationControls(layout)
-            toolPanels(layout)
+            // Full-screen presentation can leave the covered editor in the
+            // window's accessibility tree. Remove only the editor actions,
+            // keeping the tutor and inline sheet mounted with their drafts.
+            if !reading {
+                noteControls(layout)
+                navigationControls(layout)
+                toolPanels(layout)
+            }
             if let staged { placement(staged, size: size) }
             if let point = board.pencilMenu {
                 pencilWheel(point, size: size)
@@ -38,7 +43,7 @@ extension WritingDesk {
             if board.instrument == .lasso, let ink = board.inkSelection {
                 LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
             }
-            contextualControls(layout)
+            if !reading { contextualControls(layout) }
             QuestionPlaybackChoices(voice: board.voice, pages: board.pages, visible: acceptsQuestionPlayback,
                                     work: layout.work, choose: chooseQuestionPlayback) {
                 if questionUI.collected == nil, let studyReturn, !editorBusy {

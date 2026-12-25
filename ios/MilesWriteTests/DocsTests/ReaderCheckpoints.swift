@@ -112,6 +112,15 @@ extension DocsTests {
         let originalUndo = canvas.canUndo
         let revision = canvas.savedContentRevision
         var displayed = try canvas.beginReading(live)
+        let surface = canvas.canvas
+        let viewport = surface.bounds
+        canvas.setReaderCover(true)
+        XCTAssertTrue(canvas.view.accessibilityElementsHidden)
+        XCTAssertTrue(surface.isHidden)
+        XCTAssertFalse(surface.isAccessibilityElement)
+        XCTAssertTrue(surface.accessibilityElementsHidden)
+        XCTAssertTrue(surface.superview === canvas.view)
+        XCTAssertEqual(surface.bounds, viewport)
         displayed.page = 1
         let target = displayed
 
@@ -194,6 +203,12 @@ extension DocsTests {
             sameBounds(try markBounds(output, page: 1), newSecondBounds)
         }
 
+        canvas.setReaderCover(false)
+        XCTAssertFalse(canvas.view.accessibilityElementsHidden)
+        XCTAssertTrue(surface === canvas.canvas)
+        XCTAssertFalse(surface.isHidden)
+        XCTAssertTrue(surface.isAccessibilityElement)
+        XCTAssertFalse(surface.accessibilityElementsHidden)
         canvas.finishReading(displayed)
         canvas.undo()
         canvas.save()
