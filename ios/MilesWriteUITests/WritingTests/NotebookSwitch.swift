@@ -46,17 +46,30 @@ extension WritingTests {
         XCTAssertGreaterThan(window.frame.width, window.frame.height)
         picker.tap()
         XCTAssertTrue(button("自习 12").becomesHittable(within: 6))
-        if ProcessInfo.processInfo.environment["MW_CAPTURE_DESK"] == "1" {
-            let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
-            image.name = "SyntheticCourse-switch"
-            image.lifetime = .keepAlways
-            add(image)
-        }
         XCTAssertTrue(math.becomesHittable(within: 6))
         XCTAssertTrue(physics.becomesHittable(within: 6))
         XCTAssertFalse(math.frame.intersects(physics.frame))
         XCTAssertTrue(button("重命名").isHittable)
         XCTAssertTrue(button("更多操作").isHittable)
+        if ProcessInfo.processInfo.environment["MW_CAPTURE_DESK"] == "1" {
+            // The accessibility tree can be ready while the menu is still
+            // expanding. Only attach a window after the row pixels settle.
+            let anchor = button("自习 12")
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            var previous = anchor.screenshot().pngRepresentation
+            var stable = 0
+            while stable < 2 && clock.now < deadline {
+                let sample = anchor.screenshot().pngRepresentation
+                stable = sample == previous ? stable + 1 : 0
+                previous = sample
+            }
+            XCTAssertEqual(stable, 2, "Menu did not finish opening")
+            let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+            image.name = "SyntheticCourse-switch"
+            image.lifetime = .keepAlways
+            add(image)
+        }
         physics.tap()
         verify(a, strokes: "1")
         picker.tap()
