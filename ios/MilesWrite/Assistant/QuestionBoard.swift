@@ -837,9 +837,7 @@ struct QuestionBoard: View {
             error = String(localized: "原画板已移走或已归档。")
             return
         }
-        let point = source.bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Board().center
-        let target = Destination(point: point, block: source.block, page: source.page, bounds: source.bounds,
-                                 pageCoordinates: source.pageCoordinates == true, reviewInk: listen)
+        let target = source.destination(listen: listen)
         if listen {
             guard let admitted = availableFilterScope, playbackGeneration == account.generation,
                   library.workspaceIsReadable else { return }

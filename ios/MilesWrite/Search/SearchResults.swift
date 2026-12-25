@@ -49,6 +49,7 @@ struct SearchHit: Identifiable {
     let point: CGPoint
     let block: String?
     let page: Int?
+    var questionSheet: QuestionSheetAnchor?
     var approximate = false
     var relevance: Double?
     var bounds: CGRect?

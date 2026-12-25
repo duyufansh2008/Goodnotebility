@@ -90,7 +90,8 @@ extension WritingDesk {
                                   }
                               }, visible: board.visible, selectedID: board.selected, locateSearch: { hit in
                                   openResult(hit.book, Destination(point: hit.point, block: hit.block, page: hit.page, bounds: hit.bounds,
-                                                                    recording: hit.recording, graphFormula: hit.graphFormula)) {
+                                                                    recording: hit.recording, graphFormula: hit.graphFormula,
+                                                                    questionSheet: hit.questionSheet)) {
                                       tutorUI.visible = false
                                   }
                               }, openQuestions: {
