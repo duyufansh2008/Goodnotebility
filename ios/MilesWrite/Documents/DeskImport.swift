@@ -31,10 +31,11 @@ final class DeskImportState {
 struct DeskFileImportSelection {
     enum Origin {
         case ordinary
-        case pageToolbar(UUID?)
+        case file(UUID?)
+        case transfer(UUID?)
     }
 
-    enum ToolbarPDFPlacement: Equatable {
+    enum SinglePDFPlacement: Equatable {
         case useExistingPlacement, inserted, retry
     }
 
@@ -56,15 +57,24 @@ struct DeskFileImportSelection {
     }
 
     @MainActor
-    func insertToolbarSinglePDF(_ candidate: Documents.ImportCandidate, into board: CanvasController,
+    func insertSinglePDF(_ candidate: Documents.ImportCandidate, into board: CanvasController,
                                 current: NotebookBackupTicket, canvas: String,
-                                writerGeneration: UInt64?) throws -> ToolbarPDFPlacement {
-        guard case .pageToolbar(let capturedPage) = origin, candidate.block.kind == .pdf,
-              Documents.pageCount(candidate.block) == 1
-        else { return .useExistingPlacement }
+                                writerGeneration: UInt64?) throws -> SinglePDFPlacement {
+        guard candidate.block.kind == .pdf, Documents.pageCount(candidate.block) == 1 else {
+            return .useExistingPlacement
+        }
+        let capturedPage: UUID?
+        switch origin {
+        case .ordinary: return .useExistingPlacement
+        case .file(let page):
+            guard url?.isFileURL == true else { return .retry }
+            capturedPage = page
+        case .transfer(let page):
+            capturedPage = page
+        }
         // insertPages settles inline text before planning. A retired destination
         // must be declined first, without settling an unrelated draft on another page.
-        guard url?.isFileURL == true, context == current, ownsDestination(current, canvas: canvas),
+        guard context == current, ownsDestination(current, canvas: canvas),
               writerGeneration == current.generation, let capturedPage,
               board.containsPDFInsertionPage(capturedPage), board.canEditPages else { return .retry }
         let inserted = try board.insertPages([NotePages.singleImportPage(candidate.block)], after: capturedPage)
@@ -151,6 +161,18 @@ extension WritingDesk {
             !rename && sharing == nil && !board.palette && board.pencilMenu == nil
     }
 
+    // Capture the physical sheet before loading a provider, scanning a PDF or
+    // presenting Files. Infinite whiteboards keep their interactive placement.
+    func captureImportDestination(fromFile: Bool = false) -> DeskFileImportSelection {
+        let origin: DeskFileImportSelection.Origin
+        if board.pages == nil {
+            origin = .ordinary
+        } else {
+            origin = fromFile ? .file(board.pdfInsertionPage) : .transfer(board.pdfInsertionPage)
+        }
+        return DeskFileImportSelection(context: backupContext, canvas: library.canvasID, origin: origin)
+    }
+
     func paste() {
         guard !busy, !account.workspaceLocked, library.current.id == book.id else { return }
         let generation = account.generation
@@ -163,6 +185,7 @@ extension WritingDesk {
             let name = provider.suggestedName ?? "文档"
             discardPendingPDFPages()
             busy = true
+            let destination = captureImportDestination()
             imports.provider = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
                 let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
                 let base = (name as NSString).lastPathComponent as NSString
@@ -185,7 +208,7 @@ extension WritingDesk {
                         do {
                             let item = try await Documents.loadForPlacement(local, ownedTemporaryCopy: true)
                             guard ownsDeskWork(generation), imports.provider?.isCancelled == false else { return }
-                            try stageDocument(item)
+                            try stageDocument(item, destination: destination)
                         } catch {
                             if imports.provider?.isCancelled != true, ownsDeskWork(generation) { board.issue = error.localizedDescription }
                         }
@@ -216,6 +239,7 @@ extension WritingDesk {
         guard !busy, ownsDeskWork(generation) else { return }
         discardPendingPDFPages()
         busy = true
+        let destination = captureImportDestination()
         imports.mediaTask = Task {
             defer {
                 imports.mediaTask = nil
@@ -228,31 +252,29 @@ extension WritingDesk {
                     return try Documents.pdfForPlacement(named: "文档.pdf", data: data)
                 }.value
                 guard ownsDeskWork(generation) else { return }
-                try stageDocument(candidate)
+                try stageDocument(candidate, destination: destination)
             } catch {
                 if ownsDeskWork(generation) { board.issue = error.localizedDescription }
             }
         }
     }
 
-    func stageDocument(_ candidate: Documents.ImportCandidate, picker: DeskFileImportSelection? = nil) throws {
+    func stageDocument(_ candidate: Documents.ImportCandidate, destination: DeskFileImportSelection) throws {
+        guard destination.context == backupContext,
+              destination.ownsDestination(backupContext, canvas: library.canvasID) else { return }
         discardPendingPDFPages()
         let item = candidate.block
         guard item.kind == .pdf else { staged = item; return }
-        if let picker {
-            switch try picker.insertToolbarSinglePDF(candidate, into: board, current: backupContext,
-                                                     canvas: library.canvasID, writerGeneration: openingOwner()) {
-            case .useExistingPlacement: break
-            case .inserted: return
-            case .retry: showFileImportRetry(); return
-            }
-        }
-        if board.pages != nil && Documents.pageCount(item) <= 1 {
-            guard try board.insertPages([NotePages.singleImportPage(item)]) else {
+        switch try destination.insertSinglePDF(candidate, into: board, current: backupContext,
+                                               canvas: library.canvasID, writerGeneration: openingOwner()) {
+        case .inserted: return
+        case .retry: showFileImportRetry(); return
+        case .useExistingPlacement:
+            // A desk that became paged during a transfer has no captured sheet.
+            if board.pages != nil && Documents.pageCount(item) <= 1 {
                 showFileImportRetry()
                 return
             }
-            return
         }
         imports.offer = (item.id, DeskFileImportSelection(context: backupContext, canvas: library.canvasID))
         if board.pages != nil { imports.choice = candidate }
@@ -402,16 +424,11 @@ extension WritingDesk {
     }
 
     func beginDeskFileImport() {
-        beginDeskFileImport(fromPageToolbar: false)
-    }
-
-    func beginDeskFileImport(fromPageToolbar: Bool) {
         guard panel == nil, imports.selection == nil, imports.job == nil, !busy, !showLibrary,
               library.current.id == book.id, library.current.directory == book.directory,
               !account.workspaceLocked else { return }
-        let origin: DeskFileImportSelection.Origin = fromPageToolbar ? .pageToolbar(board.pdfInsertionPage) : .ordinary
+        imports.selection = captureImportDestination(fromFile: true)
         filesOpen = false
-        imports.selection = DeskFileImportSelection(context: backupContext, canvas: library.canvasID, origin: origin)
         panel = .importFile
     }
 
@@ -505,6 +522,7 @@ extension WritingDesk {
         discardPendingPDFPages()
         busy = true
         let context = backupContext
+        let destination = picker ?? captureImportDestination()
         let task = Task {
             defer {
                 if picker == nil { imports.externalTask = nil }
@@ -548,7 +566,7 @@ extension WritingDesk {
                         let insertsPage = file.kind == .pdf && board.pages != nil && Documents.pageCount(file) == 1
                         guard board.ready, !insertsPage || board.canEditPages else { showFileImportRetry(); return }
                     }
-                    try stageDocument(candidate, picker: picker)
+                    try stageDocument(candidate, destination: destination)
                 }
             } catch {
                 if canFinishFileImport(picker, context: context) {

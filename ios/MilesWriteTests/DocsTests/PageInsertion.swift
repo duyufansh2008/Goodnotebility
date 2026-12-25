@@ -234,7 +234,7 @@ extension DocsTests {
             XCTAssertTrue(board.showPage(0, explicit: true))
             let page = try XCTUnwrap(board.pdfInsertionPage)
             XCTAssertEqual(page, a.id)
-            return received(.pageToolbar(page), fileURL: fileURL)
+            return received(.file(page), fileURL: fileURL)
         }
 
         func verify(_ state: Board, ordering: [UUID], pdfAt: Int?) throws {
@@ -271,7 +271,7 @@ extension DocsTests {
         let picker = try onA(board)
         XCTAssertTrue(board.showPage(1, explicit: true))
         XCTAssertEqual(board.pdfInsertionPage, b.id)
-        XCTAssertEqual(try picker.insertToolbarSinglePDF(candidate, into: board, current: scope,
+        XCTAssertEqual(try picker.insertSinglePDF(candidate, into: board, current: scope,
                                                          canvas: desk, writerGeneration: scope.generation), .inserted)
         let newPage = try XCTUnwrap(board.pages?.sheets.dropFirst().first?.id)
         try verify(board.scene, ordering: [a.id, newPage, b.id, c.id], pdfAt: 1)
@@ -283,12 +283,38 @@ extension DocsTests {
         XCTAssertEqual(board.status, .saved)
         try verify(store.load(), ordering: [a.id, newPage, b.id, c.id], pdfAt: 1)
 
+        // Unlike Files, a provider or clipboard transfer has no picker URL.
+        // Resolve a real file only after navigation, then commit once at A.
+        let (transfer, transferStore) = try editor("transfer", before)
+        XCTAssertTrue(transfer.showPage(0, explicit: true))
+        let target = DeskFileImportSelection(context: scope, canvas: desk, origin: .transfer(transfer.pdfInsertionPage))
+        XCTAssertTrue(transfer.showPage(1, explicit: true))
+        let late = try await Documents.loadForPlacement(file, ownedTemporaryCopy: true)
+        XCTAssertEqual(try target.insertSinglePDF(late, into: transfer, current: scope,
+                                                   canvas: desk, writerGeneration: nil), .retry)
+        XCTAssertTrue(transfer.blocks.isEmpty)
+        XCTAssertEqual(try target.insertSinglePDF(late, into: transfer, current: scope,
+                                                   canvas: desk, writerGeneration: scope.generation), .inserted)
+        let inserted = try XCTUnwrap(transfer.pages?.sheets.dropFirst().first?.id)
+        let order = [a.id, inserted, b.id, c.id]
+        XCTAssertEqual(transfer.pages?.sheets.map(\.id), order)
+        transfer.undo()
+        try verify(transfer.scene, ordering: [a.id, b.id, c.id], pdfAt: nil)
+        transfer.redo()
+        transfer.save()
+        XCTAssertEqual(transfer.status, .saved)
+        let restored = try transferStore.load()
+        XCTAssertEqual(restored.pages?.sheets.map(\.id), order)
+        XCTAssertEqual(restored.blocks.map(\.id), [late.block.id])
+        XCTAssertEqual(restored.blocks.first?.data, original)
+        XCTAssertEqual(restored.drawing.strokes.count, 2)
+
         let (reordered, _) = try editor("reorder", before)
         let movePicker = try onA(reordered)
         XCTAssertTrue(reordered.applyPageListAction(.move(a.id, by: 1, across: b.id)))
         XCTAssertTrue(reordered.showPage(0, explicit: true))
         XCTAssertEqual(reordered.pdfInsertionPage, b.id)
-        XCTAssertEqual(try movePicker.insertToolbarSinglePDF(candidate, into: reordered, current: scope,
+        XCTAssertEqual(try movePicker.insertSinglePDF(candidate, into: reordered, current: scope,
                                                              canvas: desk, writerGeneration: scope.generation), .inserted)
         let movedPDF = try XCTUnwrap(reordered.pages?.sheets.dropFirst(2).first?.id)
         try verify(reordered.scene, ordering: [b.id, a.id, movedPDF, c.id], pdfAt: 2)
@@ -316,7 +342,7 @@ extension DocsTests {
                 $0.accessibilityIdentifier == "canvas-editor"
             } as? UITextView)
             XCTAssertTrue(input.window === window && input.isFirstResponder)
-            XCTAssertEqual(try removedPicker.insertToolbarSinglePDF(candidate, into: removed, current: scope,
+            XCTAssertEqual(try removedPicker.insertSinglePDF(candidate, into: removed, current: scope,
                                                                     canvas: desk, writerGeneration: scope.generation), .retry)
             XCTAssertTrue(removed.typingOnCanvas, "Refusal must precede settling the unrelated editor.")
             XCTAssertTrue(input.window === window && input.isFirstResponder)
@@ -328,7 +354,7 @@ extension DocsTests {
 
         let (empty, _) = try editor("initial", Board.notebook())
         let initialPage = try XCTUnwrap(empty.pdfInsertionPage)
-        let initialPicker = received(.pageToolbar(initialPage))
+        let initialPicker = received(.file(initialPage))
         let freshGeneration = NotebookBackupTicket(book: scope.book, workspace: scope.workspace, generation: 12)
         let otherWorkspace = NotebookBackupTicket(book: scope.book, workspace: "synthetic other", generation: scope.generation)
         let otherBook = NotebookBackupTicket(book: UUID(), workspace: scope.workspace, generation: scope.generation)
@@ -340,18 +366,18 @@ extension DocsTests {
             (scope, "reopened editor", scope.generation)
         ]
         for (context, canvas, writer) in refused {
-            XCTAssertEqual(try initialPicker.insertToolbarSinglePDF(candidate, into: empty, current: context,
+            XCTAssertEqual(try initialPicker.insertSinglePDF(candidate, into: empty, current: context,
                                                                     canvas: canvas, writerGeneration: writer), .retry)
         }
-        let noOrigin = received(.pageToolbar(nil))
-        XCTAssertEqual(try noOrigin.insertToolbarSinglePDF(candidate, into: empty, current: scope,
+        let noOrigin = received(.file(nil))
+        XCTAssertEqual(try noOrigin.insertSinglePDF(candidate, into: empty, current: scope,
                                                           canvas: desk, writerGeneration: scope.generation), .retry)
-        var cancelled = DeskFileImportSelection(context: scope, canvas: desk, origin: .pageToolbar(initialPage))
+        var cancelled = DeskFileImportSelection(context: scope, canvas: desk, origin: .file(initialPage))
         XCTAssertTrue(cancelled.receive(nil, id: cancelled.id))
-        XCTAssertEqual(try cancelled.insertToolbarSinglePDF(candidate, into: empty, current: scope,
+        XCTAssertEqual(try cancelled.insertSinglePDF(candidate, into: empty, current: scope,
                                                             canvas: desk, writerGeneration: scope.generation), .retry)
         let normal = received(.ordinary)
-        XCTAssertEqual(try normal.insertToolbarSinglePDF(candidate, into: empty, current: scope,
+        XCTAssertEqual(try normal.insertSinglePDF(candidate, into: empty, current: scope,
                                                         canvas: desk, writerGeneration: scope.generation), .useExistingPlacement)
         let protected = UIGraphicsPDFRendererFormat()
         protected.documentInfo = [kCGPDFContextOwnerPassword as String: "synthetic-office",
@@ -369,7 +395,7 @@ extension DocsTests {
         let protectedPicker = try onA(protectedBoard, fileURL: protectedFile)
         XCTAssertTrue(protectedBoard.showPage(1, explicit: true))
         XCTAssertEqual(protectedBoard.pdfInsertionPage, b.id)
-        XCTAssertEqual(try protectedPicker.insertToolbarSinglePDF(protectedSingle, into: protectedBoard, current: scope,
+        XCTAssertEqual(try protectedPicker.insertSinglePDF(protectedSingle, into: protectedBoard, current: scope,
                                                                   canvas: desk, writerGeneration: scope.generation), .inserted)
         let protectedPages = try XCTUnwrap(protectedBoard.pages)
         XCTAssertEqual(protectedPages.sheets.count, 4)
@@ -387,12 +413,12 @@ extension DocsTests {
         XCTAssertEqual(try Data(contentsOf: protectedFile), protectedBytes)
 
         let multi = try Documents.pdfForPlacement(named: "Multiple.pdf", data: retryHandout())
-        XCTAssertEqual(try initialPicker.insertToolbarSinglePDF(multi, into: empty, current: scope,
+        XCTAssertEqual(try initialPicker.insertSinglePDF(multi, into: empty, current: scope,
                                                                 canvas: desk, writerGeneration: scope.generation), .useExistingPlacement)
         XCTAssertEqual(empty.pages?.sheets.map(\.id), [initialPage])
         XCTAssertTrue(empty.blocks.isEmpty)
         XCTAssertFalse(empty.undoManager?.canUndo == true)
-        XCTAssertEqual(try initialPicker.insertToolbarSinglePDF(candidate, into: empty, current: scope,
+        XCTAssertEqual(try initialPicker.insertSinglePDF(candidate, into: empty, current: scope,
                                                                canvas: desk, writerGeneration: scope.generation), .inserted)
         XCTAssertEqual(empty.pages?.sheets.count, 1) // The first harmless import still replaces blank paper.
         XCTAssertEqual(empty.blocks.map(\.id), [candidate.block.id])

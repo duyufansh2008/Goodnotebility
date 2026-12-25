@@ -58,7 +58,7 @@ extension WritingDesk {
                 }
             }.accessibilityIdentifier("note-add-following-page")
             Divider().frame(height: 20)
-            pageAction("导入", "square.and.arrow.down") { beginDeskFileImport(fromPageToolbar: true) }
+            pageAction("导入", "square.and.arrow.down") { beginDeskFileImport() }
                 .disabled(busy)
             if VNDocumentCameraViewController.isSupported {
                 pageAction("扫描", "doc.viewfinder") { panel = .scanner }
