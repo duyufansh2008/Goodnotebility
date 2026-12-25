@@ -101,6 +101,7 @@ extension WritingDesk {
                 if locked {
                     cancelTransientWork()
                     liveNavigation = nil
+                    recordingDraftDeparture = nil
                     abandonQuestionPlayback()
                     board.finishCanvasText()
                     cancelFileBackup()
@@ -220,5 +221,37 @@ extension WritingDesk {
             .alert("未能完成操作", isPresented: issuePresented) {
                 Button("好") { board.issue = nil }
             } message: { Text(board.issue ?? "") }
+            .alert(String(localized: "录音草稿仍保留", table: "Recording"), isPresented: Binding(
+                get: { recordingDraftDeparture != nil && !account.workspaceLocked }, set: { if !$0 { recordingDraftDeparture = nil } }
+            ), presenting: recordingDraftDeparture) { departure in
+                Button(String(localized: "留在本笔记", table: "Recording"), role: .cancel) { recordingDraftDeparture = nil }
+                Button(String(localized: "仍然离开", table: "Recording"), role: .destructive) {
+                    recordingDraftDeparture = nil
+                    confirmRecordingDeparture(departure)
+                }
+            } message: { departure in
+                Text(departure.message)
+            }
+            .overlay(alignment: .bottom) {
+                if let notice = library.recordingDraftNotice, activeRecordingScene,
+                   library.workspaceIsReadable, library.workspace == notice.workspace,
+                   showLibrary || notice.book != book.id {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(verbatim: notice.message)
+                            .font(.callout)
+                            .accessibilityIdentifier("recording-draft-notice")
+                        Button {
+                            library.recordingDraftNotice = nil
+                        } label: {
+                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("关闭")
+                        .accessibilityIdentifier("dismiss-recording-notice")
+                    }
+                    .padding(12).frame(maxWidth: 480)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .padding()
+                }
+            }
     }
 }

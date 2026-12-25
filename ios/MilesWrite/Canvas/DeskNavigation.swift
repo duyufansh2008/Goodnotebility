@@ -168,8 +168,7 @@ extension WritingDesk {
             board.issue = String(localized: "目标已变化，未结束录音。请重新查找。")
             return
         }
-        board.voice.perform(.finish, for: request.take)
-        guard !board.voice.capturing, board.voice.error.isEmpty else { return }
+        guard board.voice.finish() else { return }
         request.open()
     }
 

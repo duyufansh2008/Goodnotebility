@@ -83,11 +83,20 @@ private struct NotebookIndex {
     }
 }
 
+struct RecordingDraftNotice: Equatable, Identifiable {
+    let take: String
+    let book: UUID
+    let workspace: String
+    let message: String
+    var id: String { take + book.uuidString + workspace }
+}
+
 @MainActor
 final class Library: ObservableObject {
     @Published private(set) var books: [Notebook]
     @Published private(set) var current: Notebook
     @Published var problem: String?
+    @Published var recordingDraftNotice: RecordingDraftNotice?
     @Published private(set) var workspace = ""
     // A failed switch never rebinds the editor's active directory. This separate
     // key is solely for the recovery sheet, gated by the account's intended owner.
@@ -102,6 +111,15 @@ final class Library: ObservableObject {
     var beforeIndexWrite: (([Notebook]) throws -> Void)?
     #endif
     var workspaceIsReadable: Bool { !locked }
+
+    func noteRecordingDraft(take: String, failure: String, book: Notebook) {
+        guard !locked, !take.isEmpty, book.directory == directory,
+              books.contains(where: { $0.id == book.id && $0.filename == book.filename && !$0.archived }) else { return }
+        let message = String(format: String(localized: "录音草稿仍保留在「%@」。%@", table: "Recording"),
+                             book.name, failure)
+        let notice = RecordingDraftNotice(take: take, book: book.id, workspace: workspace, message: message)
+        if recordingDraftNotice != notice { recordingDraftNotice = notice }
+    }
 
     static func key(_ subject: String) -> String {
         guard !subject.isEmpty else { return "" }
@@ -137,6 +155,7 @@ final class Library: ObservableObject {
         // controllers remain bound to the previous account's own directory.
         locked = false
         problem = nil
+        recordingDraftNotice = nil
         directory = destination
         books = next
         current = active

@@ -25,6 +25,7 @@ struct WritingDesk: View {
 
     @State var showQuestions = false
     @State var liveNavigation: LiveRecordingNavigation?
+    @State var recordingDraftDeparture: RecordingDraftDeparture?
     var activeRecordingScene: Bool { phase == .active && !account.workspaceLocked && UIApplication.shared.isProtectedDataAvailable }
 
     @Environment(\.accessibilityReduceMotion) var reduceMotion
@@ -143,6 +144,7 @@ struct WritingDesk: View {
                     if account.usesApple { Task { await account.validateAppleCredential() } }
                 } else {
                     liveNavigation = nil
+                    recordingDraftDeparture = nil
                     abandonQuestionPlayback()
                     cancelNotebookPDFExport()
                     board.finishCanvasText(); board.voice.interrupt(); board.inkAssist.cancel(); board.saveForInactivity()
