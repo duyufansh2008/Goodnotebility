@@ -13,7 +13,7 @@ import sys
 # closure is the directories below (including dynamically discovered new cases).
 # Unrelated CI tests/docs can change without opting a new reader into this lane.
 HELPERS = {
-    "check-test-plans.py": "3fc1962f69e5595d223f2f84462f9ac3a61acb62",
+    "check-test-plans.py": "d61734cd966a033c5ba1b0c0f471458cddbd2aab",
     # Imported by pr_tests; full matrix planning never calls its project reader.
     "native_membership.py": "61e5f79f8416f334d76e59055b6b99de452d945e",
     "pr_impact.py": "54e14112af449c8a760ac1aee5b6846900222bc1",

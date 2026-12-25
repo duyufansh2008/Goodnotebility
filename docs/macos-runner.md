@@ -145,7 +145,7 @@ GitHub 连接没有手动调度操作时，使用所有者身份给面向 main �
 | `shelf` | 仅检查同名分类、回收站恢复和复习卡文字笔迹恢复，包含真实冷启动 |
 | `pair` | 两份独立作业分别测试首页打开画板与画线撤销重开。每个运行器只启动一台 iPad |
 | `home`、`settings`、`writing` | 对应的首页、设置导航或书写 UI 测试类 |
-| `ink`、`assistant`、`sync`、`documents` | 对应领域的离线单元测试，不跑界面流程 |
+| `ink`、`assistant`、`sync`、`documents` | 对应领域的离线单元测试，不跑界面流程。`sync` 还会核对 `StorageTransactionTests` 的同步安装、改名和回滚 |
 
 手动或通过草稿标签发起 `home` 且测试成功后，只从窄窗口用例中选出临时书架的两张 PNG，保留七天。用例在临时 iPad 内约束实际书架宽度，覆盖 320 点中文和 375 点英文辅助字体。真实分屏、iPhone、VoiceOver 和键盘操作仍需单独验收。
 

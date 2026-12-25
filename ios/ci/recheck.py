@@ -35,6 +35,11 @@ def selection(suite, part="0"):
         filters = [f"{UI}/{UI_GROUPS[suite]}"]
     elif suite in FEATURES:
         filters = [f"{UNIT}/{name}" for name in DOMAINS[FEATURES[suite]] if name not in UI_SUITES]
+        # Sync installs a checkpoint and may replace the shelf index. Keep
+        # this extra diagnostic coverage separate from PR impact selection.
+        transactions = f"{UNIT}/StorageTransactionTests"
+        if suite == "sync" and transactions not in filters:
+            filters.append(transactions)
     else:
         raise ValueError("Unknown diagnostic suite")
     available = {case for group in partition().values() for case in group["expected"]}
