@@ -198,27 +198,36 @@ extension PencilTests {
 
     @MainActor
     func testRemovingEditedFocusRestoresLastSavedPictureBeforeUndoingSession() async throws {
+        let frame = CGRect(x: 200, y: 180, width: 240, height: 180)
+        let bounds = CGRect(x: 0, y: 0, width: 64, height: 48)
+        let old = try await focusPicture(.blue, id: UUID().uuidString, frame: frame, bounds: bounds)
+        let edited = try await focusPicture(.red, id: old.id, frame: frame, bounds: bounds)
+        try verifyFocusRemoval(old: old, edited: edited, bounds: bounds)
+    }
+
+    @MainActor
+    private func focusPicture(_ color: UIColor, id: String, frame: CGRect, bounds: CGRect) async throws -> BoardBlock {
+        let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
+            color.setFill()
+            context.fill(bounds)
+        }
+        var block = BoardBlock(id: id, kind: .image, frame: frame, data: try XCTUnwrap(image.pngData()))
+        if #available(iOS 26, *) {
+            var page = PaperMarkup(bounds: bounds)
+            page.insertNewImage(try XCTUnwrap(image.cgImage), frame: bounds, rotation: 0)
+            block.milesPaper = try await page.dataRepresentation()
+        }
+        return block
+    }
+
+    // Keep the two live controllers, drawings and undo managers in one synchronous
+    // scope, released before XCTest tears down the asynchronous PaperKit fixture.
+    @MainActor
+    private func verifyFocusRemoval(old: BoardBlock, edited: BoardBlock, bounds: CGRect) throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = BoardStore(url: directory.appending(path: "picture.mwpk"))
-        let frame = CGRect(x: 200, y: 180, width: 240, height: 180)
-        let bounds = CGRect(x: 0, y: 0, width: 64, height: 48)
-        @MainActor
-        func picture(_ color: UIColor, id: String) async throws -> BoardBlock {
-            let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
-                color.setFill()
-                context.fill(bounds)
-            }
-            var block = BoardBlock(id: id, kind: .image, frame: frame, data: try XCTUnwrap(image.pngData()))
-            if #available(iOS 26, *) {
-                var page = PaperMarkup(bounds: bounds)
-                page.insertNewImage(try XCTUnwrap(image.cgImage), frame: bounds, rotation: 0)
-                block.milesPaper = try await page.dataRepresentation()
-            }
-            return block
-        }
-        let old = try await picture(.blue, id: UUID().uuidString)
-        let edited = try await picture(.red, id: old.id)
+        let frame = old.frame
         XCTAssertNotEqual(edited.data, old.data)
         if #available(iOS 26, *) { XCTAssertNotEqual(edited.milesPaper, old.milesPaper) }
         let below = BoardBlock(kind: .text, frame: frame.offsetBy(dx: -260, dy: 0), text: "Below")
