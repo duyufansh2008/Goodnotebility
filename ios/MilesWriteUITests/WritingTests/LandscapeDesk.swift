@@ -11,12 +11,14 @@ extension WritingTests {
         app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
-        app.launch()
-
         let device = XCUIDevice.shared
         let original = device.orientation
-        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        defer {
+            app.terminate()
+            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
         device.orientation = .landscapeLeft
+        app.launch()
         let window = app.windows.firstMatch
         func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
         func capture(_ stage: String) {
@@ -29,6 +31,8 @@ extension WritingTests {
         }
         let create = button("library-create")
         XCTAssertTrue(create.becomesHittable(within: 15))
+        XCTAssertGreaterThan(window.frame.width, window.frame.height)
+        XCTAssertTrue(window.frame.contains(create.frame))
         create.tap()
         let home = button("go-home"), pencil = button("tool-pencil")
         XCTAssertTrue(home.becomesHittable(within: 10))
@@ -126,6 +130,8 @@ extension WritingTests {
         device.orientation = .landscapeRight
         app.launch()
         XCTAssertTrue(saved.becomesHittable(within: 12))
+        XCTAssertGreaterThan(window.frame.width, window.frame.height)
+        XCTAssertTrue(window.frame.contains(saved.frame))
         saved.tap()
         XCTAssertTrue(quickBlue.becomesHittable(within: 10))
         XCTAssertTrue(quickBlue.isSelected)
