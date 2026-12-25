@@ -39,7 +39,7 @@ extension WritingTests {
         func verify(_ id: String, strokes: String, line: UInt = #line) {
             XCTAssertTrue(home.hasValue(id, within: 10), line: line)
             XCTAssertTrue(surface.hasValue(strokes, within: 12), line: line)
-            XCTAssertTrue(picker.hasValue("课堂笔记", within: 6), line: line)
+            XCTAssertTrue(picker.hasValue(id == a ? "大学物理 · 课堂笔记" : "高等数学 · 课堂笔记", within: 6), line: line)
             XCTAssertTrue(picker.becomesHittable(within: 6), line: line)
         }
         verify(b, strokes: "0")
