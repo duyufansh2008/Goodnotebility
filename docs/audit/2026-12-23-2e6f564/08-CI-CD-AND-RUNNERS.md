@@ -14,7 +14,7 @@
 ## 二、结论摘要
 
 1. **原生验证本身可靠，但 CI 控制面规模较大。** 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），约为原生产品 Swift（63,303 行）的 28%。仓库变量 `MILES_*` 在 CI 代码中约出现 40 次，同一件事（选测）至少有四套实现。
-2. **快速通道需要按文件收窄（CI-01，已收窄范围）。** 部分原生测试驱动与 CI 控制脚本被列在 `MAINTENANCE` 中（如 `ios/ci/test.sh`、`parallel_gate.py`、`pr_tests.py`、`cached_xcodebuild.py`、`native_slot.py`、`recheck*.py`、`.github/workflows/ios.yml`、`tools/ci/auto_batch.py`、`tools/ci/pr_scope.py`），改动这些文件的 PR 只跑 Python 单元测试，不跑 XCTest，并可被自动合并。**不是所有 CI 脚本都走快速通道**：`ios/ci/package.sh` 被明确排除（`maintenance_only` 与 `test_pr_scope.py:126-133`）；`test_shards.py`、`test_main_simulator.py`、`offline_gate.py`、`ui_split.py`、`full-test-evidence.py`、`main-test-proof.sh` 也在快速通道之外。**未复现实际漏测**，但行为是设计选择，需要所有者确认。
+2. **CI-01 按文件和调用路径复核。** 维护路径会运行脚本和清单检查，部分改动另有设备或模拟器验证。未复现报告推测的漏跑。默认测试方案的目标、过滤和跳过设置另由 #470 补强。
 3. **批次与拆分路径的期望用例集合核验已经存在（CI-02 已撤回）。** 复核源码后，`ios/ci/test.sh` 自适应执行由 `parallel_gate.run → stage → validate_log → offline_gate.validate` 逐组核对，变更路径另跑 `pr_tests.py --verify`，全量路径另跑 `offline_gate.record`。串行路径由 `parallel_gate.py` 核验。双机交接还核对每片的分配、并集和计数；两者都校验执行集合与期望集合。`auto_batch.py` 运行 `test.sh full` 并检查 `full-test-evidence`。`record-batch` 的警告只影响回执生成，主线在没有有效回执时会独立重跑全量。未确认新的漏测缺口，CI-02 撤回，详见第四节。
 4. **合并闸门比想象中薄（CI-07，已修正）。** `main` 有 ruleset，唯一的必需检查是「简体中文说明检查」，**没有人工审批要求**。仓库外的定时服务每 20 秒运行一次自动合并脚本，使用所有者的凭据。
 5. **迁移前存在托管 runner 使用（CI-05，历史问题）。** 2026-12-13 至 12-19 期间 694 个作业在托管 runner 上执行，与文档不符。迁移后 `runs-on` 已改为自托管标签。残留问题是旧分支仍登记 13 个工作流。
@@ -106,20 +106,18 @@
 
 严重度为修正后的结论，完整登记见第 12 章。
 
-### CI-01 · 快速通道跳过原生测试驱动的改动（P1，范围已收窄，未复现）
+### CI-01 · 原生驱动与工程文件的实际验证范围
 
-- **范围说明（按文件收窄）**：并非所有 CI 脚本都走快速通道。`tools/ci/pr_scope.py` 的 `MAINTENANCE` 集合中有不少脚本是**有意**走 `maintenance_only` 快速路径的，例如说明、批次队列和轻量检查相关工具；但其中也包含真正驱动原生测试的脚本与控制面文件。**会绕过原生 XCTest 的受影响文件**包括：
-  - `ios/ci/test.sh`、`ios/ci/parallel_gate.py`、`ios/ci/pr_tests.py`、`ios/ci/cached_xcodebuild.py`、`ios/ci/native_slot.py`、`ios/ci/recheck.py`、`ios/ci/recheck_products.py`、`ios/ci/recheck_pair.py`、`ios/ci/warm_dependencies.py`、`ios/ci/pr_impact.py`、`ios/ci/native_membership.py`；
-  - `.github/workflows/ios.yml`、`.github/workflows/ios-batch.yml`、`.github/workflows/ios-main-simulator.yml`、`.github/workflows/ios-auto-batch.yml`、`.github/workflows/ios-merge-preview.yml`、`.github/workflows/ios-split-pilot.yml`、`.github/workflows/ios-recheck.yml`、`.github/workflows/checks.yml`；
-  - `tools/ci/auto_batch.py`、`tools/ci/pr_scope.py`、`tools/ci/batch_rules.py`、`tools/ci/batch_queue.py`、`tools/ci/integration.py`、`tools/ci/merge_batch.py` 等 CI 判定与协调脚本。
-- **不在快速通道内的文件（明确排除）**：`ios/ci/package.sh` 被 `maintenance_only` 与 `tools/ci/test_pr_scope.py:126-133` 明确拒绝；`ios/ci/test_shards.py`、`ios/ci/test_main_simulator.py` 也被排除在通配规则之外；`ios/ci/offline_gate.py`、`ios/ci/ui_split.py`、`ios/ci/full-test-evidence.py`、`ios/ci/main-test-proof.sh` 同样不在快速通道中。
-- **现象**：修改上述受影响的原生测试驱动或 CI 判定脚本，会被判为 `maintenance_only`，只跑 Python 单元测试，不跑 XCTest，且可被自动合并。
-- **证据**：`tools/ci/pr_scope.py` 的 `MAINTENANCE` / `maintenance_only()` 分类；`tools/ci/test_pr_scope.py:118-133` 断言允许集合，并列出不应进入快速通道的文件（含 `ios/ci/package.sh`、`test_shards.py`、`test_main_simulator.py`、`main-test-proof.sh` 等）；`tools/ci/auto_merge.py:coverage()` 在 `lanes == {"ci"}` 时不要求原生检查。
-- **为什么是问题**：测试驱动本身决定了 XCTest 怎样运行。改动驱动却不运行驱动所测的内容，等于跳过验证。
-- **需要所有者决定**：保留快速通道的意图合理，但原生驱动与判定脚本的范围需要收窄。
-- **建议**：只把上述受影响的原生驱动与判定脚本移出 `MAINTENANCE`，改为至少触发一次模拟器冒烟（`smoke` 八项核心用例）；说明、文档、变更记录和纯夹具脚本可以继续保留快速路径。不要笼统地移除全部 CI 脚本的快速路径，也不要重新实现已有的集合校验（见 CI-02）。
-- **验收**：修改任一受影响原生驱动脚本的 PR，都必须有 XCTest 冒烟的运行记录；`test_pr_scope.py` 断言相应更新，且仍拒绝 `package.sh` 等本就不在快速通道的文件。
-- **成本**：低。**风险**：低（增加少量排队）。
+以下为 `7434e77` 上单项新增或修改且合并双亲核验成功时的路由。工作流的路径过滤先于脚本选测，不能从 `maintenance_only` 单独推断实际运行。
+
+| 修改文件 | 验证路径 |
+|---|---|
+| `ios/ci/` 下的 `test.sh`、`parallel_gate.py`、`cached_xcodebuild.py`、`native_slot.py`、`pr_tests.py`、`pr_impact.py`、`native_membership.py`、`warm_dependencies.py`、`recheck.py`、`recheck_pair.py`、`recheck_products.py`，以及 `ios.yml`、`pr_scope.py` | 原生规划与静态检查。清单、词表、Shell 语法及两组脚本测试，不启动 XCTest |
+| 维护清单中的其他 `ios-*.yml`、`checks.yml`、`auto_batch.py`、`batch_queue.py`、`batch_rules.py`、`merge_batch.py`、`integration.py` | 不匹配主原生工作流的路径，静态检查仍执行 |
+| `package.sh`、`device-mode.sh`、`sign.sh`、`archive-store.sh`、Podfile 及锁文件 | 未签名设备验证与静态检查。#440 进一步保护原已排除的路径 |
+| `test_shards.py`、`test_main_simulator.py`、`offline_gate.py`、`ui_split.py`、`full-test-evidence.py`、`main-test-proof.sh`、`smoke-tests.txt` | 普通原生和静态路径，未登记的原生改动回退完整离线测试 |
+
+`tools/ci/pr_scope.py` 及其测试限定维护集合，`ios/ci/test_pr_tests.py` 用真实双亲和模拟 SDK 调用驱动。单跑八项 `smoke` 不经过变更选测和自适应分组。撤回一律加跑冒烟的建议。#470 针对默认工程方案补验目标归属、整组跳过和隐藏过滤，并保留原模拟器和设备要求。#441 与 #443 的原生规划日志都显示事件基线和实际合并双亲不符，回退到完整检查。两次回退不能说明所有文案变更都需全量。
 
 ### CI-02 · 批次用例集合核验（**已撤回**，编号保留）
 
@@ -191,9 +189,10 @@
 
 ### CI-08 · 控制面规模较大（P2）
 
-- 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；`MILES_*` 变量约 40 次；选测至少四套实现。
-- 复杂度本身增加了维护成本，也增加了 CI-01 这类漏测的可能。
-- **建议**：先收窄 CI-01 的快速通道范围，再考虑删减（见第六节）。CI-02 已撤回，不作为修复项。
+- 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；在 `7434e77` 核对工作流、动作、两处 CI 目录，共 40 个不同的 `MILES_*` 词项，含脚本内部变量和临时路径。工作流引用 12 个不同的 `vars.MILES_*`，另有自动合并服务通过 API 读取的 1 项。
+- `pr_scope` 决定平台，`batch_rules` 决定批次，`pr_tests` 决定 XCTest 用例，`auto_merge` 复核工作证据。未发现四套等价选测。
+- 复杂度本身增加了维护成本，也增加了 CI-01 所涉及的维护风险。
+- **建议**：先按文件核对 CI-01 的实际覆盖，再考虑删减（见第六节）。CI-02 已撤回，不作为修复项。
 
 ### CI-09 · 自动批量协调器不稳定（P2，实测）
 
@@ -217,11 +216,17 @@
 - `docs/` 中有多份历史排障文档（`ios-*.md`）。
 - **建议**：合并为一份权威文档，其他地方只链接。
 
-### CI-13 · main 推送的原生验证依赖回执复用（P2，待复核）
+### CI-13 · 主线推送的原生验证与回执复用（已复核）
 
-- 主线首次检查由工作流“核验回执”决定是否复用验证结果。
-- 复用的条件是否严格，需要结合具体提交复核；本轮未完成。
-- **建议**：为回执复用增加测试，覆盖“主线变化后回执失效”的场景。
+主线范围由 `ios.yml` 调用 `pr_scope.py native` 产生。原先对主线必须依赖回执才能触发原生验证的疑虑已排除。[未命中回执](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51383816417)时跑完整回归，631 项通过、1 项跳过。[命中回执](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51402982274)后仍有 8 项通过、1 项跳过，并完成设备验证。[仅维护变更](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51377683112)按选测规则跳过。
+
+| 来源 | 必须拒绝的情形 | 现有证据 |
+|---|---|---|
+| 独立全量 PR | 合并双亲或树不同、回执来自另一尝试、传递复用 | `test_receipt_non_transitive_and_bound_to_pr_merge`。#455 追加检查回执读取过程中产生的新尝试，尚未观察到实际误复用 |
+| 完整原批次 | 错序、缺成员、最终树变化、失败后拆分或缺用例 | `test_only_exact_ordered_final_composition_is_promoted`、`test_producer_needs_real_original_full_evidence` |
+| 两者共用 | 工具链、包、完整清单或检出环境不匹配 | `test_main_only_and_changed_dependencies_fail_closed`、`test_checked_out_environment_still_has_to_match` |
+
+补充两轮真实 UI 分片。[第一轮](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51379317068)两组界面 XCTest 实际重叠 326 秒。[第二轮](https://github.com/duyufansh2008/Goodnotebility/actions/runs/51521057759)在认领期内未接单，原模拟器补齐 10 项，重叠 0 秒。交接作业排队与实际测试并行需要分开记录。未据此修改调度或推断收益。
 
 ## 五、安全审查（公开仓库与自托管）
 
@@ -245,7 +250,7 @@
 | `stage-ios-184.yml`、`stage-ios-185.yml`、`ios-18x-device*.yml`（分支上） | 归档 | 一次性发布或构建，带 `contents: write` |
 | `pr119-*.yml`、`qa-fullsim-once.yml`、`ios-swift6-*.yml`、`ios-widget-swift6-source.yml`、`mac-mini-readiness.yml` | 归档 | 一次性诊断 |
 | 自动批次拼批（`batch_rules.py`、`batch_queue.py`、`integration.py`、`merge_batch.py`、`auto_batch.py`、`offline_gate.py` 的批次部分） | **评估**，不立即删除 | 代码量大，协调器有失败；但也有节省 Mac 时间的收益（见第七节） |
-| `MILES_*` 变量（约 40 个） | 精简到 5 至 8 个 | CI-08；多数为历史兼容或过渡 |
+| `MILES_*` 词项 | 撤回数量目标 | CI-08。逐项核对调用链和回退用途 |
 | `docs/` 中的历史排障文档（`ios-*.md` 多份） | 合并进 `macos-runner.md` 或归档 | CI-12 |
 | 仓库外部署的 `auto_merge.py` 副本 | 与 main 哈希比对，保留单一来源 | CI-07 |
 
@@ -253,7 +258,7 @@
 
 - **支持删除拼批的理由**：拼批协调器（约 3,000 行以上的 Python 加工作流）是 CI-08、CI-09 的主要来源。历史 `native` 批次只执行 33 次，规模小。如果普通 PR 直接跑全量，排队时间可能会变化（**未测量**）。
 - **反对删除的理由**：拼批在多个小改动同时到达时确实节省 Mac 时间。删除拼批会让模拟器排队的长尾进一步变差（当前主工作流已经约 86 分钟）。**在没有测量之前，不能断定删除后净收益为正。**
-- **结论**：不应现在删除。应先收窄 CI-01 的快速通道范围，并继续观察 CI-09 的协调器失败，再用一周数据比较“拼批开启”与“关闭”两种情况下的 P50、P90 反馈时间，然后决定。
+- **结论**：不应现在删除。应先按文件核对 CI-01 的实际覆盖，并继续观察 CI-09 的协调器失败，再用一周数据比较“拼批开启”与“关闭”两种情况下的 P50、P90 反馈时间，然后决定。
 
 ## 八、目标流水线（建议，供讨论）
 
@@ -278,7 +283,7 @@ PR 或 main 推送
 
 与当前状态的差异：
 
-- CI-01：受影响的原生驱动与判定脚本移出快速通道，必须跑冒烟；说明与文档类脚本保留快速路径；
+- CI-01：按文件和调用链验证覆盖，保留维护路径，补验默认测试方案。
 - CI-02：已撤回；当前 `offline_gate.py`、`parallel_gate.py` 与 `auto_batch.py` 已有期望集合与计数校验，目标是保持这些保护不退化；
 - CI-07：合并门禁放进 GitHub 的分支保护，服务只读取结果；
 - 拼批作为可选项，待数据决定。
