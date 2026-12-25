@@ -102,13 +102,27 @@ extension WritingTests {
         quickBlue.tap()
         XCTAssertTrue(quickBlue.isSelected)
 
-        let files = button("tool-file")
+        let files = button("tool-file"), graph = button("graph-tool")
+        XCTAssertTrue(files.becomesHittable(within: 5))
+        let slot = files.frame
+        XCTAssertFalse(slot.intersects(graph.frame))
         files.tap()
         let export = button("file-export-board")
         XCTAssertTrue(export.becomesHittable(within: 5))
         capture("files")
+        // Closing from the same button must not activate the adjacent graph tool.
+        XCTAssertTrue(files.isSelected && files.isHittable)
+        let selectedSlot = files.frame
+        XCTAssertEqual(selectedSlot.midX, slot.midX, accuracy: 1)
+        XCTAssertEqual(selectedSlot.midY, slot.midY, accuracy: 1)
+        XCTAssertFalse(selectedSlot.intersects(graph.frame))
         files.tap()
         XCTAssertTrue(export.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(files.becomesHittable(within: 5))
+        XCTAssertFalse(files.isSelected)
+        XCTAssertTrue(pencil.isSelected && quickBlue.isSelected)
+        XCTAssertTrue(pages.becomesHittable(within: 5))
+        XCTAssertTrue(counter.hasValue("第 1 页，共 2 页", within: 5))
         pages.tap()
         let last = button("前往末尾空白页")
         XCTAssertTrue(last.becomesHittable(within: 8))
