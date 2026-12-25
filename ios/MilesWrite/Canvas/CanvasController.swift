@@ -720,7 +720,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             strokes = strokes.enumerated().compactMap { indices.contains($0.offset) ? nil : $0.element }
         }
         commitInk(PKDrawing(strokes: strokes), slotEdit: transform == nil ? .remove(indices) : .replace(indices),
-                  previousDrawing: previous)
+                  previousDrawing: previous, resizingLasso: transform != nil)
         return transform.map { _ in (indices, indices.map { strokes[$0] }) }
     }
 
@@ -742,7 +742,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     private func commitInk(_ next: PKDrawing, restoringSheets: NotePages? = nil,
-                           slotEdit: InkSlotEdit? = nil, previousDrawing: PKDrawing? = nil) {
+                           slotEdit: InkSlotEdit? = nil, previousDrawing: PKDrawing? = nil,
+                           resizingLasso: Bool = false) {
         // A synchronous edit may already own its exact canonical before-value.
         // Undo/redo omit it and capture whatever is live when replay begins.
         let previous = previousDrawing ?? drawing
@@ -751,11 +752,16 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             pages = restoringSheets
             constrainPages()
         }
+        // The native lasso owns a separate presentation of the selected ink.
+        // End it before replacing the drawing, including undoing a resize.
+        if #available(iOS 27.0, *), resizingLasso, instrument == .lasso, !canvas.selection.isEmpty {
+            canvas.selection = []
+        }
         install(next, slotEdit: slotEdit)
         promoteReserveIfNeeded()
         inkSelection = nil
         history.registerUndo(withTarget: self) { target in
-            target.commitInk(previous, restoringSheets: previousSheets)
+            target.commitInk(previous, restoringSheets: previousSheets, resizingLasso: resizingLasso)
         }
         changed(.ink(appendable: false))
         updateHistory()
