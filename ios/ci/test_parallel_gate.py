@@ -152,6 +152,39 @@ class InterleavedEvidence(unittest.TestCase):
         self.assertEqual(self.raw.read_bytes(), (before + mixed + after).encode())
         self.assertEqual(self.log.read_bytes(), (before + REFLOW + "\r\n" + notice + result + after).encode())
 
+    def test_recognizer_burst_inside_method_name_still_requires_exact_bundle_and_inventory(self):
+        case = "MilesWriteTests/PencilTests/testQuickActionsPressureAndRealCanvasBinding"
+        result = line(case).replace("1.0 seconds", "0.011 seconds") + "\r\n"
+        notices = [f"2026-12-25 12:50:13.878{stamp}+0800 MilesWrite[123:{i}] "
+                   "[RemoteRecognizer] Remote connection to handwritingd was invalidated\n"
+                   for i, stamp in enumerate((358, 470, 481))]
+        burst = "".join(notices)
+        mixed = result.replace("Pressure", "Press" + burst + "ure")
+        for text in (mixed.replace("[123:0]", "[456:0]"), mixed.replace("[123:2]", "[456:2]"),
+                     mixed.replace(notices[1], "other\n"), mixed.replace(notices[2], line(UI) + "\n"),
+                     mixed.replace(burst, burst * 11), mixed.replace(" passed ", " failed "),
+                     mixed.replace(" passed ", " skipped "), mixed.replace("0.011", "..."),
+                     mixed.replace("Binding", "Other"), mixed.rstrip(), mixed + result):
+            self.log.write_bytes(text.encode())
+            with self.subTest(text=text[:128]), patch("subprocess.check_output") as get, self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+            get.assert_not_called()
+            self.assertFalse(self.raw.exists())
+            self.assertEqual(self.log.read_bytes(), text.encode())
+
+        self.log.write_bytes(mixed.encode())
+        with self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(1), {case}, print)
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UI))), self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+        self.assertFalse(self.raw.exists())
+        self.assertEqual(self.log.read_bytes(), mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(case))) as get:
+            parallel.validate_log(self.log, summary(1), {case}, lambda _: None, self.bundle)
+        get.assert_called_once()
+        self.assertEqual(self.raw.read_bytes(), mixed.encode())
+        self.assertEqual(self.log.read_bytes(), (burst + result).encode())
+
     def test_pass_inside_reflow_timestamp_with_a_burst_of_recognizer_notices(self):
         case = "MilesWriteTests/PencilTests/testPlacedGraphUsesFullBackingThroughEveryZoomFrame"
         result = line(case).replace("1.0", "0.046") + "\n"

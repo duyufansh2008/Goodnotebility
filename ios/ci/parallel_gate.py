@@ -91,24 +91,37 @@ def separate(first, second):
 
 
 def recognizer_interruption(first, second, stream):
-    """Separate a test and a reflow diagnostic with complete, same-process notices between them."""
-    # Accept only a split at the start of the case or within the fixed-width timestamp.
+    """Disentangle a pass and a bounded run of same-process recognizer messages."""
     split = first.find(b"Test Case ")
     if len(first) + len(second) > 1024 or not 0 <= split < len(b"YYYY-MM-DD HH:MM:SS.ffffff+zzzz"):
         return None
     notice = RECOGNIZER.fullmatch(second)
     if not notice:
         return None
+    # A burst can begin inside the method name itself (main after #496).
+    # The first notice then lives on the first line, not the second.
+    embedded = RECOGNIZER.search(first) if not split else None
+    if embedded and (embedded["pid"] != notice["pid"]
+                     or not re.search(rb" test[A-Za-z0-9_]+\Z", first[:embedded.start()])):
+        return None
     start = stream.tell()
     notices = [second]
     tail = stream.readline(1025)
-    if split:
-        # A complete passing case split the reflow timestamp. A bounded burst
-        # of recognizer notices preceded the rest of that timestamp.
-        while (len(notices) < 32 and len(tail) <= 1024 and (extra := RECOGNIZER.fullmatch(tail))
+    if split or embedded:
+        limit = 31 if embedded else 32
+        while (len(notices) < limit and len(tail) <= 1024 and (extra := RECOGNIZER.fullmatch(tail))
                and extra["pid"] == notice["pid"]):
             notices.append(tail)
             tail = stream.readline(1025)
+    pair = separate(first, tail)
+    if embedded:
+        # separate() requires a complete, timed pass for this exact notice.
+        if not pair or not re.match(rb"[A-Za-z0-9_]", tail):
+            stream.seek(start)
+            return None
+    elif split:
+        # A complete passing case split the reflow timestamp, followed by
+        # recognizer notices and the rest of that timestamp.
         reflow = REFLOW.fullmatch(first[:split] + tail.removesuffix(b"\n").removesuffix(b"\r"))
         passed = first[split:]
     else:
@@ -120,9 +133,8 @@ def recognizer_interruption(first, second, stream):
             stream.seek(start)
             return None
         passed = first[:reflow.start()] + tail
-    pair = separate(first, tail)
-    if (not pair or not reflow or notice["pid"] != reflow["pid"]
-            or not re.search(rb"\]' passed \([0-9]+(?:\.[0-9]+)? seconds?\)\.\r?\n\Z", passed)):
+    if not embedded and (not pair or not reflow or notice["pid"] != reflow["pid"]
+                         or not re.search(rb"\]' passed \([0-9]+(?:\.[0-9]+)? seconds?\)\.\r?\n\Z", passed)):
         stream.seek(start)
         return None
     end = pair.index(b"\n") + 1
