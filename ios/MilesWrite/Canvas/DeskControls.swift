@@ -127,9 +127,9 @@ extension WritingDesk {
             HStack(spacing: 6) {
                 history(compact: true)
                 Button(action: openPageThumbnails) {
-                    Image(systemName: "rectangle.on.rectangle").frame(width: 44, height: 44)
+                    Image(systemName: "rectangle.grid.2x2").frame(width: 44, height: 44)
                         .contentShape(Rectangle()).deskMaterial()
-                }.accessibilityLabel("页面缩略图").accessibilityIdentifier("note-pages")
+                }.accessibilityLabel("页面缩略图").accessibilityIdentifier("note-pages").help("页面缩略图")
             }.foregroundStyle(.primary)
              .offset(x: layout.pageActions.minX, y: layout.pageActions.minY)
             if !board.showPageTools || board.status == .failed {
@@ -159,7 +159,7 @@ extension WritingDesk {
                 .offset(x: origin.x, y: bottom ? layout.work.minY : origin.y)
         }
         if filesOpen {
-            let slot = 8
+            let slot = 8 + layout.quickInkCount
             let origin = layout.panelOrigin(width: layout.panelWidth, slot: slot)
             webFiles(width: layout.panelWidth)
                 .frame(height: layout.work.height, alignment: layout.edge == .top ? .top : layout.edge == .bottom ? .bottom : .center)
@@ -251,13 +251,17 @@ extension WritingDesk {
         } label: {
             HStack(spacing: 5) {
                 if width >= 82 {
-                    Text(verbatim: book.name).lineLimit(1).truncationMode(.middle).font(.subheadline)
-                    Spacer(minLength: 0)
+                    Text(verbatim: book.name).lineLimit(1).truncationMode(.middle)
+                        .font(.subheadline.weight(.semibold))
                 }
                 if width < 82 { Image(systemName: "books.vertical").font(.subheadline) }
                 Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-            }.padding(.horizontal, width >= 100 ? 14 : 4).frame(width: width, height: 48).deskMaterial()
-        }.accessibilityLabel("切换笔记本")
+            }
+            .padding(.horizontal, width >= 100 ? 14 : 4)
+            .frame(minWidth: 44, maxWidth: width, minHeight: 48, maxHeight: 48)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(Capsule()).deskMaterial()
+        }.help(Text(verbatim: book.name)).accessibilityLabel("切换笔记本")
          .accessibilityValue(Text(verbatim: book.name)).accessibilityIdentifier("board-picker")
     }
     @ViewBuilder private var contextualBar: some View {
