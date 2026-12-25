@@ -789,9 +789,13 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             guard ready, !inkBusy else { return }
             exitFocus(editAlreadyRecorded: true)
             guard !isFocused else { return }
-            // Both operations happen in the same menu/keyboard event. Keep the
-            // session's undo separate from Remove without closing a nested group.
-            if history.groupsByEvent, history.groupingLevel == 1 { history.endUndoGrouping() }
+            // The focus edit and Remove share one menu/keyboard event. Split
+            // its top-level group, leaving a group open for both Remove and
+            // the pending automatic close at the end of this event.
+            if history.groupsByEvent, history.groupingLevel == 1 {
+                history.endUndoGrouping()
+                history.beginUndoGrouping()
+            }
         }
         change(id, to: incoming, drawing: drawing, navigation: navigation, inlineCheckpoint: inlineCheckpoint, fitOnPage: true)
     }
