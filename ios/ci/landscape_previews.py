@@ -17,13 +17,13 @@ CASES = {
         "WritingTests/testLandscapeBlankPageRecoversAfterTheFirstWriteFails":
             ("SyntheticRecovery", ["failed", "retried"]),
         "WritingTests/testReaderContinuousSpreadReopensTheAnnotatedPage":
-            ("SyntheticContinuous", ["pair", "last"]),
+            ("SyntheticContinuous", ["pair", "last", "reopened"]),
         "WritingTests/testReaderCompactWindowKeepsTheReturnAndPageControls":
             ("SyntheticSpread", ["small-start", "small-return"]),
         "WritingTests/testReaderLargeTextKeepsTheReturnAndPageControls":
             ("SyntheticSpread", ["large-type-start", "large-type-return"]),
         "WritingTests/testLandscapeReaderTargetsBothPagesAndTheUnpairedLastPage":
-            ("SyntheticSpread", ["pair", "last"]),
+            ("SyntheticSpread", ["pair", "last", "reopened"]),
         "WritingTests/testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook":
             ("SyntheticDesk", ["paper", "palette", "files", "pages", "left"]),
         "WritingTests/testLandscapePageNumberRejectsAnInvalidPageAndPreservesTheReserveOnReturn":

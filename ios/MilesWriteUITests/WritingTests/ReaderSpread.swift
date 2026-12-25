@@ -200,6 +200,7 @@ extension WritingTests {
         openHandout()
         XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
         XCTAssertTrue(right.becomesHittable(within: 8))
+        capture("reopened")
         tap(button("reader-page-next"))
         XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
         tap(button("目录"))
