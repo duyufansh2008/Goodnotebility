@@ -24,6 +24,10 @@ extension PencilTests {
         let before = c.drawing
         guard before.strokes.count == 2 else { return XCTFail("Expected both marker strokes to reopen.") }
         XCTAssertNotNil(before.strokes.first?.mask)
+        if #available(iOS 27.0, *) {
+            let group = try XCTUnwrap(before.strokes[0].renderGroupID)
+            XCTAssertEqual(before.strokes[1].renderGroupID, group)
+        }
         let history = try XCTUnwrap(c.undoManager)
         history.removeAllActions()
         history.groupsByEvent = false

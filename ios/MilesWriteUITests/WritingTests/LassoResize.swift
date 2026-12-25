@@ -51,6 +51,7 @@ extension WritingTests {
         let diagonal = CGVector(dx: 220, dy: 180)
         // The old tail is beyond the half-size stroke. A correct selection
         // rectangle alone cannot prove PencilKit repainted the paper.
+        let retained = CGPoint(x: end.dx - diagonal.dx * 0.75, y: end.dy - diagonal.dy * 0.75)
         let tail = CGPoint(x: end.dx - diagonal.dx / 4, y: end.dy - diagonal.dy / 4)
         let size = 64
         func sample(_ screenshot: XCUIScreenshot, at point: CGPoint, line: UInt)
@@ -94,12 +95,15 @@ extension WritingTests {
             let deadline = clock.now + .seconds(5)
             repeat {
                 let screenshot = window.screenshot()
-                guard let ink = sample(screenshot, at: tail, line: line) else { return }
-                if visible ? ink.columns >= 32 : ink.columns <= 2 { return }
+                // Prove the shortened line is still visible in the same frame
+                // that proves the old tail has gone. A blank canvas must fail.
+                guard let body = sample(screenshot, at: retained, line: line),
+                      let ink = sample(screenshot, at: tail, line: line) else { return }
+                if body.columns >= 32, visible ? ink.columns >= 32 : ink.columns <= 2 { return }
                 if clock.now >= deadline {
                     add(XCTAttachment(screenshot: screenshot))
                     let raw = screenshot.image.cgImage
-                    XCTFail("Old tail visible=\(visible), marked columns=\(ink.columns), "
+                    XCTFail("Retained columns=\(body.columns), old tail visible=\(visible), marked columns=\(ink.columns), "
                             + "sample=\(ink.region) in \(raw?.width ?? 0)×\(raw?.height ?? 0)", line: line)
                     return
                 }
@@ -142,13 +146,20 @@ extension WritingTests {
             let keyboard = app.keyboards.firstMatch
             // After dismissal PencilKit may retain a zero-height keyboard
             // whose controls lie entirely below the window.
-            if keyboard.exists, !window.frame.intersection(keyboard.frame).isEmpty {
+            func coversPaper() -> Bool {
+                keyboard.exists && !window.frame.intersection(keyboard.frame).isEmpty
+            }
+            if coversPaper() {
                 let hide = keyboard.buttons["隐藏键盘"].firstMatch
                 XCTAssertTrue(hide.becomesHittable(within: 5))
                 hide.tap()
-                XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+                let clock = ContinuousClock()
+                let deadline = clock.now + .seconds(5)
+                while coversPaper(), clock.now < deadline {
+                    if keyboard.waitForNonExistence(timeout: 0.25) { break }
+                }
             }
-            XCTAssertTrue(!keyboard.exists || window.frame.intersection(keyboard.frame).isEmpty)
+            XCTAssertFalse(coversPaper())
             XCTAssertTrue(handle.becomesHittable(within: 6), app.debugDescription)
             let frame = handle.frame
             XCTAssertTrue(window.frame.contains(frame))
