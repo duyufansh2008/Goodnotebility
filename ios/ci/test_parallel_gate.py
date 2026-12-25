@@ -88,6 +88,35 @@ class InterleavedEvidence(unittest.TestCase):
         self.assertEqual(output.getvalue(), self.log.read_text())
         self.assertEqual(gate.validate(totals, output.getvalue().splitlines(), cases), [gate.WIDGET])
 
+    def test_single_recognizer_and_shape_diagnostics_preserve_method_and_raw_log(self):
+        notice = ("2026-12-25 06:03:38.253818+0800 MilesWrite[123:456] "
+                  "[RemoteRecognizer] Remote connection to handwritingd was invalidated")
+        shape = ("2026-12-25 05:14:51.255876+0800 MilesWrite[987:654] "
+                 "[TextTransform] Error: Unable to build an alphashape for point set with 6 points, alpha = 4.00")
+        first = line(UNIT).replace("BoardTests", "BoardTe" + notice + "\nsts") + "\r\n"
+        second = shape.replace("[TextTransform]", "[Text" + line(UI) + "\r\nTransform]") + "\n"
+        mixed = first + second
+        expected = notice + "\n" + line(UNIT) + "\r\n" + line(UI) + "\r\n" + shape + "\n"
+        for raw in (mixed.replace("handwritingd", "other"), mixed.replace("alpha = 4.00", "alpha = 4"),
+                    mixed.replace(" passed ", " failed "), mixed.replace(" passed ", " skipped "),
+                    mixed.replace("1.0 seconds", "... seconds"), mixed + first, mixed.rstrip()):
+            self.log.write_bytes(raw.encode())
+            with self.subTest(raw=raw), patch("subprocess.check_output") as get, self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(2), {UNIT, UI}, print, self.bundle)
+            get.assert_not_called()
+            self.assertEqual(self.log.read_bytes(), raw.encode())
+            self.assertFalse(self.raw.exists())
+        self.log.write_bytes(mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UNIT))), self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(2), {UNIT, UI}, print, self.bundle)
+        self.assertFalse(self.raw.exists())
+        self.assertEqual(self.log.read_bytes(), mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UNIT, UI))) as get:
+            parallel.validate_log(self.log, summary(2), {UNIT, UI}, lambda _: None, self.bundle)
+        get.assert_called_once()
+        self.assertEqual(self.raw.read_bytes(), mixed.encode())
+        self.assertEqual(self.log.read_bytes(), expected.encode())
+
     def test_second_handwriting_notice_inside_a_pass_needs_exact_method_evidence(self):
         case = "MilesWriteTests/PencilTests/testOfflineGraphManualFallbackAndAmbiguity"
         notice = ("2026-12-22 00:47:19.354211+0800 MilesWrite[44273:13700999] "

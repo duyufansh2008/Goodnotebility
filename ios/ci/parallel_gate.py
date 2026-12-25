@@ -18,7 +18,11 @@ UI = "MilesWriteUITests/"
 APP_LOG = (
     rb"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}[+-][0-9]{4} "
     rb"MilesWrite\[(?P<pid>[0-9]+):[0-9]+\] ")
-RECOGNIZER = re.compile(APP_LOG + rb"\[RemoteRecognizer\] Remote connection to handwritingd was invalidated\r?\n")
+RECOGNIZER_MESSAGE = rb"\[RemoteRecognizer\] Remote connection to handwritingd was invalidated"
+RECOGNIZER = re.compile(APP_LOG + RECOGNIZER_MESSAGE + rb"\r?\n")
+SINGLE_NOTICE = re.compile(APP_LOG + rb"(?:" + RECOGNIZER_MESSAGE +
+    rb"|\[TextTransform\] Error: Unable to build an alphashape for point set with [0-9]+ points, alpha = [0-9]+\.[0-9]{2})\Z")
+PASS_END = re.compile(rb"\]' passed \([0-9]+(?:\.[0-9]+)? seconds?\)\.\Z")
 REFLOW = re.compile(APP_LOG +
     rb"\[TextTransform\] Invalid reflowable tokens count: "
     rb"result tokens:[0-9]+ reflowable tokens:[0-9]+\Z")
@@ -57,9 +61,21 @@ def separate(first, second):
             or not first.endswith(b"\n") or not second.endswith(b"\n")):
         return None
     a, b = first[:-1].removesuffix(b"\r"), second[:-1].removesuffix(b"\r")
-    if not b or b"[TextTransform]" not in a + b:
+    if not b:
         return None
-    if (match := REFLOW.search(a)) and match.start():
+    if (match := SINGLE_NOTICE.search(a)) and match.start():
+        # A recognizer message split the suite name (#484).
+        case = a[:match.start()] + b
+        if not PASS_END.search(case):
+            return None
+        left, right = match.group(), case
+    elif (start := a.find(b"Test Case ")) > 0 and SINGLE_NOTICE.fullmatch(a[:start] + b):
+        # A complete pass split the TextTransform component name (#504).
+        case = a[start:]
+        if not PASS_END.search(case):
+            return None
+        left, right = case, a[:start] + b
+    elif (match := REFLOW.search(a)) and match.start():
         # A complete diagnostic interrupted a test record, even inside its method name.
         case = a[:match.start()] + b
         left, right = match.group(), case
@@ -241,7 +257,7 @@ def validate_log(log, summary, cases, report, result=None):
             os.link(log, original)
             candidate.replace(log)
         report(f"已对照 {Path(result).name} 逐项核对，从 {original.name} 分离了 {len(edits)} 条穿插的 "
-               f"TextTransform 诊断。{log.name} 和下方输出使用分离后的记录。")
+               f"手写系统诊断。{log.name} 和下方输出使用分离后的记录。")
     else:
         with log.open(errors="replace") as lines:
             skipped = validate(summary, lines, cases)
