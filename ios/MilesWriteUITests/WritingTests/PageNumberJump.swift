@@ -18,8 +18,8 @@ extension WritingTests {
             app.terminate()
             device.orientation = original.isValidInterfaceOrientation ? original : .portrait
         }
-        app.launch()
         device.orientation = .landscapeLeft
+        app.launch()
 
         func capturePageEntry(_ state: String) {
             guard ProcessInfo.processInfo.environment["MW_CAPTURE_DESK"] == "1" else { return }
@@ -119,5 +119,60 @@ extension WritingTests {
         XCTAssertTrue(number.hasValue(first, within: 8))
         XCTAssertTrue(home.hasValue(notebook.uuidString, within: 8))
         XCTAssertTrue(app.scrollViews["writing-surface"].firstMatch.hasValue("0", within: 8))
+    }
+
+    // Diagnostic branch only. Keep the end-to-end submission checks above.
+    // Use an out-of-range number to observe each key without exiting the sheet.
+    @MainActor
+    func testLandscapePageNumberKeyboardDelivery() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launchEnvironment["MW_UI_JUMP_TRACE"] = "1"
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer {
+            app.terminate()
+            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
+        device.orientation = .landscapeLeft
+        app.launch()
+        let field = app.textFields["note-jump-number"].firstMatch
+        let error = app.staticTexts["note-jump-error"].firstMatch
+        func tap(_ item: XCUIElement) {
+            XCTAssertTrue(item.becomesHittable(within: 10))
+            item.tap()
+        }
+        tap(app.buttons["library-create"].firstMatch)
+        tap(app.buttons["note-pages"].firstMatch)
+        let cases: [(String, () -> Void)] = [
+            ("named", { field.typeKey(.return, modifierFlags: []) }),
+            ("app", { app.typeKey(.return, modifierFlags: []) }),
+            ("literal", { field.typeKey("\r", modifierFlags: []) }),
+            ("lineBreak", { field.typeText("\n") }),
+            ("onscreen", { tap(app.keyboards.firstMatch.descendants(matching: .any)["Go"].firstMatch) })
+        ]
+        var missing: [String] = []
+        for (name, send) in cases {
+            tap(field)
+            field.typeText("9")
+            XCTAssertTrue(field.hasValue("9", within: 5))
+            if name == "named" {
+                field.typeKey("8", modifierFlags: [])
+                print("PageKey digit observed", field.hasValue("98", within: 2))
+            }
+            XCTAssertFalse(error.exists)
+            send()
+            let observed = error.appears(within: 3)
+            print("PageKey", name, observed, field.placeholderValue ?? "-")
+            if !observed { missing.append(name) }
+            tap(app.buttons["note-jump-clear"].firstMatch)
+            XCTAssertTrue(error.waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(missing.isEmpty, "Missing submissions: \(missing)")
     }
 }

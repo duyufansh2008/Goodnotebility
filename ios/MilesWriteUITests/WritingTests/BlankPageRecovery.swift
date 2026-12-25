@@ -42,9 +42,15 @@ extension WritingTests {
         let recovery = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
             "notebook-save-recovery", "处理保存失败")).firstMatch
         func open() {
-            app.launch()
+            // Finish rotation before the shelf can accept a tap, including cold reopen.
             device.orientation = .landscapeLeft
-            tap(button("library-board-" + id))
+            app.launch()
+            let book = button("library-board-" + id)
+            XCTAssertTrue(book.becomesHittable(within: 12))
+            let window = app.windows.firstMatch.frame
+            XCTAssertGreaterThan(window.width, window.height)
+            XCTAssertTrue(window.contains(book.frame))
+            tap(book)
             XCTAssertTrue(home.hasValue(id, within: 10))
             XCTAssertTrue(addPage.becomesHittable(within: 10))
         }
