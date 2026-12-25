@@ -31,6 +31,10 @@ extension TutorPracticeTests {
         let window = UIWindow(windowScene: scene)
         window.addSubview(pad)
         pad.layoutIfNeeded()
+        XCTAssertEqual(pad.draftInk, bytes)
+        let installed = expectation(description: "The first visible layout transfers the original drawing")
+        DispatchQueue.main.async { installed.fulfill() }
+        wait(for: [installed], timeout: 3)
         XCTAssertTrue(pad.bounds.contains(stroke.renderBounds))
         XCTAssertEqual(pad.drawing.strokes.map(\.renderBounds), [stroke.renderBounds])
         XCTAssertTrue(pad.point(inside: CGPoint(x: pad.bounds.midX, y: pad.bounds.midY), with: nil))
@@ -45,12 +49,22 @@ extension TutorPracticeTests {
         XCTAssertEqual(pad.drawing.strokes.count, 2)
         XCTAssertEqual(pad.draftInk, edited, "Reusing the form row must not replace a later edit")
 
-        // Revocation happens before this second row is ever mounted.
+        // Revocation before the row mounts must discard the queued bytes.
         let locked = QuestionAnswerCanvas(frame: CGRect(origin: .zero, size: size))
         try locked.openDraft(bytes)
         locked.answer = PKDrawing()
         window.addSubview(locked)
         locked.layoutIfNeeded()
+        XCTAssertTrue(locked.drawing.strokes.isEmpty)
+        XCTAssertNil(locked.draftInk)
+
+        // Also cover a lock between layout and the queued transfer.
+        try locked.openDraft(bytes)
+        locked.layoutIfNeeded()
+        locked.answer = PKDrawing()
+        let drained = expectation(description: "No delayed restoration after a lock")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 3)
         XCTAssertTrue(locked.drawing.strokes.isEmpty)
         XCTAssertNil(locked.draftInk)
     }
