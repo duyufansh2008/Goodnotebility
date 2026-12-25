@@ -3,6 +3,16 @@ import PencilKit
 import UIKit
 @testable import MilesWrite
 
+@MainActor private final class FirstTextFocusLoss: NSObject {
+    private(set) var delivered = false
+
+    @objc func began(_ notification: Notification) {
+        guard !delivered, let input = notification.object as? UITextView else { return }
+        delivered = true
+        input.delegate?.textViewDidEndEditing?(input)
+    }
+}
+
 extension BoardTests {
     @MainActor
     private func canvasEditor(in board: CanvasController, window: UIWindow) throws -> UITextView {
@@ -161,28 +171,82 @@ extension BoardTests {
     }
 
     @MainActor
+    func testTextTapTakesPriorityOnlyOverSingleCanvasTaps() throws {
+        try store.save(Board.notebook())
+        let board = openBoard()
+        board.instrument = .text
+        let content = UIView()
+        board.canvas.addSubview(content)
+        let tap = UITapGestureRecognizer()
+        content.addGestureRecognizer(tap)
+        let text = board.typeTap
+        XCTAssertTrue(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        XCTAssertFalse(board.gestureRecognizer(text, shouldRecognizeSimultaneouslyWith: tap))
+        XCTAssertFalse(board.gestureRecognizer(tap, shouldBeRequiredToFailBy: text))
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: board.canvas.panGestureRecognizer))
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: board.pinch))
+        XCTAssertTrue(board.gestureRecognizer(text, shouldRecognizeSimultaneouslyWith: board.pinch))
+        tap.numberOfTapsRequired = 2
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        tap.numberOfTapsRequired = 1
+        tap.numberOfTouchesRequired = 2
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        tap.numberOfTouchesRequired = 1
+        board.view.addGestureRecognizer(tap)
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        board.canvas.addGestureRecognizer(tap)
+        XCTAssertTrue(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+        board.instrument = .pen
+        XCTAssertFalse(board.gestureRecognizer(text, shouldBeRequiredToFailBy: tap))
+    }
+
+    @MainActor
     func testCanvasTextStartupRecoveryIsConsumedOnlyOnceBeforeKeyboardOrInput() {
         var startup = CanvasTextFocusStartup()
         let now = ContinuousClock.now
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
-        startup.begin(at: now)
+        startup.request()
+        XCTAssertTrue(startup.returned(at: now))
         let loss = now.advanced(by: .milliseconds(920))
         let handoff = startup.consumeEarlyLoss(empty: true, at: loss)
         XCTAssertEqual(handoff, loss.advanced(by: .seconds(2)))
         XCTAssertTrue(handoff.map { now.advanced(by: .milliseconds(1500)) < $0 } == true)
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: loss))
 
-        startup.begin(at: now)
+        startup.request()
+        XCTAssertTrue(startup.returned(at: now))
         startup.settle() // a visible keyboard or a change reached the active editor
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
-        startup.begin(at: now)
+        startup.request()
+        XCTAssertTrue(startup.returned(at: now))
         XCTAssertNil(startup.consumeEarlyLoss(empty: false, at: now))
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
 
-        startup.begin(at: now)
+        startup.request()
+        XCTAssertTrue(startup.returned(at: now))
         XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now.advanced(by: .seconds(1))))
+    }
+
+    @MainActor
+    func testSynchronousFocusLossCannotBeRearmedWhenTheNativeRequestReturns() {
+        let now = ContinuousClock.now
+        var startup = CanvasTextFocusStartup()
+        startup.request()
+        XCTAssertEqual(startup.consumeEarlyLoss(empty: true, at: now), now.advanced(by: .seconds(2)))
+        XCTAssertFalse(startup.returned(at: now))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.request()
+        startup.settle()
+        XCTAssertTrue(startup.returned(at: now))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
+
+        startup.request()
+        XCTAssertNil(startup.consumeEarlyLoss(empty: false, at: now))
+        XCTAssertTrue(startup.returned(at: now))
+        XCTAssertNil(startup.consumeEarlyLoss(empty: true, at: now))
     }
 
     @MainActor
@@ -293,6 +357,24 @@ extension BoardTests {
             input.inputAssistantItem.trailingBarButtonGroups = []
             return (input, button)
         }
+
+        // Inject the delegate end synchronously during the native request.
+        // Keep the actual editor mounted and verify that a later, intentional
+        // resignation cannot spend the same recovery permit again.
+        let (early, _) = try beginWithoutSoftwareKeyboard()
+        let observer = FirstTextFocusLoss()
+        NotificationCenter.default.addObserver(observer, selector: #selector(FirstTextFocusLoss.began(_:)),
+            name: UITextView.textDidBeginEditingNotification, object: early)
+        await nextViewUpdate()
+        NotificationCenter.default.removeObserver(observer)
+        XCTAssertTrue(observer.delivered)
+        await nextViewUpdate()
+        XCTAssertTrue(early.isFirstResponder)
+        XCTAssertTrue(try canvasEditor(in: board, window: window) === early)
+        XCTAssertTrue(early.resignFirstResponder())
+        await nextViewUpdate()
+        XCTAssertFalse(early.isFirstResponder)
+        XCTAssertFalse(board.typingOnCanvas)
 
         let (lost, _) = try beginWithoutSoftwareKeyboard()
         await nextViewUpdate()

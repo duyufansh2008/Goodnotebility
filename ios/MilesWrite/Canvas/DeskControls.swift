@@ -16,14 +16,11 @@ extension WritingDesk {
                 let window = canvas.frame(in: .global)
                 let region = available.frame(in: .global)
                 let edges = available.safeAreaInsets
-                let insets = EdgeInsets(top: region.minY - window.minY + edges.top,
-                                        leading: region.minX - window.minX + edges.leading,
-                                        bottom: window.maxY - region.maxY + edges.bottom,
-                                        trailing: window.maxX - region.maxX + edges.trailing)
+                let insets = DeskLayout.controlInsets(window: window, region: region, edges: edges)
                 controls(size: canvas.size, layout: DeskLayout(size: canvas.size, insets: insets, edge: toolbarEdge,
                                                               paged: board.pages != nil, focused: board.isFocused))
             }
-            .ignoresSafeArea(.container)
+            .ignoresSafeArea()
         }
     }
 
