@@ -842,6 +842,7 @@ struct AssistantPanel: View {
 
     private var hasActiveBoard: Bool {
         ready && !account.workspaceLocked && draftID == boardID &&
+            controller?.editorOwnerGeneration == account.generation &&
             activeWorkspace == library.workspace && activeBook == library.current.id
     }
 
@@ -1405,8 +1406,9 @@ struct AssistantPanel: View {
 
     private func start(_ title: String, action: @escaping @MainActor () async throws -> Void) {
         guard !request.isRunning, let scope = activeScope else { return }
+        let threadID = thread.id
         errorText = ""
-        request.start(title, active: { activeScope == scope }, action: action) { error in
+        request.start(title, active: { activeScope == scope && thread.id == threadID }, action: action) { error in
             errorText = error.localizedDescription
         }
     }
@@ -1426,10 +1428,10 @@ struct AssistantPanel: View {
     }
 
     private func checkLookup(_ outgoing: TutorInput, plan: TutorSendPlan) throws {
-        try Task.checkCancellation()
+        try plan.checkSource(in: controller, focus: focus?.id)
         guard hasActiveBoard,
               sendIdentity(plan.identity.target) == plan.identity, !contextRequested,
-              focus?.id == plan.selection, selectedID == plan.selectedObject, pinScreenshot == plan.pinned,
+              pinScreenshot == plan.pinned,
               request.pending?.id == outgoing.id, let intent = try outgoing.checkedLookup(lookupIntent),
               let permit = intent.permit else { throw CloudFailure.identity }
         try TutorPermissions.shared.checkWeb(permit)
@@ -1779,6 +1781,8 @@ struct AssistantPanel: View {
         let reviewed = includeReading && selection?.id == reviewedSelection && fields.contains(.picture) && localOCR
             ? selectionText.tutorTrim.tutorLimit(1600) : ""
         let searchEnabled = fields.contains(.board)
+        let materials = TutorCatalog.Source(controller, plan: sendPlan)
+        let available = materials?.items ?? []
         let workspaceSearch = fields.contains(.workspace)
         let useHistory = fields.contains(.history)
         let useMemory = fields.contains(.memory)
@@ -1797,9 +1801,9 @@ struct AssistantPanel: View {
         let previousGraph = useHistory ? thread.turns.last.flatMap {
             $0.providerID == route.providerID ? $0.output?.mathGraph : nil
         } : nil
-        let selected = searchEnabled ? blocks().first { $0.id == object && $0.mathGraph != nil } : nil
+        let selected = available.first { $0.id == object && $0.mathGraph != nil }
         let applied = useHistory && searchEnabled ? receipt?.parts.flatMap(\.objects).last { $0.mathGraph != nil } : nil
-        let liveGraph = applied.flatMap { item in blocks().first { $0 == item && item.id == thread.turns.last?.output?.id } }
+        let liveGraph = applied.flatMap { item in available.first { $0 == item && item.id == thread.turns.last?.output?.id } }
         let sourceGraph = selected ?? liveGraph
         let intent = TutorIntent(question,continuing:previousGraph != nil || sourceGraph != nil)
         let chosen: TutorIntent.Route = outgoing.previousAnswer.isEmpty ? intent.route : .explain
@@ -1812,6 +1816,8 @@ struct AssistantPanel: View {
         let previousID = thread.turns.last.flatMap { $0.providerID == route.providerID ? $0.id : nil }
         let validate: TutorWeb.DispatchCheck = {
             try route.check(account)
+            try sendPlan.checkSource(in: controller, focus: focus?.id)
+            try materials?.check()
             guard sendIdentity(sendPlan.identity.target) == sendPlan.identity,
                   request.pending?.id == outgoing.id, hasActiveBoard,
                   draft.permitsRetry(sendPlan, source: questionSource(sendPlan)),
@@ -1826,6 +1832,10 @@ struct AssistantPanel: View {
                 try Task.checkCancellation()
                 guard request.id == runID, activeScope == scope, thread.id == sendPlan.identity.thread else {
                     throw CloudFailure.identity
+                }
+                if request.pending?.id == outgoing.id {
+                    try sendPlan.checkSource(in: controller, focus: focus?.id)
+                    try materials?.check()
                 }
             }
             // Let the sent message render before encoding the reviewed capture.
@@ -1867,7 +1877,6 @@ struct AssistantPanel: View {
             }
             let contextNotes = [useMemory ? memory.prompt : "", summary, notes].filter { !$0.isEmpty }.joined(separator: "\n")
             try retained.validate(blocks())
-            let available = searchEnabled ? blocks() : []
             let area = viewport()
             let files = TutorSources.catalog(available, question: question, selected: object, video: nil, visible: area)
             let currentPage = collect && !pinScreenshot && outgoing.pages.isEmpty ? files.last(where: {
@@ -1890,6 +1899,13 @@ struct AssistantPanel: View {
                 try route.check(account)
                 catalog.include(snippets)
             }
+            let excerpts = catalog.excerpts
+            let dispatch: TutorWeb.DispatchCheck = {
+                try validate()
+                guard excerpts.allSatisfy({ $0.hit(in: library.books) != nil }) else {
+                    throw TutorError("资料已改变，请重新提问")
+                }
+            }
             let attachmentHint = outgoing.pages.isEmpty ? "" : "附件与原页码 · " + outgoing.name.tutorLimit(180)
             let graphContext = !seed.layers.isEmpty && (drawingRequest || chosen == .auto) ? GraphTutor.context(seed) : ""
             let goals = useMemory && memory.enabled ? course.course : ""
@@ -1904,9 +1920,7 @@ struct AssistantPanel: View {
                 try checkSession()
                 try route.check(account)
                 guard context == library.workspace, library.current.id == current.id,
-                      !workspaceSearch || inspect,
-                      catalog.excerpts.allSatisfy({ $0.hit(in: library.books) != nil }),
-                      catalog.isCurrent(blocks()) else { throw CloudFailure.identity }
+                      !workspaceSearch || inspect else { throw CloudFailure.identity }
                 rounds += 1
                 guard rounds <= 5 else { throw TutorError("资料已读取，请换一个问题或指定其他页。", table: "Assistant") }
                 request.status = drawingRequest ? "数学作图" : chosen == .plan ? "正在准备板书" : catalog.reads.isEmpty ? "思考中" : "正在查看资料"
@@ -1928,8 +1942,9 @@ struct AssistantPanel: View {
                 var combined = retained
                 let labels = try combined.merge(catalog)
                 let citations = combined
-                var reply = try await Tutor.stream(account: account, route: route, body: body, webDispatch: validate) { progress in
+                var reply = try await Tutor.stream(account: account, route: route, body: body, webDispatch: dispatch) { progress in
                     if !wantsTool && !progress.tutorTrim.hasPrefix("{") && request.pending?.id == outgoing.id,
+                       materials?.unchanged != false,
                        (try? checkSession()) != nil {
                         if first == nil { first = Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000) }
                         let visible = catalog.citedAnswer(TutorFocus.clean(progress), labels: labels)
@@ -1991,7 +2006,7 @@ struct AssistantPanel: View {
                             try checkSession()
                             try route.check(account)
                             guard request.pending?.id == outgoing.id, context == library.workspace,
-                                  current.id == library.current.id, catalog.isCurrent(blocks()) else { throw CloudFailure.identity }
+                                  current.id == library.current.id else { throw CloudFailure.identity }
                         }
                         let proposal = try planner.build(id:outgoing.id,steps:steps,seed:seed,revise:isPlot && canReviseGraph)
                         staged = proposal

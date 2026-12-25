@@ -70,6 +70,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     private var openingTask: Task<Void, Never>?
     private var openingEpoch = UUID()
     private let openingOwnerGeneration: @MainActor () -> UInt64?
+    // The same notebook can be reopened with a replacement editor after a sync.
+    var editorOwnerGeneration: UInt64? { ready && !openingReadOnly ? openingOwnerGeneration() : nil }
     private weak var openingSurface: OpeningPaperView?
     private var observingHistory = false
     private var restoring = false
@@ -156,8 +158,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published private(set) var zoomPercent = 100
     var canUndo: Bool { inkControls.canUndo }
     var canRedo: Bool { inkControls.canRedo }
+    // Includes in-place replacements and document page changes. Unlike the
+    // autosave revision this stays stable through unrelated ink and tool edits.
+    private(set) var blockRevision: UInt64 = 0
     @Published private(set) var blocks = [BoardBlock]() {
-        didSet { movingSlot = nil } // Covers removal, reorder, restore and in-place replacements.
+        didSet { movingSlot = nil; blockRevision &+= 1 }
     }
     @Published var selected: String? { didSet { refresh(oldValue); refresh(selected); positionObjects() } }
     @Published private(set) var typingOnCanvas = false
