@@ -6,6 +6,8 @@ import sys
 
 CASES = {
     "writing": {
+        "WritingTests/testLandscapeSwitchesSameTitleCoursesWithoutLosingTheOriginalNotebook":
+            ("SyntheticCourse", ["switch"]),
         "WritingTests/testLandscapeLassoResizesAtTheActionBarAndUndoRestoresTheInk":
             ("SyntheticLasso", ["lower", "smaller"]),
         "WritingTests/testLandscapeTableKeepsTheLastRowAboveTheKeyboardAfterReopening":
