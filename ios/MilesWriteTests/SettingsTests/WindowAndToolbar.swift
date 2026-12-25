@@ -189,6 +189,26 @@ extension SettingsTests {
         }
     }
 
+    func testPagedActionsAndStepperStayClearOfTheBookPickerAndDock() {
+        // Include the transition to a full notebook title (394 pt window).
+        for width: CGFloat in [320, 375, 393, 394, 399, 400, 407, 408, 430, 744, 1024] {
+            for edge in ToolbarEdge.allCases {
+                let layout = DeskLayout(size: CGSize(width: width, height: 380),
+                                        insets: EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0),
+                                        edge: edge, paged: true)
+                for rect in [layout.pageActions, layout.pageStepper] {
+                    XCTAssertTrue(layout.work.contains(rect), "\(width) \(edge) \(rect)")
+                    XCTAssertFalse(rect.intersects(layout.navigation))
+                    XCTAssertFalse(rect.intersects(layout.dock))
+                }
+                XCTAssertFalse(layout.pageActions.intersects(layout.pageStepper))
+                XCTAssertEqual(layout.pageStepper.height, 44 + 50 + 44)
+                XCTAssertEqual(layout.pageActions.width, 2 * 44 + 4 + 6 + 44)
+                if width >= 394 { XCTAssertGreaterThanOrEqual(layout.boardPickerWidth, 82) }
+            }
+        }
+    }
+
     func testToolbarEdgesPreserveSpaceForControlsAndFlyouts() {
         let windows: [(CGSize, EdgeInsets)] = [
             (CGSize(width: 320, height: 568), EdgeInsets()),

@@ -70,6 +70,9 @@ enum ToolbarEdge: String, CaseIterable {
 
 /// All controls and flyouts use the same unobscured rectangle in window coordinates.
 struct DeskLayout {
+    // Two 44 pt history actions, four points of padding, a 6 pt gap
+    // and the separate 44 pt thumbnail button.
+    private static let pageActionsWidth: CGFloat = 142
     let safe: CGRect
     let work: CGRect
     let dock: CGRect
@@ -96,7 +99,7 @@ struct DeskLayout {
         focusButtonWidth = navigationWidth >= 470 ? 142 : 44
         let focusSpace = focused ? focusButtonWidth + 8 : 0
         boardPickerWidth = paged && !focused
-            ? (navigationWidth >= 300 ? 112 : 44)
+            ? (navigationWidth >= 300 ? min(112, navigationWidth - 52 - Self.pageActionsWidth - 8) : 44)
             : max(44, min(168, navigationWidth - 52 - focusSpace))
         navigation = CGRect(origin: safe.origin, size: CGSize(width: 52 + boardPickerWidth + focusSpace, height: 48))
 
@@ -142,6 +145,16 @@ struct DeskLayout {
             (.top, p.y - safe.minY), (.bottom, safe.maxY - p.y)
         ]
         return distances.min { $0.1 < $1.1 }?.0 ?? edge
+    }
+
+    var pageActions: CGRect {
+        CGRect(x: work.maxX - Self.pageActionsWidth, y: work.minY + (workWidth < 248 ? 52 : 0),
+               width: Self.pageActionsWidth, height: 48)
+    }
+
+    var pageStepper: CGRect {
+        // Both arrows are 44 pt and the current / total button is 50 pt high.
+        CGRect(x: work.minX, y: max(work.minY, work.maxY - 138), width: 44, height: 138)
     }
 
     var workWidth: CGFloat { work.width }
