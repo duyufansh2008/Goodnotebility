@@ -123,12 +123,12 @@ extension WritingDesk {
         if board.pages != nil && !board.isFocused {
             HStack(spacing: 6) {
                 history(compact: true)
-                Button { closePopups(); panel = .pages } label: {
+                Button(action: openPageThumbnails) {
                     Image(systemName: "rectangle.on.rectangle").frame(width: 44, height: 44)
                         .contentShape(Rectangle()).deskMaterial()
                 }.accessibilityLabel("页面缩略图").accessibilityIdentifier("note-pages")
             }.foregroundStyle(.primary)
-             .offset(x: layout.work.maxX - 142, y: layout.work.minY + (layout.workWidth < 248 ? 52 : 0))
+             .offset(x: layout.pageActions.minX, y: layout.pageActions.minY)
             if !board.showPageTools || board.status == .failed {
                 statusBar(width: min(288, max(48, layout.workWidth - 104)))
                     .position(x: layout.workCenter, y: layout.work.maxY - 24)
