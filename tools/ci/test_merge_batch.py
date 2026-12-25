@@ -29,11 +29,16 @@ class BatchTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.path), *args], text=True).strip()
 
-    def pr(self, n, path):
+    def pr(self, n, path, *, mode="100644"):
         self.git("switch", "-q", "-c", f"feature-{n}", self.base)
         p = self.path / path
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(f"{n}\n")
+        if mode == "120000":
+            p.symlink_to("Target.swift")
+        else:
+            p.write_text(f"{n}\n")
+            if mode == "100755":
+                p.chmod(0o755)
         self.git("add", "--", path)
         self.git("commit", "-qm", f"feature {n}")
         head = self.git("rev-parse", "HEAD")
@@ -82,6 +87,34 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(before, self.git("show-ref"))
         with self.assertRaisesRegex(ValueError, "non-native"):
             batch.plan(REPO, [1, 3], self.path, self.read, materialize=True)
+
+    def test_reviewed_candidate_preserves_nested_sources_notes_and_file_modes(self):
+        unit = "ios/MilesWriteTests/PencilTests/PagedDrawing.swift"
+        ui = "ios/MilesWriteUITests/WritingTests/Part_2.swift"
+        note = "changes/ios/" + "a" * 32 + ".md"
+        self.prs[3] = self.pr(3, unit)
+        self.prs[4] = self.pr(4, ui)
+        self.prs[5] = self.pr(5, note)
+        with patch.dict("sys.modules", {"batch_rules": None}):
+            preview = self.plan(3, 4, 5)
+        result = batch.plan(REPO, [3, 4, 5], self.path, self.read, materialize=True)
+        self.assertEqual(result, preview)
+        paths = self.git("ls-tree", "-r", "--name-only", result["combined_tree"]).splitlines()
+        self.assertEqual(paths, [note, unit, ui])
+
+        self.git("config", "core.filemode", "true")
+        for n, (path, mode, reason) in enumerate([
+            ("ios/MilesWrite/Localizable.xcstrings", "100644", "non-native"),
+            ("ios/MilesWrite/App/笔记.swift", "100644", "non-native"),
+            ("ios/ci/Tool.swift", "100644", "non-native"),
+            ("ios/MilesWrite/App/Executable.swift", "100755", "unexpected file type"),
+            ("ios/MilesWrite/App/Link.swift", "120000", "unexpected file type"),
+        ], start=6):
+            with self.subTest(path=path, mode=mode):
+                self.prs[n] = self.pr(n, path, mode=mode)
+                self.assertEqual(self.git("ls-tree", self.prs[n]["headRefOid"], "--", path).split()[0], mode)
+                with self.assertRaisesRegex(ValueError, reason):
+                    batch.plan(REPO, [3, n], self.path, self.read, materialize=True)
 
     def test_overlapping_and_directory_file_conflicts(self):
         self.prs[3] = self.pr(3, "drawing")

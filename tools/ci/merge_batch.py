@@ -248,12 +248,13 @@ def compose(repo, numbers, checkout, read, *, materialize, automatic, backlog=Fa
                     entry = run("ls-tree", "-z", single, "--", os.fsdecode(name))
                     need(entry.startswith(b"100644 blob "), "unexpected file type or deletion")
             elif materialize:
-                # The workflow coordinator must remain byte-for-byte the trusted
-                # main copy. Only reviewed native sources and notes enter a batch.
+                # Keep the trusted main coordinator unchanged. Reviewed batches
+                # admit only Swift sources and notes, excluding string catalogs.
+                from batch_rules import SWIFT
                 from pr_scope import NATIVE_NOTE
-                need(all(NATIVE_NOTE.fullmatch(os.fsdecode(p))
-                         or re.fullmatch(rb"ios/(?:MilesWrite|MilesWriteTests|MilesWriteUITests)/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.swift", p)
-                         for p in paths - notes), "non-native or infrastructure change: verify separately")
+                need(all(NATIVE_NOTE.fullmatch(name) or SWIFT.fullmatch(name)
+                         for name in map(os.fsdecode, paths - notes)),
+                     "non-native or infrastructure change: verify separately")
                 for name in paths:
                     entry = run("ls-tree", "-z", single, "--", os.fsdecode(name))
                     need(not entry or entry.startswith(b"100644 blob "), "unexpected file type")

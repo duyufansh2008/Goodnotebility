@@ -3,8 +3,10 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import batch_rules
 import changelog
@@ -158,3 +160,25 @@ class Notes(unittest.TestCase):
             self.assertTrue(pr_scope.maintenance_only([("M", "tools/ci/pr_scope.py"), ("A", note)]))
         for bad in ["changes/ios/README.md", "changes/ios/" + "a" * 32 + ".py", "changes/web/" + "f" * 32 + ".json"]:
             self.assertEqual(batch_rules.policy([source, bad]), "direct")
+
+    def test_sparse_xctest_selection_agrees_with_batch_note_paths(self):
+        # The sparse reader must still work without the coordinator modules.
+        with patch.dict(sys.modules, {"pr_scope": None, "batch_rules": None}), \
+                patch.object(sys, "path", [str(pr_scope.ROOT / "ios/ci"), *sys.path]):
+            sys.modules.pop("pr_tests", None)
+            import pr_tests
+
+            source = "ios/MilesWriteTests/PencilTests/PagedDrawing.swift"
+            key = "a1" * 16
+            for path, accepted in [
+                (f"changes/ios/{key}.md", True),
+                (f"changes/development/{key}.md", True),
+                (f"changes/server/{key}.md", False),
+                (f"changes/ios/2.0.0/{key}.md", False),
+                (f"changes/ios/{key.upper()}.md", False),
+                (f"changes/ios/{key[:-1]}.md", False),
+                (f"changes/ios/{key}.swift", False),
+            ]:
+                with self.subTest(path=path):
+                    self.assertEqual(batch_rules.policy([source, path]), "batch" if accepted else "direct")
+                    self.assertEqual(pr_tests.select([source, path]), ["MilesWriteTests/PencilTests"] if accepted else None)
