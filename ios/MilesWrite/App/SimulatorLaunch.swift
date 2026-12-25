@@ -67,7 +67,7 @@ private extension OpeningUITestFixture {
             }
         }
         var file = try Documents.pdfForPlacement(named: "运动学.pdf", data: data).block
-        file.mode = "flip"
+        file.mode = ProcessInfo.processInfo.environment["MW_UI_SPREAD_WINDOW"] == "continuous" ? "double" : "flip"
         file.updatePDFFrame()
         file.center(at: CGPoint(x: 4096, y: 4096))
         return file

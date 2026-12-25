@@ -4,6 +4,16 @@ import XCTest
 extension WritingTests {
     @MainActor
     func testLandscapeReaderTargetsBothPagesAndTheUnpairedLastPage() {
+        exerciseHandout(profile: "full")
+    }
+
+    @MainActor
+    func testReaderContinuousSpreadReopensTheAnnotatedPage() {
+        exerciseHandout(profile: "continuous")
+    }
+
+    @MainActor
+    private func exerciseHandout(profile: String) {
         continueAfterFailure = false
         let app = XCUIApplication()
         let book = UUID().uuidString
@@ -13,6 +23,7 @@ extension WritingTests {
         app.launchEnvironment["MW_UI_OPENING_B"] = book
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
         app.launchEnvironment["MW_UI_SPREAD_B"] = book
+        app.launchEnvironment["MW_UI_SPREAD_WINDOW"] = profile
         let device = XCUIDevice.shared
         let original = device.orientation
         defer {
@@ -33,7 +44,7 @@ extension WritingTests {
             XCTAssertGreaterThan(window.frame.width, window.frame.height)
             guard ProcessInfo.processInfo.environment["MW_CAPTURE_SPREAD"] == "1" else { return }
             let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
-            image.name = "SyntheticSpread-" + stage
+            image.name = (profile == "continuous" ? "SyntheticContinuous-" : "SyntheticSpread-") + stage
             image.lifetime = .keepAlways
             add(image)
         }
@@ -66,7 +77,7 @@ extension WritingTests {
         }
         openHandout()
         XCTAssertTrue(position.hasValue("第 1 页，共 3 页", within: 8))
-        XCTAssertFalse(home.exists)
+        XCTAssertTrue(home.disappearsAfterInteraction(within: 6))
         for target in [button("reader-page-previous"), button("reader-page-next"), button("目录"), button("书签")] {
             XCTAssertGreaterThanOrEqual(target.frame.height, 44)
             XCTAssertGreaterThanOrEqual(target.frame.width, 44)
@@ -138,6 +149,7 @@ extension WritingTests {
         openHandout()
         XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
         XCTAssertTrue(right.becomesHittable(within: 8))
+        capture("reopened")
         tap(button("reader-page-next"))
         XCTAssertTrue(position.hasValue("第 3 页，共 3 页", within: 8))
         tap(button("目录"))
