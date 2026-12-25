@@ -275,7 +275,7 @@ def validate_log(log, summary, cases, report, result=None):
             skipped = validate(summary, lines, cases)
     report(f"iPad 核对 {len(cases)} 项，通过 {summary['passedTests']} 项，跳过 {len(skipped)} 项")
     for case in skipped:
-        report(f"独立文件保护探测未通过，跳过 {case}")
+        report(f"独立文件保护探测未通过，未运行 {case}")
 
 
 def device_env():

@@ -175,10 +175,29 @@ exit 65''')
                            SKIPPED="1", GITHUB_STEP_SUMMARY=str(summary))
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn(widget, summary.read_text())
+        self.assertIn("未运行 " + widget, summary.read_text())
         self.assertIn("通过 2 项，跳过 1 项", summary.read_text())
         swapped = log.replace("testOpen]' passed", "testOpen]' skipped").replace("Publication]' skipped", "Publication]' passed")
         self.assertNotEqual(self.lane("full", FIXTURE_METHODS=json.dumps(methods), TEST_LOG=swapped,
                                      SKIPPED="1").returncode, 0)
+
+    def test_missing_simulator_environment_is_reported_and_blocks_success(self):
+        summary = self.root / "report"
+        case = "MilesWriteUITests.SettingsNavigationTests testLocalHistoryRestoresAnIndependentCopyWithoutOverwritingTheNotebook"
+        methods = ["MilesWriteTests/AssistantTests/testOne", case.replace(".", "/").replace(" ", "/")]
+        skip = f"Test Case '-[{case}]' skipped (0.001 seconds)."
+        log = f"{self.unit}\nSIMULATOR_UDID missing, skipped: private-value\n{skip}"
+        run = self.lane("full", TEST_LOG=log, PASSES="1", SKIPPED="1", FIXTURE_METHODS=json.dumps(methods),
+                        GITHUB_STEP_SUMMARY=str(summary))
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("unexpected skipped test", run.stdout)
+        self.assertIn(f"未运行（XCTest 跳过） `{case}`", summary.read_text())
+        self.assertNotIn("private-value", summary.read_text())
+        out = self.root / self.output.read_text().strip().removeprefix("dir=")
+        record = json.loads((out / "failure-summary.json").read_text())
+        self.assertEqual(record["skippedCases"], [case])
+        self.assertIsNone(record["firstFailure"])
+        self.assertFalse((out / "full-test-evidence.json").exists())
 
     def test_cached_full_keeps_results_and_deletes_only_the_current_device_on_failure(self):
         device = "01234567-1234-5678-90AB-0123456789AB"
