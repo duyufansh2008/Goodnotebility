@@ -180,6 +180,14 @@ private struct PageNumberField: UIViewRepresentable {
             #endif
         }
 
+        override var keyCommands: [UIKeyCommand]? {
+            // Supply the command before editing starts. Recheck the responder
+            // and any in-progress composition when invoked.
+            let enter = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(submitCommand))
+            enter.wantsPriorityOverSystemBehavior = true
+            return [enter] + (super.keyCommands ?? [])
+        }
+
         @objc func submitCommand() {
             record("command")
             guard isFirstResponder, markedTextRange == nil, hasText else { return }
@@ -227,10 +235,6 @@ private struct PageNumberField: UIViewRepresentable {
     func makeUIView(context: Context) -> Field {
         let field = Field()
         field.delegate = field
-        // Register before UIKit builds the responder's keyboard shortcut list.
-        let enter = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(Field.submitCommand))
-        enter.wantsPriorityOverSystemBehavior = true
-        field.addKeyCommand(enter)
         field.keyboardType = UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad
         field.returnKeyType = .go
         field.autocorrectionType = .no
