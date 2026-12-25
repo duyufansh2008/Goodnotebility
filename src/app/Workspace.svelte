@@ -121,24 +121,28 @@
   const tutorialKey=scoped('miles-write-tutorial-seen');
   let tutorial=$state(false);
   let restoreFocus:HTMLElement|undefined;
-  function openTutorial(){
-    if(document.activeElement instanceof HTMLElement)restoreFocus=document.activeElement;
+  function openTutorial(trigger:HTMLElement){
+    // WebKit can leave focus on the settings heading after a pointer click.
+    restoreFocus=trigger;
     tutorial=true;
   }
   function closeTutorial(){
     try{localStorage.setItem(tutorialKey,'yes');}catch{}
+    dismissTutorial();
+  }
+  function dismissTutorial(){
     tutorial=false;
     const target=restoreFocus;
     restoreFocus=undefined;
     requestAnimationFrame(()=>{
-      if(target?.isConnected)target.focus({preventScroll:true});
+      if(!tutorial && target?.isConnected)target.focus({preventScroll:true});
     });
   }
   function mountTutorial(host:HTMLElement){
     let mounted=true, destroy:(()=>void)|undefined;
     void import('./Tutorial').then(module=>{
       if(mounted)destroy=module.mountTutorial(host,closeTutorial);
-    }).catch(()=>{if(mounted)tutorial=false;});
+    }).catch(()=>{if(mounted)dismissTutorial();});
     return {destroy:()=>{mounted=false;destroy?.();}};
   }
   type View=number|'settings'|'home';

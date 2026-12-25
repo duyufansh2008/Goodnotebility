@@ -26,6 +26,7 @@ try{
     try{
       const context=await browser.newContext({locale:'zh-CN',viewport:{width:390,height:744},reducedMotion:'reduce',serviceWorkers:'block'});
       const page=await context.newPage();
+      await installPaperReader(page);
       await page.goto(base);
       for(const [path,,title] of routes){
         assert.equal(await page.getByRole('link',{name:title,exact:true}).getAttribute('href'),'/write/'+path);
@@ -45,6 +46,7 @@ try{
       const visitor=await browser.newContext({locale:'zh-CN',viewport:{width:390,height:744},reducedMotion:'reduce',serviceWorkers:'block'});
       const first=await visitor.newPage(),second=await visitor.newPage();
       await installPaperReader(first);
+      await installPaperReader(second);
       await first.addInitScript(()=>{
         window.samplePolicyInk=async()=>{
           await window.paperSettled();
@@ -112,18 +114,43 @@ try{
       for(const detail of ['openid','drive.appdata','drive.readonly','appDataFolder','AES-256-GCM','Limited Use','To-Tokens','delete its hidden app data']){
         assert.ok(text.includes(detail),detail);
       }
-      await reader.getByRole('link',{name:'Manage Google third-party connections',exact:true}).waitFor({state:'visible'});
+      const verifyPrivacy=async(deletion,tutor,link)=>{
+        const section=async([heading,...details])=>{
+          const group=reader.locator('main section').filter({has:reader.getByRole('heading',{name:heading,exact:true})});
+          await group.waitFor({state:'visible'});
+          const content=await group.innerText();
+          for(const detail of details)assert.ok(content.includes(detail),heading+' — '+detail);
+        };
+        await section(deletion);
+        await section(tutor);
+        const connections=reader.getByRole('link',{name:link,exact:true});
+        await connections.waitFor({state:'visible'});
+        assert.equal(await connections.getAttribute('href'),'https://myaccount.google.com/connections');
+      };
+      await verifyPrivacy(
+        ['Account deletion','Both keep your account','Google Drive files are preserved','If revocation is unconfirmed','Sign in with Apple'],
+        ['Local boards, the tutor, and automatic naming','transcript segments','your configured AI service','miles.bar to To-Tokens','Neither option uploads the original recording'],
+        'Manage Google third-party connections');
       await reader.getByRole('link',{name:'繁體中文',exact:true}).click();
       assert.equal(await reader.locator('html').getAttribute('lang'),'zh-Hant');
       await reader.getByRole('heading',{name:'隱私權政策',exact:true}).waitFor({state:'visible'});
+      await verifyPrivacy(
+        ['帳戶刪除','兩者都會保留帳戶','保留本機筆記和 Google 雲端硬碟檔案','若未確認撤銷','Apple 登入'],
+        ['本機畫板、助教和自動命名','分段逐字稿','你設定的 AI 服務','miles.bar 轉交給 To-Tokens','不會上傳原始錄音'],
+        '管理 Google 第三方連結');
       await reader.getByRole('link',{name:'简体中文',exact:true}).click();
       await reader.getByRole('heading',{name:'隐私权政策',exact:true}).waitFor({state:'visible'});
+      await verifyPrivacy(
+        ['账户删除','两者都会保留账户','保留本机笔记和 Google Drive 文件','若未确认撤权','Apple 登录'],
+        ['本机画板、助教和自动命名','分段文稿','你配置的 AI 服务','miles.bar 转交给 To-Tokens','不上传原始录音'],
+        '管理 Google 第三方连接');
       await reader.getByRole('link',{name:'服务条款',exact:true}).click();
       await reader.getByRole('heading',{name:'服务条款',exact:true}).waitFor({state:'visible'});
       assert.equal(await reader.locator('script').count(),0);
       assert.match(await reader.locator('main').innerText(),/NCII/);
       await reader.close();
       const english=await browser.newPage({locale:'en-GB',serviceWorkers:'block'});
+      await installPaperReader(english);
       for(const [path,,title] of routes){
         await english.goto(new URL(path,base).href);
         await english.getByRole('link',{name:'Open in the board',exact:true}).click();
