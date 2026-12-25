@@ -386,14 +386,7 @@ private struct NativeSettings: View {
         card("最新更新") {
             row("查看最近更新和功能变化。", action: "查看更新日志", id: "settings-journal") { journal = true }
         }
-    }
-
-    @ViewBuilder private var performanceSettings: some View {
-        card("性能") {
-            toggle("省电模式", $lowPower)
-            Divider()
-            toggle("悬停笔尖", $hover).disabled(lowPower)
-            note("双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。")
+        card("开发者选项") {
             // Sampling keeps its own saved state. A collapsed group must never
             // hide how to stop an active measurement.
             if meter && !performanceExpanded {
@@ -404,6 +397,20 @@ private struct NativeSettings: View {
                 toggle("显示性能诊断", $showDiagnostics)
                     .accessibilityIdentifier("performance-toggle")
                 performanceDetails
+            }
+        }
+    }
+
+    @ViewBuilder private var performanceSettings: some View {
+        card("性能") {
+            toggle("省电模式", $lowPower)
+            Divider()
+            toggle("悬停笔尖", $hover).disabled(lowPower)
+            note("双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。")
+            // Sampling keeps its own saved state. Keep how to stop an active
+            // measurement visible even though diagnostics live on About.
+            if meter {
+                action("停止采样") { meter = false; board.meter.enabled = false }
             }
         }
         card("设备日志") {
