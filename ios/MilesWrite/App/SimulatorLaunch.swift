@@ -3,6 +3,8 @@ import PencilKit
 import PDFKit
 
 #if DEBUG && targetEnvironment(simulator)
+import os
+
 private extension OpeningUITestFixture {
     @MainActor func library(pagedExport: Bool) throws -> Library {
         let fm = FileManager.default
@@ -25,6 +27,10 @@ private extension OpeningUITestFixture {
         let library = Library(root: root)
         guard library.workspace.isEmpty, library.workspaceIsReadable else { throw CocoaError(.fileReadNoPermission) }
         if holdA {
+            let courses = !pagedExport && ProcessInfo.processInfo.environment["MW_UI_COURSE_B"] == b.uuidString
+            if courses {
+                for n in 1...12 { try library.create(Board(), title: "自习 \(n)") }
+            }
             let points = [CGPoint(x: 95, y: 142), CGPoint(x: 120, y: 166)].enumerated().map { index, location in
                 PKStrokePoint(location: location, timeOffset: Double(index) / 120, size: CGSize(width: 3, height: 3),
                               opacity: 1, force: 0.6, azimuth: 1, altitude: .pi / 2)
@@ -32,6 +38,10 @@ private extension OpeningUITestFixture {
             let ink = PKStroke(ink: PKInk(.pen, color: .black),
                                path: PKStrokePath(controlPoints: points, creationDate: Date()))
             try library.create(Board(drawing: PKDrawing(strokes: [ink])), title: "Opening fixture A", id: a)
+            if courses {
+                try library.rename("课堂笔记")
+                try library.categorize(library.current, as: "大学物理")
+            }
             // Same opaque padding as the large-open component fixture. No app format
             // flags or timing changes; this legitimately reaches the real async reader.
             let archive = try PropertyListSerialization.propertyList(from: Data(contentsOf: url(a)),
@@ -40,12 +50,41 @@ private extension OpeningUITestFixture {
             fields["opaque"] = Data(repeating: 0xAD, count: 8 * 1024 * 1024)
             let bytes = try PropertyListSerialization.data(fromPropertyList: fields, format: .binary, options: 0)
             try bytes.write(to: url(a), options: .atomic)
-            try library.create(pagedExport ? Board.notebook() : Board(), title: "Opening fixture B", id: b)
+            var scene = pagedExport ? Board.notebook() : Board()
+            if let spread = ProcessInfo.processInfo.environment["MW_UI_SPREAD_B"] {
+                guard !pagedExport, spread == b.uuidString else { throw CocoaError(.fileReadNoPermission) }
+                scene.blocks = [try Self.spreadPDF()]
+            }
+            try library.create(scene, title: "Opening fixture B", id: b)
+            if courses {
+                try library.rename("课堂笔记")
+                try library.categorize(library.current, as: "高等数学")
+            }
         }
         guard [a, b].allSatisfy({ id in
             library.books.contains(where: { $0.id == id && !$0.archived && matches($0.store, book: id) })
         }) else { throw CocoaError(.fileReadCorruptFile) }
         return library
+    }
+
+    @MainActor private static func spreadPDF() throws -> BoardBlock {
+        let bounds = CGRect(x: 0, y: 0, width: 480, height: 640)
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            for (index, text) in ["位移   Δx = x₂ − x₁", "速度   v = Δx / Δt", "加速度   a = Δv / Δt"].enumerated() {
+                context.beginPage()
+                ("运动学     /     0\(index + 1)" as NSString).draw(at: CGPoint(x: 38, y: 36), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 19, weight: .semibold), .foregroundColor: UIColor.systemBlue
+                ])
+                (text as NSString).draw(at: CGPoint(x: 38, y: 105), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 30, weight: .medium), .foregroundColor: UIColor.black
+                ])
+            }
+        }
+        var file = try Documents.pdfForPlacement(named: "运动学.pdf", data: data).block
+        file.mode = ProcessInfo.processInfo.environment["MW_UI_SPREAD_WINDOW"] == "continuous" ? "double" : "flip"
+        file.updatePDFFrame()
+        file.center(at: CGPoint(x: 4096, y: 4096))
+        return file
     }
 }
 
@@ -192,24 +231,109 @@ private struct LastNotebookRemovalUITestFixture {
 }
 
 enum SimulatorLaunch {
+    private static let saveFailureID = ProcessInfo.processInfo.environment["MW_UI_SAVE_FAILURE_B"]
+
+    // Fail one real checkpoint on the isolated guest notebook, never on reopen.
+    @MainActor static func editorStore(_ book: Notebook, workspace: String) -> BoardStore {
+        var store = book.store
+        guard let saveFailureID, workspace.isEmpty, let fixture = OpeningUITestFixture.active,
+              fixture.holdA, saveFailureID == fixture.b.uuidString, book.id == fixture.b,
+              fixture.matches(store, book: fixture.b), store.beforeWrite == nil else { return store }
+        let armed = OSAllocatedUnfairLock(initialState: true)
+        store.beforeWrite = { point in
+            guard case .checkpoint = point else { return }
+            let fail = armed.withLock { value in
+                defer { value = false }
+                return value
+            }
+            if fail { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        return store
+    }
+
     @MainActor static func libraryIfRequested() -> Library? {
         if LastNotebookRemovalUITestFixture.isRequested {
-            guard !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
+            guard saveFailureID == nil, !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
                   let seeded = try? LastNotebookRemovalUITestFixture.library() else {
                 fatalError("Cannot prepare the isolated last-notebook removal UI test fixture.")
             }
             return seeded
         }
         let pdfExportUI = NotebookPDFExportUITestGate.isRequested
-        if OpeningUITestFixture.isRequested || pdfExportUI {
+        if OpeningUITestFixture.isRequested || pdfExportUI || saveFailureID != nil {
             guard let fixture = OpeningUITestFixture.active,
                   !pdfExportUI || NotebookPDFExportUITestGate.matches(fixture),
-                  let seeded = try? fixture.library(pagedExport: pdfExportUI) else {
+                  saveFailureID == nil || (!pdfExportUI && fixture.holdA && saveFailureID == fixture.b.uuidString),
+                  let seeded = try? fixture.library(pagedExport: pdfExportUI || saveFailureID != nil) else {
                 fatalError("Cannot prepare the isolated opening UI test fixture.")
             }
             return seeded
         }
-        return nil
+        guard let shelf = ShelfWindowFixture.requested else { return nil }
+        do {
+            let fm = FileManager.default
+            let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let library = Library(root: root)
+            guard library.workspaceIsReadable, library.workspace.isEmpty, library.books.count == 1 else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            if shelf == .landscape {
+                try ShelfWindowFixture.seedCourses(in: library)
+            } else {
+                try library.create(.notebook(), title: "Geometry", id: UUID())
+            }
+            return library
+        } catch {
+            fatalError("Cannot prepare an isolated shelf.")
+        }
+    }
+}
+
+// Constrain the actual shelf, including its scroll view. Do not resize the editor
+// or claim this emulates a phone, system sheets, or a physical split-view window.
+struct ShelfWindowFixture: ViewModifier {
+    enum Size: String { case compact, accessible, landscape }
+    static var requested: Size? {
+        ProcessInfo.processInfo.environment["MW_UI_SHELF_WINDOW"].flatMap(Size.init(rawValue:))
+    }
+
+    // The landscape test rotates the iPad itself. Only the two compact cases
+    // constrain its content. All three use an isolated temporary library.
+    @MainActor static func seedCourses(in library: Library) throws {
+        try library.rename("随手记")
+        let notes: [(String, String, String, String, Paper)] = [
+            ("极限与连续", "高等数学", "lim sin x / x = 1    (x → 0)\n\n留意函数的定义域。", "#18605F", .lined),
+            ("基因的表达", "生物", "DNA → RNA → 蛋白质\n\n① 转录    ② 翻译", "#286242", .dots),
+            ("课堂讨论与写作", "英语", "Claim → Evidence → Reasoning\n\nWhy does it matter?", "#8F4935", .warm),
+            ("动量与冲量", "大学物理", "p = mv\n\nI = F Δt = Δp", "#58469C", .grid),
+            ("导数与切线", "高等数学", "f(x) = x²      f′(x) = 2x\n\n切点 (1, 1)    斜率 2\n\ny − 1 = 2(x − 1)", "#155FC5", .plain)
+        ]
+        for (title, course, example, color, paper) in notes {
+            var note = Board.notebook()
+            note.paper = paper
+            note.pages?.sheets[0].pattern = paper.pattern
+            note.blocks = [
+                BoardBlock(kind: .text, frame: CGRect(x: 52, y: 52, width: 660, height: 90),
+                           text: title, color: color, size: 54),
+                BoardBlock(kind: .text, frame: CGRect(x: 52, y: 175, width: 660, height: 600),
+                           text: example, size: 34)
+            ]
+            try library.create(note, title: title)
+            try library.categorize(library.current, as: course)
+        }
+    }
+
+    func body(content: Content) -> some View {
+        if let size = Self.requested, size != .landscape {
+            content
+                .environment(\.horizontalSizeClass, .compact)
+                .dynamicTypeSize(size == .compact ? .large : .accessibility2)
+                .frame(width: size == .compact ? 320 : 375, height: 568)
+                .clipped()
+        } else {
+            content
+        }
     }
 }
 

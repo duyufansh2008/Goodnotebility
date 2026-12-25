@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "轻点或拖动来调整位置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap or drag to position"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輕點或拖曳來調整位置"
+          }
+        }
+      }
+    },
+    "移到画面中央": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Center"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到畫面中央"
+          }
+        }
+      }
+    },
+    "预览已移出画面": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview is off screen"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預覽已移出畫面"
+          }
+        }
+      }
+    },
     "按页插入可逐页书写。要从阅读器分享原件，请保留整份讲义。": {
       "extractionState": "manual",
       "localizations": {
@@ -65,6 +116,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "檔案含畫板預覽、文字、全部錄音和文稿。任何拿到檔案的人都能在電腦瀏覽器中離線檢視和回聽。"
+          }
+        }
+      }
+    },
+    "按页导入已暂停。请先查看草稿，点助教右上角的 × 关闭助教，再重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page import paused. Review your draft, tap × at the top right of Tutor to close it, then retry."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按頁匯入已暫停。請先查看草稿，點助教右上角的 × 關閉助教，再重試。"
+          }
+        }
+      }
+    },
+    "展开助教": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Tutor"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開助教"
           }
         }
       }

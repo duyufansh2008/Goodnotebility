@@ -14,10 +14,23 @@ final class DeskImportState {
     var offer: (id: String, selection: DeskFileImportSelection)?
     var pages: DeskPDFPageInsertion?
     var dismissing = false
-    var point: CGPoint?
     @ObservationIgnored var mediaTask: Task<Void, Never>?
     @ObservationIgnored var provider: Progress?
     @ObservationIgnored var externalTask: Task<Void, Never>?
+
+    func acceptsPaste(staged: BoardBlock?) -> Bool {
+        staged == nil && choice == nil && pages == nil && selection == nil && job == nil
+    }
+
+    // Cancel just the matching preview, even if the original offer expired.
+    // A delayed cancellation must never consume a newer offer.
+    func clearOffer(_ id: String, staged: inout BoardBlock?) {
+        if staged?.id == id { staged = nil }
+        guard offer?.id == id else { return }
+        offer = nil
+        if pages?.candidate.block.id == id { pages = nil }
+        if choice?.block.id == id { choice = nil }
+    }
 
     func cancelTransient() {
         provider?.cancel()
@@ -152,7 +165,8 @@ extension WritingDesk {
     }
 
     func paste() {
-        guard !busy, !account.workspaceLocked, library.current.id == book.id else { return }
+        guard !busy, !account.workspaceLocked, library.current.id == book.id,
+              imports.acceptsPaste(staged: staged) else { return }
         let generation = account.generation
         let clipboard = UIPasteboard.general
         if let provider = clipboard.itemProviders.first,
@@ -213,7 +227,7 @@ extension WritingDesk {
 
     func placePDF(_ data: Data) {
         let generation = account.generation
-        guard !busy, ownsDeskWork(generation) else { return }
+        guard staged == nil, imports.choice == nil, !busy, ownsDeskWork(generation) else { return }
         discardPendingPDFPages()
         busy = true
         imports.mediaTask = Task {
@@ -260,11 +274,7 @@ extension WritingDesk {
     }
 
     func clearPDFImportOffer(_ id: String) {
-        guard imports.offer?.id == id else { return }
-        imports.offer = nil
-        if imports.pages?.candidate.block.id == id { imports.pages = nil }
-        if imports.choice?.block.id == id { imports.choice = nil }
-        if staged?.id == id { staged = nil; imports.point = nil }
+        imports.clearOffer(id, staged: &staged)
     }
 
     private func currentPDFImportOffer(_ id: String) -> DeskFileImportSelection? {
@@ -284,7 +294,6 @@ extension WritingDesk {
     func placeWholeHandout(_ item: BoardBlock) {
         guard board.ready, currentPDFImportOffer(item.id) != nil else { return }
         imports.choice = nil
-        imports.point = nil
         staged = item
     }
 
@@ -372,7 +381,7 @@ extension WritingDesk {
     }
 
     func importPhoto(_ item: PhotosPickerItem) {
-        guard !busy, let generation = openingOwner() else { return }
+        guard staged == nil, imports.choice == nil, !busy, let generation = openingOwner() else { return }
         discardPendingPDFPages()
         busy = true
         imports.mediaTask = Task {
@@ -406,7 +415,8 @@ extension WritingDesk {
     }
 
     func beginDeskFileImport(fromPageToolbar: Bool) {
-        guard panel == nil, imports.selection == nil, imports.job == nil, !busy, !showLibrary,
+        guard staged == nil, imports.choice == nil,
+              panel == nil, imports.selection == nil, imports.job == nil, !busy, !showLibrary,
               library.current.id == book.id, library.current.directory == book.directory,
               !account.workspaceLocked else { return }
         let origin: DeskFileImportSelection.Origin = fromPageToolbar ? .pageToolbar(board.pdfInsertionPage) : .ordinary

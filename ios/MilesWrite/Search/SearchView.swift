@@ -28,6 +28,10 @@ enum SearchRecognitionCoverage: Equatable {
         }
     }
 
+    static func excludesHandwriting(_ source: BoardSearchIndex.Source, handwriting: Bool) -> Bool {
+        !handwriting && (source == .all || source == .annotation)
+    }
+
     static func notice(source: BoardSearchIndex.Source, handwriting: Bool, images: Bool,
                        imageModelReady: Bool, imageModelFailed: Bool, partialImageCache: Bool, missingIndex: Bool,
                        paused: Bool) -> Self? {
@@ -52,6 +56,14 @@ enum SearchRecognitionCoverage: Equatable {
         case .imageModelFailed: return searchText("图片识别暂时不可用，可到搜索设置查看原因。")
         case .pending: return searchText("部分资料尚未识别，当前只显示已有结果。")
         case .paused: return searchText("识别已暂停，目前只显示已有结果。")
+        }
+    }
+
+    var initialMessage: String {
+        switch self {
+        case .handwritingOff: return searchText("手写识别未开启，搜索不含手写笔迹。")
+        case .imagesOff: return searchText("图片识别未开启，搜索不含图片和扫描页中的文字。")
+        default: return message
         }
     }
 
@@ -170,6 +182,8 @@ struct BoardSearch: View {
     var resume: SearchResume?
     var initialArea: BoardSearchScope = .all
     @State private var appliedOpeningArea = false
+    @State private var searchPresented = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var settingsOpen = false
     @State private var restoredResult = false
     private var scopeBook: UUID? { if let resume { return resume.current }; return current?.id }
@@ -198,6 +212,7 @@ struct BoardSearch: View {
     struct Request: Equatable {
         let directory: URL?
         let text: String
+        var searchTerm: String { String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(96)) }
         let semantic: Bool
         let recognize: Bool
         let active: Bool
@@ -236,48 +251,26 @@ struct BoardSearch: View {
     var body: some View {
         let choices = categories
         let key = request
-        let hasQuery = !key.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let searchTerm = key.searchTerm
+        let hasQuery = !searchTerm.isEmpty
         let showsCurrent = hasQuery && key.active && presentation.owns(key)
         let visibleHits = showsCurrent ? hits : []
         let hasReadError = showsCurrent && incomplete
         let searchProgress = hasQuery && key.active ? (showsCurrent ? progress : searchText("正在搜索")) : ""
-        let coverage = hasQuery ? SearchRecognitionCoverage.notice(source: key.source, handwriting: key.recognize, images: key.images,
+        let excludesImages = key.source == .all && !key.images
+        let excludesInk = SearchRecognitionCoverage.excludesHandwriting(key.source, handwriting: key.recognize)
+        let coverage = SearchRecognitionCoverage.notice(source: key.source, handwriting: key.recognize, images: key.images,
             imageModelReady: documents.ready, imageModelFailed: documents.error != nil,
-            partialImageCache: showsCurrent && partialImageCache, missingIndex: showsCurrent && pendingInk, paused: key.paused) : nil
+            partialImageCache: showsCurrent && partialImageCache, missingIndex: showsCurrent && pendingInk, paused: key.paused)
         NavigationStack {
             ScrollViewReader { scroll in
             List {
-                HStack {
-                    Picker("范围", selection: $area) {
-                        Text("所有画板").tag(BoardSearchScope.all)
-                        if let scopeBook, books.contains(where: { $0.id == scopeBook && !$0.archived }) {
-                            Text(LocalizedStringKey(scopeBook == current?.id ? "当前画板" : "搜索开始时的画板")).tag(BoardSearchScope.current)
-                            if scopeDocument != nil { Text("指定文档页").tag(BoardSearchScope.page) }
-                        }
-                        if !choices.isEmpty {
-                            Section("画板分类") {
-                                ForEach(choices, id: \.self) { name in
-                                    Text(verbatim: name).tag(BoardSearchScope.category(name))
-                                }
-                            }
-                        }
-                    }
-                    Spacer()
-                    Picker("来源", selection: $source) {
-                        ForEach(BoardSearchIndex.Source.allCases, id: \.self) { item in
-                            Text(LocalizedStringKey(item.rawValue)).tag(item)
-                        }
-                    }
-                }.pickerStyle(.menu).labelsHidden().buttonStyle(.borderless)
-                if let coverage {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(coverage.message).font(.subheadline).foregroundStyle(.secondary)
-                        if coverage.offersSettings {
-                            Button(searchText("查看识别设置")) { settingsOpen = true }
-                                .buttonStyle(.borderless)
-                                .frame(minHeight: 44)
-                        }
-                    }
+                filters(choices)
+                    .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
+                if !hasQuery, coverage == nil {
+                    searchHint(excludesInk: excludesInk, excludesImages: excludesImages)
+                } else if excludesInk || excludesImages || coverage != nil {
+                    recognitionNotice(coverage, hasQuery: hasQuery, excludesInk: excludesInk, excludesImages: excludesImages)
                 }
                 if !hasQuery { actions }
                 if !searchProgress.isEmpty {
@@ -290,21 +283,23 @@ struct BoardSearch: View {
                 if !visibleHits.isEmpty {
                     Section {
                         ForEach(visibleHits) { row in
-                            SearchResultRow(row: row, opening: row.id == opening) {
+                            SearchResultRow(row: row, term: searchTerm, opening: row.id == opening) {
                                 opening = row.id
                             }.id(row.id)
                         }
                     } header: {
                         Text(visibleHits.count >= BoardSearchIndex.resultLimit ? searchText("仅显示前 100 条结果") : searchText("找到 %d 条", visibleHits.count))
+                            .accessibilityIdentifier(presentation.didFinish(key) && !hasReadError
+                                ? "search-results-count" : "search-results-partial")
                     }
-                } else if !hasQuery {
-                    ContentUnavailableView("搜索所有未归档画板", systemImage: "doc.text.magnifyingglass",
-                                           description: Text("试试搜课程名称或「机会成本」，查找笔记或讲义。"))
                 } else if showsCurrent && presentation.didFinish(key) && !hasReadError {
                     if presentation.canReportNoMatches(for: key, limitedCoverage: coverage != nil) {
-                        ContentUnavailableView.search(text: query)
-                        if !recognize && (source == .all || source == .annotation) {
-                            Button("启用手写搜索") { recognize = true }
+                        if excludesInk || excludesImages || area != .all || source != .all {
+                            Label(searchText("当前搜索范围内没有匹配结果"), systemImage: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                            if excludesInk { Button("启用手写搜索") { recognize = true } }
+                        } else {
+                            ContentUnavailableView.search(text: query)
                         }
                     }
                     if area != .all || source != .all {
@@ -316,12 +311,17 @@ struct BoardSearch: View {
                 }
                 if hasQuery { actions }
             }
+            .listStyle(.plain)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("搜索画板")
+            .navigationBarTitleDisplayMode(.inline)
             .onAppear {
-                if !appliedOpeningArea, initialArea == .current, resume == nil {
-                    area = .current
+                if !appliedOpeningArea {
                     appliedOpeningArea = true
+                    if initialArea == .current, resume == nil { area = .current }
+                    // A fresh search starts at the keyboard. Restored results and
+                    // VoiceOver keep their own reading position and focus.
+                    if !voiceOver, resume == nil, initialQuery.isEmpty { searchPresented = true }
                 }
                 guard query.isEmpty else { return }
                 query = resume?.query ?? initialQuery
@@ -351,7 +351,7 @@ struct BoardSearch: View {
             .onChange(of: books) { _, _ in
                 revision += 1
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入关键词")
+            .boardSearchBar(text: $query, presented: $searchPresented)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("搜索设置", systemImage: "line.3.horizontal.decrease.circle") { settingsOpen = true }
@@ -362,7 +362,12 @@ struct BoardSearch: View {
                 NavigationStack {
                     Form { controls }
                         .navigationTitle("搜索设置")
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settingsOpen = false } } }
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { settingsOpen = false }
+                                    .accessibilityIdentifier("search-settings-done")
+                            }
+                        }
                 }
             }
             .task(id: opening) {
@@ -400,6 +405,147 @@ struct BoardSearch: View {
         }
     }
 
+    private var scopeTitle: String {
+        switch area {
+        case .all: String(localized: "所有画板")
+        case .current: scopeBook == current?.id ? String(localized: "当前画板") : String(localized: "搜索开始时的画板")
+        case .page: scopePage.map { searchText("第 %d 页", $0 + 1) } ?? String(localized: "指定文档页")
+        case .category(let name): name
+        }
+    }
+
+    private func filters(_ choices: [String]) -> some View {
+        let location = Menu {
+            Picker("范围", selection: $area) {
+                Text("所有画板").tag(BoardSearchScope.all)
+                if let scopeBook, books.contains(where: { $0.id == scopeBook && !$0.archived }) {
+                    Text(LocalizedStringKey(scopeBook == current?.id ? "当前画板" : "搜索开始时的画板")).tag(BoardSearchScope.current)
+                    if scopeDocument != nil { Text("指定文档页").tag(BoardSearchScope.page) }
+                }
+                if !choices.isEmpty {
+                    Section("画板分类") {
+                        ForEach(choices, id: \.self) { name in
+                            Text(verbatim: name).tag(BoardSearchScope.category(name))
+                        }
+                    }
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            if case .category = area {
+                filterLabel("画板分类", value: Text(verbatim: scopeTitle))
+            } else {
+                filterLabel("范围", value: Text(verbatim: scopeTitle))
+            }
+        }.accessibilityIdentifier("search-area")
+        let origin = Menu {
+            Picker("来源", selection: $source) {
+                ForEach(BoardSearchIndex.Source.allCases, id: \.self) { item in
+                    Text(LocalizedStringKey(item.rawValue)).tag(item)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            filterLabel("来源", value: Text(LocalizedStringKey(source.rawValue)))
+        }.accessibilityIdentifier("search-source")
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                location.fixedSize()
+                Spacer(minLength: 4)
+                origin.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                location
+                origin
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.borderless)
+    }
+
+    private func filterLabel(_ title: LocalizedStringKey, value: Text) -> some View {
+        HStack(spacing: 6) {
+            Text(title).foregroundStyle(.secondary)
+            value.fontWeight(.medium)
+            Image(systemName: "chevron.down").font(.caption.bold()).accessibilityHidden(true)
+        }
+        .font(.subheadline)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func searchHint(excludesInk: Bool, excludesImages: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Group {
+                switch area {
+                case .all: Text("搜索所有未归档画板")
+                case .current, .page:
+                    if let book = books.first(where: { area.includes($0, currentID: scopeBook) }) {
+                        Text(verbatim: book.name)
+                    } else {
+                        Text(verbatim: scopeTitle)
+                    }
+                case .category: Text("仅搜索此分类中的画板", tableName: "Search")
+                }
+            }
+            .font(.headline)
+            Group {
+                if excludesInk && excludesImages {
+                    Text("搜索不含手写笔迹和图片、扫描页中的文字。", tableName: "Search")
+                } else if excludesInk {
+                    Text(verbatim: SearchRecognitionCoverage.handwritingOff.initialMessage)
+                } else if excludesImages {
+                    Text(verbatim: SearchRecognitionCoverage.imagesOff.initialMessage)
+                } else if source == .all {
+                    Text("试试搜课程名称或「机会成本」，查找笔记或讲义。")
+                }
+            }
+            .font(.subheadline).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("search-empty-scope")
+    }
+
+    private func recognitionNotice(_ coverage: SearchRecognitionCoverage?, hasQuery: Bool, excludesInk: Bool,
+                                   excludesImages: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "info.circle")
+                .font(.footnote).foregroundStyle(.secondary).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Group {
+                    if excludesInk {
+                        Text(verbatim: SearchRecognitionCoverage.handwritingOff.message)
+                            .accessibilityIdentifier("search-handwriting-scope")
+                    }
+                    if excludesImages {
+                        Text(verbatim: SearchRecognitionCoverage.imagesOff.message)
+                            .accessibilityIdentifier("search-image-scope")
+                    }
+                    if let coverage {
+                        Text(verbatim: hasQuery ? coverage.message : coverage.initialMessage)
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if coverage?.offersSettings == true {
+                    Button { settingsOpen = true } label: {
+                        Text("查看识别设置", tableName: "Search")
+                            .font(.subheadline.weight(.semibold))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+
     @ViewBuilder private var actions: some View {
         if let ask {
             Button {
@@ -427,7 +573,9 @@ struct BoardSearch: View {
             Toggle(isOn: $recognize) {
                 Label("手写搜索", systemImage: "text.viewfinder")
             }
+            .accessibilityIdentifier("search-local-handwriting")
             Toggle("识别图片与扫描件", isOn: $images)
+                .accessibilityIdentifier("search-local-images")
             if recognize || images {
                 DocumentOCRStatus()
                 Button(searchText("清除已下载的模型与识别缓存"), role: .destructive) {
@@ -484,7 +632,7 @@ struct BoardSearch: View {
         partialImageCache = false
         engineError = nil
         progress = ""
-        let text = String(key.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(96))
+        let text = key.searchTerm
         guard !text.isEmpty, key.active else { presentation = .none; return }
         presentation = .searching(key)
         progress = searchText("正在搜索")
@@ -567,28 +715,64 @@ struct BoardSearch: View {
     }
 }
 
+private extension View {
+    @ViewBuilder
+    func boardSearchBar(text: Binding<String>, presented: Binding<Bool>) -> some View {
+        if #available(iOS 17.1, *) {
+            searchable(text: text, isPresented: presented,
+                       placement: .navigationBarDrawer(displayMode: .always), prompt: "输入关键词")
+                .searchPresentationToolbarBehavior(.avoidHidingContent)
+        } else {
+            // iOS 17.0 can hide Done and Settings during search. Keep manual focus there.
+            searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入关键词")
+        }
+    }
+}
+
 private struct SearchResultRow: View {
     let row: SearchHit
+    let term: String
     let opening: Bool
     let open: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(row.book.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    Spacer(minLength: 6)
-                    if opening { ProgressView().controlSize(.small) }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    if row.snippet != row.book.name {
+                        Text(verbatim: row.book.name).font(.subheadline.weight(.semibold))
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                    }
+                    excerpt.font(.body).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { details }.fixedSize()
+                        VStack(alignment: .leading, spacing: 4) { details }
+                    }.font(.footnote).foregroundStyle(.secondary)
                 }
-                Text(row.snippet).font(.body).lineLimit(3)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { details }.fixedSize()
-                    VStack(alignment: .leading, spacing: 4) { details }
-                }.font(.footnote).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if opening {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "chevron.forward").font(.caption.bold())
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
             }
             .padding(.vertical, 5).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+
+    // Highlight only an actual range in the displayed excerpt. Normalized matches
+    // can span removed whitespace or changed characters; never guess an offset.
+    private var excerpt: Text {
+        guard row.relevance == nil, !row.approximate else { return Text(verbatim: row.snippet) }
+        var text = AttributedString(row.snippet)
+        if let match = text.range(of: term, options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive]) {
+            text[match].backgroundColor = Color.yellow.opacity(0.35)
+            text[match].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return Text(text)
     }
 
     @ViewBuilder private var details: some View {

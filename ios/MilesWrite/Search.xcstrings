@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "仅搜索此分类中的画板": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search only boards in this category"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅搜尋此分類中的畫板"
+          }
+        }
+      }
+    },
     "已打开整本笔记": {
       "extractionState": "manual",
       "localizations": {
@@ -14,6 +31,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "已打開整本筆記"
+          }
+        }
+      }
+    },
+    "当前搜索范围内没有匹配结果": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matches in the current search scope"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前搜尋範圍內沒有相符結果"
+          }
+        }
+      }
+    },
+    "搜索不含手写笔迹和图片、扫描页中的文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search excludes handwriting and text in images or scans."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋不含手寫筆跡和圖片、掃描頁中的文字。"
+          }
+        }
+      }
+    },
+    "手写识别未开启，搜索不含手写笔迹。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handwriting recognition is off. Search excludes handwriting."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手寫辨識未開啟，搜尋不含手寫筆跡。"
+          }
+        }
+      }
+    },
+    "图片识别未开启，搜索不含图片和扫描页中的文字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Image recognition is off. Search excludes text in images or scans."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片辨識未開啟，搜尋不含圖片和掃描頁中的文字。"
           }
         }
       }

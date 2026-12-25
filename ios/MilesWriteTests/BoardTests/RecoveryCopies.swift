@@ -1,3 +1,4 @@
+import os
 import XCTest
 import PencilKit
 import UIKit
@@ -11,6 +12,38 @@ extension BoardTests {
         XCTAssertEqual(Cause(NSError(domain: NSPOSIXErrorDomain, code: Int(EROFS))), .access)
         XCTAssertEqual(Cause(BoardStore.SaveConflict()), .conflict)
         XCTAssertEqual(Cause(CocoaError(.fileWriteUnknown)), .other)
+    }
+
+    @MainActor
+    func testBlankPageFooterYieldsToRecoveryUntilTheAddedSheetIsSaved() throws {
+        let notebook = Board.notebook()
+        try store.save(notebook)
+        let full = OSAllocatedUnfairLock(initialState: true)
+        store.beforeWrite = { point in
+            if case .checkpoint = point, full.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        defer { store.beforeWrite = nil }
+        let editor = openBoard()
+        if !editor.ready { editor.restore() }
+        XCTAssertFalse(editor.pageFooterShowsStatus)
+        XCTAssertTrue(editor.applyPageListAction(.insertAfter(nil)))
+        let edited = try XCTUnwrap(editor.pages)
+        XCTAssertEqual(edited.sheets.count, 2)
+        XCTAssertFalse(editor.pageFooterShowsStatus)
+
+        editor.save()
+        XCTAssertEqual(editor.status, .failed)
+        XCTAssertEqual(editor.saveFailure, .space)
+        XCTAssertTrue(editor.pageFooterShowsStatus)
+        XCTAssertTrue(editor.showPageTools)
+        XCTAssertEqual(editor.pages, edited)
+        XCTAssertEqual(try store.load().pages, notebook.pages)
+
+        full.withLock { $0 = false }
+        editor.save()
+        XCTAssertEqual(editor.status, .saved)
+        XCTAssertFalse(editor.pageFooterShowsStatus)
+        XCTAssertEqual(try store.load().pages, edited)
     }
 
     @MainActor

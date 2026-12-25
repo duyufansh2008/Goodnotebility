@@ -2,10 +2,14 @@ import XCTest
 
 extension SettingsNavigationTests {
     @MainActor
-    func testFilesTutorialAndJournalReturnToBoard() {
+    func testFilesTutorialAndJournalReturnToBoard() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        // Isolate the empty notebook and the notebook-name menu from other tests.
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.appears(within: 15))
@@ -20,12 +24,55 @@ extension SettingsNavigationTests {
             attachPreview(app, name)
         }
 
+        let home = button("go-home")
+        let original = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
         button("tool-file").tap()
         XCTAssertTrue(button("file-import").isHittable)
         XCTAssertTrue(button("photo-import").isHittable)
         XCTAssertTrue(button("file-export-board").isHittable)
+        let actions = button("页面操作")
+        let questions = button("file-questions")
+        XCTAssertTrue(actions.isHittable && questions.isHittable)
+        XCTAssertEqual(actions.label, "页面操作")
+        XCTAssertEqual(questions.label, "题目本")
+        XCTAssertFalse(actions.frame.intersects(questions.frame))
+        XCTAssertGreaterThanOrEqual(actions.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(questions.frame.height, 44)
+        let share = button("file-export-notebook-pdf")
+        XCTAssertLessThan(button("photo-import").frame.maxY, share.frame.midY)
+        XCTAssertLessThan(share.frame.maxY, button("file-export-board").frame.midY)
         capture("File panel")
-        button("tool-file").tap()
+        if ProcessInfo.processInfo.environment["MW_CAPTURE_FILES"] == "1" {
+            let shot = XCTAttachment(data: app.windows.firstMatch.screenshot().pngRepresentation,
+                                    uniformTypeIdentifier: "public.png")
+            shot.name = "SyntheticFiles-panel"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let options = button("file-backup-options")
+        XCTAssertTrue(options.becomesHittable(within: 8))
+        options.tap()
+        func menuItem(_ title: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        }
+        let preview = menuItem("预览备份（不导入）")
+        XCTAssertTrue(preview.becomesHittable(within: 8))
+        for label in ["备份到文件夹（含 iCloud Drive）", "从备份恢复为副本", "导入旧版 .mileswrite 备份"] {
+            XCTAssertTrue(menuItem(label).becomesHittable(within: 8), label)
+        }
+        XCTAssertFalse(menuItem("Google Drive 备份").exists)
+        preview.tap()
+        let cancelButton = NSPredicate(format: "label IN %@", argumentArray: [["取消", "Cancel"] as NSArray])
+        let cancel = app.buttons.matching(cancelButton).firstMatch
+        XCTAssertTrue(cancel.becomesHittable(within: 10))
+        cancel.tap()
+        let choose = button("选择备份文件")
+        XCTAssertTrue(choose.becomesHittable(within: 8))
+        XCTAssertTrue(app.staticTexts["选择笔记备份"].firstMatch.appears(within: 8))
+        XCTAssertFalse(app.staticTexts["无法预览这个备份"].firstMatch.exists)
+        button("关闭预览").tap()
+        XCTAssertTrue(home.hasValue(original.uuidString, within: 8))
+        XCTAssertTrue(button("tool-file").becomesHittable(within: 8))
         button("tool-settings").tap()
         let close = button("settings-close")
         capture("Paper settings")
@@ -59,6 +106,37 @@ extension SettingsNavigationTests {
         XCTAssertTrue(close.appears(within: 10))
         close.tap()
         XCTAssertTrue(button("tool-pencil").isHittable)
+    }
+
+    @MainActor
+    func testPrivacyAcknowledgementKeepsTutorialEntryForVisit() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let base = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = base + ["--reset-tutorial-offer"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.becomesHittable(within: 12))
+        let acknowledge = app.buttons["知道了"].firstMatch
+        XCTAssertTrue(acknowledge.becomesHittable(within: 8))
+        acknowledge.tap()
+        let privacy = app.descendants(matching: .any)["tutorial-privacy"].firstMatch
+        XCTAssertTrue(privacy.waitForNonExistence(timeout: 5))
+        let tutorial = app.buttons["tutorial-shelf-open"].firstMatch
+        XCTAssertTrue(tutorial.becomesHittable(within: 8), "Acknowledging privacy must keep the tutorial entry available.")
+        XCTAssertTrue(app.descendants(matching: .any)["tutorial-offer"].firstMatch.appears(within: 5))
+        tutorial.tap()
+        let close = app.buttons["tutorial-close"].firstMatch
+        XCTAssertTrue(close.becomesHittable(within: 8))
+        close.tap()
+        XCTAssertTrue(create.becomesHittable(within: 8))
+        app.terminate()
+        app.launchArguments = base
+        app.launch()
+        XCTAssertTrue(create.becomesHittable(within: 8))
+        XCTAssertFalse(tutorial.exists, "The entry stays for this visit, not as a permanent shelf prompt.")
+        XCTAssertFalse(privacy.exists)
+        app.terminate()
     }
 
     @MainActor

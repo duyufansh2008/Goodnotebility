@@ -49,6 +49,7 @@ struct DocumentNavigator: View {
                                             Button { select(index) } label: {
                                                 ReaderThumbnail(block: block, index: index)
                                             }.buttonStyle(.plain).id(index)
+                                            .accessibilityIdentifier("reader-thumbnail-\(index + 1)")
                                         }
                                     }.padding()
                                 }.background(Color(uiColor: .systemGroupedBackground))

@@ -7114,23 +7114,6 @@
         }
       }
     },
-    "题目和复习记录将被移除，白板上的笔迹会保留。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The question and its review history will be removed. Ink on the board will stay."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "題目和複習記錄將被移除，白板上的筆跡會保留。"
-          }
-        }
-      }
-    },
     "题目和白板只保存在当前用户的本机。识别不确定的题目会放入待确认。": {
       "extractionState": "manual",
       "localizations": {
@@ -12095,23 +12078,6 @@
         }
       }
     },
-    "双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Double-tap and squeeze follow your system settings. Available actions depend on your Apple Pencil and iPad models."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點兩下和擠壓會依系統偏好設定執行，具體功能取決於 Apple Pencil 和 iPad 機型。"
-          }
-        }
-      }
-    },
     "双页": {
       "extractionState": "manual",
       "localizations": {
@@ -12363,6 +12329,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "複製目前畫板"
+          }
+        }
+      }
+    },
+    "套索圈选笔迹": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lasso Handwriting"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套索圈選筆跡"
           }
         }
       }
@@ -15202,6 +15185,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "檔案"
+          }
+        }
+      }
+    },
+    "选择对象": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Objects"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇物件"
           }
         }
       }
@@ -23193,6 +23193,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "暫時無法核對已儲存的設定。請關閉後再開啟。"
+          }
+        }
+      }
+    },
+    "题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The question and its review history will be removed permanently. Ink on the board will stay."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "題目和複習記錄將被移除，且無法復原；白板上的筆跡會保留。"
           }
         }
       }

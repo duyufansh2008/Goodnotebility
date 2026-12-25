@@ -5,7 +5,14 @@ func settingText(_ key: String) -> String {
 }
 
 extension WritingDesk {
-    var webSettings: some View { settings(startingAt: accountSettings ? .account : .paper) }
+    var webSettings: some View {
+        settings(startingAt: accountSettings ? .account : .paper)
+            .onAppear {
+                // NativeSettings now owns the selected page. Opening this same
+                // notebook from the shelf keeps its WritingDesk alive.
+                if accountSettings { accountSettings = false }
+            }
+    }
 
     private func settings(startingAt page: PreferencePage) -> some View {
         NativeSettings(board: board, account: account, library: library, section: page,
@@ -13,23 +20,9 @@ extension WritingDesk {
                        open: { target in panel = target },
                        showBoard: { showLibrary = false },
                        suggest: nameFromContent)
-    }
-}
-
-private enum PreferencePage: String, CaseIterable {
-    case paper = "纸张", writing = "书写", search = "识别与搜索", boards = "画板"
-    case voice = "录音", performance = "性能", account = "账户", about = "关于"
-    var symbol: String {
-        switch self {
-        case .writing: return "pencil.tip"
-        case .voice: return "waveform"
-        case .about: return "info.circle"
-        case .paper: return "circle.lefthalf.filled"
-        case .performance: return "gauge.with.dots.needle.67percent"
-        case .boards: return "book.closed"
-        case .search: return "magnifyingglass"
-        case .account: return "person"
-        }
+            #if DEBUG && targetEnvironment(simulator)
+            .modifier(StudySettingsWindowFixture())
+            #endif
     }
 }
 
@@ -154,22 +147,25 @@ private struct NativeSettings: View {
 
     var body: some View {
         GeometryReader { space in
-            let wide = space.size.width >= 720 && !typeSize.isAccessibilitySize
-            let margin: CGFloat = wide ? 36 : 16
-            VStack(spacing: wide ? 22 : 14) {
-                header.disabled(account.workspaceLocked)
-                if wide {
-                    HStack(alignment: .top, spacing: min(28, space.size.width * 0.03)) {
-                        sideNavigation
-                        sectionContent
-                    }
-                } else {
-                    topNavigation
+            let wide = typeSize <= .accessibility2 && space.size.width >= (typeSize.isAccessibilitySize ? 1000 : 720)
+            let margin: CGFloat = wide ? 28 : 16
+            let availableWidth = max(44, space.size.width - 2 * margin)
+            let layout = wide
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 26))
+                : AnyLayout(VStackLayout(spacing: 12))
+            VStack(spacing: wide ? 22 : 8) {
+                header(compact: !wide).disabled(account.workspaceLocked)
+                // Keep the same detail view (including unsent fields and sheets)
+                // when a split window crosses the sidebar threshold.
+                layout {
+                    StudySettingsNavigation(selection: section, sidebar: wide, availableWidth: availableWidth,
+                                            accent: accent, ink: ink, lowPower: lowPower, select: selectPage)
+                        .disabled(account.working || account.workspaceLocked)
                     sectionContent
                 }
             }
-            .padding(.top, wide ? 34 : 16)
-            .frame(maxWidth: 980, maxHeight: .infinity, alignment: .top)
+            .padding(.top, wide ? 28 : 12)
+            .frame(maxWidth: typeSize.isAccessibilitySize ? 1072 : 950, maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, margin)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .font(.body)
@@ -234,7 +230,12 @@ private struct NativeSettings: View {
         } message: { Text(error) }
     }
 
-    private var header: some View {
+    private func selectPage(_ page: PreferencePage) {
+        guard !account.working, !account.workspaceLocked else { return }
+        section = page
+    }
+
+    private func header(compact: Bool) -> some View {
         HStack(spacing: 10) {
             Button {
                 guard save() else { error = board.issue ?? settingText("保存失败"); return }
@@ -246,62 +247,16 @@ private struct NativeSettings: View {
             }
             .accessibilityLabel(settingText("返回"))
             .accessibilityIdentifier("settings-close")
-            Text(settingText("设置")).font(.title.bold()).accessibilityAddTraits(.isHeader)
-            Spacer()
+            Text(settingText("设置"))
+                .font(compact ? .title2.bold() : .title.bold())
+                .layoutPriority(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if compact {
+                SettingsCategoryMenu(selection: section, select: selectPage)
+                    .disabled(account.working || account.workspaceLocked)
+            }
         }.buttonStyle(.plain)
-    }
-
-    private var sideNavigation: some View {
-        ScrollView {
-            VStack(spacing: 4) {
-                ForEach(PreferencePage.allCases, id: \.self) { page in
-                    pageButton(page, expanded: true)
-                }
-            }.padding(6)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 200)
-    }
-
-    private var topNavigation: some View {
-        ScrollViewReader { reader in
-            ScrollView(.horizontal) {
-                HStack(spacing: 5) {
-                    ForEach(PreferencePage.allCases, id: \.self) { page in
-                        pageButton(page, expanded: false).id(page)
-                    }
-                }
-                .padding(.horizontal, 4).padding(.vertical, 4)
-            }
-            .scrollIndicators(.hidden)
-            .onChange(of: section, initial: true) { _, page in
-                withAnimation(reduceMotion || lowPower ? nil : .easeOut(duration: 0.24)) { reader.scrollTo(page, anchor: .center) }
-            }
-        }
-    }
-
-    private func pageButton(_ page: PreferencePage, expanded: Bool) -> some View {
-        let selected = page == section
-        return Button {
-            withAnimation(reduceMotion || lowPower ? nil : .easeOut(duration: 0.18)) { section = page }
-        } label: {
-            HStack(spacing: 10) {
-                if expanded { Image(systemName: page.symbol).frame(width: 19) }
-                Text(settingText(page.rawValue)).font(.subheadline.weight(selected ? .semibold : .medium))
-                if expanded { Spacer(minLength: 8) }
-            }
-            .padding(.horizontal, expanded ? 15 : 13)
-            .frame(minHeight: 44)
-            .foregroundStyle(selected ? accent : ink)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: expanded ? 15 : 23)
-                        .fill(accent.opacity(dark ? 0.19 : 0.11))
-                }
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-            .disabled(account.working || account.workspaceLocked)
-            .accessibilityIdentifier("settings-page-" + page.symbol)
     }
 
     private var sectionContent: some View {
@@ -316,6 +271,13 @@ private struct NativeSettings: View {
                 case .boards: boardSettings
                 case .search: searchSettings
                 case .account:
+                    if !account.workspaceLocked {
+                        if account.subject.isEmpty {
+                            note("在下方「这台设备」查看本机历史版本。要保存独立副本，请在笔记的文件面板点「保存可编辑备份」。")
+                        } else if CloudAccount.cloudAccountsEnabled {
+                            note("点账户旁的「…」查看本机历史版本。要保存独立副本，请在笔记的文件面板点「保存可编辑备份」。")
+                        }
+                    }
                     AccountPanel(account: account, library: library)
                 }
             }
@@ -356,21 +318,24 @@ private struct NativeSettings: View {
 
     @ViewBuilder private var writingSettings: some View {
         card("书写与移动") {
+            toggle("单指书写", $fingerDrawing).accessibilityIdentifier("finger-input")
+            toggle("停笔整形", $shapes)
+        }
+        card("Apple Pencil") {
             selection("双击笔身", pencilTap.rawValue) {
                 ForEach(PencilChoice.allCases, id: \.self) { item in
-                    Button(settingText(item.rawValue)) { pencilTap = item }
+                    choice(item.rawValue, active: pencilTap == item) { pencilTap = item }
+                }
+            }
+            selection("挤压笔身", pencilSqueeze.rawValue) {
+                ForEach(PencilChoice.allCases, id: \.self) { item in
+                    choice(item.rawValue, active: pencilSqueeze == item) { pencilSqueeze = item }
                 }
             }
             if #available(iOS 17.5, *), UIDevice.current.userInterfaceIdiom == .pad {
                 toggle("Apple Pencil 操作触觉反馈", $pencilFeedback)
             }
-            selection("挤压笔身", pencilSqueeze.rawValue) {
-                ForEach(PencilChoice.allCases, id: \.self) { item in
-                    Button(settingText(item.rawValue)) { pencilSqueeze = item }
-                }
-            }
-            toggle("单指书写", $fingerDrawing).accessibilityIdentifier("finger-input")
-            toggle("停笔整形", $shapes)
+            note("选择「跟随系统」时使用系统设置。可用手势取决于 Apple Pencil 和 iPad 型号。")
         }
         card("专注模式") {
             toggle("提示进入专注模式", $focusMode).accessibilityIdentifier("settings-focus")
@@ -386,14 +351,7 @@ private struct NativeSettings: View {
         card("最新更新") {
             row("查看最近更新和功能变化。", action: "查看更新日志", id: "settings-journal") { journal = true }
         }
-    }
-
-    @ViewBuilder private var performanceSettings: some View {
-        card("性能") {
-            toggle("省电模式", $lowPower)
-            Divider()
-            toggle("悬停笔尖", $hover).disabled(lowPower)
-            note("双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。")
+        card("开发者选项") {
             // Sampling keeps its own saved state. A collapsed group must never
             // hide how to stop an active measurement.
             if meter && !performanceExpanded {
@@ -404,6 +362,27 @@ private struct NativeSettings: View {
                 toggle("显示性能诊断", $showDiagnostics)
                     .accessibilityIdentifier("performance-toggle")
                 performanceDetails
+            }
+        }
+    }
+
+    @ViewBuilder private var performanceSettings: some View {
+        card("性能") {
+            toggle("省电模式", $lowPower)
+            Divider()
+            // Reflect the effective state without overwriting the student's
+            // hover preference or syncing a temporary change to other devices.
+            toggle("悬停笔尖", Binding(
+                get: { hover && !lowPower },
+                set: { if !lowPower { hover = $0 } }
+            )).disabled(lowPower)
+            if lowPower {
+                note("省电模式已暂停笔尖悬停。关闭省电模式后，悬停会恢复原来的设置。")
+            }
+            // Sampling keeps its own saved state. Keep how to stop an active
+            // measurement visible even though diagnostics live on About.
+            if meter {
+                action("停止采样") { meter = false; board.meter.enabled = false }
             }
         }
         card("设备日志") {

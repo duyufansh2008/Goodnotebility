@@ -25,6 +25,7 @@ final class LocalizationTests: XCTestCase {
             ("Recording", "选择这道题的录音", "Choose a recording for this question", "選擇這道題的錄音"),
             ("Recording", "普通话", "Mandarin", "普通話"),
             ("Search", "已打开整本笔记", "Opened the whole notebook", "已打開整本筆記"),
+            ("Settings", "前往书架", "Go to Library", "前往書架"),
             ("Settings", "接力只传递画板标识和查看位置。两台设备需先同步同一画板。",
              "Handoff sends only the board ID and viewing position. Sync the board on both devices first.",
              "接力只傳遞畫板識別碼和檢視位置。兩台裝置需先同步相同畫板。"),

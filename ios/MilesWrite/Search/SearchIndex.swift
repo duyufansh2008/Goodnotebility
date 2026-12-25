@@ -125,6 +125,30 @@ actor BoardSearchIndex {
     var manualInk = SearchManualInkActivity()
     private var attachments = SearchAttachmentDigests()
     private var preparation = 0
+
+    struct HandwritingPass {
+        let workspace: Int
+        let model: Int
+    }
+
+    // A manual selection does not require opting in to automatic indexing.
+    // A suspended indexer may outlive its originating correction or settings task.
+    func checkHandwriting(_ pass: HandwritingPass?) throws {
+        try SearchModel.checkPower()
+        guard let pass else { return }
+        guard pass.workspace == epoch, pass.model == preparation, InkOptions.enabled else {
+            throw CancellationError()
+        }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private(set) var lineReaderForTesting: (@Sendable (Bool) -> Reading)?
+
+    func installTestReader(in folder: URL, read: @escaping @Sendable (Bool) -> Reading) throws {
+        index = try SearchStore(folder: folder)
+        lineReaderForTesting = read
+    }
+    #endif
     func retireEngine() {
         // Reject outdated index commits immediately. Do not pull the graph out
         // from under an interleaved foreground/manual recognition request.
@@ -485,7 +509,9 @@ actor BoardSearchIndex {
         if ink {
             beginRuntime(.ocr)
             defer { endRuntime(.ocr) }
-            try await recognizeBoard(board, book: book, key: id, snapshot: disk == nil ? nil : snapshot, into: &parts)
+            let pass = HandwritingPass(workspace: generation, model: modelGeneration)
+            try await recognizeBoard(board, book: book, key: id, snapshot: disk == nil ? nil : snapshot,
+                                     pass: pass, into: &parts)
         } else {
             for (index, item) in board.blocks.enumerated() {
                 if let restricted, !restricted.contains(item.id) { continue }
@@ -756,8 +782,9 @@ actor BoardSearchIndex {
     }
 
     private func handwriting(_ drawing: PKDrawing, book: Notebook, id key: String, hints: InkCorrections,
-                             block: BoardBlock? = nil, page: Int? = nil, into parts: inout Parts) async throws {
+                             pass: HandwritingPass, block: BoardBlock? = nil, page: Int? = nil, into parts: inout Parts) async throws {
         guard !drawing.strokes.isEmpty else { return }
+        try checkHandwriting(pass)
         let version = profile(book)
         let language = InkOptions.language(book)
         let lines = try await lines(drawing, key: block == nil ? key : nil)
@@ -767,7 +794,7 @@ actor BoardSearchIndex {
             return try store.payload(key, fingerprint: id).first
         }
         for row in lines {
-            try SearchModel.checkPower()
+            try checkHandwriting(pass)
             guard let digest = row.digest else { throw SearchModelError.changed }
             let correction = hints.lines.isEmpty ? nil : hints.lines[InkCorrections.key(book, row.strokes)]
             let id = "\(version):\(block?.id ?? ""):\(page ?? -1):" + digest + ":" + (correction.map { SearchStore.hash(Data($0.utf8)) } ?? "")
@@ -780,12 +807,12 @@ actor BoardSearchIndex {
                 while let wait = manualInk.registerIfBusy() {
                     defer { manualInk.remove(wait.id) }
                     for await _ in wait.signal {}
-                    try Task.checkCancellation()
+                    try checkHandwriting(pass)
                 }
                 let line = PKDrawing(strokes: row.strokes)
                 let result: Reading
                 if correction != nil { result = Reading() }
-                else { result = try await readLine(line, language: language, index: true, review: false) }
+                else { result = try await readLine(line, language: language, automatic: pass, review: false) }
                 let text = correction ?? hints.rank(result.choices).first ?? ""
                 let variants = result.searchVariants.filter { $0 != text }
                 let results = text.isEmpty && variants.isEmpty ? [] : [
@@ -816,7 +843,8 @@ actor BoardSearchIndex {
         }
     }
 
-    private func recognizeBoard(_ board: Board, book: Notebook, key: String, snapshot: IndexSnapshot?, into parts: inout Parts) async throws {
+    private func recognizeBoard(_ board: Board, book: Notebook, key: String, snapshot: IndexSnapshot?,
+                                pass: HandwritingPass, into parts: inout Parts) async throws {
         let hints = try InkCorrections.load(book)
         var world = InkOptions.enabled ? board.drawing : PKDrawing()
         var documents = board.blocks
@@ -828,13 +856,13 @@ actor BoardSearchIndex {
             do { try Documents.collectPageInk(&documents[index], drawing: &world, above: above) }
             catch { continue }
         }
-        try await handwriting(world, book: book, id: key, hints: hints, into: &parts)
+        try await handwriting(world, book: book, id: key, hints: hints, pass: pass, into: &parts)
         for (blockIndex, item) in documents.enumerated() {
             try SearchModel.checkPower()
             if InkOptions.enabled, let annotations = item.markupInk {
                 for (page, bytes) in annotations where (0..<1000).contains(page) {
                     guard let drawing = try? PKDrawing(data: bytes) else { continue }
-                    try await handwriting(drawing, book: book, id: key, hints: hints, block: item, page: page, into: &parts)
+                    try await handwriting(drawing, book: book, id: key, hints: hints, pass: pass, block: item, page: page, into: &parts)
                 }
             }
             guard InkOptions.images, let engine, engine.includesImages, engine.model == InkOptions.model, item.kind == .image || item.kind == .pdf, let data = item.data else { continue }
@@ -888,13 +916,13 @@ actor BoardSearchIndex {
     }
     private struct Cell: Hashable { let x: Int, y: Int }
 
-    func recognizeInk(_ drawing: PKDrawing, language: String, interactive: Bool) async throws -> [Entry] {
+    func recognizeInk(_ drawing: PKDrawing, language: String, automatic pass: HandwritingPass?) async throws -> [Entry] {
         let ticket = epoch
         var entries: [Entry] = []
         for cell in Self.inkTiles(drawing) {
             try await LocalWorkScheduler.shared.checkpoint(.recognition)
-            try await LocalInferenceGate.recognition(interactive ? .interactive : .background) {
-                try SearchModel.checkPower()
+            try await LocalInferenceGate.recognition(pass == nil ? .interactive : .background) {
+                try self.checkHandwriting(pass)
                 guard self.epoch == ticket else { throw CancellationError() }
                 try autoreleasepool {
                     let tile = cell.insetBy(dx: -50, dy: -40)

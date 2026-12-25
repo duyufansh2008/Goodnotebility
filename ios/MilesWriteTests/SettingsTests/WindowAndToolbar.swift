@@ -3,6 +3,36 @@ import SwiftUI
 @testable import MilesWrite
 
 extension SettingsTests {
+    func testLandscapeKeyboardLeavesOneUsableStripForEveryDockEdge() {
+        let window = CGRect(x: 30, y: 48, width: 1376, height: 1032)
+        let visible = CGRect(origin: window.origin, size: CGSize(width: 1376, height: 492))
+        let cases: [(CGRect, CGFloat)] = [(window, 540), (visible, 0), (visible, 540)]
+        for (region, bottom) in cases {
+            let edges = EdgeInsets(top: 24, leading: 0, bottom: bottom, trailing: 0)
+            let insets = DeskLayout.controlInsets(window: window, region: region, edges: edges)
+            for edge in ToolbarEdge.allCases {
+                let desk = DeskLayout(size: window.size, insets: insets, edge: edge, paged: true)
+                XCTAssertEqual(desk.safe.minY, 24)
+                XCTAssertEqual(desk.safe.maxY, 492)
+                XCTAssertTrue(desk.safe.contains(desk.dock))
+                // Drag handle, three pen tools, and end padding must all fit.
+                XCTAssertGreaterThanOrEqual(edge.horizontal ? desk.dock.width : desk.dock.height, 52 + 3 * 44)
+            }
+        }
+    }
+
+    @MainActor
+    func testPDFPurposeExplainsOnlyTheUnexportedReservePage() {
+        var pages = NotePages()
+        XCTAssertEqual(FilePanelLayout.notebookPDFPurpose(pages), "用于交作业或分享，不含末尾预留页")
+        pages.sheets = (1..<NotePages.limit).map { _ in NotePages.Sheet() }
+        XCTAssertEqual(pages.count, NotePages.limit)
+        XCTAssertEqual(FilePanelLayout.notebookPDFPurpose(pages), "用于交作业或分享，不含末尾预留页")
+        pages.sheets.append(NotePages.Sheet())
+        XCTAssertEqual(pages.count, NotePages.limit)
+        XCTAssertEqual(FilePanelLayout.notebookPDFPurpose(pages), "用于交作业或分享")
+    }
+
     @MainActor
     func testShelfReturnUsesNotebookIdentityAndNeverCrossesWorkspaceOrLock() {
         let place = ShelfNavigation()
@@ -188,6 +218,37 @@ extension SettingsTests {
                 XCTAssertEqual(layout.pageActions.width, 2 * 44 + 4 + 6 + 44)
                 if width >= 394 { XCTAssertGreaterThanOrEqual(layout.boardPickerWidth, 82) }
             }
+        }
+    }
+
+    func testLandscapeColorShortcutsNeverPushExistingToolsOutOfView() {
+        for height: CGFloat in [623, 624, 681, 682, 711, 712, 744, 755, 756, 769, 770, 813, 814, 820, 1024] {
+            let safe = CGRect(x: 14, y: 24, width: 1338, height: height)
+            for edge in ToolbarEdge.allCases {
+                let layout = DeskLayout(safe: safe, edge: edge, paged: true, focused: false)
+                XCTAssertEqual(layout.boardPickerWidth, 252)
+                XCTAssertFalse(layout.navigation.intersects(layout.dock))
+                XCTAssertFalse(layout.pageActions.intersects(layout.navigation))
+                XCTAssertFalse(layout.pageActions.intersects(layout.dock))
+                XCTAssertTrue(safe.contains(layout.dock))
+                // The left rail starts below the 48 pt picker and its 10 pt clearance.
+                let laneHeight = edge == .left ? height - 58 : height
+                XCTAssertEqual(layout.scrolls, !edge.horizontal && laneHeight < 624)
+                let expected = edge.horizontal || laneHeight >= 756 ? 3 : (laneHeight >= 712 ? 2 : 0)
+                XCTAssertEqual(layout.quickInkCount, expected)
+                XCTAssertGreaterThanOrEqual(layout.step, 44)
+                if !layout.scrolls {
+                    let length = edge.horizontal ? layout.dock.width : layout.dock.height
+                    XCTAssertEqual(length, 52 + layout.step * CGFloat(13 + expected), accuracy: 0.01)
+                }
+            }
+        }
+        for width: CGFloat in [798, 820, 960, 1024, 1194] {
+            let layout = DeskLayout(safe: CGRect(x: 0, y: 0, width: width, height: 744),
+                                    edge: .top, paged: true, focused: false)
+            XCTAssertFalse(layout.scrolls, "Do not trade a visible tool for a longer title")
+            XCTAssertGreaterThanOrEqual(layout.boardPickerWidth, 112)
+            XCTAssertFalse(layout.dock.intersects(layout.navigation))
         }
     }
 

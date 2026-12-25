@@ -11,6 +11,7 @@ enum TutorialLaunch {
         if defaults === UserDefaults.standard, ProcessInfo.processInfo.arguments.contains("--reset-tutorial-offer") {
             defaults.set(State.pending.rawValue, forKey: key)
             defaults.removeObject(forKey: TutorialBookmark.key)
+            defaults.removeObject(forKey: "nativePrivacyNoticeSeen")
         }
         #endif
         if let raw = defaults.string(forKey: key), let saved = State(rawValue: raw) { return saved }
@@ -64,10 +65,10 @@ enum TutorialChapter: Int, CaseIterable, Identifiable {
     var instructions: String {
         switch self {
         case .write: "在书架点「新建笔记本」，然后选笔写起来。新 iPhone 可直接用手指写；iPad 或其他设备可在笔的选项中开启「用手指写字」。"
-        case .markup: "在笔记的文件面板选「导入本机文件」。多页 PDF 可按页写进笔记，也可保留整份讲义，方便从阅读器分享原件。"
+        case .markup: "在笔记的文件面板点「导入文件（可拖入 PDF 或图片）」，选一份 PDF。多页 PDF 可按页写进笔记，也可在导入选项里选「保留整份作一份讲义」，方便从阅读器分享原件。"
         case .revisit: "用套索圈住手写题目，点「收进题目本」。可以留在原页继续写，或点「查看」打开刚收录的题。"
         case .find: "点首页的放大镜，输入笔记里打过的一个词。点搜索结果，就能回到它所在的位置。"
-        case .keep: "点「保存可编辑备份」并保存到「文件」，或在更多操作选择备份文件夹。以后点「从备份恢复为副本」，原笔记不会被覆盖。"
+        case .keep: "在「文件」点「保存可编辑备份」。打开「备份与恢复」，可以选「备份到文件夹（含 iCloud Drive）」或「从备份恢复为副本」。恢复时会保留原笔记。"
         }
     }
     var extraTitle: String {
@@ -124,18 +125,33 @@ struct TutorialShelfOffer: View {
     var body: some View {
         let firstVisit = keepOfferVisible || offer == TutorialLaunch.State.pending.rawValue
         if firstVisit || !privacySeen {
-            TutorialPrivacyNotice(acknowledge: {
-                keepOfferVisible = false
-                privacySeen = true
-            }, openGuide: firstVisit ? { opensGuide = true } : nil)
+            Group {
+                if !privacySeen {
+                    TutorialPrivacyNotice(acknowledge: {
+                        // Acknowledging privacy dismisses only the notice. Keep the
+                        // tutorial entry available for the rest of this visit.
+                        privacySeen = true
+                    }, openGuide: firstVisit ? { opensGuide = true } : nil)
+                } else if firstVisit {
+                    HStack(spacing: 8) {
+                        Image(systemName: "book").foregroundStyle(.secondary)
+                        Button(settingText("使用教程")) { opensGuide = true }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("tutorial-shelf-open")
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 15))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("tutorial-offer")
+                }
+            }
             .onAppear {
                 guard offer == TutorialLaunch.State.pending.rawValue else { return }
-                // Persist display only once the shelf is visible. Hold the card in place
+                // Persist display only once the shelf is visible. Hold the entry in place
                 // for this visit even though future launches must not offer it again.
                 keepOfferVisible = true
                 TutorialLaunch.didShow(defaults: .standard)
-                // A shelf row may start below the fold at large text sizes. Keep
-                // the separate privacy notice until acknowledged, not merely mounted.
             }
             .sheet(isPresented: $opensGuide, onDismiss: { keepOfferVisible = false }) {
                 SettingsTutorial(firstVisit: true)
@@ -237,7 +253,7 @@ struct SettingsTutorial: View {
                         dismiss()
                     } else { advance(1) }
                 } label: {
-                    Text(settingText(current == .keep ? (firstVisit ? "去我的画板" : "完成") : "下一步"))
+                    Text(settingText(current == .keep ? (firstVisit ? "前往书架" : "完成") : "下一步"))
                         .font(.headline).frame(minHeight: 36).padding(.horizontal, 10)
                 }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                     .accessibilityIdentifier("tutorial-next")

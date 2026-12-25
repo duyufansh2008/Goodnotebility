@@ -1,6 +1,55 @@
 import PencilKit
 import SwiftUI
 
+// Keep the document and Web identifiers independent of the tool names.
+private extension Instrument {
+    var deskLabel: LocalizedStringKey {
+        switch self {
+        case .move: "选择对象"
+        case .lasso: "套索圈选笔迹"
+        default: LocalizedStringKey(rawValue)
+        }
+    }
+}
+
+private extension ToolSettings {
+    var penLabel: LocalizedStringKey {
+        switch style {
+        case "毛笔": "钢笔"
+        case "单线": "单线笔"
+        case "铅笔": "铅笔"
+        case "蜡笔": "蜡笔"
+        case "水彩": "水彩"
+        case "芦苇笔": "芦苇笔"
+        default: "笔"
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder func selectionToolHelp(_ tool: Instrument) -> some View {
+        if tool == .move || tool == .lasso {
+            self.help(Text(tool.deskLabel))
+                .accessibilityInputLabels([Text(tool.deskLabel), Text(LocalizedStringKey(tool.rawValue))])
+        } else {
+            self
+        }
+    }
+}
+
+// Keep per-stroke availability local to the swatches. Replacing the dock
+// or changing the active instrument during a stroke can interrupt input.
+private struct QuickInkAvailability: ViewModifier {
+    let ink: CanvasInkControlState
+    let ready: Bool
+
+    func body(content: Content) -> some View {
+        let busy = ink.busy
+        content.disabled(!ready || busy)
+            .accessibilityHint(Text(verbatim: busy ? CanvasInkControlState.HistoryBarrier.ink.hint : ""))
+    }
+}
+
 extension WritingDesk {
     func closePopups() {
         board.finishCanvasText()
@@ -55,10 +104,10 @@ extension WritingDesk {
         stack {
             dockHandle(layout)
             if layout.scrolls {
-                ScrollView(horizontal ? .horizontal : .vertical) { toolButtons(step: layout.step) }
+                ScrollView(horizontal ? .horizontal : .vertical) { toolButtons(step: layout.step, quickColors: layout.quickInkCount) }
                     .scrollIndicatorsFlash(onAppear: true)
             } else {
-                toolButtons(step: layout.step)
+                toolButtons(step: layout.step, quickColors: layout.quickInkCount)
             }
         }
         .padding(4)
@@ -97,20 +146,69 @@ extension WritingDesk {
         .accessibilityHint(brushSlot == slot ? Text("再次点按可调颜色、粗细与手指书写", tableName: "Canvas") : Text("选中这支笔", tableName: "Canvas"))
     }
 
-    func toolButtons(step: CGFloat) -> some View {
+    // Slots never move when changing tools. A color tapped while erasing
+    // or selecting resumes the last pen style, just like its dock button.
+    @ViewBuilder private func quickInk(count: Int, step: CGFloat) -> some View {
+        if count > 0 {
+            let tool: Instrument = switch board.instrument {
+            case .marker: .marker
+            case .text: .text
+            default: .pen
+            }
+            let colors: [BrushSwatch] = tool == .marker ? [.yellow, .green, .purple] : [.black, .blue, .red]
+            ForEach(colors.prefix(count), id: \.self) { swatch in
+                let hex = swatch.hex(for: tool)
+                let selected = board.instrument == tool && board.tools.inkHex(for: tool).lowercased() == hex
+                let name = tool == .text ? Text("新文字", tableName: "Canvas")
+                    : Text(tool == .pen ? board.tools.penLabel : tool.deskLabel)
+                let title = Text("\(name) · \(Text(swatch.label))", tableName: "Canvas")
+                Button {
+                    guard board.ready, !board.inkBusy else { return }
+                    filesOpen = false
+                    board.palette = false
+                    if board.instrument != tool { board.instrument = tool }
+                    if board.tools.inkHex(for: tool).lowercased() != hex {
+                        switch tool {
+                        case .marker: board.tools.markerColor = hex
+                        case .text: board.tools.textColor = hex
+                        default: board.tools.penColor = hex
+                        }
+                    }
+                } label: {
+                    swatch.sample(for: tool, on: board.paper, selected: selected)
+                        .frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(title).help(title)
+                .accessibilityIdentifier("desk-ink-" + swatch.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .modifier(QuickInkAvailability(ink: board.inkControls, ready: board.ready))
+            }
+        }
+    }
+
+    private var toolSeparator: some View {
+        Rectangle().fill(.secondary.opacity(0.4))
+            .frame(width: toolbarEdge.horizontal ? 0.5 : 24, height: toolbarEdge.horizontal ? 24 : 0.5)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    func toolButtons(step: CGFloat, quickColors: Int) -> some View {
         let stack = toolbarEdge.horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return stack {
             penButton("fountain", "钢笔", style: "毛笔", slot: 0, step: step)
             penButton("ballpoint", "单线笔", style: "单线", slot: 1, step: step)
             penButton("pencil", "铅笔", style: "铅笔", slot: 2, step: step)
             ForEach([Instrument.marker, .eraser, .text, .lasso], id: \.self) { tool in
-                dockButton(tool.web, LocalizedStringKey(tool.rawValue), step, !filesOpen && tool == board.instrument) {
+                dockButton(tool.web, tool.deskLabel, step, !filesOpen && tool == board.instrument) {
                     filesOpen = false
                     if tool == board.instrument {
                         if tool != .lasso { board.palette.toggle() }
                     } else { board.instrument = tool }
                 }
+                .selectionToolHelp(tool)
             }
+            quickInk(count: quickColors, step: step)
             Button {
                 closePopups()
                 graphLaunch = GraphLaunch()
@@ -118,7 +216,9 @@ extension WritingDesk {
                 Image(systemName:"chart.xyaxis.line").font(.system(size:21,weight:.medium))
                     .frame(width:toolbarEdge.horizontal ? step : 48,height:toolbarEdge.horizontal ? 48 : step)
                     .contentShape(Rectangle())
-            }.accessibilityLabel("数学").accessibilityIdentifier("graph-tool").disabled(!board.ready)
+            }
+            .overlay(alignment: toolbarEdge.horizontal ? .leading : .top) { toolSeparator }
+            .accessibilityLabel("数学").accessibilityIdentifier("graph-tool").help("数学").disabled(!board.ready)
             #if DEBUG && targetEnvironment(simulator)
             .accessibilityValue(Text(verbatim: String(board.blocks.filter { $0.mathArchive != nil }.count)))
             #endif
@@ -127,14 +227,12 @@ extension WritingDesk {
                 filesOpen.toggle()
             }
             RecordButton(voice: board.voice, step: step, horizontal: toolbarEdge.horizontal, closePopups: closePopups)
-            dockButton("select", "选择", step, !filesOpen && board.instrument == .move) {
+            dockButton("select", Instrument.move.deskLabel, step, !filesOpen && board.instrument == .move) {
                 closePopups()
                 board.instrument = .move
-            }.overlay(alignment: toolbarEdge.horizontal ? .leading : .top) {
-                Rectangle().fill(.secondary.opacity(0.4))
-                    .frame(width: toolbarEdge.horizontal ? 0.5 : 24, height: toolbarEdge.horizontal ? 24 : 0.5)
-                    .allowsHitTesting(false)
             }
+            .selectionToolHelp(.move)
+            .overlay(alignment: toolbarEdge.horizontal ? .leading : .top) { toolSeparator }
             dockButton("search", "画布助教", step, tutorUI.visible && !tutorUI.collapsed) {
                 closePopups()
                 if tutorUI.visible && !tutorUI.collapsed { collapseTutor() }
@@ -146,13 +244,26 @@ extension WritingDesk {
 
     func dockButton(_ name: String, _ label: LocalizedStringKey, _ step: CGFloat,
                             _ active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ToolbarGlyph(name: name, active: active).frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step).contentShape(Rectangle())
+        let tool = board.instrument
+        let showsInk = active && (tool == .pen || tool == .marker || tool == .text)
+            && name != "file" && name != "search"
+        return Button(action: action) {
+            ToolbarGlyph(name: name, active: active)
+                .frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step)
+                .overlay(alignment: .bottom) {
+                    if showsInk {
+                        Capsule().fill(Color(board.tools.color(tool, on: board.paper)))
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.28), lineWidth: 0.75))
+                            .frame(width: 18, height: 4).padding(.bottom, 4)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
                 .background {
                     if active && name == "search" { Lens() }
                     else if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
                 }
-        }.accessibilityLabel(Text(label)).accessibilityIdentifier("tool-" + name)
+        }.accessibilityLabel(Text(label)).help(Text(label)).accessibilityIdentifier("tool-" + name)
             .accessibilityAddTraits(active ? .isSelected : [])
     }
     func pencilWheel(_ point: CGPoint, size: CGSize) -> some View {
@@ -186,7 +297,8 @@ extension WritingDesk {
                                 }
                             }
                             .contentShape(Rectangle())
-                    }.accessibilityLabel(Text(LocalizedStringKey(tool.rawValue)))
+                    }.accessibilityLabel(Text(tool.deskLabel))
+                        .selectionToolHelp(tool)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .offset(x: 69 * cos(angle), y: 69 * sin(angle))
                 }
@@ -205,7 +317,7 @@ extension WritingDesk {
     }
     var collapsedToolShortcuts: some View {
         ForEach(Instrument.allCases, id: \.self) { tool in
-            Button(LocalizedStringKey(tool.rawValue)) { selectCollapsedTool(tool) }
+            Button(tool.deskLabel) { selectCollapsedTool(tool) }
                 .keyboardShortcut(key(tool), modifiers: [])
         }
         .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true).allowsHitTesting(false)
@@ -235,21 +347,21 @@ extension WritingDesk {
     var deskShortcuts: some View {
         Group {
             ForEach(Instrument.allCases, id: \.self) { tool in
-                Button(LocalizedStringKey(tool.rawValue)) { closePopups(); board.instrument = tool }
+                Button(tool.deskLabel) { closePopups(); board.instrument = tool }
                     .keyboardShortcut(key(tool), modifiers: [])
             }
-            Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
+            if imports.acceptsPaste(staged: staged) {
+                Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
+            }
             if board.pencilMenu == nil {
                 Button("取消选择") {
-                    if let staged {
-                        if staged.kind == .pdf { clearPDFImportOffer(staged.id) }
-                        else { self.staged = nil }
-                    } else if let pages = imports.pages { cancelPDFPageInsertion(pages.selection.id) }
-                    else if filesOpen || board.palette { closePopups() }
+                    if filesOpen || board.palette { closePopups() }
+                    else if let staged { dismissPlacement(staged) }
+                    else if let pages = imports.pages { cancelPDFPageInsertion(pages.selection.id) }
                     else { board.selected = nil; board.instrument = .pen }
                 }.keyboardShortcut(.escape, modifiers: [])
             }
-            if board.instrument == .move {
+            if staged == nil, board.instrument == .move {
                 Button("上一个对象") { selectNeighbor(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
                 Button("下一个对象") { selectNeighbor(1) }.keyboardShortcut(.rightArrow, modifiers: [])
                 if let item = board.activeBlock {

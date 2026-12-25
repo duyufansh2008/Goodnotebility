@@ -99,7 +99,19 @@ struct TutorMistake: Codable, Equatable, Identifiable {
 /// does not decode the photos of every saved question. Never forward a crop
 /// to the tutor when building the next practice prompt.
 actor TutorMistakeStore {
-    static let shared = TutorMistakeStore()
+    static let shared: TutorMistakeStore = {
+        #if DEBUG && targetEnvironment(simulator)
+        // The question ledger normally lives outside Library. Keep the entire
+        // synthetic review, including the whiteboard, in the same temporary root.
+        if let id = ProcessInfo.processInfo.environment["MW_UI_ANSWER_B"] {
+            guard let fixture = OpeningUITestFixture.active, fixture.b.uuidString == id else {
+                fatalError("Missing isolated review library")
+            }
+            return TutorMistakeStore(root: fixture.root)
+        }
+        #endif
+        return TutorMistakeStore()
+    }()
     private let root: URL
 
     init(root: URL = .applicationSupportDirectory) { self.root = root }
@@ -552,7 +564,9 @@ struct TutorCardReview: View {
     var sourceTitle: ((QuestionSource) -> String)?
 
     @State private var revealed = false
-    @State private var scratch = PKCanvasView()
+    @State private var scratch = QuestionAnswerCanvas()
+    @State private var scratchViewport = QuestionScratchViewport()
+    @State private var clearedInk: QuestionReviewInkClear?
     @State private var input = QuestionReviewInput()
     @State private var attempt = ""
     @State private var inputStillFinishing = false
@@ -586,6 +600,11 @@ struct TutorCardReview: View {
 
     var body: some View {
         reviewContents
+        #if DEBUG && targetEnvironment(simulator)
+        // Rotating a full-screen iPad can leave the review sheet the same width.
+        .frame(width: ProcessInfo.processInfo.environment["MW_UI_ANSWER_B"] != nil &&
+               ProcessInfo.processInfo.environment["MW_UI_NARROW_ANSWER"] == card.prompt ? 320 : nil)
+        #endif
         .task(id: draftRoute) {
             await loadDraft()
             if mayUseDraft, let list = try? await TutorMistakeStore.shared.pictures(workspace, id: card.id),
@@ -739,15 +758,48 @@ struct TutorCardReview: View {
                                  editable: draftLoaded && mayUseDraft && !requestingGrade && !leavingDraft)
         }
         Section("手写解答") {
-            QuestionScratch(view: scratch, input: input, pending: $inkPending, didFinishEdit: draftEdited).frame(height: 210)
+            QuestionScratch(view: scratch, input: input, pending: $inkPending, didFinishEdit: draftEdited,
+                            didPan: { scratchViewport.didPan(scratch) })
+                .frame(height: 210)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { scratchViewport.fit(scratch, to: $0) }
                 .allowsHitTesting(draftLoaded && mayUseDraft && !requestingGrade && !leavingDraft)
-            Button("清空手写解答") {
-                guard !input.usingInk else { inputStillFinishing = true; return }
-                input.clearInk()
-                inkPending = false
-                scratch.drawing = PKDrawing()
-                draftEdited()
-            }.disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft)
+            if scratchViewport.canMoveLeft || scratchViewport.canMoveRight {
+                HStack(spacing: 8) {
+                    Button { scratchViewport.move(scratch, right: false) } label: {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Text("查看左侧解答", tableName: "Questions"))
+                    .accessibilityIdentifier("question-review-left")
+                    .disabled(!scratchViewport.canMoveLeft)
+                    Text("双指左右滑动查看解答", tableName: "Questions")
+                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                    Button { scratchViewport.move(scratch, right: true) } label: {
+                        Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Text("查看右侧解答", tableName: "Questions"))
+                    .accessibilityIdentifier("question-review-right")
+                    .disabled(!scratchViewport.canMoveRight)
+                }
+                .buttonStyle(.borderless)
+                .disabled(!draftLoaded || !mayUseDraft || inkPending || requestingGrade || leavingDraft)
+            }
+            if clearedInk != nil {
+                Button {
+                    replaceReviewInk(restoring: true)
+                } label: {
+                    Label { Text("撤销清空手写解答", tableName: "Questions") } icon: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                }
+                .accessibilityIdentifier("question-review-restore-ink")
+                .disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft)
+            } else {
+                Button("清空手写解答", role: .destructive) { replaceReviewInk() }
+                    .accessibilityIdentifier("question-review-clear-ink")
+                    .disabled(!draftLoaded || !mayUseDraft || requestingGrade || leavingDraft ||
+                              (!inkPending && scratch.answer.strokes.isEmpty))
+            }
             if inputStillFinishing {
                 Label("请先完成当前输入，再试一次。", systemImage: "pencil.and.outline").font(.footnote)
             }
@@ -767,12 +819,33 @@ struct TutorCardReview: View {
                       confirmedDraft?.isEmpty == false, confirmedDraft?.answer == attempt, draftDelay == nil {
                 Text("草稿已保存在本机。", tableName: "Questions").font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("question-review-draft-saved")
+                    #if DEBUG && targetEnvironment(simulator)
+                    .accessibilityValue(Text(verbatim: confirmedDraft?.ink == nil ? "no-ink" : "has-ink"))
+                    #endif
             }
         }
     }
 
+    private func replaceReviewInk(restoring: Bool = false) {
+        guard draftLoaded, mayUseDraft, !requestingGrade, !leavingDraft,
+              let ticket = draftTicket, ticket.route == draftRoute, ticket.access.isAllowed else { return }
+        guard input.canFinishInk else { inputStillFinishing = true; return }
+        if restoring {
+            guard let drawing = clearedInk?.restore(over: scratch.answer, ticket: ticket) else { return }
+            clearedInk = nil
+            scratch.answer = drawing
+        } else {
+            guard let undo = QuestionReviewInkClear(drawing: scratch.answer, ticket: ticket) else { return }
+            clearedInk = undo
+            scratch.answer = PKDrawing()
+        }
+        scratchViewport.fit(scratch)
+        inkPending = false
+        draftEdited()
+    }
+
     private func snapshotDraft() -> QuestionReviewDraft {
-        .init(answer: attempt, ink: scratch.drawing.strokes.isEmpty ? nil : scratch.drawing.dataRepresentation())
+        .init(answer: attempt, ink: scratch.draftInk)
     }
 
     private func loadDraft() async {
@@ -798,11 +871,11 @@ struct TutorCardReview: View {
                 return
             }
             let initial = stored ?? QuestionReviewDraft(answer: "", ink: nil)
-            let drawing = try initial.ink.map { try PKDrawing(data: $0) } ?? PKDrawing()
+            try scratch.openDraft(initial.ink)
             confirmedDraft = initial
             lastEnqueued = initial
             attempt = initial.answer
-            scratch.drawing = drawing
+            scratchViewport.fit(scratch)
             draftTicket = ticket
             draftLoaded = true
             draftFailed = false
@@ -813,6 +886,7 @@ struct TutorCardReview: View {
 
     private func draftEdited() {
         guard draftLoaded, mayUseDraft, draftTicket != nil, !leavingDraft, !requestingGrade else { return }
+        if clearedInk != nil, input.canFinishInk, !scratch.answer.strokes.isEmpty { clearedInk = nil }
         if input.canCheckpoint { inputStillFinishing = false }
         draftDelay?.cancel()
         draftDelay = Task {
@@ -826,7 +900,7 @@ struct TutorCardReview: View {
         draftDelay?.cancel()
         draftDelay = nil
         guard let ticket = draftTicket else { return }
-        if closing { draftTicket = nil }
+        if closing { clearedInk = nil; draftTicket = nil }
         let snapshot = mayUseDraft && input.canCheckpoint ? snapshotDraft() : nil
         let changed = snapshot != nil && (snapshot != lastEnqueued || draftFailed)
         if changed { lastEnqueued = snapshot; draftSequence &+= 1 }
@@ -856,13 +930,15 @@ struct TutorCardReview: View {
         draftDelay = nil
         let ticket = draftTicket
         draftTicket = nil
+        clearedInk = nil
         input.redact()
         offerLeavingWithSavedDraft = false
         pendingDeparture = nil
         keyboardComposing = false
         inkPending = false
         attempt = ""
-        scratch.drawing = PKDrawing()
+        scratch.answer = PKDrawing()
+        scratchViewport.fit(scratch)
         confirmedDraft = nil
         lastEnqueued = nil
         revealed = false
@@ -960,6 +1036,24 @@ struct TutorCardReview: View {
     }
 }
 
+/// Retain one native drawing only while its original review session is open.
+/// A later stroke or a different card must never be replaced by a stale button.
+struct QuestionReviewInkClear {
+    private let drawing: PKDrawing
+    private let owner: QuestionReviewTicket
+
+    init?(drawing: PKDrawing, ticket: QuestionReviewTicket) {
+        guard !drawing.strokes.isEmpty, ticket.access.isAllowed else { return nil }
+        self.drawing = drawing
+        owner = ticket
+    }
+
+    func restore(over current: PKDrawing, ticket: QuestionReviewTicket) -> PKDrawing? {
+        guard ticket == owner, owner.access.isAllowed, current.strokes.isEmpty else { return nil }
+        return drawing
+    }
+}
+
 @MainActor
 final class QuestionReviewInput {
     fileprivate weak var textView: UITextView?
@@ -984,7 +1078,6 @@ final class QuestionReviewInput {
     func inkChanged(strokeCount: Int) {
         if ink == .waitingForFinalChange && strokeCount >= expectedStrokeCount { ink = .idle }
     }
-    func clearInk() { if !usingInk { ink = .idle } }
 
     fileprivate func finishText(fallback: String) -> String? {
         guard let textView else { return fallback }
@@ -1098,22 +1191,139 @@ private struct QuestionReviewAnswer: UIViewRepresentable {
     }
 }
 
+// Form may not have attached or sized the answer row when the draft arrives.
+// Keep the original bytes available to a text-only edit or early departure.
+// Transfer ownership after the form cell finishes its first in-window layout.
+@MainActor
+final class QuestionAnswerCanvas: PKCanvasView {
+    private var opening: (bytes: Data, ink: PKDrawing)?
+    private var scheduled = false
+    private(set) var installingDraft = false
+
+    func openDraft(_ bytes: Data?) throws {
+        guard let bytes else { answer = PKDrawing(); return }
+        opening = (bytes, try PKDrawing(data: bytes))
+        setNeedsLayout()
+    }
+
+    var draftInk: Data? {
+        if let opening { return opening.bytes }
+        return drawing.strokes.isEmpty ? nil : drawing.dataRepresentation()
+    }
+
+    var answer: PKDrawing {
+        get { opening?.ink ?? drawing }
+        set {
+            // A clear, undo or workspace redaction supersedes any queued opening.
+            opening = nil
+            drawing = newValue
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if opening != nil { setNeedsLayout() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard opening != nil, !scheduled, window != nil, !bounds.isEmpty else { return }
+        scheduled = true
+        // Don't change PencilKit's drawing from inside its own layout pass.
+        // Re-read opening so a lock, clear or edit supersedes queued work.
+        DispatchQueue.main.async { [weak self] in self?.installIfVisible() }
+    }
+
+    private func installIfVisible() {
+        scheduled = false
+        guard let opening, window != nil, !bounds.isEmpty else { return }
+        installingDraft = true
+        answer = opening.ink
+        accessibilityValue = String(drawing.strokes.count)
+        installingDraft = false
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        opening == nil && super.point(inside: point, with: event)
+    }
+}
+
+// Review drafts store unscaled PencilKit coordinates. Fit the scrollable
+// area on resize and drawing replacement, never transform the saved strokes.
+@MainActor
+struct QuestionScratchViewport {
+    private var size = CGSize.zero
+    private(set) var canMoveLeft = false
+    private(set) var canMoveRight = false
+
+    mutating func fit(_ canvas: QuestionAnswerCanvas, to proposed: CGSize? = nil) {
+        if let proposed, proposed.width > 0, proposed.height > 0 { size = proposed }
+        guard size.width > 0 else { return }
+        let ink = canvas.answer.bounds
+        let end = ink.isNull || !ink.maxX.isFinite ? 0 : ceil(ink.maxX)
+        let width = end > size.width ? end + 8 : size.width
+        var x = min(max(0, canvas.contentOffset.x), width - size.width)
+        // A lone answer on the far right should not reopen on a blank pad.
+        if end > 0, (ink.minX >= x + size.width || end <= x) {
+            x = min(max(0, floor(ink.minX) - 8), width - size.width)
+        }
+        canvas.isScrollEnabled = width > size.width
+        if canvas.isScrollEnabled { canvas.panGestureRecognizer.minimumNumberOfTouches = 2 }
+        canvas.contentSize = CGSize(width: width, height: size.height)
+        canvas.contentOffset = CGPoint(x: x, y: 0)
+        didPan(canvas)
+    }
+
+    mutating func didPan(_ canvas: PKCanvasView) {
+        canMoveLeft = canvas.contentOffset.x > 0
+        canMoveRight = canvas.contentOffset.x + size.width < canvas.contentSize.width
+    }
+
+    mutating func move(_ canvas: PKCanvasView, right: Bool) {
+        // Overlap the two views so an equation can be followed across the edge.
+        let step = size.width * 0.8
+        let limit = max(0, canvas.contentSize.width - size.width)
+        let x = min(limit, max(0, canvas.contentOffset.x + (right ? step : -step)))
+        canvas.contentOffset = CGPoint(x: x, y: 0)
+        didPan(canvas)
+    }
+}
+
 private struct QuestionScratch: UIViewRepresentable {
     let view: PKCanvasView
     let input: QuestionReviewInput
     @Binding var pending: Bool
     let didFinishEdit: @MainActor () -> Void
+    let didPan: @MainActor () -> Void
 
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         let input: QuestionReviewInput
         var pending: Binding<Bool>
         var didFinishEdit: @MainActor () -> Void
+        var didPan: @MainActor () -> Void
 
-        init(_ input: QuestionReviewInput, pending: Binding<Bool>, edit: @escaping @MainActor () -> Void) {
+        init(_ input: QuestionReviewInput, pending: Binding<Bool>, edit: @escaping @MainActor () -> Void,
+             didPan: @escaping @MainActor () -> Void) {
             self.input = input
             self.pending = pending
             didFinishEdit = edit
+            self.didPan = didPan
         }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate { didPan() }
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { didPan() }
+
+        #if DEBUG && targetEnvironment(simulator)
+        private var renders = 0
+        func canvasViewDidFinishRendering(_ canvasView: PKCanvasView) {
+            guard ProcessInfo.processInfo.environment["MW_UI_ANSWER_B"] != nil else { return }
+            renders += 1
+            canvasView.accessibilityLabel = "SyntheticAnswer renders=\(renders) strokes=\(canvasView.drawing.strokes.count) mounted=\(canvasView.window != nil) bounds=\(canvasView.bounds) content=\(canvasView.contentSize)"
+        }
+        #endif
 
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
             input.beganInk(strokeCount: canvasView.drawing.strokes.count)
@@ -1123,6 +1333,9 @@ private struct QuestionScratch: UIViewRepresentable {
 
         @objc func drawingGestureChanged(_ gesture: UIGestureRecognizer) {
             if gesture.state == .cancelled || gesture.state == .failed {
+                // A two-finger pan can fail a new gesture before it began.
+                // It must not release the preceding stroke's pending save.
+                guard !input.canFinishInk, gesture.state != .failed || input.usingInk else { return }
                 input.cancelledInk()
                 pending.wrappedValue = false
                 didFinishEdit()
@@ -1130,6 +1343,7 @@ private struct QuestionScratch: UIViewRepresentable {
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            guard (canvasView as? QuestionAnswerCanvas)?.installingDraft != true else { return }
             let count = canvasView.drawing.strokes.count
             canvasView.accessibilityValue = String(count)
             // Touch-up is not the final PencilKit drawing update.
@@ -1141,12 +1355,16 @@ private struct QuestionScratch: UIViewRepresentable {
         }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(input, pending: $pending, edit: didFinishEdit) }
+    func makeCoordinator() -> Coordinator { Coordinator(input, pending: $pending, edit: didFinishEdit, didPan: didPan) }
 
     func makeUIView(context: Context) -> PKCanvasView {
+        // Let the form supply the paper, as in the journal and page editor.
+        view.backgroundColor = .clear
+        view.isOpaque = false
         view.drawingPolicy = .anyInput
         view.tool = PKInkingTool(.pen, color: .black, width: 3)
-        view.isScrollEnabled = false
+        view.bounces = false
+        view.contentInsetAdjustmentBehavior = .never
         view.delegate = context.coordinator
         view.drawingGestureRecognizer.addTarget(context.coordinator, action: #selector(Coordinator.drawingGestureChanged(_:)))
         view.isAccessibilityElement = true
@@ -1158,6 +1376,7 @@ private struct QuestionScratch: UIViewRepresentable {
 
     func updateUIView(_ view: PKCanvasView, context: Context) {
         context.coordinator.didFinishEdit = didFinishEdit
+        context.coordinator.didPan = didPan
         context.coordinator.pending = $pending
         view.accessibilityValue = String(view.drawing.strokes.count)
     }
@@ -1187,7 +1406,7 @@ struct QuestionDeleteButton: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text(verbatim: card.prompt.tutorLimit(100) + "\n" +
-                 String(localized: "题目和复习记录将被移除，白板上的笔迹会保留。"))
+                 String(localized: "题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。"))
         }
     }
 }

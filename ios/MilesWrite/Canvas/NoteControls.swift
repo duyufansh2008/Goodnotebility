@@ -37,7 +37,7 @@ extension WritingDesk {
             .font(.caption.monospacedDigit()).foregroundStyle(.primary)
             .deskGlass(radius: 20)
             .offset(x: layout.pageStepper.minX, y: layout.pageStepper.minY)
-            if board.showPageTools {
+            if !board.pageFooterShowsStatus && !board.typingOnCanvas {
                 let width = min(736, max(1, work.width - 62))
                 ViewThatFits(in: .horizontal) {
                     pageTools.fixedSize(horizontal: true, vertical: false)
@@ -124,6 +124,201 @@ private struct PagePosition: View {
     }
 }
 
+/// Capture the notebook and page order when editing begins. Retaining the
+/// existing array is cheap; compare identifiers only on explicit submission.
+struct NotePageJump {
+    enum Result: Equatable {
+        case page(Int)
+        case invalidNumber
+        case stale
+    }
+
+    private let url: URL
+    private let book: UUID?
+    private let sheets: [NotePages.Sheet]
+
+    init(store: BoardStore, pages: NotePages) {
+        url = store.url
+        book = store.bookID
+        sheets = pages.sheets
+    }
+
+    func resolve(_ input: String, store: BoardStore, pages: NotePages?) -> Result {
+        guard store.url == url, store.bookID == book, let pages, !sheets.isEmpty,
+              sheets.elementsEqual(pages.sheets, by: { $0.id == $1.id }) else { return .stale }
+        var number = 0
+        // Accept decimal digits from different keyboards, but never strip
+        // signs, fractions or separators to manufacture a different page.
+        for scalar in input.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars {
+            guard scalar.properties.numericType == .decimal,
+                  let digit = Character(scalar).wholeNumberValue else { return .invalidNumber }
+            number = number * 10 + digit
+            guard number <= pages.count else { return .invalidNumber }
+        }
+        // count includes the unmaterialized writing surface below the limit.
+        return number > 0 ? .page(number - 1) : .invalidNumber
+    }
+}
+
+/// Keep Return scoped to the first responder. The system keyboard uses the
+/// delegate. Physical Return and keypad Enter arrive as key presses.
+private struct PageNumberField: UIViewRepresentable {
+    @Binding var text: String
+    let refocus: Bool
+    let begin: () -> Void
+    let submit: () -> Void
+
+    final class Field: UITextField, UITextFieldDelegate {
+        var entry: PageNumberField?
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            // Leave composition, multi-key chords and modified shortcuts to UIKit.
+            guard isFirstResponder, hasText, markedTextRange == nil,
+                  presses.count == 1, let key = presses.first?.key,
+                  key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter,
+                  key.modifierFlags.intersection([.command, .control, .alternate, .shift]).isEmpty else {
+                super.pressesBegan(presses, with: event)
+                return
+            }
+            entry?.submit()
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            if isFirstResponder, markedTextRange == nil, hasText { entry?.submit() }
+            return false
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) { entry?.begin() }
+        @objc func changed() { entry?.text = text ?? "" }
+    }
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.delegate = field
+        field.keyboardType = UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad
+        field.returnKeyType = .go
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.adjustsFontForContentSizeCategory = true
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.addTarget(field, action: #selector(Field.changed), for: .editingChanged)
+        field.accessibilityIdentifier = "note-jump-number"
+        return field
+    }
+
+    func updateUIView(_ field: Field, context: Context) {
+        let focus = field.entry.map { $0.refocus != refocus } ?? false
+        field.entry = self
+        let label = String(localized: "页码", table: "Documents", locale: context.environment.locale)
+        field.placeholder = label
+        field.accessibilityLabel = label
+        field.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize,
+                                                weight: .regular)
+        if field.text != text, field.markedTextRange == nil { field.text = text }
+        if focus && !field.isFirstResponder { field.becomeFirstResponder() }
+    }
+}
+
+/// Isolate input updates from the thumbnail list, even for a 10,000-page book.
+private struct PageNumberEntry: View {
+    let board: CanvasController
+    let pages: NotePages
+    let beginEditing: () -> Void
+    let complete: (Bool) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 30
+    @State private var refocus = false
+    @State private var source: NotePageJump?
+    @State private var text = ""
+    @State private var error: String?
+
+    var body: some View {
+        let stacked = typeSize.isAccessibilitySize || sizeClass == .compact
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 16))
+        VStack(alignment: .leading, spacing: 6) {
+            layout {
+                Text("第 \(board.currentPage + 1) 页，共 \(pages.count) 页")
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    numberField
+                        .frame(maxWidth: stacked ? .infinity : 155)
+                    Button(action: submit) {
+                        Text("前往", tableName: "Canvas").font(.body.weight(.semibold))
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .disabled(text.isEmpty)
+                    .accessibilityIdentifier("note-jump-go")
+                }
+            }
+            if let error {
+                Text(verbatim: error).font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("note-jump-error")
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 8)
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private var numberField: some View {
+        HStack(spacing: 0) {
+            PageNumberField(text: Binding(get: { text }, set: update), refocus: refocus, begin: {
+                beginEditing()
+                if text.isEmpty { source = NotePageJump(store: board.store, pages: pages) }
+            }, submit: submit)
+            // A UIKit field otherwise accepts the entire inset proposal,
+            // pushing the list of thumbnails below the sheet.
+            .frame(height: max(44, lineHeight))
+            .padding(.leading, 12)
+            if !text.isEmpty {
+                Button {
+                    update("")
+                    refocus.toggle()
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text("清除页码", tableName: "Canvas"))
+                .accessibilityIdentifier("note-jump-clear")
+            }
+        }
+        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func update(_ value: String) {
+        if value.isEmpty { source = nil }
+        else if source == nil { source = NotePageJump(store: board.store, pages: pages) }
+        text = value
+        error = nil
+    }
+
+    private func submit() {
+        guard let source, !text.isEmpty else { return }
+        let message: String
+        switch source.resolve(text, store: board.store, pages: board.pages) {
+        case .page(let index):
+            error = nil
+            let accepted = board.ready && !board.isFocused && board.showPage(index, explicit: true)
+            // The field and its button share a destination. Consume a
+            // successful jump once, but still allow a refused action to retry.
+            if accepted { self.source = nil }
+            complete(accepted)
+            return
+        case .invalidNumber:
+            message = String(localized: "请输入 1 到 \(pages.count) 之间的页码。", table: "Canvas")
+        case .stale:
+            message = String(localized: "页面已变化，请清空后重新输入页码。", table: "Canvas")
+        }
+        error = message
+        if voiceOver { UIAccessibility.post(notification: .announcement, argument: message) }
+    }
+}
+
 struct NotePageList: View {
     private enum Destination: Hashable {
         case sheet(UUID)
@@ -165,6 +360,7 @@ struct NotePageList: View {
                         }
                     }
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .onAppear {
                     guard !positioned, let pages = board.pages else { return }
                     positioned = true
@@ -179,6 +375,12 @@ struct NotePageList: View {
                         if voiceOver { initialFocus = .reserve }
                         proxy.scrollTo(Destination.reserve, anchor: .center)
                     }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let pages = board.pages {
+                    PageNumberEntry(board: board, pages: pages, beginEditing: { initialFocus = nil }, complete: complete)
+                        .id(ObjectIdentifier(board))
                 }
             }
             .safeAreaInset(edge: .bottom) {

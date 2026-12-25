@@ -153,10 +153,19 @@ extension BoardSearchIndex {
             (choices + variants).filter { !BoardSearchIndex.fold($0).isEmpty }
         }
     }
-    func readLine(_ original: PKDrawing, language: String, index: Bool, review: Bool) async throws -> Reading {
+    func readLine(_ original: PKDrawing, language: String, automatic pass: HandwritingPass?, review: Bool) async throws -> Reading {
         guard !original.strokes.isEmpty else { return Reading() }
-        try SearchModel.checkPower()
+        try checkHandwriting(pass)
         try await LocalWorkScheduler.shared.checkpoint(.recognition)
+        try checkHandwriting(pass)
+        let index = pass != nil
+        #if DEBUG && targetEnvironment(simulator)
+        if let lineReaderForTesting {
+            let reading = lineReaderForTesting(index)
+            try checkHandwriting(pass)
+            return reading
+        }
+        #endif
         let timing = BoardSignposts.begin("Handwriting inference")
         defer { BoardSignposts.end("Handwriting inference", timing) }
         let drawing = InkOptions.normalized(original)
@@ -170,31 +179,34 @@ extension BoardSearchIndex {
             legacy = false
             let reader = InkOptions.reader(language)
             await reader.updateDrawing(drawing)
-            try SearchModel.checkPower()
+            try checkHandwriting(pass)
             add(await reader.recognizedText())
             if index {
-                try SearchModel.checkPower()
+                try checkHandwriting(pass)
                 let variants = await reader.indexableContent
                 if let variants { result.variants.append(variants) }
             }
         }
         let mode = InkOptions.mode
         let missing = result.choices.isEmpty || (result.choices.first?.count ?? 0) * 22 < original.strokes.count
-        try SearchModel.checkPower()
+        try checkHandwriting(pass)
         if mode == "google" {
             let tag = InkOptions.googleTag(language)
             if let candidates = try? await DigitalInkReader.read(drawing, tag: tag) {
                 candidates.forEach { add($0) }
             }
         }
-        if index { try requireInkEngine() }
+        if index {
+            try checkHandwriting(pass)
+            try requireInkEngine()
+        }
         if ["small", "medium"].contains(mode), review || missing || legacy,
            let engine, engine.model.rawValue == mode, let image = InkOptions.bitmap(drawing) {
             // A cold indexed pass cannot commit a system-only fallback under a
             // Paddle fingerprint if its installed files have disappeared.
             let ticket = workspaceEpoch
             let value = try await LocalInferenceGate.recognition(index ? .background : .interactive) {
-                try SearchModel.checkPower()
+                try self.checkHandwriting(pass)
                 guard self.workspaceEpoch == ticket, self.engine === engine, InkOptions.mode == mode else {
                     throw CancellationError()
                 }
@@ -208,12 +220,12 @@ extension BoardSearchIndex {
         }
         if (result.choices.isEmpty && (legacy || mode == "pencil" || mode == "google")) ||
             (mode == "vision" && (review || missing)) {
-            try SearchModel.checkPower()
-            let words = try await recognizeInk(drawing, language: language, interactive: !index)
+            try checkHandwriting(pass)
+            let words = try await recognizeInk(drawing, language: language, automatic: pass)
             add(words.map(\.text).joined(separator: " "))
             result.variants.append(contentsOf: words.flatMap(\.alternatives))
         }
-        try SearchModel.checkPower()
+        try checkHandwriting(pass)
         return result
     }
 
@@ -229,7 +241,7 @@ extension BoardSearchIndex {
         var rows = [[String]]()
         for line in try await lines(selected, key: nil) {
             let drawing = PKDrawing(strokes: line.strokes)
-            var result = try await readLine(drawing, language: language, index: false, review: review)
+            var result = try await readLine(drawing, language: language, automatic: nil, review: review)
             result.choices = hints.rank(result.choices)
             if let corrected = hints.lines[InkCorrections.key(book, line.strokes)] { result.choices.insert(corrected, at: 0) }
             rows.append(result.choices)

@@ -24,6 +24,7 @@ struct HomeCopy {
     let cloud: String
     let guest: String
     let introMenu: String
+    let shelfAll: String
     let shelfUncategorized: String
     let shelfCategorySystem: String
     let shelfCategoryCustom: String
@@ -37,24 +38,24 @@ struct HomeCopy {
         paperNote: "沿着曲线写下你的批注",
         featureTitle: "从第一笔到下一步",
         cards: [
-            ("手写与绘图", "铅笔与荧光笔随手切换。长按笔尾整理形状，双指缩放查看细节。"),
+            ("手写与绘图", "铅笔与荧光笔随手切换。停笔后若出现整形提示，点「停笔整形」整理形状；双指缩放查看细节。"),
             ("在资料上批注", "打开 PDF、照片、Word 与 PowerPoint，直接在页面上圈画和记笔记。"),
             ("边写边问", "把画板上的公式或图交给助教，再把解答带回画板。")
         ],
-        openWorkspace: "打开个人画板",
+        openWorkspace: "前往书架",
         useTitle: "Google 登录和 Drive 同步",
         googleUse: "公开介绍和试写无需登录。Google 登录使用账号标识建立会话，并用已验证的电子邮件判断能否编辑共享更新日志。你可以授予 Drive 应用数据权限。本机画板只有在你选择上传或开启自动备份后才会写入 Drive。",
         tutorTitle: "画布助教的用途",
         tutorUse: "助教提供学习讲解、文字、表格和结构化教学图。它不生成、修改或分发照片、肖像或未经当事人同意的私密图像。Google API 仅用于登录和可选同步，不用于这些活动。",
-        cta: "打开你的画板",
+        cta: "开始记笔记",
         google: "使用 Google 账户登录",
         privacy: "隐私权政策",
         terms: "服务条款",
-        boards: "我的画板",
+        boards: "书架",
         create: "新建画板",
         blank: "空白画板",
         local: "本机画板 · 可选登录", cloud: "账号画板 · 云端设置", guest: "游客画板 · 返回账号", introMenu: "产品介绍与试写",
-        shelfUncategorized: "未分类", shelfCategorySystem: "系统", shelfCategoryCustom: "自建"
+        shelfAll: "全部", shelfUncategorized: "未分类", shelfCategorySystem: "系统", shelfCategoryCustom: "自建"
     )
 
     static let traditional = HomeCopy(
@@ -66,24 +67,24 @@ struct HomeCopy {
         paperNote: "沿著曲線寫下你的批註",
         featureTitle: "從第一筆到下一步",
         cards: [
-            ("手寫與繪圖", "隨手切換鉛筆與螢光筆。長按筆尾整理形狀，雙指縮放查看細節。"),
+            ("手寫與繪圖", "隨手切換鉛筆與螢光筆。停筆後若出現整形提示，點「停筆整形」整理形狀；雙指縮放查看細節。"),
             ("在資料上批註", "開啟 PDF、照片、Word 與 PowerPoint，直接在頁面上圈畫和寫筆記。"),
             ("邊寫邊問", "把畫板上的公式或圖交給助教，再把解答帶回畫板。")
         ],
-        openWorkspace: "開啟個人畫板",
+        openWorkspace: "前往書架",
         useTitle: "Google 登入及 Drive 同步",
         googleUse: "公開介紹和試寫無需登入。Google 登入會使用帳號識別碼建立工作階段，並用已驗證的電子郵件判斷能否編輯共享更新日誌。你可以授予 Drive 應用程式資料權限。只有在你選擇上傳或開啟自動備份後，才會將本機畫板寫入 Drive。",
         tutorTitle: "畫布助教的用途",
         tutorUse: "助教提供學習講解、文字、試算表和結構化教學圖。它不產生、修改或散布照片、人像或未經當事人同意的私密影像。Google API 僅用於登入和選用同步，不用於這些活動。",
-        cta: "打開你的畫板",
+        cta: "開始記筆記",
         google: "使用 Google 帳戶登入",
         privacy: "隱私權政策",
         terms: "服務條款",
-        boards: "我的畫板",
+        boards: "書架",
         create: "新增畫板",
         blank: "空白畫板",
         local: "本機畫板 · 可選登入", cloud: "帳號畫板 · 雲端設定", guest: "訪客畫板 · 返回帳號", introMenu: "產品介紹與試寫",
-        shelfUncategorized: "未分類", shelfCategorySystem: "系統", shelfCategoryCustom: "自訂"
+        shelfAll: "全部", shelfUncategorized: "未分類", shelfCategorySystem: "系統", shelfCategoryCustom: "自訂"
     )
 
     static let english = HomeCopy(
@@ -95,24 +96,24 @@ struct HomeCopy {
         paperNote: "Try adding a note to the curve",
         featureTitle: "From the first stroke",
         cards: [
-            ("Write and draw", "Switch between pencil and highlighter. Hold to tidy a shape and pinch to zoom in."),
+            ("Write and draw", "Switch between pencil and highlighter. When a shape hint appears after you lift the pen, tap Snap to Shape to tidy it, and pinch to zoom in."),
             ("Mark up documents", "Open a PDF, photo, Word or PowerPoint file and write directly on the page."),
             ("Ask as you write", "Show the tutor a diagram or equation on your canvas, then bring its answer back onto the board.")
         ],
-        openWorkspace: "Open personal boards",
+        openWorkspace: "Go to Library",
         useTitle: "Google sign-in and Drive sync",
         googleUse: "Try the canvas without signing in. Google sign-in uses your account ID for the session and your verified email to check permission to edit the shared journal. Granting Drive app data access lets you choose which boards to upload or back up automatically.",
         tutorTitle: "What the canvas tutor does",
         tutorUse: "The tutor explains learning material and creates text, spreadsheets and structured educational diagrams. It does not create, edit or distribute photos, portraits or non-consensual intimate imagery (NCII). Google APIs are used only for sign-in and optional sync, never for these activities.",
-        cta: "Open your board",
+        cta: "Start taking notes",
         google: "Sign in with Google",
         privacy: "Privacy Policy",
         terms: "Terms of Service",
-        boards: "My boards",
+        boards: "Library",
         create: "New board",
         blank: "Blank board",
         local: "On this device · Sign in", cloud: "Account boards · Drive", guest: "Guest boards · Return to account", introMenu: "Introduction and practice",
-        shelfUncategorized: "Uncategorized", shelfCategorySystem: "System", shelfCategoryCustom: "Custom"
+        shelfAll: "All", shelfUncategorized: "Uncategorized", shelfCategorySystem: "System", shelfCategoryCustom: "Custom"
     )
 
     static var active: HomeCopy {

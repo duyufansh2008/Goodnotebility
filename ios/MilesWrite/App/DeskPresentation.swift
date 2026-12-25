@@ -39,6 +39,8 @@ extension WritingDesk {
     private var deskWithSheets: some View {
         let cover = questionUI.cover
         return deskWithOverlays
+            // The keyboard belongs to the page sheet. Keep the covered desk at its full height.
+            .ignoresSafeArea(.keyboard, edges: panel == .pages ? .bottom : [])
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .task(id: imports.pages?.selection.id) {
                 guard let nonce = imports.pages?.selection.id, let deadline = imports.pages?.expiresAt else { return }
@@ -153,6 +155,9 @@ extension WritingDesk {
                         guard reading, ownsReader(ticket) else { throw ReaderMarkupCommitError.stale }
                         try board.commitReaderMarkup(from: page, ink: ink)
                     })
+                    #if DEBUG && targetEnvironment(simulator)
+                    .modifier(ReaderWindowFixture(id: book.id))
+                    #endif
                 } else {
                     Color(uiColor: .systemBackground).ignoresSafeArea()
                 }
@@ -222,3 +227,21 @@ extension WritingDesk {
             } message: { Text(board.issue ?? "") }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+private struct ReaderWindowFixture: ViewModifier {
+    let id: UUID
+    func body(content: Content) -> some View {
+        let launch = ProcessInfo.processInfo.environment
+        if launch["MW_UI_SPREAD_B"] == id.uuidString,
+           let profile = launch["MW_UI_SPREAD_WINDOW"], ["small", "large-type"].contains(profile) {
+            content.environment(\.horizontalSizeClass, .compact)
+                .dynamicTypeSize(profile == "small" ? .large : .accessibility2)
+                .frame(width: profile == "small" ? 320 : 375, height: 568)
+                .clipped()
+        } else {
+            content
+        }
+    }
+}
+#endif

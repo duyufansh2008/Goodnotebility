@@ -7,11 +7,13 @@ struct DeskCanvas: UIViewControllerRepresentable {
     @AppStorage("pencilSqueeze") private var squeezeChoice = PencilChoice.system
     let fingerDrawing: Bool
     let hover, lowPower, meter, shapes, gesture, summon: Bool
+    var coveredByReader = false
     func makeUIViewController(context: Context) -> CanvasController { controller }
     static func dismantleUIViewController(_ controller: CanvasController, coordinator: ()) {
         controller.cancelOpeningWindow()
     }
     func updateUIViewController(_ c: CanvasController, context: Context) {
+        if c.canvas.isHidden != coveredByReader { c.setReaderCover(coveredByReader) }
         c.tapChoice = tapChoice
         c.squeezeChoice = squeezeChoice
         c.setFingerDrawing(fingerDrawing)
@@ -24,10 +26,22 @@ struct DeskCanvas: UIViewControllerRepresentable {
     }
 }
 
+extension CanvasController {
+    func setReaderCover(_ covered: Bool) {
+        // SwiftUI owns the controller's root view. The native scroll view is
+        // ours and exposes a separate PencilKit accessibility hierarchy.
+        viewIfLoaded?.accessibilityElementsHidden = covered
+        canvas.isAccessibilityElement = !covered
+        canvas.accessibilityElementsHidden = covered
+        canvas.isHidden = covered
+    }
+}
+
 extension WritingDesk {
     var desk: some View {
         DeskCanvas(controller: board, fingerDrawing: fingerDrawing,
-               hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon)
+                   hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon,
+                   coveredByReader: reading)
         .ignoresSafeArea()
         .allowsHitTesting(graphLaunch == nil)
         .overlay {

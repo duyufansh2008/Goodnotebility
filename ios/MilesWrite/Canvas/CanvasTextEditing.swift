@@ -51,20 +51,37 @@ private struct CanvasTextPromotion {
 /// system establishes its first keyboard layout. Only one unclaimed
 /// handoff is recoverable; deliberate exits do not use this permit.
 struct CanvasTextFocusStartup {
-    private var deadline: ContinuousClock.Instant?
+    private enum Phase {
+        case idle, requesting, eligible(until: ContinuousClock.Instant), handingOff
+    }
+    private var phase = Phase.idle
 
-    mutating func begin(at now: ContinuousClock.Instant = ContinuousClock.now) {
-        // Hardware input can start without a keyboard-frame notification.
-        // Bound the startup permit, not the speed of the normal first focus.
-        deadline = now.advanced(by: .seconds(1))
+    mutating func request() { phase = .requesting }
+
+    // UIKit can end editing inside becomeFirstResponder(). A consumed loss or
+    // an already settled keyboard must not be armed again when it returns.
+    mutating func returned(at now: ContinuousClock.Instant = ContinuousClock.now) -> Bool {
+        switch phase {
+        case .handingOff: return false
+        case .requesting: phase = .eligible(until: now.advanced(by: .seconds(1)))
+        default: break
+        }
+        return true
     }
 
-    mutating func settle() { deadline = nil }
+    mutating func settle() { phase = .idle }
 
     mutating func consumeEarlyLoss(empty: Bool, at now: ContinuousClock.Instant = ContinuousClock.now)
         -> ContinuousClock.Instant? {
-        defer { settle() }
-        guard empty, let deadline, now < deadline else { return nil }
+        let previous = phase
+        settle()
+        guard empty else { return nil }
+        switch previous {
+        case .requesting: break
+        case .eligible(let deadline) where now < deadline: break
+        default: return nil
+        }
+        phase = .handingOff
         // Eligibility is measured when UIKit reports the loss. A cold keyboard
         // can keep the main queue busy past that deadline before the next turn.
         // Only this already-consumed handoff gets a separate bounded lifetime.
@@ -110,6 +127,17 @@ extension UIResponder {
 }
 
 extension CanvasController {
+    #if DEBUG && targetEnvironment(simulator)
+    // An opt-in UI test may read the sequence after a failed first tap.
+    // No text, notebook identifiers or touch coordinates are recorded.
+    func traceTextFocus(_ event: StaticString) {
+        guard ProcessInfo.processInfo.environment["MW_UI_TEXT_FOCUS"] == "1" else { return }
+        let previous = canvas.accessibilityLabel ?? ""
+        guard previous.count < 320 else { return }
+        canvas.accessibilityLabel = previous + " " + String(describing: event)
+    }
+    #endif
+
     // Toolbar actions capture only an ID. Calling after finalizing retains
     // uncheckpointed typing and returns nil if the user erased the whole item.
     func canvasBlockForAction(_ id: String) -> BoardBlock? {
@@ -195,6 +223,9 @@ extension CanvasController {
         }
         input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
         beginTextSession(s, editor: input)
+        #if DEBUG && targetEnvironment(simulator)
+        traceTextFocus("mount")
+        #endif
 
         s.undoHost.frame = view.bounds
         s.undoHost.bounds = view.bounds
@@ -230,6 +261,9 @@ extension CanvasController {
     }
 
     private func canvasTextFocusEnded(_ s: CanvasTextSession) {
+        #if DEBUG && targetEnvironment(simulator)
+        traceTextFocus("didEnd")
+        #endif
         // UIKit's delegate also reports an aborted initial keyboard attachment
         // as ordinary editing end. Keep just that empty draft through one
         // handoff, and never take focus from another control.
@@ -238,14 +272,25 @@ extension CanvasController {
             finishCanvasText()
             return
         }
+        #if DEBUG && targetEnvironment(simulator)
+        traceTextFocus("handoff")
+        #endif
         DispatchQueue.main.async { [weak self, weak s, weak window] in
             guard let self, let s, self.inlineText === s else { return }
-            guard let window, ContinuousClock.now < deadline, self.instrument == .text,
-                  self.isCanvasTextWindow(window, session: s), !self.hasCompetingCanvasTextResponder(s.editor),
-                  s.editor.isFirstResponder || s.editor.becomeFirstResponder() else {
+            @MainActor func abandon(_ reason: StaticString) {
+                // A native responder request can end this session and start
+                // another one on the same stack. Never dismiss its replacement.
+                guard self.inlineText === s else { return }
+                #if DEBUG && targetEnvironment(simulator)
+                self.traceTextFocus(reason)
+                #endif
                 self.finishCanvasText()
-                return
             }
+            guard ContinuousClock.now < deadline else { return abandon("expired") }
+            guard let window, self.instrument == .text, self.isCanvasTextWindow(window, session: s)
+            else { return abandon("inactive") }
+            guard !self.hasCompetingCanvasTextResponder(s.editor) else { return abandon("occupied") }
+            guard s.editor.isFirstResponder || s.editor.becomeFirstResponder() else { return abandon("retry-denied") }
             guard self.inlineText === s else { return }
             if UIAccessibility.isVoiceOverRunning {
                 UIAccessibility.post(notification: .layoutChanged, argument: s.editor)
@@ -271,9 +316,16 @@ extension CanvasController {
 
     private func activateCanvasText(_ s: CanvasTextSession, caretAt point: CGPoint?) {
         let input = s.editor
-        guard input.becomeFirstResponder() else { finishCanvasText(cancel: true); return }
-        guard inlineText === s else { return }
-        if s.startupWindow != nil { s.focusStartup.begin() }
+        if s.startupWindow != nil { s.focusStartup.request() }
+        #if DEBUG && targetEnvironment(simulator)
+        traceTextFocus("request")
+        #endif
+        let activated = input.becomeFirstResponder()
+        #if DEBUG && targetEnvironment(simulator)
+        traceTextFocus(activated ? "accepted" : "denied")
+        #endif
+        guard inlineText === s, s.focusStartup.returned() else { return }
+        guard activated else { finishCanvasText(cancel: true); return }
         if let point {
             let boardPoint = CGPoint(x: point.x * canvas.zoomScale - worldOffset.x, y: point.y * canvas.zoomScale - worldOffset.y)
             if let caret = input.closestPosition(to: input.convert(boardPoint, from: view)) {
@@ -407,6 +459,9 @@ extension CanvasController {
 
     func finishCanvasText(cancel: Bool = false) {
         guard let s = inlineText else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        traceTextFocus(cancel ? "cancel" : "finish")
+        #endif
         if !cancel {
             if s.editor.markedTextRange != nil { s.editor.unmarkText() }
             updateCanvasText(s)

@@ -1446,23 +1446,6 @@
         }
       }
     },
-    "点「保存可编辑备份」并保存到「文件」，或在更多操作选择备份文件夹。以后点「从备份恢复为副本」，原笔记不会被覆盖。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap Save Editable Backup and save it to Files, or choose a backup folder under More Actions. To keep editing later, restore the backup as a copy; your original stays unchanged."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點「儲存可編輯備份」並儲存到「檔案」，或在更多操作選擇備份資料夾。之後點「從備份還原為副本」，原筆記不會被覆寫。"
-          }
-        }
-      }
-    },
     "用套索圈住手写题目，点「收进题目本」。可以留在原页继续写，或点「查看」打开刚收录的题。": {
       "extractionState": "manual",
       "localizations": {
@@ -1476,23 +1459,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "用套索圈住手寫題目，點「收進題目本」。可以留在原頁繼續寫，或點「查看」開啟剛收錄的題目。"
-          }
-        }
-      }
-    },
-    "在笔记的文件面板选「导入本机文件」。多页 PDF 可按页写进笔记，也可保留整份讲义，方便从阅读器分享原件。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose Import Local File in the notebook’s file menu. Insert a multipage PDF by page to write on it, or keep the complete handout to share the original from the reader."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在筆記的檔案選單選「匯入本機檔案」。多頁 PDF 可按頁插入再書寫，也可保留整份講義，方便從閱讀器分享原件。"
           }
         }
       }
@@ -1650,6 +1616,159 @@
         }
       }
     },
+    "学习工具": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study tools"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "學習工具"
+          }
+        }
+      }
+    },
+    "笔记与数据": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notebooks & data"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記與資料"
+          }
+        }
+      }
+    },
+    "应用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "應用程式"
+          }
+        }
+      }
+    },
+    "设置分类": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings Categories"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定分類"
+          }
+        }
+      }
+    },
+    "账户与备份": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account & Backups"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳戶與備份"
+          }
+        }
+      }
+    },
+    "画板与助教": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Boards & Tutor"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫板與助教"
+          }
+        }
+      }
+    },
+    "关于与帮助": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About & Help"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關於與說明"
+          }
+        }
+      }
+    },
+    "在下方「这台设备」查看本机历史版本。要保存独立副本，请在笔记的文件面板点「保存可编辑备份」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find local versions under This Device below. To keep a separate copy, choose Save Editable Backup in the notebook’s Files panel."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在下方「這部裝置」查看本機歷史版本。若要儲存獨立副本，請在筆記的檔案面板點「儲存可編輯備份」。"
+          }
+        }
+      }
+    },
+    "点账户旁的「…」查看本机历史版本。要保存独立副本，请在笔记的文件面板点「保存可编辑备份」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap … next to your account to see local versions. To keep a separate copy, choose Save Editable Backup in the notebook’s Files panel."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點帳戶旁的「…」查看本機歷史版本。若要儲存獨立副本，請在筆記的檔案面板點「儲存可編輯備份」。"
+          }
+        }
+      }
+    },
     "识别与搜索": {
       "extractionState": "manual",
       "localizations": {
@@ -1697,6 +1816,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "關於"
+          }
+        }
+      }
+    },
+    "开发者选项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Developer options"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開發者選項"
           }
         }
       }
@@ -3095,19 +3231,53 @@
         }
       }
     },
-    "双击和挤压按系统偏好执行，具体功能取决于 Apple Pencil 和 iPad 型号。": {
+    "Apple Pencil": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Double-tap and squeeze follow your system settings. Available actions depend on your Apple Pencil and iPad models."
+            "value": "Apple Pencil"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "點兩下和擠壓會依系統偏好設定執行，具體功能取決於 Apple Pencil 和 iPad 機型。"
+            "value": "Apple Pencil"
+          }
+        }
+      }
+    },
+    "选择「跟随系统」时使用系统设置。可用手势取决于 Apple Pencil 和 iPad 型号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose “System” to use your system settings. Available gestures depend on your Apple Pencil and iPad models."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇「跟隨系統」時使用系統設定。可用的手勢取決於 Apple Pencil 和 iPad 機型。"
+          }
+        }
+      }
+    },
+    "省电模式已暂停笔尖悬停。关闭省电模式后，悬停会恢复原来的设置。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low Power Mode pauses Apple Pencil hover. Turn it off to restore your previous hover setting."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "省電模式已暫停筆尖懸停。關閉省電模式後，懸停會回復原來的設定。"
           }
         }
       }
@@ -6053,23 +6223,6 @@
         }
       }
     },
-    "打开画板的文件面板，点「导入本机文件」，选一份 PDF。把重点直接画在讲义旁，不用另抄一遍。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "From the board’s file panel, tap Import Local File and choose a PDF. Mark the important parts right on the handout without copying them out."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打開畫板的檔案面板，點「匯入本機檔案」，選一份 PDF。直接在講義旁畫重點，不用再抄一遍。"
-          }
-        }
-      }
-    },
     "用套索圈住手写的题目，打开「缩放与旋转」菜单，选「加入题目本」并保存。下次从首页的「题目本」就能找到它。": {
       "extractionState": "manual",
       "localizations": {
@@ -6100,23 +6253,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "點首頁的放大鏡，輸入筆記裡打過的一個詞。點搜尋結果，就能回到那個位置。"
-          }
-        }
-      }
-    },
-    "在文件面板点「导出整个画布」，把 .mwpk 文件存到「文件」。以后点「导入本机文件」，就能把它作为新画板打开，继续编辑。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In the file panel, choose Export Entire Board and save the .mwpk file to Files. Later, use Import Local File to open it as a new board and keep editing."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在檔案面板點「匯出整個畫布」，把 .mwpk 檔案存到「檔案」。之後點「匯入本機檔案」，就能以新畫板開啟，繼續編輯。"
           }
         }
       }
@@ -6325,19 +6461,19 @@
         }
       }
     },
-    "去我的画板": {
+    "前往书架": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Go to my boards"
+            "value": "Go to Library"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "前往我的畫板"
+            "value": "前往書架"
           }
         }
       }
@@ -6372,6 +6508,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "列表讀取時間"
+          }
+        }
+      }
+    },
+    "在笔记的文件面板点「导入文件（可拖入 PDF 或图片）」，选一份 PDF。多页 PDF 可按页写进笔记，也可在导入选项里选「保留整份作一份讲义」，方便从阅读器分享原件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the notebook’s file panel, tap Import a File (or Drop a PDF or Image) and choose a PDF. Insert a multipage PDF by page to write on it, or choose Keep as One Complete Handout in the import options to share the original from a reader."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在筆記的檔案面板點「匯入檔案（可拖入 PDF 或圖片）」，選一份 PDF。多頁 PDF 可按頁寫進筆記，也可在匯入選項裡選「保留整份作為一份講義」，方便從閱讀器分享原件。"
+          }
+        }
+      }
+    },
+    "在「文件」点「保存可编辑备份」。打开「备份与恢复」，可以选「备份到文件夹（含 iCloud Drive）」或「从备份恢复为副本」。恢复时会保留原笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Files, tap Save Editable Backup. Open Backup and Restore to choose Back up to a folder (including iCloud Drive) or Restore a backup as a copy. Restoring keeps your original note."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在「檔案」點「儲存可編輯備份」。打開「備份與還原」，可以選「備份到資料夾（含 iCloud Drive）」或「從備份還原為副本」。還原時會保留原筆記。"
           }
         }
       }
