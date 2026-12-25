@@ -546,7 +546,7 @@ extension Documents {
                 if let lastNib, lastNib.key == nib {
                     diameter = lastNib.diameter
                 } else {
-                    diameter = nib.diameter(ink: stroke.ink)
+                    diameter = autoreleasepool { nib.diameter(ink: stroke.ink) }
                     lastNib = (nib, diameter)
                 }
             } else {
@@ -590,8 +590,8 @@ extension Documents {
         return wrote
     }
 
-    // PDF /Ink needs the visible diameter. PencilKit's sample size also
-    // includes brush-specific padding, even for a constant, round pen.
+    // A point's size is a brush input. Neither it nor the padded render bounds
+    // reliably gives PDF /Ink the visible diameter of a round pen.
     private struct PDFNib: Equatable {
         let monoline: Bool
         let size, force, altitude, azimuth: CGFloat
@@ -599,8 +599,9 @@ extension Documents {
         init?(_ stroke: PKStroke, transform t: CGAffineTransform) {
             // Restrict measurement to the brush sizes covered by the export
             // comparison. Some old synthetic points at size 2 render no ink.
+            // usesInkAppearance already checked point opacity before this.
             guard let first = stroke.path.first, first.size.width == first.size.height,
-                  first.size.width > 2, first.size.width <= 16, first.opacity == 1,
+                  first.size.width > 2, first.size.width <= 16,
                   stroke.ink.color.cgColor.alpha == 1,
                   abs(hypot(t.a, t.b) - hypot(t.c, t.d)) < 0.0001, abs(t.a * t.c + t.b * t.d) < 0.0001,
                   stroke.path.allSatisfy({ $0.size == first.size && $0.opacity == first.opacity &&
@@ -614,20 +615,33 @@ extension Documents {
         }
 
         func diameter(ink: PKInk) -> CGFloat {
-            // A horizontal probe has zero centreline height. Taking the
-            // difference cancels the fixed render margin without rasterizing.
-            let points = (0...4).map { i in
-                PKStrokePoint(location: CGPoint(x: i * 10, y: 0), timeOffset: Double(i) / 60,
+            // Sample a one-point strip through the middle of a straight probe.
+            // Only the probe is rendered here. The original remains a vector
+            // annotation and its page transform is applied exactly once.
+            let radius = ceil(size * 2)
+            let points = (0...8).map { i in
+                PKStrokePoint(location: CGPoint(x: CGFloat(i) * radius, y: radius), timeOffset: Double(i) / 60,
                               size: CGSize(width: size, height: size), opacity: 1, force: force,
                               azimuth: azimuth, altitude: altitude)
             }
             let path = PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: 0))
-            func height(_ scale: CGFloat) -> CGFloat {
-                PKStroke(ink: ink, path: path, transform: CGAffineTransform(scaleX: scale, y: scale),
-                         mask: nil, randomSeed: 42).renderBounds.height
-            }
-            let width = (height(8) - height(4)) / 4
-            return width.isFinite && width > 0 ? width : size
+            let probe = PKDrawing(strokes: [PKStroke(ink: ink, path: path, mask: nil, randomSeed: 42)])
+            let strip = CGRect(x: 4 * radius, y: 0, width: 1, height: 2 * radius)
+            let scale: CGFloat = 4
+            let height = Int(strip.height * scale)
+            guard let image = probe.image(from: strip, scale: scale).cgImage, image.height == height,
+                  let context = CGContext(data: nil, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                              CGBitmapInfo.byteOrder32Big.rawValue),
+                  let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return size }
+            context.setBlendMode(.copy)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: CGFloat(height)))
+            // Integrate alpha, including anti-aliased edges. Never use an
+            // empty or clipped sample to hide or expand a legacy stroke.
+            guard bytes[3] == 0, bytes[height * 4 - 1] == 0 else { return size }
+            let coverage = (0..<height).reduce(0) { $0 + Int(bytes[$1 * 4 + 3]) }
+            return coverage > 0 ? CGFloat(coverage) / (255 * scale) : size
         }
     }
 

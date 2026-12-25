@@ -23,7 +23,7 @@ extension DocsTests {
             (0.5, false, 1), (1, false, 1), (2, false, 1), (0.5, true, 0.4)
         ]
         for ink in [PKInk(.pen, color: .blue), PKInk(.monoline, color: .blue)] {
-            for width: CGFloat in [2, 3, 4, 8, 16] {
+            for width: CGFloat in [2, 3, 4, 5.5, 8, 16] {
                 for (scale, rotated, force) in cases {
                     let points = (0...18).map { index in
                         PKStrokePoint(location: CGPoint(x: CGFloat(index - 9) * 5, y: 0),
@@ -74,6 +74,23 @@ extension DocsTests {
                         XCTAssertEqual(border, width * scale, accuracy: 0.5, detail)
                         XCTAssertEqual(CGFloat(actual), width * scale * format.scale, accuracy: 1, detail)
                         continue
+                    }
+                    if abs(border - CGFloat(expected) / format.scale) > 0.5 || abs(actual - expected) > 4 {
+                        // The export reads the archived page, not the original test points.
+                        // Preserve the actual round-trip inputs for a failed synthetic row.
+                        var staged = file, remaining = drawing
+                        try Documents.collectPageInk(&staged, drawing: &remaining)
+                        let bytes = try XCTUnwrap(staged.pageInk?[0])
+                        let decoded = try XCTUnwrap(PKDrawing(data: bytes).strokes.first)
+                        let first = try XCTUnwrap(decoded.path.first)
+                        let uniform = decoded.path.allSatisfy {
+                            $0.size == first.size && $0.opacity == first.opacity && $0.force == first.force &&
+                            $0.altitude == first.altitude && $0.azimuth == first.azimuth
+                        }
+                        print("native-pdf-input-v1 size=\(first.size) opacity=\(first.opacity)" +
+                              " alpha=\(decoded.ink.color.cgColor.alpha) uniform=\(uniform)" +
+                              " force=\(first.force) altitude=\(first.altitude) azimuth=\(first.azimuth)" +
+                              " transform=\(decoded.transform) bounds=\(decoded.renderBounds)")
                     }
                     XCTAssertGreaterThan(expected, 0, detail)
                     XCTAssertEqual(border, CGFloat(expected) / format.scale, accuracy: 0.5, detail)
