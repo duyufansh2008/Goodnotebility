@@ -279,6 +279,27 @@ class Integration(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", auto)
         self.assertNotIn("queue: max", auto)
 
+    def test_native_job_leaves_time_for_evidence_and_cleanup(self):
+        workflow = (Path(__file__).resolve().parents[2] / ci.WORKFLOW).read_text()
+        native, publish = workflow.split("\n  native:\n", 1)[1].split("\n  publish:\n", 1)
+        job, *steps = native.split("\n      - ")
+        tests, = [step for step in steps if "\n        id: tests\n" in step]
+        self.assertIn("\n    timeout-minutes: 110\n", job)
+        self.assertIn("\n        timeout-minutes: 100\n", tests)
+        self.assertIn("run: python3 -B tools/ci/auto_batch.py run", tests)
+        self.assertIn("!cancelled()", publish.split("\n  replay:", 1)[0])
+
+    def test_failed_native_job_cannot_publish_even_a_complete_result_as_success(self):
+        env = dict(GITHUB_REPOSITORY=ci.REPO, GITHUB_REF="refs/heads/main", GITHUB_SHA=BASE,
+                   GITHUB_RUN_ID="99", GITHUB_RUN_ATTEMPT="1", ORDER=json.dumps(dict(self.order, attempt=1)),
+                   JOB="failure", RESULT=json.dumps(self.result))
+        with patch.dict(os.environ, env), patch.object(ci.sys, "argv", ["integration.py", "publish"]), \
+                patch.object(q, "snapshot", return_value=self.pending), patch.object(ci, "summary"), \
+                patch.object(ci, "read", return_value=dict(object=dict(sha=BASE))), patch.object(q, "post") as post:
+            with self.assertRaisesRegex(ValueError, "batch failed"):
+                ci.main()
+        self.assertEqual([call.args[1] for call in post.call_args_list], ["failure", "failure"])
+
     def test_legacy_base_requires_matching_live_ref_and_rebuilt_tree(self):
         old = row(328, base="9"*40)
         self.assertFalse(q.ready(BASE, {328: old}))
