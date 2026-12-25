@@ -269,8 +269,14 @@ extension PencilTests {
         }
         let board = makeBoard(store.url)
         XCTAssertTrue(board.ready)
+        // Model an earlier edit without closing a group owned by the run loop.
+        let history = board.history
+        history.groupsByEvent = false
+        history.beginUndoGrouping()
         board.change(previous.id, to: below)
-        if board.history.groupingLevel == 1 { board.history.endUndoGrouping() }
+        history.endUndoGrouping()
+        history.groupsByEvent = true
+        XCTAssertEqual(history.groupingLevel, 0)
         board.enterFocus(old)
         XCTAssertTrue(board.isFocused)
         XCTAssertTrue(board.drawing.strokes.isEmpty)
@@ -285,6 +291,9 @@ extension PencilTests {
         // One Remove event exits focus and deletes the edited picture.
         board.change(old.id, to: nil)
         XCTAssertFalse(board.isFocused)
+        XCTAssertTrue(board.history === history)
+        XCTAssertTrue(history.groupsByEvent)
+        XCTAssertEqual(history.groupingLevel, 1, "The event still owns its pending close")
         XCTAssertEqual(board.blocks, [below, above])
         board.save()
         let removed = try store.load()
