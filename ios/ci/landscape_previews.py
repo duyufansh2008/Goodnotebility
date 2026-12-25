@@ -6,6 +6,8 @@ import sys
 
 CASES = {
     "writing": {
+        "WritingTests/testLandscapeOriginalMenuForSameTitleCourses":
+            ("SyntheticCourse", ["switch"]),
         "WritingTests/testLandscapeTableOriginalEditorAfterReopening":
             ("SyntheticTable", ["opened", "typing"]),
         "WritingTests/testLandscapeHandoutOriginalPreviewAndCancellation":
