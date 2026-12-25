@@ -16,7 +16,7 @@ on:
         description: dependencies 只准备依赖，其他选项执行专项测试
         type: choice
         required: true
-        options: [smoke, editor, shelf, home, settings, writing, ink, assistant, sync, documents, pair, dependencies, dependencies-1, dependencies-2]
+        options: [smoke, editor, shelf, home, settings, writing, ink, assistant, sync, documents, pair, performance, dependencies, dependencies-1, dependencies-2]
         default: smoke
 
 permissions:
@@ -106,7 +106,17 @@ jobs:
       - run: bash tools/ci/mac-cache.sh simulator
       - name: 在本次临时 iPad 上执行专项检查
         id: tests
+        env:
+          TEST_RUNNER_MILESWRITE_BENCHMARKS: ${{ inputs.suite == 'performance' && '1' || '0' }}
         run: ios/ci/test.sh focused
+      - name: 保留本次原生性能专项的脱敏样本
+        if: inputs.suite == 'performance' && steps.tests.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: iPad-performance-${{ github.run_attempt }}
+          path: ${{ steps.tests.outputs.dir }}/performance.json
+          if-no-files-found: error
+          retention-days: 7
       - name: 保留失败证据
         if: failure() && steps.tests.outputs.dir != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
