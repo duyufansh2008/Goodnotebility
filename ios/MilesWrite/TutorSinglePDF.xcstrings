@@ -306,6 +306,40 @@
           }
         }
       }
+    },
+    "预览写入这一页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview Writing on This Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預覽寫入這一頁"
+          }
+        }
+      }
+    },
+    "暂时无法打开写入预览。答案仍保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The writing preview couldn’t open. Your answer is still here."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法開啟寫入預覽。答案仍保留。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

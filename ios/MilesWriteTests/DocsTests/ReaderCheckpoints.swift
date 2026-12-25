@@ -226,3 +226,262 @@ extension DocsTests {
     }
 }
 #endif
+
+#if DEBUG
+extension DocsTests {
+    @MainActor
+    func testSelectedPDFInkChecksExactPageAndWriterBeforePublishingAndSurvivesUndoRedo() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "Notebook.mwpk")
+        let bookID = UUID()
+        var store = BoardStore(url: url, bookID: bookID)
+        let rect = CGRect(x: 0, y: 0, width: 260, height: 330)
+        func pdf(_ titles: [String]) -> Data {
+            UIGraphicsPDFRenderer(bounds: rect).pdfData { output in
+                for title in titles {
+                    output.beginPage()
+                    (title as NSString).draw(at: CGPoint(x: 15, y: 30), withAttributes: [.font: UIFont.systemFont(ofSize: 18)])
+                }
+            }
+        }
+        func mark(_ color: UIColor, x: CGFloat, y: CGFloat) -> PKStroke {
+            let points = (0..<4).map { (i: Int) in
+                PKStrokePoint(location: CGPoint(x: x + CGFloat(8 * i), y: y), timeOffset: Double(i) / 60,
+                              size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: 1)
+            }
+            return PKStroke(ink: PKInk(.pen, color: color),
+                            path: PKStrokePath(controlPoints: points, creationDate: Date(timeIntervalSince1970: Double(y))))
+        }
+        let original = pdf(["SOURCE ONE", "SOURCE TWO"])
+        let otherBytes = pdf(["DIFFERENT ONE", "DIFFERENT TWO"])
+        var a = BoardBlock(kind: .pdf, title: "Lesson.pdf", frame: rect.offsetBy(dx: 3900, dy: 3900),
+                           data: original, pdfSizes: [rect.size, rect.size])
+        a.mode = "single"
+        a.page = 1
+        a.pageInk = [1: PKDrawing(strokes: [mark(.blue, x: 45, y: 95)]).dataRepresentation()]
+        var b = BoardBlock(kind: .pdf, title: "Lesson.pdf", frame: rect.offsetBy(dx: 2200, dy: 2700),
+                           data: otherBytes, pdfSizes: [rect.size, rect.size])
+        b.mode = "single"
+        let transform = try XCTUnwrap(Documents.tutorPDFLayout(page: 1, in: a)).toWorld
+        let selectedDisplay = CGRect(x: 110, y: 183, width: 108, height: 72)
+        let selected = selectedDisplay.applying(transform)
+        // This synthetic original has a zero-origin, nonrotated PDF page.
+        // Its known display box maps Y-down points to PDFKit's Y-up space.
+        let selectedPDF = CGRect(x: selectedDisplay.minX, y: rect.height - selectedDisplay.maxY,
+                                 width: selectedDisplay.width, height: selectedDisplay.height)
+        let sourceBaseline = try Documents.document(Documents.annotatedPDF(a, drawing: PKDrawing()))
+        let baselineLeaf = try XCTUnwrap(sourceBaseline.page(at: 1))
+        XCTAssertEqual(baselineLeaf.annotations.count, 1)
+        let oldBounds = try XCTUnwrap(baselineLeaf.annotations.first).bounds
+        let addition = PKDrawing(strokes: [mark(.red, x: 138, y: 217)])
+        var initial = Board()
+        initial.center = CGPoint(x: 130, y: 160).applying(transform)
+        initial.blocks = [b, a]
+        try store.save(initial, sharePDF: false)
+        let initialReceipt = try store.journalFiles()
+        let initialFile = try Data(contentsOf: url)
+        let stop = ReaderCheckpointRejection()
+        store.beforeWrite = { point in try stop.check(point) }
+        let canvas = CanvasController(store: store)
+        canvas.view.frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        canvas.view.layoutIfNeeded()
+        if !canvas.ready { canvas.restore() }
+        XCTAssertTrue(canvas.ready)
+        let liveA = try XCTUnwrap(canvas.blocks.first { $0.id == a.id })
+        let initialBlocks = canvas.blocks
+        let initialDrawing = canvas.drawing
+        XCTAssertEqual(liveA.data, original)
+        XCTAssertEqual(liveA.page, 1)
+        XCTAssertEqual(canvas.drawing.strokes.count, 1) // Existing pageInk was restored by the real loader.
+        let startingRegion = canvas.visible
+        let startingRevision = canvas.savedContentRevision
+
+        func attempt(leaf: Int = 1, region: CGRect? = nil, previewSource: BoardBlock? = nil,
+                     ink: PKDrawing? = nil, owns: @escaping @MainActor () -> Bool) -> CanvasPDFAnnotationAttempt {
+            let site = CanvasPDFAnnotationAttempt.Site(
+                editor: ObjectIdentifier(canvas), notebook: bookID, checkpointURL: url.standardizedFileURL,
+                source: previewSource ?? canvas.blocks.first(where: { $0.id == a.id }) ?? liveA,
+                leaf: leaf, revision: canvas.contentRevision, viewport: canvas.visible,
+                zoom: canvas.canvas.zoomScale, beforeInk: canvas.drawing, selectedWorld: region ?? selected)
+            return .init(site: site, displayInk: ink ?? addition, ownsConfirmation: owns)
+        }
+
+        func assertFailure(_ input: CanvasPDFAnnotationAttempt, _ expected: CanvasController.SelectedPDFInkError,
+                           file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertThrowsError(try canvas.checkpointSelectedPDFInk(input), file: file, line: line) { error in
+                XCTAssertEqual(error as? CanvasController.SelectedPDFInkError, expected, file: file, line: line)
+            }
+        }
+
+        func cold() -> BoardStore { BoardStore(url: url, bookID: bookID) }
+
+        func verifyExport(_ persisted: Board, secondCount: Int, cursor: Int = 1, otherCursor: Int = 0) throws {
+            let source = try XCTUnwrap(persisted.blocks.first { $0.id == a.id })
+            let other = try XCTUnwrap(persisted.blocks.first { $0.id == b.id })
+            XCTAssertEqual(source.data, original)
+            XCTAssertEqual(source.page, cursor)
+            XCTAssertEqual(other.id, b.id)
+            XCTAssertEqual(other.data, otherBytes)
+            XCTAssertEqual(other.title, b.title)
+            XCTAssertEqual(other.page, otherCursor)
+            XCTAssertNil(other.pageInk)
+            let originalDocument = try Documents.document(original)
+            let result = try Documents.document(Documents.annotatedPDF(source, drawing: persisted.drawing,
+                                                 above: Documents.blocksAbove(a.id, in: persisted.blocks)))
+            let sameNameResult = try Documents.document(Documents.annotatedPDF(other, drawing: persisted.drawing,
+                                                         above: Documents.blocksAbove(b.id, in: persisted.blocks)))
+            XCTAssertEqual(result.pageCount, 2)
+            XCTAssertEqual(sameNameResult.pageCount, 2)
+            let first = try XCTUnwrap(result.page(at: 0)), second = try XCTUnwrap(result.page(at: 1))
+            XCTAssertTrue(first.string?.contains("SOURCE ONE") == true)
+            XCTAssertTrue(second.string?.contains("SOURCE TWO") == true)
+            let otherFirst = try XCTUnwrap(sameNameResult.page(at: 0))
+            let otherSecond = try XCTUnwrap(sameNameResult.page(at: 1))
+            XCTAssertTrue(otherFirst.string?.contains("DIFFERENT ONE") == true)
+            XCTAssertTrue(otherSecond.string?.contains("DIFFERENT TWO") == true)
+            XCTAssertTrue(first.annotations.isEmpty)
+            XCTAssertTrue(otherFirst.annotations.isEmpty && otherSecond.annotations.isEmpty)
+            XCTAssertEqual(second.annotations.count, secondCount)
+            XCTAssertTrue(second.annotations.allSatisfy { $0.type == "Ink" })
+            let originalLeaf = try XCTUnwrap(originalDocument.page(at: 1))
+            XCTAssertEqual(second.bounds(for: .cropBox), originalLeaf.bounds(for: .cropBox))
+            let outside = second.annotations.filter { !selectedPDF.intersects($0.bounds) }
+            XCTAssertEqual(outside.count, 1)
+            let old = try XCTUnwrap(outside.first).bounds
+            XCTAssertEqual(old.minX, oldBounds.minX, accuracy: 0.5)
+            XCTAssertEqual(old.minY, oldBounds.minY, accuracy: 0.5)
+            XCTAssertEqual(old.width, oldBounds.width, accuracy: 0.5)
+            XCTAssertEqual(old.height, oldBounds.height, accuracy: 0.5)
+            if secondCount == 2 {
+                let inside = second.annotations.filter { selectedPDF.contains($0.bounds) }
+                XCTAssertEqual(inside.count, 1, "All of the added Ink is inside the selected native PDF rectangle")
+            }
+        }
+
+        // Local component admissions only, not a stand-in for a Tutor issuer.
+        var ownerAllows = false
+        let retired = attempt { ownerAllows }
+        assertFailure(retired, .stale)
+        ownerAllows = true
+        assertFailure(retired, .stale)
+        var checks = 0
+        assertFailure(attempt { checks += 1; return checks == 1 }, .stale)
+        XCTAssertEqual(checks, 2, "The same local selection must still be authorized at the actual write")
+        var replacedPreview = liveA
+        replacedPreview.data = otherBytes
+        assertFailure(attempt(previewSource: replacedPreview) { ownerAllows }, .stale)
+        assertFailure(attempt(leaf: 0) { ownerAllows }, .unsupportedPlacement)
+        assertFailure(attempt(region: CGRect(x: 20, y: 20, width: 60, height: 60).applying(transform)) { ownerAllows },
+                      .unsupportedPlacement)
+        let unconfirmed = attempt { ownerAllows }
+        stop.arm() // Real pre-replacement fault; the product caller cannot assume all such errors are pre-replacement.
+        assertFailure(unconfirmed, .commitUnconfirmed)
+        assertFailure(unconfirmed, .stale)
+        XCTAssertEqual(try Data(contentsOf: url), initialFile)
+        XCTAssertEqual(try cold().journalFiles(), initialReceipt)
+        XCTAssertEqual(canvas.savedContentRevision, startingRevision)
+        XCTAssertEqual(canvas.blocks, initialBlocks)
+        XCTAssertEqual(canvas.drawing.strokes.count, initialDrawing.strokes.count)
+        XCTAssertTrue(BoardStore.hasPrefix(canvas.drawing.strokes, initialDrawing))
+        XCTAssertFalse(canvas.history.canUndo)
+        XCTAssertTrue(canvas.durableChanges.isEmpty)
+        try verifyExport(cold().load(), secondCount: 1)
+
+        // The test has verified current old bytes; use a new manual admission.
+        canvas.history.groupsByEvent = false
+        canvas.history.beginUndoGrouping()
+        let acknowledged: NotebookChangeSet.Commit
+        do { acknowledged = try canvas.checkpointSelectedPDFInk(attempt { ownerAllows }) }
+        catch { canvas.history.endUndoGrouping(); throw error }
+        canvas.history.endUndoGrouping()
+        XCTAssertEqual(acknowledged.after, try cold().journalFiles())
+        XCTAssertEqual(canvas.durableChanges.last?.commit.after, acknowledged.after)
+        XCTAssertEqual(canvas.visible, startingRegion)
+        XCTAssertTrue(canvas.history.canUndo)
+        XCTAssertEqual(canvas.drawing.strokes.count, 1) // No second copy of newly parked ink in the world drawing.
+        try verifyExport(cold().load(), secondCount: 2)
+
+        // The real continuous PDF viewport advances its reading cursor
+        // without creating a separate Undo. Both history directions must
+        // edit leaf 2 while the reader stays on leaf 1.
+        XCTAssertTrue(liveA.continuousPDF)
+        let firstTransform = try XCTUnwrap(Documents.tutorPDFLayout(page: 0, in: liveA)).toWorld
+        canvas.go(to: CGPoint(x: 130, y: 160).applying(firstTransform), animated: false)
+        canvas.trackPDFPage()
+        XCTAssertEqual(canvas.hit(canvas.boardCenter, reading: true)?.id, a.id)
+        XCTAssertEqual(canvas.blocks.first(where: { $0.id == a.id })?.page, 0)
+        let neighborViewport = canvas.visible
+        canvas.undo()
+        XCTAssertTrue(canvas.history.canRedo)
+        XCTAssertFalse(canvas.history.canUndo)
+        XCTAssertEqual(canvas.visible, neighborViewport)
+        XCTAssertEqual(canvas.blocks.first(where: { $0.id == a.id })?.page, 0)
+        canvas.save()
+        try verifyExport(cold().load(), secondCount: 1, cursor: 0)
+        canvas.redo()
+        XCTAssertTrue(canvas.history.canUndo)
+        XCTAssertFalse(canvas.history.canRedo)
+        XCTAssertEqual(canvas.visible, neighborViewport)
+        XCTAssertEqual(canvas.blocks.first(where: { $0.id == a.id })?.page, 0)
+        canvas.save()
+        try verifyExport(cold().load(), secondCount: 2, cursor: 0)
+        let reopened = CanvasController(store: cold())
+        reopened.view.frame = canvas.view.frame
+        reopened.view.layoutIfNeeded()
+        if !reopened.ready { reopened.restore() }
+        XCTAssertTrue(reopened.ready)
+        XCTAssertEqual(reopened.drawing.strokes.count, 2) // Real loader restores this page's two edits only once.
+        try verifyExport(reopened.scene, secondCount: 2, cursor: 0)
+
+        // A second, same-named continuous attachment has independent
+        // coordinates and cursor. Merely going to its second physical leaf
+        // must not steal the original annotation's native Undo or Redo.
+        let liveB = try XCTUnwrap(canvas.blocks.first(where: { $0.id == b.id }))
+        XCTAssertTrue(liveB.continuousPDF)
+        let bSecond = try XCTUnwrap(Documents.tutorPDFLayout(page: 1, in: liveB)).toWorld
+        canvas.go(to: CGPoint(x: 130, y: 160).applying(bSecond), animated: false)
+        canvas.trackPDFPage()
+        let currentHit = canvas.hit(canvas.boardCenter, reading: true)
+        XCTAssertEqual(currentHit?.id, b.id)
+        XCTAssertEqual(currentHit?.page, 1)
+        XCTAssertEqual(canvas.blocks.first(where: { $0.id == b.id })?.page, 1)
+        let secondPDFViewport = canvas.visible
+        canvas.undo()
+        XCTAssertTrue(canvas.history.canRedo)
+        XCTAssertFalse(canvas.history.canUndo)
+        XCTAssertEqual(canvas.visible, secondPDFViewport)
+        XCTAssertEqual(canvas.blocks.first(where: { $0.id == b.id })?.page, 1)
+        canvas.save()
+        try verifyExport(cold().load(), secondCount: 1, cursor: 0, otherCursor: 1)
+        canvas.redo()
+        XCTAssertTrue(canvas.history.canUndo)
+        XCTAssertFalse(canvas.history.canRedo)
+        XCTAssertEqual(canvas.visible, secondPDFViewport)
+        XCTAssertEqual(canvas.blocks.first(where: { $0.id == b.id })?.page, 1)
+        canvas.save()
+        try verifyExport(cold().load(), secondCount: 2, cursor: 0, otherCursor: 1)
+
+        canvas.go(to: initial.center, animated: false)
+        canvas.trackPDFPage()
+        XCTAssertEqual(canvas.blocks.first(where: { $0.id == a.id })?.page, 1)
+        canvas.save()
+        // Use a distinct eligible region so the attempted write reaches CAS,
+        // rather than being rejected earlier for colliding with the new Ink.
+        let anotherRegion = CGRect(x: 110, y: 245, width: 108, height: 64).applying(transform)
+        let anotherInk = PKDrawing(strokes: [mark(.red, x: 138, y: 273)])
+        let stale = attempt(region: anotherRegion, ink: anotherInk) { ownerAllows }
+        let competing = cold()
+        var different = try competing.load()
+        let index = try XCTUnwrap(different.blocks.firstIndex { $0.id == a.id })
+        different.blocks[index].title = "Written by the other editor"
+        try competing.save(different, sharePDF: false)
+        let racingBytes = try Data(contentsOf: url)
+        assertFailure(stale, .checkpointConflict)
+        assertFailure(stale, .stale)
+        XCTAssertEqual(try Data(contentsOf: url), racingBytes)
+        XCTAssertEqual(try cold().load().blocks.first(where: { $0.id == a.id })?.title, "Written by the other editor")
+    }
+}
+#endif
