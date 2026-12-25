@@ -197,7 +197,9 @@ struct DocumentReader: View {
     }
 
     private var showsSpreadActions: Bool {
-        block.kind == .pdf && visiblePages.count == 2 && widthClass == .regular && !typeSize.isAccessibilitySize
+        // Keep markup beside the page controls even when the final spread
+        // contains only one page. A one-page file has no navigation rail.
+        block.kind == .pdf && paired && count > 1 && widthClass == .regular && !typeSize.isAccessibilitySize
     }
 
     private var spreadActions: some View {
@@ -217,9 +219,12 @@ struct DocumentReader: View {
     }
 
     private var currentPageMarkup: some View {
-        Button { beginMarkup(at: block.page) } label: { railLabel("批注", "pencil.tip.crop.circle") }
-            .accessibilityValue(Text("第 \(block.page + 1) 页"))
-            .help(Text("批注第 \(block.page + 1) 页"))
+        Button { beginMarkup(at: block.page) } label: {
+            railLabel(showsSpreadActions ? "批注第 \(block.page + 1) 页" : "批注", "pencil.tip.crop.circle")
+        }
+        .accessibilityLabel(Text("批注"))
+        .accessibilityValue(Text("第 \(block.page + 1) 页"))
+        .help(Text("批注第 \(block.page + 1) 页"))
     }
 
     private func beginMarkup(at index: Int) {
@@ -247,7 +252,13 @@ struct DocumentReader: View {
                 HStack(spacing: 6) {
                     inlinePageControls
                     Divider().frame(height: 24)
-                    spreadActions
+                    if visiblePages.count == 2 {
+                        spreadActions
+                    } else {
+                        currentPageMarkup
+                            .labelStyle(.titleAndIcon)
+                            .font(.subheadline.weight(.medium)).monospacedDigit()
+                    }
                 }
                 .frame(minHeight: 54)
             }
