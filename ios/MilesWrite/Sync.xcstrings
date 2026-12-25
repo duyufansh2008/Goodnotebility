@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "同步常用偏好": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync common preferences"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同步常用偏好設定"
+          }
+        }
+      }
+    },
+    "Google Drive 会同步外观、Apple Pencil 操作、阅读字号等偏好，包括打开助教的手势和性能采样开关。权限、识别设置、长按发送截图开关、助教密钥和对话、采样记录不随偏好同步。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive syncs preferences such as appearance, Apple Pencil actions and reading font size, including the assistant gesture and performance sampling switches. Permissions, recognition settings, the hold-to-send screenshot switch, assistant keys and conversations, and sample data aren’t synced with preferences."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive 會同步外觀、Apple Pencil 操作、閱讀字級等偏好設定，包括開啟助教的手勢和效能取樣開關。權限、辨識設定、長按傳送截圖開關、助教金鑰和對話、取樣記錄不會隨偏好設定同步。"
+          }
+        }
+      }
+    },
     "不支持这个 Google Drive 备份格式。": {
       "extractionState": "manual",
       "localizations": {
@@ -457,18 +491,18 @@
         }
       }
     },
-    "使用系统浏览器登录 Google。登录后可分别开启画板和设置同步。": {
+    "使用系统浏览器登录 Google。登录后可分别同步画板和常用偏好。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign in to Google in your browser to enable board and settings sync separately."
+            "value": "Sign in to Google in your browser. You can sync boards and common preferences separately."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用系統瀏覽器登入 Google。登入後可分別開啟畫板和設定同步。"
+            "value": "使用系統瀏覽器登入 Google。登入後可分別同步畫板和常用偏好設定。"
           }
         }
       }

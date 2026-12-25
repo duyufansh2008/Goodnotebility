@@ -121,21 +121,35 @@ extension CloudTests {
         defer { defaults.removePersistentDomain(forName: id) }
         defaults.set("dark", forKey: "writeAppearance")
         defaults.set(true, forKey: "shapeAssist")
-        for key in ["Drive.consent.fake", "localOCR", "autoName", "holdToSendScreenshot"] {
-            defaults.set(true, forKey: key)
-        }
+        let localOnly = ["Drive.consent.fake", "localOCR", "imageOCR", "autoName", "holdToSendScreenshot",
+                         "tutorSearchWorkspace", "showPerformanceDiagnostics"]
+        for key in localOnly { defaults.set(true, forKey: key) }
+        defaults.set(true, forKey: "meter")
+        defaults.set(false, forKey: "summonAssistant")
+        defaults.set(Data("local sample".utf8), forKey: "performanceCheckpoint.v1")
         defaults.set(PencilPressure.soft.rawValue, forKey: "pencilPressure")
         let snapshot = DrivePreferences(defaults: defaults)
         let bytes = try JSONEncoder().encode(snapshot)
         let doc = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         XCTAssertEqual(Set(doc.keys), ["appearance", "version", "hover", "shapes", "lowPower", "prediction", "fingerDrawing", "writing"])
-        defaults.set(false, forKey: "localOCR")
+        let writing = try XCTUnwrap(doc["writing"] as? [String: Any])
+        XCTAssertEqual(Set(writing.keys), ["pencilTap", "pencilSqueeze", "pressure", "focusPrompt", "summonAssistant",
+                                           "metalInk", "performanceMeter", "readerFontSize", "journalLanguage"])
+        XCTAssertEqual(writing["performanceMeter"] as? Bool, true)
+        XCTAssertEqual(writing["summonAssistant"] as? Bool, false)
+        for key in localOnly { defaults.set(false, forKey: key) }
+        defaults.set(false, forKey: "meter")
+        defaults.set(true, forKey: "summonAssistant")
+        defaults.set(Data("different sample".utf8), forKey: "performanceCheckpoint.v1")
         defaults.set("system", forKey: "writeAppearance")
         defaults.set(PencilPressure.standard.rawValue, forKey: "pencilPressure")
         try snapshot.install(defaults: defaults)
         XCTAssertEqual(defaults.string(forKey: "pencilPressure"), PencilPressure.soft.rawValue)
         XCTAssertEqual(defaults.string(forKey: "writeAppearance"), "dark")
-        XCTAssertFalse(defaults.bool(forKey: "localOCR"))
+        for key in localOnly { XCTAssertFalse(defaults.bool(forKey: key), key) }
+        XCTAssertTrue(defaults.bool(forKey: "meter"))
+        XCTAssertFalse(defaults.bool(forKey: "summonAssistant"))
+        XCTAssertEqual(defaults.data(forKey: "performanceCheckpoint.v1"), Data("different sample".utf8))
         var malformed = snapshot
         malformed.appearance = "unsupported"
         XCTAssertThrowsError(try malformed.install(defaults: defaults))
