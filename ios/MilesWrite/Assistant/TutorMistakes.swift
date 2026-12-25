@@ -1199,7 +1199,6 @@ final class QuestionAnswerCanvas: PKCanvasView {
     private var opening: (bytes: Data, ink: PKDrawing)?
     private var scheduled = false
     private(set) var installingDraft = false
-    var didInstallDraft: (() -> Void)?
 
     func openDraft(_ bytes: Data?) throws {
         guard let bytes else { answer = PKDrawing(); return }
@@ -1240,28 +1239,8 @@ final class QuestionAnswerCanvas: PKCanvasView {
         guard let opening, window != nil, !bounds.isEmpty else { return }
         installingDraft = true
         answer = opening.ink
-        fitDrawing(to: bounds.size)
         accessibilityValue = String(drawing.strokes.count)
         installingDraft = false
-        didInstallDraft?()
-    }
-
-    // Match undo: install ink first, then expand PencilKit's scroll area.
-    // A pending drawing is available for a save, but has no visible tiles yet.
-    func fitDrawing(to size: CGSize) {
-        guard opening == nil, size.width > 0, size.height > 0 else { return }
-        let ink = drawing.bounds
-        let end = ink.isNull || !ink.maxX.isFinite ? 0 : ceil(ink.maxX)
-        let width = end > size.width ? end + 8 : size.width
-        var x = min(max(0, contentOffset.x), width - size.width)
-        // A lone answer on the far right should not reopen on a blank pad.
-        if end > 0, (ink.minX >= x + size.width || end <= x) {
-            x = min(max(0, floor(ink.minX) - 8), width - size.width)
-        }
-        isScrollEnabled = width > size.width
-        if isScrollEnabled { panGestureRecognizer.minimumNumberOfTouches = 2 }
-        contentSize = CGSize(width: width, height: size.height)
-        contentOffset = CGPoint(x: x, y: 0)
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -1280,12 +1259,22 @@ struct QuestionScratchViewport {
     mutating func fit(_ canvas: QuestionAnswerCanvas, to proposed: CGSize? = nil) {
         if let proposed, proposed.width > 0, proposed.height > 0 { size = proposed }
         guard size.width > 0 else { return }
-        canvas.fitDrawing(to: size)
+        let ink = canvas.answer.bounds
+        let end = ink.isNull || !ink.maxX.isFinite ? 0 : ceil(ink.maxX)
+        let width = end > size.width ? end + 8 : size.width
+        var x = min(max(0, canvas.contentOffset.x), width - size.width)
+        // A lone answer on the far right should not reopen on a blank pad.
+        if end > 0, (ink.minX >= x + size.width || end <= x) {
+            x = min(max(0, floor(ink.minX) - 8), width - size.width)
+        }
+        canvas.isScrollEnabled = width > size.width
+        if canvas.isScrollEnabled { canvas.panGestureRecognizer.minimumNumberOfTouches = 2 }
+        canvas.contentSize = CGSize(width: width, height: size.height)
+        canvas.contentOffset = CGPoint(x: x, y: 0)
         didPan(canvas)
     }
 
     mutating func didPan(_ canvas: PKCanvasView) {
-        if size.width == 0 { size = canvas.bounds.size }
         canMoveLeft = canvas.contentOffset.x > 0
         canMoveRight = canvas.contentOffset.x + size.width < canvas.contentSize.width
     }
@@ -1301,7 +1290,7 @@ struct QuestionScratchViewport {
 }
 
 private struct QuestionScratch: UIViewRepresentable {
-    let view: QuestionAnswerCanvas
+    let view: PKCanvasView
     let input: QuestionReviewInput
     @Binding var pending: Bool
     let didFinishEdit: @MainActor () -> Void
@@ -1368,7 +1357,6 @@ private struct QuestionScratch: UIViewRepresentable {
         view.bounces = false
         view.contentInsetAdjustmentBehavior = .never
         view.delegate = context.coordinator
-        view.didInstallDraft = { [weak coordinator = context.coordinator] in coordinator?.didPan() }
         view.drawingGestureRecognizer.addTarget(context.coordinator, action: #selector(Coordinator.drawingGestureChanged(_:)))
         view.isAccessibilityElement = true
         view.accessibilityLabel = String(localized: "手写解答")
