@@ -48,7 +48,7 @@ GitHub Actions 接收事件、调度、保存日志和必要产物。所有任�
 
 合入前自动调度 main 上的 `ios-auto-batch.yml` 只读查询。已选中或正在验证的批次优先。通过后按 `next_pr` 和实际通过组合逐项合并。每次合入都重读当前主线、提交、审阅和测试状态，通过 GitHub 合并接口指定头提交并压缩合并，随后核对父提交和整库树。下一次合入重新查询队列。
 
-调度服务只使用所有者已有的 GitHub CLI 登录来读取结果、调度检查和合并，保留 main 推送验证。服务从固定、已审核版本安装 `tools/ci/auto_merge.py` 与同目录的 `pr_scope.py`，不会从 PR 加载代码。自动合并服务由 `goodnotebility-auto-merge.timer` 管理。使用 `journalctl -u goodnotebility-auto-merge.service` 查看结果。合并后如果无法核实实际提交，服务保留状态目录内的 `STOP`，应复核父提交、树与队列后再解除暂停。
+调度服务只使用所有者已有的 GitHub CLI 登录来读取结果、调度检查和合并，保留 main 推送验证。服务从同一固定、已审核版本安装 `tools/ci/auto_merge.py`、`pr_scope.py` 和 `batch_rules.py`，不会从 PR 加载代码。更新或回滚应一起替换这三个文件。合入仓库不会自动更新服务。独立全量即使只改 Swift 或测试也要核对设备验证。独立选测若省略设备构建，协调器核对对应工作流、提交及计划步骤「确认独立选测无需重复设备构建」的成功记录。旧工作流没有该记录，更新服务前应先让在途仅模拟器选测完成合入，缺少记录时保留等待并按当前主线重新规划。已登记后改为紧急的普通成员仍核对实际通过的批次顺序。自动合并服务由 `goodnotebility-auto-merge.timer` 管理。使用 `journalctl -u goodnotebility-auto-merge.service` 查看结果。合并后如果无法核实实际提交，服务保留状态目录内的 `STOP`，应复核父提交、树与队列后再解除暂停。
 
 ### 有序集成队列
 
