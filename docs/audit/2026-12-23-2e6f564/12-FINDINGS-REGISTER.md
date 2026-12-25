@@ -10,7 +10,7 @@
 
 **本轮未发现已确认的 P0。** 最接近的是 DATA-01（录音草稿保留，不丢数据）和 FLOW-03（录音中断，已有草稿保护）。
 
-详细证据见 `evidence/` 下各线笔记。
+本表描述审计基线。#439 已将可证明基线的连续 PDF 页码变化纳入增量保存，详见[实施状态和实测值](14-IMPLEMENTATION-STATUS.md)。详细证据见 `evidence/` 下各线笔记。
 
 ## 数据、保存与恢复
 
@@ -21,16 +21,16 @@
 | DATA-03 | P3 | 源码确认 | 普通（非页工具栏）单页 PDF 导入仍用完成时的当前页 | `Documents/DeskImport.swift` | `evidence/data.md` |
 | DATA-04 | P3 | 理论风险 | 同步改名与正文安装非原子；回滚失败时标题与正文可能不一致 | `Sync/`，`Storage/Library.swift` | `evidence/data.md` |
 | DATA-05 | P2 | 待核实 | 共享 PDF 目录无回收代码，删除语义未核实 | `Storage/BoardArchive.swift:33-50` | `evidence/data.md` |
-| DATA-06 | P2 | 源码确认（有意设计） | 切本与锁屏的同步保存在主线程等待完整检查点（与 PERF-03 同源） | `Canvas/CanvasSaving.swift:352-388` | [02](02-PERFORMANCE-AND-ENERGY.md) |
+| DATA-06 | P2 | 源码确认（有意设计） | 切本/离开画板等需要成功否决权的路径仍使用同步 `save()`（`writer.sync`）等待完整检查点；`WritingDesk` 非活跃阶段调用 `saveForInactivity()`，请求后台任务后异步保存，令牌不可用时回退同步 `save()`（与 PERF-03 同源） | `Canvas/CanvasSaving.swift:312-366`，`App/WritingDesk.swift:148` | [02](02-PERFORMANCE-AND-ENERGY.md)，[05](05-DATA-INTEGRITY-AND-PRIVACY.md) |
 | DATA-07 | P3 | 源码确认 | 录音对象上限硬编码 10000，与 `blockLimit` 不一致，当前不可见 | `evidence/data.md` | `evidence/data.md` |
 
 ## 性能与能耗
 
 | 编号 | 严重度 | 证据状态 | 摘要 | 主要位置 | 详细 |
 |---|---|---|---|---|---|
-| PERF-01 | P1 | 源码确认；成本未测 | 完整检查点触发面过宽（橡皮笔画、纸张、工具与笔型切换、文字、翻页等），每次整本重编码并解码校验墨迹。复核新增工具与笔型切换（`Canvas/CanvasController.swift:190`）和橡皮笔画（`Canvas/CanvasInkInput.swift:388-390`）两个触发点 | `Canvas/CanvasSaving.swift:104-122` | [02](02-PERFORMANCE-AND-ENERGY.md) |
+| PERF-01 | P1 | 源码确认；成本未测 | 完整检查点触发面较宽：普通 pen/marker 在 `mayAppend`（使用中/结算中、笔数增加、非撤销/重做）时走增量；橡皮与其他笔型、撤销/重做、工具与笔型切换、纸张切换、文字编辑、页面操作、PDF `trackPDFPage`/页码变化和默认 `changed()` 走完整检查点。`changed(navigation: true)` 未传 `incremental`，仍清空基线并完整保存 | `Canvas/CanvasInkInput.swift:369-390`，`Canvas/CanvasSaving.swift:104-122` | [02](02-PERFORMANCE-AND-ENERGY.md) |
 | PERF-02 | P1 | 源码确认；字节与内存未测 | 默认 `shareLocalPDF=false`，PDF 原件（单个最大 128 MB）内联进每个完整检查点 | `Settings/SettingsScreen.swift:96`，`Storage/BoardStore.swift:229`，`Storage/BoardArchive.swift:160-170` | [02](02-PERFORMANCE-AND-ENERGY.md) |
-| PERF-03 | P2（由 P1 下调） | 源码确认（有意设计） | 切本与锁屏的同步保存阻塞调用线程；注释写明这是为数据安全保留的屏障 | `Canvas/CanvasSaving.swift:352-388` | [02](02-PERFORMANCE-AND-ENERGY.md) |
+| PERF-03 | P2（由 P1 下调） | 源码确认（有意设计） | 切本/离开画板等需要否决权的路径用同步 `save()` 阻塞调用线程；`WritingDesk` 非活跃阶段通过 `saveForInactivity()` 请求后台任务并异步保存，令牌不可用时回退同步 `save()`。同步屏障为数据安全保留 | `Canvas/CanvasSaving.swift:312-366` | [02](02-PERFORMANCE-AND-ENERGY.md) |
 | PERF-04 | P2 | 源码确认；成本未测 | `drawing` 访问器对非分页笔记总是复制整幅墨迹 | `evidence/perf.md` | `evidence/perf.md` |
 | PERF-05 | P2 | 源码确认；`PKDrawing ==` 成本未知 | 每次抬笔做整幅比较与整数组桥接 | `evidence/perf.md` | `evidence/perf.md` |
 | PERF-06 | P2（内联 PDF 时影响上升） | 源码确认 | 连续 PDF 滚动停止并跨页时，`trackPDFPage()` 调用默认参数的 `changed()`，即整本保存。**确认 #325** | `Canvas/CanvasViewport.swift:225-229`，`Canvas/CanvasDocuments.swift:6-12`，`Canvas/CanvasSaving.swift:104-116` | [02](02-PERFORMANCE-AND-ENERGY.md) |
@@ -59,8 +59,8 @@
 | UX-05 | P1 | 源码确认 | 同一概念多名称（笔记、画板、笔记本、白板、无限白板）；助教用本地化显示名做业务判断 | `Assistant/AssistantTools.swift:676-686` | [03](03-UI-UX-AUDIT.md)，[06](06-CODE-QUALITY.md) |
 | UX-06 | P3（由 P2 下调） | 源码确认 | 首页文案写「长按笔尾整理形状」，但实际机制是停笔后出现 hold 提示再确认。功能存在，描述错误 | `App/HomeCopy.swift:40`，`Ink/StrokeAssist.swift` | [03](03-UI-UX-AUDIT.md) |
 | UX-07 | P1 | 源码确认 | 教程指令与真实按钮名不一致：「导入本机文件」在界面中不存在，备份入口名称也已变化 | `Settings/SettingsTutorial.swift:67,70`，`Documents/FilePanel.swift:111,223` | [03](03-UI-UX-AUDIT.md) |
-| UX-08 | P1 | 源码确认（来自 UX 线，主审未独立复核） | 「添加文字」与文字工具是两套编辑器 | `Canvas/DeskActions.swift:95-104` | [03](03-UI-UX-AUDIT.md) |
-| UX-09 | P1 | 源码确认（来自 UX 线，主审未独立复核） | 题目本与错题本是两个界面，底层为同一个 `TutorMistakeStore` | `Assistant/TutorMistakes.swift`，`Assistant/QuestionBoard.swift` | [03](03-UI-UX-AUDIT.md) |
+| UX-08 | P1 | 源码确认（主审已复核） | 「添加文字」与文字工具是两套编辑器 | `Canvas/DeskActions.swift:95-104` | [03](03-UI-UX-AUDIT.md) |
+| UX-09 | P1 | 源码确认（主审已复核） | 题目本（12 个筛选，含题目网格、手写板、添加/编辑/搜索/知识点关联）与错题本（`wasWrong \|\| isCard`，全部/待复习，复习与助教加入流程）共享存储与账本，但筛选、复习行为与内容范围不同；保留两者能力，入口收敛须先满足全部语义 | `Assistant/QuestionBoard.swift:19-22`，`Assistant/TutorMistakes.swift:258-405` | [03](03-UI-UX-AUDIT.md) |
 | UX-10 | P2 | 源码确认 | 学生设置中暴露开发者诊断（如 FPS） | `Settings/SettingsScreen.swift` | [03](03-UI-UX-AUDIT.md) |
 | UX-11 | P2 | 源码确认 | 设置页信息架构混杂，8 页、约 25 个控件 | `Settings/SettingsScreen.swift:20` | [03](03-UI-UX-AUDIT.md) |
 | UX-12 | P2 | 源码确认 | 「选择」与「套索」两个选择工具并列 | `evidence/ux.md` | [03](03-UI-UX-AUDIT.md) |
@@ -75,8 +75,8 @@
 
 | 编号 | 严重度 | 证据状态 | 摘要 | 主要位置 | 详细 |
 |---|---|---|---|---|---|
-| FLOW-01 | P2（由 P1 下调） | 理论风险，需渲染验证 | 带 `/Rotate` 的 PDF 单附件批注导出，变换是否叠加页面旋转未证实；仓库无旋转页测试。`pageSize` 已处理旋转，问题只在渲染变换 | `Documents/DocsRender.swift:514-520`，`Documents/DocsImport.swift:411-413` | [04](04-STUDENT-USER-JOURNEYS.md) |
-| FLOW-02 | P2 | 需真机测文件大小与清晰度 | 整本 PDF 导出的笔迹为位图；单附件导出为矢量注释，两种行为不一致 | `Canvas/NotePages.swift:306-345` | [04](04-STUDENT-USER-JOURNEYS.md) |
+| FLOW-01 | P2（由 P1 下调） | 理论风险，需渲染验证 | 带 `/Rotate` 的 PDF 单附件批注导出，变换是否叠加页面旋转未证实；基线已有未旋转整本像素与单附件结构断言，#462 补旋转页测试。`pageSize` 已处理旋转，问题只在渲染变换 | `Documents/DocsRender.swift:514-520`，`Documents/DocsImport.swift:411-413` | [04](04-STUDENT-USER-JOURNEYS.md) |
+| FLOW-02 | P2 | 需真机测文件大小与清晰度 | 整本 PDF 导出的笔迹为位图；单附件按笔型和遮罩使用 Ink 或 Stamp，两种路径有别 | `Canvas/NotePages.swift:306-345` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-03 | P1（产品决策） | 源码确认 | 应用离开前台即暂停录音；主应用后台模式只有 `processing`，没有 `audio` | `App/WritingDesk.swift:145-150`，`Info.plist:7` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-04 | P2 | 源码确认 | 切换笔记时，上一段录音的写入失败提示随旧画板实例丢失（Issue #359 机制） | `evidence/flow.md` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-05 | P2 | 源码确认 | 首次书架的「知道了」同时撤掉使用教程入口（Issue #381 确认） | `Settings/SettingsTutorial.swift:118-145` | [04](04-STUDENT-USER-JOURNEYS.md) |
@@ -119,26 +119,26 @@
 | TEST-05 | P2 | 源码确认（轻度） | 存在仅为测试而存在的生产钩子 | `evidence/test.md` | [07](07-TESTING-AND-COVERAGE.md) |
 | TEST-06 | P2 | 源码确认 | 源码字符串匹配测试与行为测试混在一起，前者不能证明行为 | `evidence/test.md` | [07](07-TESTING-AND-COVERAGE.md) |
 | TEST-09 | P3 | 源码确认 | 3 个 XCTSkip 均为环境门禁；`SIMULATOR_UDID` 缺失时会跳过 | `evidence/test.md` | [07](07-TESTING-AND-COVERAGE.md) |
-| TEST-10 | P2（由 P1 下调） | 证据不足 | 最近三次 iOS 失败的日志无可用断言信息，无法区分产品失败与界面准备失败 | `evidence/test.md`，`evidence/ci.md` | [07](07-TESTING-AND-COVERAGE.md) |
+| TEST-10 | P2（由 P1 下调） | 按作业复核 | 可读取首个断言或编译错误，原流程缺少摘要，#444 已补充 | `evidence/test.md`，`evidence/ci.md` | [07](07-TESTING-AND-COVERAGE.md) |
 | TEST-11 | P2 | 源码确认 | 测试与改动的映射（`pr_tests.py`）依赖人工登记 | `ios/ci/pr_tests.py` | [07](07-TESTING-AND-COVERAGE.md) |
 
 ## CI、Mac Runner 与合并治理
 
 | 编号 | 严重度 | 证据状态 | 摘要 | 主要位置 | 详细 |
 |---|---|---|---|---|---|
-| CI-01 | P1 | 源码与测试断言确认；未复现漏测 | 修改原生测试驱动（如 `ios/ci/test.sh`、`parallel_gate.py`、`pr_tests.py`、`ios.yml`）被判为 `maintenance_only`，只跑 Python 单测，不跑 XCTest，且可被自动合并 | `tools/ci/pr_scope.py`，`tools/ci/test_pr_scope.py:118-136` | [08](08-CI-CD-AND-RUNNERS.md) |
-| CI-02 | P1 | 源码确认；未复现 | 批次「通过」只依据 xcresult 汇总；期望用例集合的核验放在失败只警告的回执步骤中 | `ios/ci/`，`tools/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
-| CI-03 | P1 | **实测**（口径：「Goodnotebility iOS / simulator」，n=158，2026-12-19 后，已用原脚本复现） | 模拟器排队 P50 5 秒、P90 86 分钟、P95 117 分钟；执行 P50 14.2 分钟。全部自托管模拟器作业的排队 P90 约 20 分钟（主审复算，n=426） | `evidence/ci.md` §2.2 | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-01 | P1 | 已修正，未复现实际漏测 | 驱动、维护工具、设备输入和非维护原生脚本有不同检查路径。保留维护路径，单跑八项冒烟无法覆盖自适应或选测逻辑。#440 加固设备输入，#470 补默认方案与真实目标检查 | `tools/ci/pr_scope.py`、`ios/ci/test_pr_tests.py` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-02 | — | **已撤回**（编号保留） | 批次判定已通过 `test.sh` 调用 `offline_gate.py`/`parallel_gate.py` 校验精确期望集合与计数；`pr_tests.py --verify` 校验变更套件/方法；`auto_batch.py` 运行 `test.sh full` 并检查 `full-test-evidence`。`record-batch` 警告只影响回执生成，主线无有效回执时独立重跑全量。未确认新缺口，不建议重新实现已有保护 | `ios/ci/test.sh`，`ios/ci/offline_gate.py`，`ios/ci/parallel_gate.py`，`ios/ci/pr_tests.py`，`tools/ci/auto_batch.py` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-03 | P1 | **实测**（口径：「Goodnotebility iOS / simulator」，n=158，2026-12-19 后，已用原脚本复现）；根因为待核对假设 | 主工作流模拟器排队 P50 5 秒、P90 86 分钟、P95 117 分钟；执行 P50 14.2 分钟。全部自托管模拟器作业合并口径排队 P90 约 20 分钟（n=426）。所有标签共享同一台 Apple Silicon Mac，`miles-ci` 约 13% 占用不能单独证明整机容量；排队数据不能单独证明根因，需 T4-8 准入日志核对 | `evidence/ci.md` §2.2，`docs/macos-runner.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-04 | P2（由 P1 下调） | 实测（58 份失败日志） | 失败日志中 31 份为功能断言，14 份为界面准备问题，其余待分类 | `evidence/ci.md` §失败分类 | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-05 | P1（历史迁移问题；残留登记需清理） | 实测（694 个作业复算） | 迁移前窗口（2026-12-13 至 12-19）的 694 个作业在名称为「GitHub Actions」的托管 runner 上执行（430 个 `ubuntu-24.04`，254 个带 `xcode-27` 标签，10 个 `ubuntu-latest`），与文档「所有任务在专用 Mac 上执行」不符。迁移后 `runs-on` 已改为自托管标签。`xcode-27` 是否为托管 macOS 镜像标签需核对。另有旧分支仍登记 13 个工作流（含带 `contents: write` 的发布工作流），其登记状态待核实 | `evidence/ci.md` §0 第 6 条 | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-06 | P1 | 设置与源码确认；残余风险 | 公开仓库上的自托管 Mac：fork 审批、`pull_request` 来源条件、零仓库 secret 均到位；残余风险是任何写权限者或旧分支 push 都能在 Mac 上执行代码 | `.github/workflows/` | [08](08-CI-CD-AND-RUNNERS.md) |
-| CI-07 | P1 | 设置与服务单元确认（已修正表述） | 合并闸门为：`main` 无传统分支保护，但有 ruleset 要求「简体中文说明检查」一项；**无人工审批要求**。服务器上的 systemd 定时器每 20 秒运行 `auto_merge.py`，以所有者的 `gh` 凭据目录执行 | GitHub ruleset；`/etc/systemd/system/goodnotebility-auto-merge.{timer,service}` | [08](08-CI-CD-AND-RUNNERS.md) |
-| CI-08 | P2 | 度量 | CI 控制面约 1.75 万行（YAML 约 2,213、Python 约 14,494、Shell 约 758），相当于原生 Swift 的 28%；`MILES_*` 变量在 CI 代码中出现约 40 次，选测至少四套实现 | `tools/ci/`，`ios/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-07 | P1 | 设置与服务配置摘要确认（已修正表述并脱敏） | 合并闸门为：`main` 有 ruleset 要求「简体中文说明检查」一项；**无人工审批要求**。仓库外的定时服务每 20 秒运行 `auto_merge.py`，使用所有者的凭据（权限偏大，覆盖写入与工作流操作） | GitHub ruleset；脱敏后的仓库外服务配置摘要 | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-08 | P2 | 度量 | CI 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；40 个不同的 `MILES_*` 词项含脚本局部变量。平台、批次、用例与合并核验各有职责，个别路径规则存在差异 | `tools/ci/`，`ios/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-09 | P2 | 实测 | 自动批量协调器本身不稳定 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-10 | P2 | 实测 | 失败与取消的作业占用大量 runner 时间（2026-12-19 后 iOS 运行：196 成功、40 取消、36 失败） | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
-| CI-11 | P2 | 实测（残留数量待核实） | 一次性与诊断工作流长期残留；仓库外旧分支登记的工作流数量待核实 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-11 | P2 | 登记已核对 | 28 项登记中 13 项不在主线，主线 15 项中尚无确证可删除配置 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-12 | P3 | 源码确认 | 规则在根 `AGENTS.md`、`docs/`、局部规则中重复，措辞已有差异 | `AGENTS.md`，`docs/macos-runner.md` | [09](09-REPOSITORY-AND-AGENTS.md) |
-| CI-13 | P2 | 待复核 | `main` 推送后的原生验证依赖回执复用，需复核是否会漏测 | `tools/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-13 | P2 | 原疑虑已排除 | 未命中回执仍完整回归。独立回执读取期间的重跑竞态见 #455 | `tools/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
 
 ## 服务端、仓库与代码质量
 
@@ -152,4 +152,4 @@
 | CODE-04 | P3 | 源码确认（grep 计数） | 偏好键重复声明：全仓库 88 处 `@AppStorage` 字面量声明、39 个键；`localOCR`、`lowPower` 各在 10 个文件中声明，同一键的变量名也不统一（如 `ink`、`recognition`）。当前默认值一致（均为 `false`），但有漂移风险 | `App/WritingDesk.swift:41-43`，`App/StudyAccess.swift:397`，`Settings/SettingsScreen.swift:94-99`，`Ink/InkRecognition.swift:13`，`Settings/PerformanceDiagnostics.swift:11` | [06](06-CODE-QUALITY.md)，[03](03-UI-UX-AUDIT.md) |
 | CODE-05 | P3 | 源码确认（风险低） | 实验代码随发布构建编译：`NotebookChunkLab` 的 actor 在发布构建中仍被编译，运行时由 `enabled = false` 关闭；`shadowEnabled` 仅在 DEBUG 中定义，调用处也在 DEBUG 块内，因此编译正确 | `Storage/NotebookChunkLab.swift:9-17`，`App/DeskLifecycle.swift:72-78` | [06](06-CODE-QUALITY.md) |
 | CODE-06 | P3 | 源码确认（疑似失效） | 失效词条：`FilePanel.xcstrings:361` 有「导入本机文件」词条，Swift 源码中无该键引用，该字样只出现在教程文本中（`Settings/SettingsTutorial.swift:67`）。删除前需再做一次全仓库引用检查 | `ios/MilesWrite/FilePanel.xcstrings:361`，`Settings/SettingsTutorial.swift:67` | [06](06-CODE-QUALITY.md) |
-| CODE-07 | P2 | 源码确认（与 UX 线共享证据） | 重复的产品入口的代码侧汇总：文字两套编辑器（UX-08）、题目本两个界面共用同一存储（UX-09）、备份入口分散于三处以上（UX-04）。底层数据并非重复，属界面层重复 | `Canvas/DeskActions.swift:95-104`，`Assistant/TutorMistakes.swift`，`Documents/FilePanel.swift` | [06](06-CODE-QUALITY.md)，[03](03-UI-UX-AUDIT.md) |
+| CODE-07 | P2 | 源码确认（主审已复核） | 重复入口的代码侧汇总：文字两套编辑器（UX-08）、页面缩略图双按钮（UX-02）、整本 PDF 分享双入口；题目本与错题本共享存储但筛选、复习行为与内容范围不同，不是单纯重复（UX-09）；备份入口分散于三处以上（UX-04）。底层数据并非重复，属界面层重复 | `Canvas/DeskActions.swift:95-104`，`Assistant/QuestionBoard.swift`，`Assistant/TutorMistakes.swift`，`Documents/FilePanel.swift` | [06](06-CODE-QUALITY.md)，[03](03-UI-UX-AUDIT.md) |

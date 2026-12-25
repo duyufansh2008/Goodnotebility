@@ -49,6 +49,11 @@ struct PageMarkup: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { saveMarkup() }.disabled(preview == nil || saving)
+                        #if DEBUG && targetEnvironment(simulator)
+                        .accessibilityValue(Text(verbatim: book.map {
+                            ProcessInfo.processInfo.environment["MW_UI_SPREAD_B"] == $0.id.uuidString && dirty ? "edited" : ""
+                        } ?? ""))
+                        #endif
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("撤销", systemImage: "arrow.uturn.backward") { canvas.undoManager?.undo() }

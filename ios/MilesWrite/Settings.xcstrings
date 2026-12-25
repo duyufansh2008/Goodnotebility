@@ -1667,6 +1667,23 @@
         }
       }
     },
+    "开发者选项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Developer options"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開發者選項"
+          }
+        }
+      }
+    },
     "手写识别": {
       "extractionState": "manual",
       "localizations": {

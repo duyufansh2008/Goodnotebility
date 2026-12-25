@@ -129,7 +129,8 @@ jobs:
     needs: select
     if: needs.select.outputs.batch != '' && vars.MILES_AUTO_BATCH == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.inspect)
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
-    timeout-minutes: 100
+    # Allow time outside the test step for setup, evidence uploads and runner cleanup.
+    timeout-minutes: 110
     outputs:
       result: ${{ steps.tests.outputs.result }}
     env:
@@ -156,6 +157,7 @@ jobs:
           MILES_OVERLAP: 'true'
       - name: 验证临时组合，按需定位失败
         id: tests
+        timeout-minutes: 100
         if: steps.prepare.outputs.current == 'true'
         env:
           MILES_ADAPTIVE: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') }}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
-import {preview,enter} from '../fixtures/accounts.mjs';
+import {preview,enter,installPaperReader} from '../fixtures/accounts.mjs';
 import {preferredLanguage,requestLanguage} from '../../shared/language.ts';
 import {releaseNotes,releasePrefix} from '../../shared/releases.ts';
 import {initializeWorkerLanguage} from '../../src/locales/i18n.ts';
@@ -41,6 +41,7 @@ try{
         const page=await browser.newPage({locale,viewport:{width:390,height:744},reducedMotion:'reduce',serviceWorkers:'block'});
         const errors=[];page.on('pageerror',err=>errors.push(err.message));
         try{
+          await installPaperReader(page);
           await page.goto(url+'open.html');
           await page.getByRole('heading',{name:login,exact:true}).waitFor();
           assert.equal(await page.locator('html').getAttribute('lang'),language);

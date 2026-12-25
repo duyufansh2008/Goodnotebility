@@ -399,7 +399,7 @@ struct TutorMistakeBook: View {
         }
         let point = card.origin.bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Board().center
         let hit = SearchHit(book: book, snippet: card.prompt, label: book.name, point: point,
-                            block: card.origin.block, page: card.origin.page, bounds: card.origin.bounds)
+                            block: card.origin.block, page: card.origin.page, questionSheet: card.origin.sheet, bounds: card.origin.bounds)
         dismiss()
         locate?(hit)
     }

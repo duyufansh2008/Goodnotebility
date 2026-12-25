@@ -1,6 +1,9 @@
 import Foundation
 import CryptoKit
 import PencilKit
+#if DEBUG
+import os
+#endif
 
 // The private plist schema is shared by local checkpoints, journal tails and
 // portable snapshots. Only local reads can resolve workspace attachments.
@@ -22,6 +25,9 @@ extension BoardStore {
         var baseline: UUID?
         // Private snapshots can refer to local blobs. Shared files are self-contained.
         var assets: [String: String]?
+        // Reading position overrides for continuous PDF blocks in a journal tail.
+        // Full checkpoints and exports leave this nil.
+        var readingPages: [String: Int]?
     }
 
     var assetFolder: URL { url.deletingLastPathComponent().appending(path: "SharedPDF", directoryHint: .isDirectory) }
@@ -75,6 +81,11 @@ extension BoardStore {
     }
 
     func decodeLocal(_ data: Data) throws -> Board {
+        try decodeLocalRevision(data).board
+    }
+
+    /// The editor's journal replay needs the private reading overrides alongside the drawing.
+    func decodeLocalRevision(_ data: Data) throws -> (board: Board, readingPages: [String: Int]?) {
         let decoder = PropertyListDecoder()
         decoder.userInfo[Recording.Clip.folderKey] = audioFolder
         #if DEBUG && targetEnvironment(simulator)
@@ -82,7 +93,30 @@ extension BoardStore {
             decoder.userInfo[Recording.Clip.verifiedLocalReadProbeKey] = verifiedLocalAudioReadProbe
         }
         #endif
-        return try Self.decode(data, decoder: decoder, blockLimit: blockLimit, assetRoot: assetFolder)
+        let decoded = try Self.decodeFile(data, decoder: decoder, blockLimit: blockLimit, assetRoot: assetFolder)
+        return (decoded.board, decoded.readingPages)
+    }
+
+    static func validReadingPages(_ pages: [String: Int]) -> Bool {
+        pages.count <= 1024 && pages.allSatisfy { key, page in
+            key.utf8.count <= 96 &&
+            key.range(of: "^[a-zA-Z0-9_-]{1,96}$", options: .regularExpression) != nil &&
+            (0..<100000).contains(page)
+        }
+    }
+
+    /// Only continuous PDF blocks can carry a page-only journal override. A
+    /// malformed or stale tail is rejected instead of applying a different page.
+    func applyReadingPages(_ pages: [String: Int], to board: inout Board) throws {
+        guard Self.validReadingPages(pages) else { throw CocoaError(.fileReadCorruptFile) }
+        for (id, page) in pages {
+            guard let index = board.blocks.firstIndex(where: { $0.id == id }),
+                  board.blocks[index].kind == .pdf, board.blocks[index].continuousPDF,
+                  let sizes = board.blocks[index].pdfSizes, sizes.indices.contains(page) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            board.blocks[index].page = page
+        }
     }
 
     // External notebook imports are limited to current native archives. Older
@@ -98,7 +132,16 @@ extension BoardStore {
         try decode(data, decoder: PropertyListDecoder())
     }
 
+    private struct DecodedFile {
+        let board: Board
+        let readingPages: [String: Int]?
+    }
+
     private static func decode(_ data: Data, decoder: PropertyListDecoder, blockLimit: Int = 10_000, assetRoot: URL? = nil) throws -> Board {
+        try decodeFile(data, decoder: decoder, blockLimit: blockLimit, assetRoot: assetRoot).board
+    }
+
+    private static func decodeFile(_ data: Data, decoder: PropertyListDecoder, blockLimit: Int = 10_000, assetRoot: URL? = nil) throws -> DecodedFile {
         let file = try decoder.decode(File.self, from: data)
         guard file.pages?.valid != false, (file.pages != nil) == (file.version >= 4) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -125,7 +168,8 @@ extension BoardStore {
         let groups = file.inkGroups ?? [:]
         guard groups.count <= 500_000, groups.allSatisfy({ $0.key.utf8.count <= 128 && $0.value.utf8.count <= 128 }),
               Set(blocks.map(\.id)).count == blocks.count, blocks.count <= blockLimit,
-              blocks.allSatisfy(\.valid), file.tools?.valid != false else { throw CocoaError(.fileReadCorruptFile) }
+              blocks.allSatisfy(\.valid), file.tools?.valid != false,
+              file.readingPages.map(validReadingPages) ?? true else { throw CocoaError(.fileReadCorruptFile) }
         var drawing = try PKDrawing(data: file.strokes)
         if let indices = file.solidIndices {
             var strokes = drawing.strokes
@@ -148,9 +192,10 @@ extension BoardStore {
             let above = Documents.blocksAbove(blocks[index].id, in: blocks)
             try? Documents.expandPDF(&blocks[index], drawing: &drawing, above: above)
         }
-        return Board(drawing: drawing, zoom: file.zoom, center: file.center,
-                     blocks: blocks, paper: file.paper ?? .plain, pages: file.pages, tools: file.tools ?? ToolSettings(),
-                     inkGroups: groups, baseline: file.baseline, hasSharedAssets: file.assets != nil)
+        let board = Board(drawing: drawing, zoom: file.zoom, center: file.center,
+                          blocks: blocks, paper: file.paper ?? .plain, pages: file.pages, tools: file.tools ?? ToolSettings(),
+                          inkGroups: groups, baseline: file.baseline, hasSharedAssets: file.assets != nil)
+        return DecodedFile(board: board, readingPages: file.readingPages)
     }
 
     static func encode(_ board: Board) throws -> Data {
@@ -167,7 +212,8 @@ extension BoardStore {
         return try encode(file, audioFolder: audioFolder, opening: opening)
     }
 
-    private static func makeFile(_ board: Board, baseline: UUID?, shared: URL?, validateInk: Bool) throws -> File {
+    private static func makeFile(_ board: Board, baseline: UUID?, shared: URL?, validateInk: Bool,
+                                 readingPages: [String: Int]? = nil) throws -> File {
         guard board.pages?.valid != false else { throw CocoaError(.fileWriteUnknown) }
         let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
         var blocks = board.blocks
@@ -194,7 +240,8 @@ extension BoardStore {
         let version = (board.pages == nil ? 2 : 4) + (refs.isEmpty ? 0 : 1)
         return File(version: version, strokes: inkData, zoom: board.zoom,
                         center: board.center, blocks: blocks, paper: board.paper, pages: board.pages, tools: board.tools, inkGroups: board.inkGroups.isEmpty ? nil : board.inkGroups,
-                        solidIndices: indices.isEmpty ? nil : indices, baseline: baseline, assets: refs.isEmpty ? nil : refs)
+                        solidIndices: indices.isEmpty ? nil : indices, baseline: baseline, assets: refs.isEmpty ? nil : refs,
+                        readingPages: readingPages)
     }
 
     private static func encode(_ file: File, audioFolder: URL?, opening: Data? = nil) throws -> Data {
@@ -236,8 +283,21 @@ extension BoardStore {
     // New or corrected ink cannot acquire a previously committed envelope.
     struct InkSuffix: Sendable {
         let strokes: [PKStroke]
+        fileprivate(set) var readingPages: [String: Int]
         fileprivate var archive: SuffixArchive?
-        init(_ strokes: [PKStroke]) { self.strokes = strokes }
+        init(_ strokes: [PKStroke]) {
+            self.strokes = strokes
+            self.readingPages = [:]
+        }
+        init(_ strokes: [PKStroke], readingPages: [String: Int]) {
+            self.strokes = strokes
+            self.readingPages = readingPages
+        }
+        func withReadingPages(_ pages: [String: Int]) -> Self {
+            var copy = self
+            copy.readingPages = pages
+            return copy
+        }
     }
 
     fileprivate struct SuffixArchive: Sendable {
@@ -257,18 +317,24 @@ extension BoardStore {
     func saveInkSuffix(_ suffix: InkSuffix, zoom: CGFloat, center: CGPoint, base: UUID,
                        expected: JournalFiles?) throws -> (files: JournalFiles, suffix: InkSuffix) {
         guard suffix.strokes.count <= 128, Board.magnification.contains(zoom),
-              abs(center.x) < 1e8, abs(center.y) < 1e8 else { throw CocoaError(.fileWriteUnknown) }
+              abs(center.x) < 1e8, abs(center.y) < 1e8,
+              Self.validReadingPages(suffix.readingPages) else { throw CocoaError(.fileWriteUnknown) }
         var file: File
         if let archive = suffix.archive {
             // A stale receipt is a conflict, never a reason to overwrite the new tail.
             guard archive.url == url, archive.bookID == bookID, archive.base == base,
                   let expected, archive.files == expected else { throw SaveConflict() }
+            #if DEBUG
+            saveMeter?.withLock { $0.reusedInkArchives += 1 }
+            #endif
             file = archive.file
             file.zoom = zoom
             file.center = center
+            file.readingPages = suffix.readingPages.isEmpty ? nil : suffix.readingPages
         } else {
             let delta = Board(drawing: PKDrawing(strokes: suffix.strokes), zoom: zoom, center: center)
-            file = try Self.makeFile(delta, baseline: nil, shared: nil, validateInk: true)
+            file = try Self.makeFile(delta, baseline: nil, shared: nil, validateInk: true,
+                                     readingPages: suffix.readingPages.isEmpty ? nil : suffix.readingPages)
         }
         let bytes = try Data(base.uuidString.utf8) + Self.encode(file, audioFolder: nil)
         let after = try commitJournal(JournalUpdate(bytes: bytes, expected: expected))

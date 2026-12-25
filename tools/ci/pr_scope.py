@@ -20,8 +20,15 @@ SERVER_WEB_INPUTS = frozenset({
     "src/text/canvas-math.ts", "src/text/canvas-math-renderer.ts",
     "src/text/math-syntax.ts", "src/text/rich-text.ts",
 })
+# Device dependencies and packaging inputs. Changes here must compile the
+# unsigned device build, which runs ios/ci/package.sh itself, so none of these
+# paths may enter MAINTENANCE or the maintenance fast path.
 DEVICE_FILES = {"ios/Podfile", "ios/Podfile.lock", "ios/ci/device-mode.sh", "ios/ci/sign.sh",
                 "ios/ci/archive-store.sh", "ios/ci/package.sh"}
+# These files jointly define the default test targets. Run the ownership and
+# scheme checks on their own edits, in addition to the normal native jobs.
+TEST_TARGET_FILES = {"ios/MilesWrite.xcodeproj/project.pbxproj",
+                     "ios/MilesWrite.xcodeproj/xcshareddata/xcschemes/MilesWrite.xcscheme"}
 STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios/ci/check-ink-model.ts",
               "ios/ci/check-test-plans.py"}
 CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
@@ -79,6 +86,8 @@ def maintenance_only(diff):
     found = False
     for status, path in diff or []:
         if status not in ("A", "M") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
+            return False
+        if path in DEVICE_FILES or path in TEST_TARGET_FILES:
             return False
         if (path in {"CHANGELOG.md", "AGENTS.md", "README.md", "ios/AGENTS.md", ".github/PULL_REQUEST_TEMPLATE.md"}
                 or (path.startswith("docs/") and path.endswith(".md")) or NATIVE_NOTE.fullmatch(path)):
@@ -139,7 +148,7 @@ def scope(diff):
                 lanes.add("shared")
         elif p.startswith("ios/"):
             lanes |= NATIVE
-            if p.startswith("ios/ci/"):
+            if p.startswith("ios/ci/") or p in TEST_TARGET_FILES:
                 lanes.add("ci")
             if p.endswith((".json", ".xcstrings")):
                 lanes.add("shared")

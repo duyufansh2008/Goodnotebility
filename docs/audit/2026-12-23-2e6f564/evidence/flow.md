@@ -21,7 +21,7 @@
 | 9 | 课后手写搜索返回原页 | `Search/SearchView.swift`、`Search/SearchIndex.swift` | 【未核对】；Issue #397 的原描述未在本轮复核 | — | — |
 | 10 | 圈题、错题、复习 | `Assistant/QuestionBoard.swift`、`QuestionLedger.swift` | 【未核对】；Issue #357 未复核 | — | — |
 | 11 | AI 助教写回笔记 | `Assistant/AssistantPanel.swift` | 【未核对】；Issue #355 未复核 | — | — |
-| 12 | 导出带批注讲义并分享 | 整本：`App/DeskPDFExport`/`Documents/DeskPDFExport.swift` 逐页光栅（`Canvas/NotePages.swift:306-345,444`）；单附件：`Documents/DocsRender.swift:489-560` 矢量注释 | 能生成 PDF；旋转页的单附件批注位置可能错误；整本笔迹为位图 | 【确认】代码路径；【推演】错位结果 | FLOW-01、FLOW-02 |
+| 12 | 导出带批注讲义并分享 | 整本：`App/DeskPDFExport`/`Documents/DeskPDFExport.swift` 按页光栅化笔迹（`Canvas/NotePages.swift:306-345,444`）；单附件按笔迹特征写出 Ink 或 Stamp 注释（`Documents/DocsRender.swift:514-610`） | 能生成 PDF；旋转页的单附件批注位置可能错误；整本笔迹为位图 | 【确认】代码路径；【推演】错位结果 | FLOW-01、FLOW-02 |
 | 13 | 导出离线课堂 HTML | `Storage/ClassroomExport.swift`（单文件 HTML，音频 base64 分块写入，cancellation 检查）；`Documents/DeskSharing.swift:74-110` 有 `ownsDeskWork` 守卫 | 能完成；返回书架后的迟到分享（Issue #379）在主线已有守卫 | 【确认】守卫；【推演】未实测 | 见 #379 核对 |
 | 14 | 无网络继续学习 | 本机存储与本机搜索 | 【未核对】本线未专门跟踪 | — | — |
 | 15 | 备份、恢复、换设备、同步冲突 | `Storage/NotebookBackup.swift:78-100`：`withoutOverwriting` 与 `moveItem`（不覆盖已有文件，ENOSPC 时清理 staging 目录）；读取经 `CoordinatedImportSnapshot` | 备份写入安全；恢复为新副本路径需确认；云同步未在本线 | 【确认】写入路径 | 未核对冲突解决 |
@@ -57,9 +57,9 @@
 - 验收标准：四种旋转夹具导出后，注释位置与屏幕显示一致（允许像素误差）；未旋转页的已有测试结果不变；原件字节在无笔迹时保持不变。
 - 可信度：源码逻辑 高；视觉结果 待验证。
 
-### FLOW-02  P2  整本 PDF 导出的笔迹是位图，单附件导出是矢量注释
+### FLOW-02  P2  整本 PDF 导出的笔迹是位图，单附件按笔迹特征选择注释类型
 - 证据状态：【确认】代码路径不同。
-- 位置：`Canvas/NotePages.swift:306-345`（`writePDFPages` 用 `raster: 2`）与 `:426-444`（`image(from:scale:)` 光栅化）；单附件走 `DocsRender.swift:514-560`（矢量注释）。
+- 位置：`Canvas/NotePages.swift:306-345`（`writePDFPages` 用 `raster: 2`）与 `:426-444`（`image(from:scale:)` 光栅化）；单附件走 `DocsRender.swift:514-610`。简单等宽钢笔、单线笔可写入矢量 Ink。遮罩、明显变宽、非均匀或偏低的不透明度和其他笔型通过 Stamp 保留外观。
 - 影响：整本导出的笔迹不可选中、不可搜索，放大后可能模糊；两种导出行为不一致，学生无法预期。文件体积未测量。
 - 推荐：先在真机上测量整本 PDF 的文件大小与缩放清晰度，再决定是否在整本导出中引入矢量路径（PencilKit 笔迹可以矢量化，但有成本与一致性问题）。在做决定前不要改动。
 - 可信度：路径差异 高；产品影响 待测量。

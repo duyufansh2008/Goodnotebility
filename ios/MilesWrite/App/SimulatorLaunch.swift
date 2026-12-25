@@ -40,12 +40,37 @@ private extension OpeningUITestFixture {
             fields["opaque"] = Data(repeating: 0xAD, count: 8 * 1024 * 1024)
             let bytes = try PropertyListSerialization.data(fromPropertyList: fields, format: .binary, options: 0)
             try bytes.write(to: url(a), options: .atomic)
-            try library.create(pagedExport ? Board.notebook() : Board(), title: "Opening fixture B", id: b)
+            var scene = pagedExport ? Board.notebook() : Board()
+            if let spread = ProcessInfo.processInfo.environment["MW_UI_SPREAD_B"] {
+                guard !pagedExport, spread == b.uuidString else { throw CocoaError(.fileReadNoPermission) }
+                scene.blocks = [try Self.spreadPDF()]
+            }
+            try library.create(scene, title: "Opening fixture B", id: b)
         }
         guard [a, b].allSatisfy({ id in
             library.books.contains(where: { $0.id == id && !$0.archived && matches($0.store, book: id) })
         }) else { throw CocoaError(.fileReadCorruptFile) }
         return library
+    }
+
+    @MainActor private static func spreadPDF() throws -> BoardBlock {
+        let bounds = CGRect(x: 0, y: 0, width: 480, height: 640)
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            for (index, text) in ["位移   Δx = x₂ − x₁", "速度   v = Δx / Δt", "加速度   a = Δv / Δt"].enumerated() {
+                context.beginPage()
+                ("运动学     /     0\(index + 1)" as NSString).draw(at: CGPoint(x: 38, y: 36), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 19, weight: .semibold), .foregroundColor: UIColor.systemBlue
+                ])
+                (text as NSString).draw(at: CGPoint(x: 38, y: 105), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 30, weight: .medium), .foregroundColor: UIColor.black
+                ])
+            }
+        }
+        var file = try Documents.pdfForPlacement(named: "运动学.pdf", data: data).block
+        file.mode = ProcessInfo.processInfo.environment["MW_UI_SPREAD_WINDOW"] == "continuous" ? "double" : "flip"
+        file.updatePDFFrame()
+        file.center(at: CGPoint(x: 4096, y: 4096))
+        return file
     }
 }
 
@@ -209,7 +234,41 @@ enum SimulatorLaunch {
             }
             return seeded
         }
-        return nil
+        guard ShelfWindowFixture.requested != nil else { return nil }
+        do {
+            let fm = FileManager.default
+            let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let library = Library(root: root)
+            guard library.workspaceIsReadable, library.workspace.isEmpty, library.books.count == 1 else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            try library.create(.notebook(), title: "Geometry", id: UUID())
+            return library
+        } catch {
+            fatalError("Cannot prepare an isolated narrow shelf.")
+        }
+    }
+}
+
+// Constrain the actual shelf, including its scroll view. Do not resize the editor
+// or claim this emulates a phone, system sheets, or a physical split-view window.
+struct ShelfWindowFixture: ViewModifier {
+    enum Size: String { case compact, accessible }
+    static var requested: Size? {
+        ProcessInfo.processInfo.environment["MW_UI_SHELF_WINDOW"].flatMap(Size.init(rawValue:))
+    }
+
+    func body(content: Content) -> some View {
+        if let size = Self.requested {
+            content
+                .environment(\.horizontalSizeClass, .compact)
+                .dynamicTypeSize(size == .compact ? .large : .accessibility2)
+                .frame(width: size == .compact ? 320 : 375, height: 568)
+                .clipped()
+        } else {
+            content
+        }
     }
 }
 

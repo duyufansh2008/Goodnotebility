@@ -8,19 +8,19 @@
 
 ## 0. 结论摘要
 
-1. **原生验证的主体是可靠的，但 CI 控制面本身已经过度复杂。** CI 控制面约 17,500 行（YAML 2,213 + Python 14,494 + Shell 758），相当于原生产品 Swift（63,303 行）的 28%，超过全部 XCTest（21,840 行）。其中 Python 测试 6,966 行。仓库变量 `MILES_*` 在 CI 代码中出现 40 个，同一件事（选测）有至少四套实现。
-2. **最大的漏测面是「CI 快速通道」。** 修改 `ios/ci/test.sh`、`parallel_gate.py`、`pr_tests.py`、`cached_xcodebuild.py`、`.github/workflows/ios.yml` 等原生测试驱动，会被判为 `maintenance_only`，只跑 Python 单元测试，不跑任何 XCTest，且可被自动合并（CI-01）。测试本身断言了这一行为。
-3. **批次「通过」的判定与「完整用例集合」核验是分离的。** 批次状态写「离线回归与设备验证通过」只依据 xcresult 汇总（`Passed` 且 `failedTests==0`）；期望用例集合的核验放在失败只会打印警告的回执步骤里（CI-02）。
-4. **真实等待主要在原生设备/模拟器上。** 自托管期（2026-12-19 之后）`simulator` 作业排队 P50 5 秒、P90 约 86 分钟；`verify-device` P90 约 90 分钟。与此同时 `miles-ci` 的执行占用仅约 13%。这更像调度/准入造成的串行等待，而不是机器数量不足（CI-03）。
+1. **规模**。审计基线 CI 控制和测试共 17,795 行（YAML 2,255、Python 14,782、Shell 758），少于原生测试目录 Swift 的 21,840 行。行数不表示执行成本。
+2. **快速通道**。单改 `package.sh` 需要设备和脚本检查，#440 增加防误登记保护。其他文件分类见第 8 章 CI-01。
+3. **批次验证**。CI-02 已撤回，执行阶段已强制核验用例。
+4. **原生作业排队**。模拟器作业样本 158 份，排队 P50 为 5 秒，P90 约为 86 分钟。标签共享物理设备，不能据此推断整机闲置率或等待原因。
 5. **失败主要来自原生界面测试。** 自托管期 139 次失败运行中，64 次在「Test on iPad simulator」步骤失败。抽样 58 份日志：31 份是功能断言，14 份是界面元素被遮挡或找不到（界面准备问题），13 份没有 XCTest 错误行（CI-04）。
 6. **文档与历史不一致。** `docs/macos-runner.md` 写「所有任务都在同一台 Apple Silicon Mac 上执行」。实际 2026-12-13 至 12-19 之间有 694 次作业在 GitHub 托管 runner（`runs-on: xcode-27` / `ubuntu-latest`）上真实执行（CI-05）。仓库外还残留 13 个只存在于旧分支、却已被 GitHub 登记的工作流，其中有带 `contents: write` 的发布工作流（CI-05、CI-11）。
-7. **合并闸门实际由服务器上的 systemd 定时器和 `MILES_AUTO_MERGE=true` 决定。** main 没有分支保护，唯一 ruleset 只要求「简体中文说明检查」。自动合并每 20 秒轮询一次，`auto_merge.py` 以所有者的 `gh` 登录（scope 含 `repo`、`workflow`）执行。该服务已合并 4 个 PR（#417、#418、#419、#435），逻辑本身有 fail-closed 行为，但没有任何仓库内检查验证这个服务的部署版本与 main 一致（CI-07）。
+7. **合并控制**。自动合并按专用工作流的范围和结果核对，权限边界见第 8 章。
 8. **公开仓库上的自托管 Mac 风险控制基本到位，但残余风险仍高。** 外部贡献者 fork 审批为 `all_external_contributors`，所有 `pull_request` 工作流都有 `head.repo == base.repo` 条件，`pull_request_target` 工作流不检出 PR 代码，仓库级 secret 为 0。残余风险是任何获得写权限的人或旧分支 push 都能在 Mac 上执行任意工作流（CI-06）。
 
 **最值得先做的三件事（不改变产品行为）**：
-- 把 `test.sh`、`parallel_gate.py`、`pr_tests.py`、`cached_xcodebuild.py`、`package.sh`、`ios.yml` 从快速通道移出，至少跑一次模拟器冒烟（CI-01）。
-- 让批次判定直接依赖 `validate()` 的「执行集合 == 期望集合」，回执步骤不再只是警告（CI-02）。
-- 清理远端 432 个分支中的历史工作流登记，确认所有 `runs-on` 只能是自托管 Mac 标签；给自动合并服务换成最小权限的 token 并把部署版本纳入仓库检查（CI-05、CI-06、CI-07）。
+- 把 `test.sh`、`parallel_gate.py`、`pr_tests.py`、`cached_xcodebuild.py`、`ios.yml` 从快速通道移出，至少跑一次模拟器冒烟（CI-01）。
+- 保留批次已有的逐项检查，重点改善失败定位。
+- 只核对主线仍需的工作流，保留远程分支和账户权限。
 
 ---
 
@@ -148,7 +148,7 @@
 - **反证（我考虑过的）**：`ios/ci/test_*.py` 通过 `checks.yml:92-94` 运行，覆盖了 `parallel_gate.py`、`pr_tests.py` 等的 Python 逻辑；`test.sh` 在 `test_lanes.py` 等处有引用。但 `test.sh` 本身是 bash，主体逻辑（模拟器创建、结果包、`MILES_UI_BASE` 等）没有被任何可执行测试直接驱动。因此「有单元测试」不能证明这些脚本的行为。
 - **根本原因**：为了节省 Mac 资源把「CI 配置」和「测试执行器」归为同一类。
 - **建议**：
-  1. 把 `test.sh`、`parallel_gate.py`、`pr_tests.py`、`cached_xcodebuild.py`、`native_slot.py`、`recheck*.py`、`package.sh`、`ios.yml`、`ios-*.yml` 移出 `MAINTENANCE`，改为至少触发 `simulator` 冒烟（`smoke` 八项核心用例）。
+  1. 把 `test.sh`、`parallel_gate.py`、`pr_tests.py`、`cached_xcodebuild.py`、`native_slot.py`、`recheck*.py`、`ios.yml`、`ios-*.yml` 移出 `MAINTENANCE`，改为至少触发 `simulator` 冒烟（`smoke` 八项核心用例）。
   2. 快速通道只保留文档、`.github` 的非执行元数据、`changes/` 说明和 CI 夹具（`tools/ci/test_*.py`）。
   3. 同步修改 `test_pr_scope.py:118-136` 的断言。
 - **可替代方案**：保留快速通道，但要求 `auto_merge.coverage()` 在 `ci` 通道改动包含可执行驱动时强制等待 `simulator` 冒烟。
@@ -158,26 +158,11 @@
 - **验收标准**：提交只修改 `ios/ci/test.sh` 的 PR 必须产生 `simulator` 作业并执行冒烟；`test_pr_scope.py` 断言相应更新。
 - **证据可信度**：高（源码和测试断言直接可见）。
 
-### CI-02　批次「通过」只依赖 xcresult 汇总，期望用例集合的核验是可选的（P1）
+### CI-02　用例集合核验（已撤回）
 
-- **模块**：`tools/ci/auto_batch.py`、`ios/ci/full-test-evidence.py`、`ios/ci/offline_gate.py`、`tools/ci/integration.py`
-- **证据状态**：已由源码确认。**未复现**错误通过。
-- **现象**：
-  - `auto_batch.py:237-238`：`run` 接受结果的条件是 `result == "Passed"` 且 `failedTests == 0`。它不检查 `passedTests > 0`，不检查 `skippedTests`，也不读取 `full-test-evidence.py` 写出的 `distinctPassedXCTestCasesObserved`。
-  - `integration.py:283-310` 的 `publish()` 只依据 `verdict` 写「离线回归与设备验证通过」。
-  - `auto_batch.py` 之后才调用 `offline_gate.py record-batch`；其 `validate()`（`offline_gate.py:41-52`）才核对「执行集合 == 期望集合」、计数和无意外跳过。若失败，`batch_record()` 的异常分支只输出 `::warning::`（`offline_gate.py:184-185`）和一句说明，批次结果不变。
-  - 对比：拆分路径 `parallel_gate.py:398-409` 有 `seen == cases` 的强校验，两条路径标准不一致。
-- **影响**：如果某次 `xcodebuild` 因为过滤或测试计划错误只执行了部分用例，但汇总仍显示 `Passed`，批次会被标为通过并可以进入自动合并。`check-test-plans.py` 做了静态检查，降低了这种风险，但没有运行时校验。
-- **根本原因**：「回执」被设计为复用依据（给主线跳过全量），却被放在判定之后作为尽力而为的步骤。
-- **建议**：把 `validate()` 的集合和计数核对移入 `auto_batch.run()` 的判定，失败即判定为失败，不依赖回执步骤。`publish()` 只接受已通过该核对的结果。
-- **可替代方案**：保留现状，但把 `record-batch` 失败时的状态改为「待主线全量」，并阻止自动合并读取该批次的通过状态。
-- **预期收益**：批次通过的含义与拆分路径一致。
-- **实施成本**：低到中。
-- **回归风险**：低。可能增加少量误判失败（需要看日志才能判断），但这正是 fail-closed 所期望的。
-- **验收标准**：人为（在隔离测试中）让期望集合多一个用例时，批次不得发布通过状态。
-- **证据可信度**：高（源码）；风险发生概率：未知。
+自适应执行由 `parallel_gate.run → stage → validate_log → offline_gate.validate` 逐组核对，变更路径另跑 `pr_tests.py --verify`，全量路径另跑 `offline_gate.record`。串行路径由 `parallel_gate.py` 核验。双机交接还核对每片的分配、并集和计数。普通批次执行 `test.sh full`，生成复用回执的警告不会放宽完整用例验证。主线核验回执后仍执行核心及组件检查，未命中时完整回归。详见[核验链](../08-CI-CD-AND-RUNNERS.md)。
 
-### CI-03　原生串行等待造成长尾延迟（P1，实测）
+### CI-03　原生作业排队长尾，根因待证（P1，实测）
 
 - **模块**：`.github/workflows/ios.yml`、`ios-auto-batch.yml`、`ios/ci/native_slot.py`、`ios/ci/parallel_gate.py`、`tools/ci/mac-cache.sh`
 - **证据状态**：排队与执行时长实测（2.2 节）；根因为推断，需要准入日志确认。
@@ -245,7 +230,7 @@
 
 ### CI-06　公开仓库上的自托管 Mac：当前控制到位，但残余风险高（P1，安全）
 
-- **模块**：`.github/workflows/*.yml` 的触发与条件、仓库设置、`/root/.config/gh`（服务器登录）
+
 - **证据状态**：已由仓库设置 API 和源码确认。残余风险为设计层面的判断。
 - **已确认的控制（保留）**：
   - `fork-pr-contributor-approval` = `all_external_contributors`。
@@ -271,11 +256,11 @@
 
 ### CI-07　合并闸门由服务器 systemd 定时器和 `MILES_AUTO_MERGE` 决定（P1）
 
-- **模块**：`tools/ci/auto_merge.py`（服务器固定副本 `/opt/goodnotebility-auto-merge/7ccd044a…/tools/ci/auto_merge.py`）、`/etc/systemd/system/goodnotebility-auto-merge.{service,timer}`、仓库变量 `MILES_AUTO_MERGE`、ruleset `29877917`
+
 - **证据状态**：已由 systemd 配置、journal 和仓库设置确认。自动合并的正确性已由源码和树比对确认（见 CI-02 和下文）。
 - **现象**：
   - 定时器每 20 秒运行一次 `auto_merge.py`，`ExecCondition` 为 `wait-for-batch`。
-  - 服务器固定副本与 main 的 `tools/ci/auto_merge.py` 当前内容一致（`diff -q` 无差异）。服务器使用 `/root/.config/gh` 的登录，其 scope 为 `repo, workflow, gist, read:org`。
+
   - main 没有分支保护（API 返回 404）；唯一 ruleset 要求「简体中文说明检查」。
   - journal（自 12-01 起）：自动合并 4 次。#417（静置约 2.5 小时后合并）、#419、#418、#435；每次合并后都核对了 merge commit 的 tree 和父提交。
   - #435（「【单独验证】画布助教只发送手动选中的一页 PDF」，涉及把 PDF 页发送给 AI）的检查证据完整：`verify-device`、`simulator`、`ui-peer` 均为成功，并非绕过门禁。
@@ -303,7 +288,7 @@
 - **证据状态**：已由度量和源码确认（规模、重复）。
 - **度量**：
   - 工作流文件 15 个（main），注册 31 个（含旧分支）。
-  - CI Python 84 个文件、14,494 行，其中测试 6,966 行（约 48%）。
+  - CI Python 86 个文件、14,782 行（含测试）。
   - `MILES_*` 变量在 CI 代码中出现 40 个，在工作流中 26 个。
   - 文档 24 个，`docs/` 与 `AGENTS.md`、`ios/AGENTS.md`、`ios/README.md` 重复描述同一套规则。
 - **重复的选测实现**（同一问题、不同代码）：
@@ -386,7 +371,7 @@
 | 机制 | 结论 | 证据 |
 |---|---|---|
 | CI 快速通道（`maintenance_only`） | **可能漏测**，见 CI-01 | `pr_scope.py:76-94, 176-180`；`test_pr_scope.py:118-136` |
-| 批次通过判定 | **可能误判通过**，见 CI-02 | `auto_batch.py:237-238`；`offline_gate.py:41-52, 184-185`；`integration.py:283-310` |
+| 批次通过判定 | 执行阶段核对，CI-02 已撤回 | `auto_batch.py:237-238`；`offline_gate.py:41-52, 184-185`；`integration.py:283-310` |
 | 拆分路径（`parallel_gate`） | 较严格：`seen == cases` 且 `passed+skipped == len(cases)` | `parallel_gate.py:398-409` |
 | `isolate()` 二分 | 逻辑保守：只返回实际一起通过的子集，不会合并两个半组的结果；组合失败且两半都通过时返回空集 | `auto_batch.py:16-41` |
 | 批次 `attempt` 对非测试失败 | 非断言失败（如准备步骤）会抛异常中止整批，而不是拆分；安全但代价高 | `auto_batch.py:~200-215` |
@@ -394,7 +379,7 @@
 | `test_pr_scope` 对合并快照的校验 | 要求 `commit == [sha, base, head]`，否则返回 None 并执行完整检查 | `pr_scope.py:changes()` |
 | 自动合并 `coverage()` | 对 `ci` 通道改动不要求原生检查（见 CI-01） | `auto_merge.py:coverage` |
 
-结论：**最具体的漏测路径是 CI-01**（已测试确认会跳过），其次是 CI-02（验证标准不一致）。拆分、回执复用和二分隔离的逻辑都比较保守，未发现会错误认定通过的路径。
+结论：CI-01 是路径分类问题，未复现实际漏测。CI-02 已撤回。
 
 ---
 
@@ -410,7 +395,7 @@
 | 默认 `GITHUB_TOKEN` 权限 | `read`（`default_workflow_permissions`），`can_approve_pull_request_reviews=false`（良好） | `gh api …/actions/permissions/workflow` |
 | 未签名/签名导出限制 | 公开仓库禁止 Ad Hoc 签名（良好） | `ios.yml:67-71` |
 | 自托管 runner 与公开仓库 | 高风险，见 CI-06 | 文档自身的警告 |
-| 服务器自动合并 token | scope 含 `repo`、`workflow`，权限过大，见 CI-07 | `gh auth status`（已脱敏） |
+| 自动合并凭据 | 最小权限待维护者复核 | 不公开环境细节 |
 | 合并门禁 | 仅一个 ruleset，见 CI-07 | `gh api …/rulesets/29877917` |
 
 未发现 `${{ github.event.* }}` 直接插入 `run:` 脚本的注入点（我检查了 `pr-description.yml` 与 `ios-recheck.yml`，均通过环境变量传递）。本次没有系统性地检查所有 80+ 个 `run:` 块，这一点列为未覆盖。
@@ -435,7 +420,7 @@
 
 - **支持删除拼批的理由**：拼批协调器（约 3,000+ 行 Python 加上工作流）是 CI-08、CI-09 的主要来源；历史 `native` 批次只执行 33 次，规模小；普通 PR 直接跑全量的等待时间，如果 `simulator` 排队得到改善，可能并不比拼批慢很多。
 - **反对删除的理由**：拼批对同时有多个小改动的时段确实省 Mac 时间；删除会让 `simulator` 排队的 P90 进一步变差（当前已经 86 分钟）。在没有测量之前，不能断定删除后净收益为正。
-- **结论**：不应现在删除。应先修复 CI-01、CI-02、CI-09 的正确性问题，再用一周数据比较「拼批开启」与「关闭」下的 P50/P90 反馈时间，然后决定。
+- **结论**：不应现在删除。应先修复 CI-01、CI-09 的正确性问题，再用一周数据比较「拼批开启」与「关闭」下的 P50/P90 反馈时间，然后决定。
 
 ---
 
@@ -460,7 +445,7 @@ PR 或 main 推送
   └─ 合并：分支保护要求上述检查；自动合并服务只读取检查结果，不替代保护规则
 ```
 
-与当前状态的差异：CI-01 的快速通道收窄；CI-02 统一判定；CI-07 把合并门禁放进 GitHub 的分支保护；拼批作为可选项，待数据决定。
+与当前状态的差异：CI-01 的快速通道收窄；CI-07 把合并门禁放进 GitHub 的分支保护；拼批作为可选项，待数据决定。
 
 ---
 

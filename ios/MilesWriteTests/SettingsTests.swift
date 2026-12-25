@@ -150,8 +150,8 @@ final class SettingsTests: XCTestCase {
         for code in ["en", "zh-Hant"] {
             let path = try XCTUnwrap(Bundle.main.path(forResource: code, ofType: "lproj"))
             let locale = try XCTUnwrap(Bundle(path: path))
-            XCTAssertNotEqual(locale.localizedString(forKey: "保存可编辑备份", value: "NOT_TRANSLATED", table: "FilePanel"), "NOT_TRANSLATED")
-            for key in ["纸张", "性能", "搜索", "账户", "奶黄护眼色", "写下第一笔"] {
+            XCTAssertNotEqual(locale.localizedString(forKey: "导出整个画布", value: "NOT_TRANSLATED", table: "FilePanel"), "NOT_TRANSLATED")
+            for key in ["纸张", "性能", "搜索", "账户", "奶黄护眼色", "写下第一笔", "开发者选项"] {
                 XCTAssertNotEqual(locale.localizedString(forKey: key, value: "NOT_TRANSLATED", table: "Settings"), "NOT_TRANSLATED")
             }
         }

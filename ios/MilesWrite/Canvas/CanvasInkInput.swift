@@ -150,25 +150,25 @@ extension CanvasController {
         first.inkHex == second.inkHex && abs(first.cgColor.alpha - second.cgColor.alpha) < 0.0001
     }
 
-    private func displayDrawing(_ source: PKDrawing, remember: Bool = true) -> PKDrawing {
-        if remember { pencilInput.originalInk.removeAll(keepingCapacity: true) }
-        guard darkPaper else { return source }
+    static func darkDisplayDrawing(_ source: PKDrawing, originals: inout [AppearanceKey: PKInk]) -> PKDrawing {
         var strokes = source.strokes
-        var keys = Set<AppearanceKey>()
-        var ambiguous = Set<AppearanceKey>()
-        for stroke in strokes {
-            let key = AppearanceKey(stroke)
-            if !keys.insert(key).inserted { ambiguous.insert(key) }
-        }
+        // Keep the pass in stroke order, including on long drawings. When
+        // two marks share an identity, restore the first and keep both true
+        // colors. Further occurrences never enter the originals table.
+        var slots = [AppearanceKey: Int]()
         for i in strokes.indices {
-            let stroke = strokes[i]
-            let key = AppearanceKey(stroke)
-            let color = Paper.displayInk(stroke.ink.color, dark: true)
-            // The native display can make a black stroke look identical to a
-            // real white one. Fall back to the true color for ambiguous paths.
-            guard !ambiguous.contains(key), !color.isEqual(stroke.ink.color) else { continue }
-            if remember { pencilInput.originalInk[key] = stroke.ink }
-            strokes[i].ink = PKInk(stroke.ink.inkType, color: color)
+            let key = AppearanceKey(strokes[i])
+            if let prior = slots.updateValue(i, forKey: key) {
+                if let original = originals.removeValue(forKey: key) {
+                    strokes[prior].ink = original
+                }
+                continue
+            }
+            let ink = strokes[i].ink
+            let color = Paper.displayInk(ink.color, dark: true)
+            guard !color.isEqual(ink.color) else { continue }
+            originals[key] = ink
+            strokes[i].ink = PKInk(ink.inkType, color: color)
         }
         return PKDrawing(strokes: strokes)
     }
@@ -287,7 +287,8 @@ extension CanvasController {
 
     private func installNative(_ source: PKDrawing, appearanceOnly: Bool = false) {
         let wasAdapted = !originalInk.isEmpty
-        let display = displayDrawing(source)
+        pencilInput.originalInk.removeAll(keepingCapacity: true)
+        let display = darkPaper ? Self.darkDisplayDrawing(source, originals: &pencilInput.originalInk) : source
         if appearanceOnly && !wasAdapted && originalInk.isEmpty { return }
         if !appearanceOnly { pencilInput.nativeContact = nil }
         publishNative(display.transformed(using: CGAffineTransform(translationX: inkOrigin.x, y: inkOrigin.y)))
@@ -369,25 +370,28 @@ extension CanvasController {
     func captureNativeChanges() {
         guard ready, !pencilInput.applyingInkAppearance else { return }
         if pages != nil, !pencilInput.usingTool, !pageLayoutState.isCheckingBounds { settlePageInk() }
-        let priorCount = observedDrawing.strokes.count
-        let modified = hasUnreportedInk
+        // Tool end and its deferred callback can both see the same drawing.
+        // Skip the stroke bridge in that case, but still settle dark-paper ink.
+        // Capture the old count before settling can restore the original color.
+        let priorCount = hasUnreportedInk ? observedDrawing.strokes.count : nil
         rememberNativeInk(canvas)
-        guard modified else { return }
+        guard let priorCount else { return }
         observedDrawing = canvas.drawing
         strokeIndex = nil
         inkSelection = nil
         shapeProposal = nil
+        let strokes = observedDrawing.strokes
         if voice.capturing {
-            for stroke in observedDrawing.strokes.dropFirst(priorCount) { voice.wrote(stroke) }
+            for stroke in strokes.dropFirst(priorCount) { voice.wrote(stroke) }
         }
-        let count = observedDrawing.strokes.count
+        let count = strokes.count
         canvas.accessibilityValue = String(count)
         // PencilKit can change its drawing outside a regular pen/marker
         // transaction. Undo, erasing, corrections of existing paths and
         // programmatic edits belong on the full-checkpoint path.
         let mayAppend = (pencilInput.usingTool || pencilInput.settlingTool) && (instrument == .pen || instrument == .marker) &&
             count > priorCount && !history.isUndoing && !history.isRedoing
-        changed(incremental: mayAppend)
+        changed(mayAppend ? .ink(appendable: true) : instrument == .eraser ? .erase : .ink(appendable: false))
         updateHistory()
     }
 

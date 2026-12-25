@@ -25,6 +25,11 @@ struct DriveSyncScope {
         "Drive.sync." + kind.rawValue + "." + Library.key(subject)
     }
 
+    func disableAutomaticSync(in defaults: UserDefaults = .standard) {
+        defaults.set(false, forKey: syncKey(.boards))
+        defaults.set(false, forKey: syncKey(.settings))
+    }
+
     func hasLegacyConsent(for id: UUID) -> Bool {
         sessionExpiry > 0 && UserDefaults.standard.data(forKey: consentKey(id)) == consent(for: id)
     }

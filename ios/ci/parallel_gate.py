@@ -15,9 +15,16 @@ from offline_gate import CASE, LIVE, inventory, promotion, require, sample, vali
 
 GIB = 1024**3
 UI = "MilesWriteUITests/"
-REFLOW = re.compile(
+APP_LOG = (
     rb"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}[+-][0-9]{4} "
-    rb"MilesWrite\[[0-9]+:[0-9]+\] \[TextTransform\] Invalid reflowable tokens count: "
+    rb"MilesWrite\[(?P<pid>[0-9]+):[0-9]+\] ")
+RECOGNIZER_MESSAGE = rb"\[RemoteRecognizer\] Remote connection to handwritingd was invalidated"
+RECOGNIZER = re.compile(APP_LOG + RECOGNIZER_MESSAGE + rb"\r?\n")
+SINGLE_NOTICE = re.compile(APP_LOG + rb"(?:" + RECOGNIZER_MESSAGE +
+    rb"|\[TextTransform\] Error: Unable to build an alphashape for point set with [0-9]+ points, alpha = [0-9]+\.[0-9]{2})\Z")
+PASS_END = re.compile(rb"\]' passed \([0-9]+(?:\.[0-9]+)? seconds?\)\.\Z")
+REFLOW = re.compile(APP_LOG +
+    rb"\[TextTransform\] Invalid reflowable tokens count: "
     rb"result tokens:[0-9]+ reflowable tokens:[0-9]+\Z")
 
 
@@ -54,9 +61,21 @@ def separate(first, second):
             or not first.endswith(b"\n") or not second.endswith(b"\n")):
         return None
     a, b = first[:-1].removesuffix(b"\r"), second[:-1].removesuffix(b"\r")
-    if not b or b"[TextTransform]" not in a + b:
+    if not b:
         return None
-    if (match := REFLOW.search(a)) and match.start():
+    if (match := SINGLE_NOTICE.search(a)) and match.start():
+        # A recognizer message split the suite name (#484).
+        case = a[:match.start()] + b
+        if not PASS_END.search(case):
+            return None
+        left, right = match.group(), case
+    elif (start := a.find(b"Test Case ")) > 0 and SINGLE_NOTICE.fullmatch(a[:start] + b):
+        # A complete pass split the TextTransform component name (#504).
+        case = a[start:]
+        if not PASS_END.search(case):
+            return None
+        left, right = case, a[:start] + b
+    elif (match := REFLOW.search(a)) and match.start():
         # A complete diagnostic interrupted a test record, even inside its method name.
         case = a[:match.start()] + b
         left, right = match.group(), case
@@ -69,6 +88,57 @@ def separate(first, second):
     if not case.isascii() or not CASE.fullmatch(case.decode("ascii")):
         return None
     return left + first[len(a):] + right + second[len(b):]
+
+
+def recognizer_interruption(first, second, stream):
+    """Disentangle a pass and a bounded run of same-process recognizer messages."""
+    split = first.find(b"Test Case ")
+    if len(first) + len(second) > 1024 or not 0 <= split < len(b"YYYY-MM-DD HH:MM:SS.ffffff+zzzz"):
+        return None
+    notice = RECOGNIZER.fullmatch(second)
+    if not notice:
+        return None
+    # A burst can begin inside the method name itself (main after #496).
+    # The first notice then lives on the first line, not the second.
+    embedded = RECOGNIZER.search(first) if not split else None
+    if embedded and (embedded["pid"] != notice["pid"]
+                     or not re.search(rb" test[A-Za-z0-9_]+\Z", first[:embedded.start()])):
+        return None
+    start = stream.tell()
+    notices = [second]
+    tail = stream.readline(1025)
+    if split or embedded:
+        limit = 31 if embedded else 32
+        while (len(notices) < limit and len(tail) <= 1024 and (extra := RECOGNIZER.fullmatch(tail))
+               and extra["pid"] == notice["pid"]):
+            notices.append(tail)
+            tail = stream.readline(1025)
+    pair = separate(first, tail)
+    if embedded:
+        # separate() requires a complete, timed pass for this exact notice.
+        if not pair or not re.match(rb"[A-Za-z0-9_]", tail):
+            stream.seek(start)
+            return None
+    elif split:
+        # A complete passing case split the reflow timestamp, followed by
+        # recognizer notices and the rest of that timestamp.
+        reflow = REFLOW.fullmatch(first[:split] + tail.removesuffix(b"\n").removesuffix(b"\r"))
+        passed = first[split:]
+    else:
+        # A complete reflow diagnostic and one recognizer notice split the
+        # passing case immediately before its duration.
+        reflow = REFLOW.search(first.removesuffix(b"\n").removesuffix(b"\r"))
+        if (not reflow or not first[:reflow.start()].endswith(b"]' passed")
+                or len(first) + len(second) + len(tail) > 1024):
+            stream.seek(start)
+            return None
+        passed = first[:reflow.start()] + tail
+    if not embedded and (not pair or not reflow or notice["pid"] != reflow["pid"]
+                         or not re.search(rb"\]' passed \([0-9]+(?:\.[0-9]+)? seconds?\)\.\r?\n\Z", passed)):
+        stream.seek(start)
+        return None
+    end = pair.index(b"\n") + 1
+    return pair[:end] + b"".join(notices) + pair[end:]
 
 
 def nested_records(first, stream):
@@ -107,6 +177,8 @@ def interruptions(log):
     with log.open("rb") as stream:
         for line in stream:
             pair = separate(previous, line)
+            if not pair and b"[RemoteRecognizer]" in line and b"Test Case " in previous:
+                pair = recognizer_interruption(previous, line, stream)
             if not pair and line.startswith(b"Test Case ", 4):
                 pair = nested_records(line, stream)
             if pair:
@@ -197,7 +269,7 @@ def validate_log(log, summary, cases, report, result=None):
             os.link(log, original)
             candidate.replace(log)
         report(f"已对照 {Path(result).name} 逐项核对，从 {original.name} 分离了 {len(edits)} 条穿插的 "
-               f"TextTransform 诊断。{log.name} 和下方输出使用分离后的记录。")
+               f"手写系统诊断。{log.name} 和下方输出使用分离后的记录。")
     else:
         with log.open(errors="replace") as lines:
             skipped = validate(summary, lines, cases)

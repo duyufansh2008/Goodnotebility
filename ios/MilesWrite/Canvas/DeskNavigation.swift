@@ -3,7 +3,7 @@ import PencilKit
 import PDFKit
 
 struct Destination {
-    let point: CGPoint
+    var point: CGPoint
     let block: String?
     let page: Int?
     var bounds: CGRect?
@@ -11,6 +11,17 @@ struct Destination {
     var recording: RecordingLocation?
     var graphFormula: GraphFormulaLocation?
     var reviewInk = false
+    var questionSheet: QuestionSheetAnchor?
+
+    func resolvingSheet(in pages: NotePages?) -> Destination? {
+        guard let questionSheet else { return self }
+        guard block == nil, page == nil, !pageCoordinates, recording == nil, graphFormula == nil,
+              let rect = questionSheet.resolve(in: pages) else { return nil }
+        var result = self
+        result.bounds = rect
+        result.point = CGPoint(x: rect.midX, y: rect.midY)
+        return result
+    }
 }
 
 struct NotebookDestination {
@@ -25,8 +36,12 @@ enum StudyReturn {
 }
 
 extension WritingDesk {
-    func navigate(_ target: Destination, questionPlayback scope: QuestionPlaybackScope? = nil) {
+    func navigate(_ destination: Destination, questionPlayback scope: QuestionPlaybackScope? = nil) {
         board.voice.cancelQuestionPlayback()
+        guard let target = destination.resolvingSheet(in: board.pages) else {
+            board.issue = String(localized: "找不到原纸页，题卡仍保留在题目本中。", table: "Questions")
+            return
+        }
         if target.reviewInk {
             guard let scope, questionPlaybackScope == scope, acceptsQuestionPlayback else { return }
             let source = target.block.flatMap { id in board.allBlocks.first(where: { $0.id == id }) }
@@ -176,7 +191,7 @@ extension WritingDesk {
             guard currentLiveSource else { return false }
             if entry.id == self.book.id {
                 let block = target.block.flatMap { id in board.blocks.first { $0.id == id } }
-                let route = LiveRecordingSearchRoute.resolve(target, block: block, focused: board.isFocused)
+                let route = LiveRecordingSearchRoute.resolve(target, block: block, focused: board.isFocused, pages: board.pages)
                 switch route {
                 case .point(let location, let highlight):
                     board.go(to: location, animated: false)
@@ -194,7 +209,7 @@ extension WritingDesk {
             // A packed attachment in another notebook, or an ink-to-audio
             // target, cannot be verified without loading a second document or
             // activating playback. Do not end a take on a guess.
-            if target.reviewInk || (entry.id != self.book.id && (target.block != nil || target.page != nil ||
+            if target.reviewInk || (entry.id != self.book.id && (target.questionSheet != nil || target.block != nil || target.page != nil ||
                 target.recording != nil || target.graphFormula != nil)) {
                 board.issue = String(localized: "录音仍在继续。要打开这个跨笔记或播放目标，请先在工具栏结束录音。")
                 return false
@@ -205,7 +220,7 @@ extension WritingDesk {
                 else { return false }
                 if entry.id != self.book.id { return true } // Verified book-only navigation.
                 let live = target.block.flatMap { id in board.allBlocks.first { $0.id == id } }
-                return LiveRecordingSearchRoute.targetStillExists(target, block: live)
+                return LiveRecordingSearchRoute.targetStillExists(target, block: live, pages: board.pages)
             }
             guard validTarget() else {
                 board.issue = String(localized: "目标已变化，未结束录音。请重新查找。")
@@ -275,7 +290,8 @@ enum LiveRecordingSearchRoute: Equatable {
     case needsFullNavigation
     case missing
 
-    static func targetStillExists(_ target: Destination, block: BoardBlock?) -> Bool {
+    static func targetStillExists(_ target: Destination, block: BoardBlock?, pages: NotePages? = nil) -> Bool {
+        guard target.resolvingSheet(in: pages) != nil else { return false }
         if let id = target.block, block?.id != id { return false }
         if let page = target.page {
             guard let block, page >= 0, page < Documents.pageCount(block) else { return false }
@@ -290,7 +306,8 @@ enum LiveRecordingSearchRoute: Equatable {
         return true
     }
 
-    static func resolve(_ target: Destination, block: BoardBlock?, focused: Bool) -> Self {
+    static func resolve(_ destination: Destination, block: BoardBlock?, focused: Bool, pages: NotePages? = nil) -> Self {
+        guard let target = destination.resolvingSheet(in: pages) else { return .missing }
         if let id = target.block, block?.id != id { return .missing }
         guard !focused, target.recording == nil, !target.reviewInk, target.graphFormula == nil else {
             return .needsFullNavigation

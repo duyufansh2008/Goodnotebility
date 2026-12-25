@@ -10,9 +10,19 @@ struct DriveChangeFeed {
     var inspections = ShelfInspection()
     var cursor: String?
 
+    #if DEBUG
+    var pollingInstant: ContinuousClock.Instant?
+    #endif
+    private var now: ContinuousClock.Instant {
+        #if DEBUG
+        if let pollingInstant { return pollingInstant }
+        #endif
+        return .now
+    }
+
     var isFresh: Bool {
         guard let lastFeed else { return false }
-        return lastFeed.duration(to: .now) < .seconds(35)
+        return lastFeed.duration(to: now) < .seconds(35)
     }
 
     mutating func observe(_ changes: CloudArchive, after previousCursor: String?, current: UUID) {
@@ -20,7 +30,7 @@ struct DriveChangeFeed {
         let affected = changes.affectedIDs
         if previousCursor == nil || cleanActiveID.map(affected.contains) == true { cleanActiveID = nil }
         if previousCursor == nil || changes.preferencesChanged { cleanPreferences = false }
-        lastFeed = .now
+        lastFeed = now
         inspections.advance(changed: affected, current: current)
     }
 

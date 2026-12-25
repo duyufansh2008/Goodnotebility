@@ -185,9 +185,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     @Published var textPoint: CGPoint?
     @Published var issue: String?
     @Published var paper = Paper.plain {
-        didSet { background.paper = paper; refreshAppearance(); changed() }
+        didSet { background.paper = paper; refreshAppearance(); changed(.content(scope: .all)) }
     }
-    @Published var tools = ToolSettings() { didSet { configureTool(); changed() } }
+    @Published var tools = ToolSettings() { didSet { configureTool(); changed(.toolPreference) } }
     @Published var instrument = Instrument.pen {
         didSet {
             if oldValue != instrument {
@@ -311,7 +311,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if edited {
             history.registerUndo(withTarget: self) { [original] in $0.restoreContents(original) }
             updateHistory()
-            if !editAlreadyRecorded { changed() }
+            if !editAlreadyRecorded { changed(.content(scope: .all)) }
         }
     }
 
@@ -323,7 +323,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         if pages != state.pages { pages = state.pages }
         inkGroups = state.inkGroups
         setContents(state.blocks, drawing: state.drawing)
-        changed()
+        changed(.content(scope: .all))
     }
 
     func setContents(_ items: [BoardBlock], drawing: PKDrawing) {
@@ -602,7 +602,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         canvas.isUserInteractionEnabled = true
         zoomPercent = Int((board.zoom * 100).rounded())
         if let id = board.baseline {
-            autosave.installBase(id, native: canvas.drawing)
+            autosave.installBase(id, native: canvas.drawing, pages: Self.continuousPages(in: blocks))
         }
         alignInkSurface()
         resetViewportMeasurement()
@@ -757,7 +757,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         history.registerUndo(withTarget: self) { target in
             target.commitInk(previous, restoringSheets: previousSheets)
         }
-        changed()
+        changed(.ink(appendable: false))
         updateHistory()
     }
 
@@ -777,6 +777,20 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     func change(_ id: String, to incoming: BoardBlock?, drawing: PKDrawing? = nil, navigation: Bool = false, inlineCheckpoint: Bool = false) {
+        if incoming == nil, drawing == nil, !navigation, !inlineCheckpoint, focus?.id == id {
+            // Merge while the edited object still exists. Ordinary Remove can
+            // then restore its latest contents and its slot on the full board.
+            guard ready, !inkBusy else { return }
+            exitFocus(editAlreadyRecorded: true)
+            guard !isFocused else { return }
+            // The focus edit and Remove share one menu/keyboard event. Split
+            // its top-level group, leaving a group open for both Remove and
+            // the pending automatic close at the end of this event.
+            if history.groupsByEvent, history.groupingLevel == 1 {
+                history.endUndoGrouping()
+                history.beginUndoGrouping()
+            }
+        }
         change(id, to: incoming, drawing: drawing, navigation: navigation, inlineCheckpoint: inlineCheckpoint, fitOnPage: true)
     }
 
@@ -862,7 +876,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
            let region = NotebookChangeSet.Region.make(objects.map(\.canvasBounds), pages: pages, objects: [id]) {
             scope = .textObjects(region)
         }
-        changed(navigation: navigation, scope: scope)
+        changed(navigation ? .navigation(scope: scope) : .object(scope: scope))
         updateHistory()
     }
 
@@ -880,7 +894,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         history.registerUndo(withTarget: self) { $0.setSheets(old) }
         pages = next
         positionObjects()
-        changed()
+        changed(.content(scope: .all))
         updateHistory()
     }
 
@@ -899,7 +913,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
         committingNotebookEdit = true
         defer { committingNotebookEdit = false }
         apply()
-        changed()
+        changed(.content(scope: .all))
         lastNotebookEdit = NotebookEditReceipt(id: id, revision: contentRevision)
         positionObjects()
         updateHistory()

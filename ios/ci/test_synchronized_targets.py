@@ -4,6 +4,7 @@ from pathlib import Path
 import plistlib
 import subprocess
 import unittest
+from xml.etree import ElementTree as ET
 
 import native_membership as membership
 from pr_tests import git
@@ -24,6 +25,29 @@ class SynchronizedTargets(unittest.TestCase):
     def test_every_swift_source_has_exactly_one_owner(self):
         self.assertEqual(membership.source_owners(self.project, self.paths), {
             path: {path.split("/")[1]} for path in self.paths if path.endswith(".swift")})
+
+    def test_default_scheme_runs_both_test_targets_without_hidden_filters(self):
+        # Only the default scheme runs test.sh's selectors. MilesWriteFocused
+        # has its own six intentionally filtered plans in check-test-plans.py.
+        root = Path(__file__).resolve().parents[2]
+        path = "ios/MilesWrite.xcodeproj/xcshareddata/xcschemes/MilesWrite.xcscheme"
+        scheme = ET.fromstring(git(root, "show", f"{self.revision}:{path}"))
+        objects = self.project["objects"]
+        targets = {objects[key]["name"]: key for key in objects[self.project["rootObject"]]["targets"]}
+        expected = [(name, targets[name]) for name in ("MilesWriteTests", "MilesWriteUITests")]
+        action, = scheme.findall("TestAction")
+        self.assertIsNone(action.find("TestPlans"))
+        actual = []
+        for testable in action.findall("./Testables/TestableReference"):
+            ref, = testable.findall("BuildableReference")
+            name = ref.get("BlueprintName")
+            with self.subTest(target=name):
+                self.assertEqual(ref.get("ReferencedContainer"), "container:MilesWrite.xcodeproj")
+                self.assertEqual(testable.get("skipped"), "NO")
+                self.assertIsNone(testable.find("SelectedTests"))
+                self.assertFalse(testable.findall("SkippedTests/*"))
+            actual.append((name, ref.get("BlueprintIdentifier")))
+        self.assertCountEqual(actual, expected)
 
     def test_new_sources_and_notes(self):
         path = "ios/MilesWriteTests/Examples/StorageTests.swift"

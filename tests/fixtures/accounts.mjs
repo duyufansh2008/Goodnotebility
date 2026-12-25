@@ -58,7 +58,11 @@ export function preview(config,googleAdminEmail){
     });
   }}]});
 }
+// A page can navigate before enter(). Init scripts survive navigation, so
+// install before its first document and never wrap the same Worker twice.
+const paperReaders=new WeakSet();
 export async function installPaperReader(page){
+  if(paperReaders.has(page))return;
   // Playwright WebKit 26.6 on macOS crashes in GPUDevice::contextDestroyed
   // when reloading a GPU worker. Exercise the existing main-thread GPU path.
   const mainThread=process.platform==='darwin' && process.env.WRITE_MAC_WEBKIT_MAIN_THREAD==='1'
@@ -110,6 +114,7 @@ export async function installPaperReader(page){
       return ctx;
     };
   },mainThread);
+  paperReaders.add(page);
 }
 export async function enter(page,url,role='user'){
   await installPaperReader(page);

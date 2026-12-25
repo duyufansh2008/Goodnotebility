@@ -12350,6 +12350,23 @@
         }
       }
     },
+    "套索圈选笔迹": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lasso Handwriting"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "套索圈選筆跡"
+          }
+        }
+      }
+    },
     "套索": {
       "extractionState": "manual",
       "localizations": {
@@ -15185,6 +15202,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "檔案"
+          }
+        }
+      }
+    },
+    "选择对象": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Objects"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇物件"
           }
         }
       }
@@ -22187,22 +22221,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "只處理本次輸入的文字，不讀取畫布、附件或歷史。模型就緒後可離線使用，不會改用雲端。"
-          }
-        }
-      }
-    },
-    "接收方：%@\n资料：%@\n仅在你使用这些功能时发送。可在「AI 模型」撤回。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recipient: %@\nData: %@\nOnly sent when you use these features. Revoke in AI Models."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "接收方：%@\n資料：%@\n只在你使用這些功能時傳送。可在「AI 模型」撤回。"
           }
         }
       }

@@ -5,7 +5,8 @@ import PDFKit
 @MainActor
 final class CanvasPageGeometry {
     // A short page at a scroll end cannot always reach the centre of a tall
-    // split window. Only an explicit navigation keeps that visible selection.
+    // split window. Keep an explicit selection through resizing until the
+    // student scrolls or zooms, even if the page initially fit in the centre.
     fileprivate struct EdgePageSelection {
         let index: Int
         let id: UUID
@@ -13,6 +14,12 @@ final class CanvasPageGeometry {
         let y: CGFloat
         let zoom: CGFloat
         let size: CGSize
+
+        func belongs(to pages: NotePages) -> Bool {
+            guard index < pages.count else { return false }
+            if reserve { return index == pages.sheets.count && pages.sheets.last?.id == id }
+            return pages.sheets.indices.contains(index) && pages.sheets[index].id == id
+        }
     }
     fileprivate var edgePageSelection: EdgePageSelection?
     // Pure geometry for the currently installed vector masks; no page content or bitmap.
@@ -53,9 +60,15 @@ extension CanvasController {
         let old = pageViewport
         let new = canvas.bounds.size
         let scale = canvas.zoomScale
-        let center = CGPoint(x: (canvas.contentOffset.x + old.width / 2) / scale,
+        var center = CGPoint(x: (canvas.contentOffset.x + old.width / 2) / scale,
                              y: (canvas.contentOffset.y + old.height / 2) / scale)
-        let atStart = canvas.contentOffset.y <= -canvas.contentInset.top + 1
+        var atStart = canvas.contentOffset.y <= -canvas.contentInset.top + 1
+        if let anchor = pageLayoutState.edgePageSelection, let pages, anchor.belongs(to: pages) {
+            // Keep the reading offset within a page. Only replace a centre
+            // that clamping put on a different sheet in the old window.
+            atStart = atStart && anchor.index == 0
+            if pages.index(center.y) != anchor.index { center.y = pages.frame(anchor.index).midY }
+        }
         pageViewport = new
         let fit = NotePages.fit(new)
         let adjusted = max(fit, scale / NotePages.fit(old) * fit)
@@ -80,14 +93,19 @@ extension CanvasController {
         if canvas.contentOffset != requestedOffset { canvas.contentOffset = requestedOffset }
         var page = pages.index(visible.midY)
         if let anchor = pageLayoutState.edgePageSelection {
-            let owner = anchor.reserve ? pages.sheets.last?.id
-                : (pages.sheets.indices.contains(anchor.index) ? pages.sheets[anchor.index].id : nil)
             let pixel = 1 / max(1, canvas.traitCollection.displayScale)
-            if owner == anchor.id, anchor.index < pages.count,
-               (!anchor.reserve || anchor.index == pages.sheets.count), canvas.bounds.size == anchor.size,
-               canvas.zoomScale == anchor.zoom, abs(canvas.contentOffset.y - anchor.y) <= pixel,
-               visible.intersects(pages.frame(anchor.index)) {
+            let resized = canvas.bounds.size != anchor.size
+            let stationary = canvas.zoomScale == anchor.zoom && abs(canvas.contentOffset.y - anchor.y) <= pixel
+            // UIKit can deliver a scroll callback after changing the bounds
+            // but before resizePages has applied the new fit and offset.
+            let awaitingFit = pageViewport != canvas.bounds.size
+            if anchor.belongs(to: pages), resized || stationary,
+               awaitingFit || visible.intersects(pages.frame(anchor.index)) {
                 page = anchor.index
+                if resized && !awaitingFit {
+                    pageLayoutState.edgePageSelection = .init(index: page, id: anchor.id, reserve: anchor.reserve,
+                        y: canvas.contentOffset.y, zoom: canvas.zoomScale, size: canvas.bounds.size)
+                }
             } else { pageLayoutState.edgePageSelection = nil }
         }
         if currentPage != page { publishPage(page) }
@@ -127,12 +145,12 @@ extension CanvasController {
         pageLayoutState.edgePageSelection = nil
         canvas.setContentOffset(CGPoint(x: canvas.contentOffset.x, y: top), animated: false)
         positionObjects()
-        if currentPage != index, explicit, !canvas.bounds.isEmpty, visible.intersects(page) {
+        if explicit, !canvas.bounds.isEmpty, visible.intersects(page) {
             let reserve = index == pages.sheets.count
             guard let id = reserve ? pages.sheets.last?.id : pages.sheets[index].id else { return false }
             pageLayoutState.edgePageSelection = .init(index: index, id: id, reserve: reserve, y: canvas.contentOffset.y,
                                       zoom: z, size: canvas.bounds.size)
-            publishPage(index)
+            if currentPage != index { publishPage(index) }
         }
         return currentPage == index
     }
@@ -204,7 +222,7 @@ extension CanvasController {
         next.sheets.append(.init(pattern: next.pattern(next.sheets.count)))
         setPageLayout(next)
         constrainPages()
-        changed()
+        changed(.content(scope: .all))
     }
 
     func promoteReserveIfNeeded() {
@@ -234,7 +252,7 @@ extension CanvasController {
             let source = drawing.strokes
             let changedInk = Array(source.prefix(first)) + source.dropFirst(first).compactMap { pages.bounded($0) }
             install(PKDrawing(strokes: changedInk))
-            changed()
+            changed(.ink(appendable: false))
             updateHistory()
         }
         let spare = pages.frame(pages.sheets.count)
@@ -260,7 +278,7 @@ extension CanvasController {
         setContents(state.blocks, drawing: state.drawing)
         go(to: state.center, animated: false)
         showPageTools = state.drawing.strokes.isEmpty && state.blocks.isEmpty
-        changed()
+        changed(.content(scope: .all))
         updateHistory()
     }
 
