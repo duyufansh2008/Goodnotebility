@@ -1316,6 +1316,15 @@ private struct QuestionScratch: UIViewRepresentable {
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { didPan() }
 
+        #if DEBUG && targetEnvironment(simulator)
+        private var renders = 0
+        func canvasViewDidFinishRendering(_ canvasView: PKCanvasView) {
+            guard ProcessInfo.processInfo.environment["MW_UI_ANSWER_B"] != nil else { return }
+            renders += 1
+            canvasView.accessibilityLabel = "SyntheticAnswer renders=\(renders) strokes=\(canvasView.drawing.strokes.count) mounted=\(canvasView.window != nil) bounds=\(canvasView.bounds) content=\(canvasView.contentSize)"
+        }
+        #endif
+
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
             input.beganInk(strokeCount: canvasView.drawing.strokes.count)
             pending.wrappedValue = true

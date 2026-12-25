@@ -95,7 +95,7 @@ extension HomeTests {
                     image.name = "SyntheticAnswer-" + stage + "-pad"
                     image.lifetime = .keepAlways
                     add(image)
-                    missingInk.append("\(stage) expected \(expected), visible \(String(describing: visible)), size \(size)")
+                    missingInk.append("\(stage) expected \(expected), visible \(String(describing: visible)), size \(size) \(scratch.label)")
                     return
                 }
             } while true
