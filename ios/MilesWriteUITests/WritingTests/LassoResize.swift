@@ -1,0 +1,159 @@
+import UIKit
+import XCTest
+
+extension WritingTests {
+    @MainActor
+    func testLandscapeLassoResizesAtTheActionBarAndUndoRestoresTheInk() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES", "-toolbarEdge", "right", "-fingerDrawing", "YES"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer {
+            app.terminate()
+            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
+        app.launch()
+        device.orientation = .landscapeLeft
+        createInfiniteWhiteboard(in: app)
+        let home = app.buttons["go-home"].firstMatch
+        XCTAssertTrue(home.becomesHittable(within: 10))
+        let id = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        XCTAssertTrue(paper.hasValue("0", within: 8))
+        let pencil = app.buttons["tool-pencil"].firstMatch
+        XCTAssertTrue(pencil.becomesHittable(within: 8))
+        if !pencil.isSelected { pencil.tap() }
+        XCTAssertTrue(pencil.isSelected)
+
+        let window = app.windows.firstMatch
+        XCTAssertGreaterThan(window.frame.width, window.frame.height)
+        func capture(_ stage: String) {
+            guard ProcessInfo.processInfo.environment["MW_CAPTURE_DESK"] == "1" else { return }
+            let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+            image.name = "SyntheticLasso-" + stage
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        let undo = app.buttons["undo-action"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 6))
+        // The old bar was 86 pt above the work area's bottom, the history
+        // row 24 pt above it. PencilKit can leave a different bottom inset
+        // after dismissing the keyboard without moving the actual ink.
+        func oldBarY() -> CGFloat { undo.frame.midY - (86 - 24) }
+        let corner = window.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0))
+            .withOffset(.init(dx: -33, dy: oldBarY() - window.frame.minY))
+        let diagonal = CGVector(dx: 220, dy: 180)
+        // The old tail is beyond the half-size stroke. A correct selection
+        // rectangle alone cannot prove PencilKit repainted the paper.
+        let tail = corner.withOffset(.init(dx: -diagonal.dx / 4, dy: -diagonal.dy / 4)).screenPoint
+        func checkTail(visible: Bool, line: UInt = #line) {
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            repeat {
+                let screenshot = window.screenshot()
+                let image = screenshot.image
+                let frame = window.frame
+                let size = 64
+                guard let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                                              bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue),
+                      let data = context.data else { XCTFail("Could not read the paper.", line: line); return }
+                // Render just the 32 pt sample at 2×. XCTest can supply the
+                // native portrait bitmap even for a landscape-left window.
+                context.translateBy(x: 32, y: 32)
+                context.scaleBy(x: 2, y: -2)
+                UIGraphicsPushContext(context)
+                let region = frame.offsetBy(dx: -tail.x, dy: -tail.y)
+                if image.size.width < image.size.height, let raw = image.cgImage, raw.width < raw.height {
+                    UIImage(cgImage: raw, scale: image.scale, orientation: .left).draw(in: region)
+                } else {
+                    image.draw(in: region)
+                }
+                UIGraphicsPopContext()
+                context.flush()
+                let pixels = data.assumingMemoryBound(to: UInt8.self)
+                let marked = (0..<size).filter { x in
+                    (0..<size).contains { y in pixels[y * size + x] < 150 }
+                }.count
+                if visible ? marked >= 32 : marked <= 2 { return }
+                if clock.now >= deadline {
+                    add(XCTAttachment(screenshot: screenshot))
+                    XCTFail("Old tail visible=\(visible), marked columns=\(marked)", line: line)
+                    return
+                }
+            } while true
+        }
+        corner.withOffset(.init(dx: -diagonal.dx, dy: -diagonal.dy)).press(forDuration: 0.08, thenDragTo: corner)
+        XCTAssertTrue(paper.hasValue("1", within: 8))
+        XCTAssertTrue(undo.becomesEnabled(within: 6))
+        checkTail(visible: true)
+        let lasso = app.buttons["tool-lasso"].firstMatch
+        XCTAssertTrue(lasso.becomesHittable(within: 6))
+        lasso.tap()
+        XCTAssertTrue(lasso.isSelected)
+        let handle = app.descendants(matching: .any)["lasso-resize"].firstMatch
+        func selectStroke() -> CGRect {
+            // Cross the first quarter, common to the original and resized stroke.
+            corner.withOffset(.init(dx: -204, dy: -96)).press(forDuration: 0.08,
+                thenDragTo: corner.withOffset(.init(dx: -126, dy: -174)))
+            // PencilKit's selection can acquire keyboard focus over the
+            // bottom half of a landscape iPad. Keep the actual ink selected.
+            XCTAssertTrue(app.buttons["lasso-more"].firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+            let keyboard = app.keyboards.firstMatch
+            // After dismissal PencilKit may retain a zero-height keyboard
+            // whose controls lie entirely below the window.
+            if keyboard.exists, !window.frame.intersection(keyboard.frame).isEmpty {
+                let hide = keyboard.buttons["隐藏键盘"].firstMatch
+                XCTAssertTrue(hide.becomesHittable(within: 5))
+                hide.tap()
+                XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            }
+            XCTAssertTrue(!keyboard.exists || window.frame.intersection(keyboard.frame).isEmpty)
+            XCTAssertTrue(handle.becomesHittable(within: 6), app.debugDescription)
+            let frame = handle.frame
+            XCTAssertTrue(window.frame.contains(frame))
+            XCTAssertGreaterThanOrEqual(frame.width, 44)
+            XCTAssertGreaterThanOrEqual(frame.height, 44)
+            for name in ["lasso-tutor", "lasso-add-question", "lasso-more"] {
+                let action = app.buttons[name].firstMatch
+                XCTAssertTrue(action.becomesHittable(within: 6), name)
+                XCTAssertFalse(action.frame.intersects(frame), name)
+            }
+            return frame
+        }
+        let before = selectStroke()
+        let originalY = oldBarY()
+        XCTAssertEqual(before.midY, originalY, accuracy: 16)
+        let middleAction = app.buttons["lasso-add-question"].firstMatch.frame
+        let oldAction = middleAction.offsetBy(dx: 0, dy: originalY - middleAction.midY)
+        XCTAssertTrue(oldAction.contains(CGPoint(x: before.midX, y: before.midY)))
+        XCTAssertLessThanOrEqual(before.maxY, undo.frame.minY)
+        capture("lower")
+        // Shrink by half from the visible grip, even when its position is
+        // constrained above the footer. The first quarter remains selectable.
+        let grip = handle.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.12, thenDragTo: grip.withOffset(.init(dx: -diagonal.dx / 2, dy: -diagonal.dy / 2)))
+        XCTAssertTrue(handle.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(paper.hasValue("1", within: 6))
+        checkTail(visible: false)
+        let smaller = selectStroke()
+        XCTAssertLessThan(smaller.midX, before.midX - 36)
+        XCTAssertLessThan(smaller.midY, before.midY - 30)
+        capture("smaller")
+        XCTAssertTrue(undo.becomesHittable(within: 6))
+        XCTAssertTrue(undo.becomesEnabled(within: 6))
+        undo.tap()
+        XCTAssertTrue(handle.waitForNonExistence(timeout: 6))
+        checkTail(visible: true)
+        let restored = selectStroke()
+        XCTAssertEqual(restored.midX, before.midX, accuracy: 2)
+        XCTAssertEqual(restored.midY, before.midY, accuracy: 2)
+        XCTAssertTrue(paper.hasValue("1", within: 6))
+        XCTAssertEqual(home.value as? String, id.uuidString)
+    }
+}
