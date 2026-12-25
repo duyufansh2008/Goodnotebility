@@ -108,10 +108,8 @@ extension WritingDesk {
     @ViewBuilder private func navigationControls(_ layout: DeskLayout) -> some View {
         HStack(spacing: 8) {
             Button {
-                let saved = saveCurrentBeforeNotebookDeparture(closeMenus: closePopups)
-                if let next = TutorPDFQuestion.DeskOwner.newVisit(succeeded: saved, leavesDesk: true) {
-                    tutorUI.pdfDeskVisit = next
-                    showLibrary = true
+                if saveCurrentBeforeNotebookDeparture(closeMenus: closePopups) {
+                    completeNotebookDeparture(to: nil)
                 }
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
@@ -225,15 +223,10 @@ extension WritingDesk {
     private func boardPicker(width: CGFloat) -> some View {
         NotebookSwitchMenu(books: library.books, current: book, width: width, open: { other in
             let leavesNotebook = other.id != book.id || other.directory != book.directory
-            let saved = leavesNotebook ? saveCurrentBeforeNotebookDeparture(to: other) : saveCurrent()
-            if saved {
-                let departingTutor = tutorUI
-                perform {
-                    try library.open(other)
-                    if let next = TutorPDFQuestion.DeskOwner.newVisit(succeeded: true, leavesDesk: leavesNotebook) {
-                        departingTutor.pdfDeskVisit = next
-                    }
-                }
+            if leavesNotebook {
+                if saveCurrentBeforeNotebookDeparture(to: other) { completeNotebookDeparture(to: other) }
+            } else if !board.voice.capturing && saveCurrent() {
+                perform { try library.open(other) }
             }
         }) {
             if board.pages != nil {
