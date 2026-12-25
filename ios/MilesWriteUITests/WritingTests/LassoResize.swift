@@ -52,44 +52,77 @@ extension WritingTests {
         // The old tail is beyond the half-size stroke. A correct selection
         // rectangle alone cannot prove PencilKit repainted the paper.
         let tail = CGPoint(x: end.dx - diagonal.dx / 4, y: end.dy - diagonal.dy / 4)
+        let size = 64
+        func sample(_ screenshot: XCUIScreenshot, at point: CGPoint, line: UInt)
+            -> (columns: Int, rows: [Int], region: CGRect)? {
+            guard let raw = screenshot.image.cgImage,
+                  let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                                          bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue),
+                  let data = context.data else { XCTFail("Could not read the paper.", line: line); return nil }
+            // In a native portrait bitmap, landscape-left (x, y) maps to
+            // (height - y, x). Read both axes back in landscape order.
+            let portrait = raw.width < raw.height
+            let scale = CGFloat(portrait ? raw.height : raw.width) / frame.width
+            let center = portrait ? CGPoint(x: frame.height - point.y, y: point.x) : point
+            let region = CGRect(x: (center.x - 16) * scale, y: (center.y - 16) * scale,
+                                width: 32 * scale, height: 32 * scale)
+            guard let crop = raw.cropping(to: region) else {
+                XCTFail("Missing sample at \(region) in \(raw.width)×\(raw.height)", line: line)
+                return nil
+            }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: size, height: size))
+            context.flush()
+            defer { withExtendedLifetime(context) {} }
+            let pixels = data.assumingMemoryBound(to: UInt8.self)
+            var columns = 0
+            var rows = [Int](repeating: 0, count: size)
+            for x in 0..<size {
+                var marked = false
+                for y in 0..<size {
+                    if pixels[portrait ? x * size + (size - 1 - y) : y * size + x] < 150 {
+                        marked = true
+                        rows[y] += 1
+                    }
+                }
+                if marked { columns += 1 }
+            }
+            return (columns, rows, region)
+        }
         func checkTail(visible: Bool, line: UInt = #line) {
             let clock = ContinuousClock()
             let deadline = clock.now + .seconds(5)
             repeat {
                 let screenshot = window.screenshot()
-                let size = 64
-                guard let raw = screenshot.image.cgImage,
-                      let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
-                                              bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(),
-                                              bitmapInfo: CGImageAlphaInfo.none.rawValue),
-                      let data = context.data else { XCTFail("Could not read the paper.", line: line); return }
-                // Work in window points until cropping the raw pixels. In a
-                // native portrait bitmap, landscape-left (x, y) maps to
-                // (height - y, x), and each landscape column is a bitmap row.
-                let portrait = raw.width < raw.height
-                let scale = CGFloat(portrait ? raw.height : raw.width) / frame.width
-                let center = portrait ? CGPoint(x: frame.height - tail.y, y: tail.x) : tail
-                let region = CGRect(x: (center.x - 16) * scale, y: (center.y - 16) * scale,
-                                    width: 32 * scale, height: 32 * scale)
-                guard let sample = raw.cropping(to: region) else {
-                    XCTFail("Missing tail sample at \(region) in \(raw.width)×\(raw.height)", line: line)
-                    return
-                }
-                context.draw(sample, in: CGRect(x: 0, y: 0, width: size, height: size))
-                context.flush()
-                let pixels = data.assumingMemoryBound(to: UInt8.self)
-                let marked = (0..<size).filter { x in
-                    (0..<size).contains { y in pixels[portrait ? x * size + y : y * size + x] < 150 }
-                }.count
-                if visible ? marked >= 32 : marked <= 2 { return }
+                guard let ink = sample(screenshot, at: tail, line: line) else { return }
+                if visible ? ink.columns >= 32 : ink.columns <= 2 { return }
                 if clock.now >= deadline {
                     add(XCTAttachment(screenshot: screenshot))
-                    XCTFail("Old tail visible=\(visible), marked columns=\(marked), "
-                            + "sample=\(region) in \(raw.width)×\(raw.height)", line: line)
+                    let raw = screenshot.image.cgImage
+                    XCTFail("Old tail visible=\(visible), marked columns=\(ink.columns), "
+                            + "sample=\(ink.region) in \(raw?.width ?? 0)×\(raw?.height ?? 0)", line: line)
                     return
                 }
             } while true
         }
+        // The dashed lower edge is fixed to the ink, even when the grip
+        // moves up to avoid the footer. Probe its left end, clear of the
+        // diagonal, the status label and both possible action bar positions.
+        func outlineBottom(line: UInt = #line) throws -> CGFloat {
+            let probe = CGPoint(x: end.dx - diagonal.dx + 45, y: end.dy)
+            let screenshot = window.screenshot()
+            let outline = try XCTUnwrap(sample(screenshot, at: probe, line: line), line: line)
+            let hits = outline.rows.indices.filter { outline.rows[$0] >= 24 }
+            guard let first = hits.first, let last = hits.last, last - first <= 4 else {
+                add(XCTAttachment(screenshot: screenshot))
+                XCTFail("Expected one dashed edge near \(probe), got rows \(hits)", line: line)
+                return .nan
+            }
+            let center = CGFloat(first + last + 1) / 2
+            return probe.y - 16 + 32 * center / CGFloat(size)
+        }
+        // The 44 pt grip leaves 8 pt above the 48 pt history row.
+        func gripLimit() -> CGFloat { undo.frame.midY - 24 - 8 - 22 }
         corner.withOffset(.init(dx: -diagonal.dx, dy: -diagonal.dy)).press(forDuration: 0.08, thenDragTo: corner)
         XCTAssertTrue(paper.hasValue("1", within: 8))
         XCTAssertTrue(undo.becomesEnabled(within: 6))
@@ -129,6 +162,9 @@ extension WritingTests {
             return frame
         }
         let before = selectStroke()
+        let originalBottom = try outlineBottom()
+        let originalLimit = gripLimit()
+        XCTAssertEqual(before.midY, min(originalBottom, originalLimit), accuracy: 2)
         let originalY = oldBarY()
         XCTAssertEqual(before.midY, originalY, accuracy: 16)
         let middleAction = app.buttons["lasso-add-question"].firstMatch.frame
@@ -155,8 +191,17 @@ extension WritingTests {
         checkTail(visible: true)
         capture("restored-ink")
         let restored = selectStroke()
+        let restoredBottom = try outlineBottom()
+        let restoredLimit = gripLimit()
+        capture("restored")
+        XCTAssertEqual(restoredBottom, originalBottom, accuracy: 2)
         XCTAssertEqual(restored.midX, before.midX, accuracy: 2)
-        XCTAssertEqual(restored.midY, before.midY, accuracy: 2)
+        XCTAssertEqual(restored.midY, min(restoredBottom, restoredLimit), accuracy: 2)
+        // The first keyboard dismissal can leave the history row higher
+        // until the native selection ends. Only this measured clamp can
+        // move the grip. With an unchanged footer the expected shift is zero.
+        let shift = min(originalBottom, restoredLimit) - min(originalBottom, originalLimit)
+        XCTAssertEqual(restored.midY, before.midY + shift, accuracy: 2)
         XCTAssertTrue(paper.hasValue("1", within: 6))
         XCTAssertEqual(home.value as? String, id.uuidString)
     }
