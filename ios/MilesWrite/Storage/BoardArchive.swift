@@ -54,15 +54,34 @@ extension BoardStore {
         return bytes
     }
 
-    private static func storeShared(_ bytes: Data, in folder: URL) throws -> String {
+    private struct SharedPDFDestination {
+        let folder: URL
+        #if DEBUG
+        let meter: OSAllocatedUnfairLock<SaveMetrics>?
+        #endif
+
+        init(_ folder: URL, store: BoardStore) {
+            self.folder = folder
+            #if DEBUG
+            meter = store.saveMeter
+            #endif
+        }
+    }
+
+    private static func storeShared(_ bytes: Data, in destination: SharedPDFDestination) throws -> String {
+        let folder = destination.folder
         let key = digest(bytes)
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = try sharedFile(folder, key: key)
-        if !fm.fileExists(atPath: file.path) {
+        let existed = fm.fileExists(atPath: file.path)
+        if !existed {
             let staged = folder.appending(path: UUID().uuidString + ".tmp")
             defer { try? fm.removeItem(at: staged) }
             try bytes.write(to: staged, options: [.atomic, .completeFileProtectionUnlessOpen])
+            #if DEBUG
+            destination.meter?.withLock { $0.sharedPDFWrittenBytes += bytes.count }
+            #endif
             do { try fm.linkItem(at: staged, to: file) }
             catch { if !fm.fileExists(atPath: file.path) { throw error } }
         }
@@ -72,6 +91,9 @@ extension BoardStore {
               attributes.fileSize == bytes.count, try Data(contentsOf: file, options: .mappedIfSafe) == bytes else {
             throw CocoaError(.fileWriteUnknown)
         }
+        #if DEBUG
+        if existed { destination.meter?.withLock { $0.sharedPDFVerifiedReuses += 1 } }
+        #endif
         return key
     }
 
@@ -203,16 +225,17 @@ extension BoardStore {
     }
 
     func encodeCheckpoint(_ board: Board, baseline: UUID, shared: URL?, opening: Data?) throws -> Data {
-        try Self.encode(board, audioFolder: audioFolder, baseline: baseline, shared: shared, opening: opening)
+        let destination = shared.map { SharedPDFDestination($0, store: self) }
+        return try Self.encode(board, audioFolder: audioFolder, baseline: baseline, shared: destination, opening: opening)
     }
 
     private static func encode(_ board: Board, audioFolder: URL?, baseline: UUID? = nil,
-                               shared: URL? = nil, opening: Data? = nil) throws -> Data {
+                               shared: SharedPDFDestination? = nil, opening: Data? = nil) throws -> Data {
         let file = try makeFile(board, baseline: baseline, shared: shared, validateInk: baseline != nil)
         return try encode(file, audioFolder: audioFolder, opening: opening)
     }
 
-    private static func makeFile(_ board: Board, baseline: UUID?, shared: URL?, validateInk: Bool,
+    private static func makeFile(_ board: Board, baseline: UUID?, shared: SharedPDFDestination?, validateInk: Bool,
                                  readingPages: [String: Int]? = nil) throws -> File {
         guard board.pages?.valid != false else { throw CocoaError(.fileWriteUnknown) }
         let indices = board.drawing.strokes.enumerated().compactMap { $0.element.hasMilesFootprint ? $0.offset : nil }
