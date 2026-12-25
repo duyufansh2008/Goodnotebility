@@ -46,14 +46,27 @@ extension WritingTests {
         XCTAssertGreaterThan(window.frame.width, window.frame.height)
         picker.tap()
         XCTAssertTrue(button("自习 12").becomesHittable(within: 6))
+        XCTAssertFalse(math.exists)
+        XCTAssertFalse(physics.exists)
+        XCTAssertGreaterThanOrEqual(app.buttons.matching(NSPredicate(format: "label == %@", "课堂笔记")).count, 2)
         if ProcessInfo.processInfo.environment["MW_CAPTURE_DESK"] == "1" {
+            // The accessibility tree can be ready while the menu is still
+            // expanding. Only attach a window after the row pixels settle.
+            let anchor = button("自习 12")
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(5)
+            var previous = anchor.screenshot().pngRepresentation
+            var stable = 0
+            while stable < 2 && clock.now < deadline {
+                let sample = anchor.screenshot().pngRepresentation
+                stable = sample == previous ? stable + 1 : 0
+                previous = sample
+            }
+            XCTAssertEqual(stable, 2, "Menu did not finish opening")
             let image = XCTAttachment(data: window.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
             image.name = "SyntheticCourse-switch"
             image.lifetime = .keepAlways
             add(image)
         }
-        XCTAssertFalse(math.exists)
-        XCTAssertFalse(physics.exists)
-        XCTAssertGreaterThanOrEqual(app.buttons.matching(NSPredicate(format: "label == %@", "课堂笔记")).count, 2)
     }
 }
