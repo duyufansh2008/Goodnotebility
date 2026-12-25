@@ -10,6 +10,10 @@ final class SearchTests: XCTestCase {
             Coverage.notice(source: source, handwriting: ink, images: images, imageModelReady: ready,
                             imageModelFailed: failed, partialImageCache: partial, missingIndex: missing, paused: paused)
         }
+        for source in BoardSearchIndex.Source.allCases {
+            XCTAssertEqual(Coverage.excludesHandwriting(source, handwriting: false), source == .all || source == .annotation)
+            XCTAssertFalse(Coverage.excludesHandwriting(source, handwriting: true))
+        }
         XCTAssertEqual(notice(.image, images: false, ready: false, missing: true), .imagesOff)
         XCTAssertEqual(notice(.ink, ink: false, missing: true), .handwritingOff)
         XCTAssertNil(notice(.body, images: false, ready: false))
@@ -327,17 +331,18 @@ final class SearchTests: XCTestCase {
 }
 
 extension SearchTests {
+    func stroke(_ x: CGFloat, _ y: CGFloat) -> PKStroke {
+        let points = [0, 1, 2].map { i in
+            PKStrokePoint(location: CGPoint(x: x + CGFloat(i) * 3, y: y + CGFloat(i) * 4),
+                          timeOffset: Double(i) * 0.01, size: CGSize(width: 4, height: 4),
+                          opacity: 1, force: 0.6, azimuth: 0, altitude: 1)
+        }
+        return PKStroke(ink: PKInk(.pen, color: .black),
+                        path: PKStrokePath(controlPoints: points, creationDate: Date()))
+    }
+
     func testGroupingMatchesFreshAfterAppendMoveAndErase() async throws {
         let worker = BoardSearchIndex()
-        func stroke(_ x: CGFloat, _ y: CGFloat) -> PKStroke {
-            let points = [0, 1, 2].map { i in
-                PKStrokePoint(location: CGPoint(x: x + CGFloat(i) * 3, y: y + CGFloat(i) * 4),
-                              timeOffset: Double(i) * 0.01, size: CGSize(width: 4, height: 4),
-                              opacity: 1, force: 0.6, azimuth: 0, altitude: 1)
-            }
-            return PKStroke(ink: PKInk(.pen, color: .black),
-                            path: PKStrokePath(controlPoints: points, creationDate: Date()))
-        }
         var drawing = PKDrawing(strokes: [stroke(100, 100), stroke(100, 260)])
         let initial = try await worker.lines(drawing, key: "notebook")
         XCTAssertEqual(initial.count, 2)
