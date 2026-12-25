@@ -112,11 +112,19 @@ final class Library: ObservableObject {
     #endif
     var workspaceIsReadable: Bool { !locked }
 
+    // Derive the source from the same list as the notebook picker. Opening
+    // another book can reorder the shelf, so never use its position as a key.
+    func recordingDraftMessage(book: Notebook, failure: String) -> String {
+        let choices = NotebookSwitchEntry.choices(books, copy: .active, locale: .current)
+        let title = choices.first { $0.id == book.id }?.title ?? book.name
+        return String(format: String(localized: "录音草稿仍保留在「%@」。%@", table: "Recording"),
+                      title, failure)
+    }
+
     func noteRecordingDraft(take: String, failure: String, book: Notebook) {
         guard !locked, !take.isEmpty, book.directory == directory,
               books.contains(where: { $0.id == book.id && $0.filename == book.filename && !$0.archived }) else { return }
-        let message = String(format: String(localized: "录音草稿仍保留在「%@」。%@", table: "Recording"),
-                             book.name, failure)
+        let message = recordingDraftMessage(book: book, failure: failure)
         let notice = RecordingDraftNotice(take: take, book: book.id, workspace: workspace, message: message)
         if recordingDraftNotice != notice { recordingDraftNotice = notice }
     }

@@ -62,8 +62,7 @@ extension WritingDesk {
               failure.book == book.id, take == nil || take == failure.take else { return false }
         board.voice.error = ""
         recordingDraftDeparture = .init(source: source, destination: destination, failure: failure,
-            message: String(format: String(localized: "录音草稿仍保留在「%@」。%@", table: "Recording"),
-                            book.name, failure.message))
+            message: library.recordingDraftMessage(book: book, failure: failure.message))
         return false
     }
 
