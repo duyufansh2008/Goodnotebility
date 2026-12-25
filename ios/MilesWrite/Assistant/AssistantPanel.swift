@@ -24,6 +24,7 @@ struct AssistantPanel: View {
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
     let boardID: String
+    let shelfVisible: Bool
     let snapshot: () -> UIImage?
     let blocks: () -> [BoardBlock]
     let apply: (BoardBlock) -> Void
@@ -296,6 +297,10 @@ struct AssistantPanel: View {
             }
         }
         .task(id: boardID) { loadConversation() }
+        .onChange(of: shelfVisible) { _, visible in
+            // The shelf covers this mounted conversation. Collapsing it to keep writing does not leave the desk.
+            if visible { speech.stop() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: TutorModelChoice.changed)) { change in
             guard (change.object as? String) == providerScope, (provider == .apple) != appleSelected else { return }
             studySession = nil
@@ -407,6 +412,14 @@ struct AssistantPanel: View {
             // layout during history restoration. Capture only on demand.
             ready = true
             #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--fixture-tutor-speech"),
+               let fixture = OpeningUITestFixture.active, fixture.holdA, library.workspace.isEmpty,
+               library.current.id == fixture.b, fixture.matches(library.current.store, book: fixture.b),
+               !account.inAccountWorkspace, blocks().isEmpty, thread.turns.isEmpty, !summoned, focus == nil {
+                let turn = TutorTurn(question: "Local exercise", answer: "Local explanation", sources: [], output: nil)
+                speech.heldTurn = turn.id
+                conversations.select(TutorThread(turns: [turn]))
+            }
             if ProcessInfo.processInfo.arguments.contains("--fixture-formula"), !account.inAccountWorkspace,
                blocks().isEmpty, !summoned, focus == nil {
                 var sheet = BoardBlock(kind: .sheet, rows: [["1", "2"]])
@@ -1034,6 +1047,9 @@ struct AssistantPanel: View {
                 Label(speaking ? String(localized: "停止朗读", table: "Assistant") : String(localized: "朗读回答", table: "Assistant"),
                       systemImage: speaking ? "stop.fill" : "speaker.wave.2").labelStyle(.iconOnly)
             }.disabled(body.isEmpty)
+            #if DEBUG && targetEnvironment(simulator)
+            .accessibilityValue(Text(verbatim: speech.heldTurn == turn.id ? "\(turn.id.uuidString):\(speech.stopCount)" : ""))
+            #endif
             Menu {
                 if turn.isEdit != true {
                     Button("加入错题本", systemImage: "book.closed") {

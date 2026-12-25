@@ -15,6 +15,13 @@ final class TutorSpeech: ObservableObject {
     private var synthesizer: AVSpeechSynthesizer?
     private var active: Playback?
 
+    #if DEBUG && targetEnvironment(simulator)
+    // A synthetic answer can stay active without depending on installed voices.
+    var heldTurn: UUID?
+    private(set) var stopCount = 0
+    private var cancelledCompletion: (@MainActor @Sendable () -> Void)?
+    #endif
+
     func read(_ text: String, id: UUID) {
         stop()
         let voice = synthesizer ?? AVSpeechSynthesizer()
@@ -29,10 +36,24 @@ final class TutorSpeech: ObservableObject {
         active = Playback(token: token, utterance: utterance, delegate: delegate)
         voice.delegate = delegate
         current = id
+        #if DEBUG && targetEnvironment(simulator)
+        if heldTurn == id {
+            // Deliver the previous delegate's cancellation after the next read has begun.
+            cancelledCompletion?()
+            cancelledCompletion = nil
+            return
+        }
+        #endif
         voice.speak(utterance)
     }
 
     func stop() {
+        #if DEBUG && targetEnvironment(simulator)
+        if let heldTurn, heldTurn == current, let active {
+            stopCount += 1
+            cancelledCompletion = active.delegate.completion
+        }
+        #endif
         resetPlayback()
         synthesizer?.stopSpeaking(at: .immediate)
     }
@@ -56,7 +77,7 @@ final class TutorSpeech: ObservableObject {
 /// immutable completion closure. It never transfers an AVFoundation object.
 private final class TutorSpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
     private let utterance: ObjectIdentifier
-    private let completion: @MainActor @Sendable () -> Void
+    let completion: @MainActor @Sendable () -> Void
 
     init(utterance: ObjectIdentifier, completion: @escaping @MainActor @Sendable () -> Void) {
         self.utterance = utterance
