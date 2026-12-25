@@ -495,6 +495,30 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     // polls. After failure or foregrounding, fall back to direct checks.
     private var changeFeed = DriveChangeFeed()
     private var feedIsFresh: Bool { allBoards && changeFeed.isFresh }
+    #if DEBUG
+    // Per-account inputs for offline tests. The loops still own all admission
+    // decisions, freshness checks, network calls and cancellation.
+    var pollingState: UIApplication.State?
+    var pollingWait: (@MainActor (Duration) async throws -> Void)?
+    var pollingInstant: ContinuousClock.Instant? {
+        get { changeFeed.pollingInstant }
+        set { changeFeed.pollingInstant = newValue }
+    }
+    #endif
+
+    private var pollingInForeground: Bool {
+        #if DEBUG
+        if let pollingState { return pollingState == .active }
+        #endif
+        return UIApplication.shared.applicationState == .active
+    }
+
+    private var pausePoll: @MainActor (Duration) async throws -> Void {
+        #if DEBUG
+        if let pollingWait { return pollingWait }
+        #endif
+        return { try await Task.sleep(for: $0) }
+    }
     private let snapshots = DriveSnapshotWorker()
     private var backgroundBoard: UUID?
     @Published private(set) var shelfIssue = ""
@@ -674,14 +698,15 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         }
         backupEnabled = true
         schedule(checkOnly: false)
+        let pause = pausePoll
         monitor = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                do { try await pause(.seconds(30)) } catch { return }
                 guard let self, self.backupEnabled else { return }
-                if UIApplication.shared.applicationState == .active, self.task == nil, !self.working, self.remoteBoard == nil {
+                if self.pollingInForeground, self.task == nil, !self.working, self.remoteBoard == nil {
                     if self.feedIsFresh && self.changeFeed.cleanActiveID != nil && !self.dirty { continue }
                     do { try await LocalWorkScheduler.shared.checkpoint(.shelf) } catch { return }
-                    if UIApplication.shared.applicationState == .active { self.pollActiveBackup() }
+                    if self.pollingInForeground { self.pollActiveBackup() }
                 }
             }
         }
@@ -699,16 +724,16 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard allBoards, shelfTask == nil else { return }
         shelfTask = Task { [weak self] in
             while let self, !Task.isCancelled, self.allBoards {
-                if UIApplication.shared.applicationState == .active, !self.working {
+                if self.pollingInForeground, !self.working {
                     do {
                         try await LocalWorkScheduler.shared.checkpoint(.shelf)
-                        if UIApplication.shared.applicationState == .active { try await self.syncShelf() }
+                        if self.pollingInForeground { try await self.syncShelf() }
                     } catch {
                         if Task.isCancelled { return }
                         self.shelfIssue = error.localizedDescription
                     }
                 }
-                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                do { try await self.pausePoll(.seconds(20)) } catch { return }
             }
         }
     }
@@ -887,10 +912,10 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard isEnabled(.settings), preferenceTask == nil else { return }
         preferenceTask = Task { [weak self] in
             while let self, !Task.isCancelled, self.isEnabled(.settings) {
-                if UIApplication.shared.applicationState == .active, !self.working {
+                if self.pollingInForeground, !self.working {
                     do {
                         try await LocalWorkScheduler.shared.checkpoint(.shelf)
-                        if UIApplication.shared.applicationState == .active { try await self.syncPreferences() }
+                        if self.pollingInForeground { try await self.syncPreferences() }
                         try Task.checkCancellation()
                         if !self.preferenceIssue.isEmpty { self.preferenceIssue = "" }
                     } catch {
@@ -898,7 +923,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
                         self.preferenceIssue = error.localizedDescription
                     }
                 }
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                do { try await self.pausePoll(.seconds(15)) } catch { return }
             }
         }
     }
