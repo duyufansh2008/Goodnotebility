@@ -45,45 +45,47 @@ extension WritingTests {
         // row 24 pt above it. PencilKit can leave a different bottom inset
         // after dismissing the keyboard without moving the actual ink.
         func oldBarY() -> CGFloat { undo.frame.midY - (86 - 24) }
-        let corner = window.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0))
-            .withOffset(.init(dx: -33, dy: oldBarY() - window.frame.minY))
+        let frame = window.frame
+        let end = CGVector(dx: frame.width / 2 - 33, dy: oldBarY() - frame.minY)
+        let corner = window.coordinate(withNormalizedOffset: .zero).withOffset(end)
         let diagonal = CGVector(dx: 220, dy: 180)
         // The old tail is beyond the half-size stroke. A correct selection
         // rectangle alone cannot prove PencilKit repainted the paper.
-        let tail = corner.withOffset(.init(dx: -diagonal.dx / 4, dy: -diagonal.dy / 4)).screenPoint
+        let tail = CGPoint(x: end.dx - diagonal.dx / 4, y: end.dy - diagonal.dy / 4)
         func checkTail(visible: Bool, line: UInt = #line) {
             let clock = ContinuousClock()
             let deadline = clock.now + .seconds(5)
             repeat {
                 let screenshot = window.screenshot()
-                let image = screenshot.image
-                let frame = window.frame
                 let size = 64
-                guard let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                guard let raw = screenshot.image.cgImage,
+                      let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
                                               bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(),
                                               bitmapInfo: CGImageAlphaInfo.none.rawValue),
                       let data = context.data else { XCTFail("Could not read the paper.", line: line); return }
-                // Render just the 32 pt sample at 2×. XCTest can supply the
-                // native portrait bitmap even for a landscape-left window.
-                context.translateBy(x: 32, y: 32)
-                context.scaleBy(x: 2, y: -2)
-                UIGraphicsPushContext(context)
-                let region = frame.offsetBy(dx: -tail.x, dy: -tail.y)
-                if image.size.width < image.size.height, let raw = image.cgImage, raw.width < raw.height {
-                    UIImage(cgImage: raw, scale: image.scale, orientation: .left).draw(in: region)
-                } else {
-                    image.draw(in: region)
+                // Work in window points until cropping the raw pixels. In a
+                // native portrait bitmap, landscape-left (x, y) maps to
+                // (height - y, x), and each landscape column is a bitmap row.
+                let portrait = raw.width < raw.height
+                let scale = CGFloat(portrait ? raw.height : raw.width) / frame.width
+                let center = portrait ? CGPoint(x: frame.height - tail.y, y: tail.x) : tail
+                let region = CGRect(x: (center.x - 16) * scale, y: (center.y - 16) * scale,
+                                    width: 32 * scale, height: 32 * scale)
+                guard let sample = raw.cropping(to: region) else {
+                    XCTFail("Missing tail sample at \(region) in \(raw.width)×\(raw.height)", line: line)
+                    return
                 }
-                UIGraphicsPopContext()
+                context.draw(sample, in: CGRect(x: 0, y: 0, width: size, height: size))
                 context.flush()
                 let pixels = data.assumingMemoryBound(to: UInt8.self)
                 let marked = (0..<size).filter { x in
-                    (0..<size).contains { y in pixels[y * size + x] < 150 }
+                    (0..<size).contains { y in pixels[portrait ? x * size + y : y * size + x] < 150 }
                 }.count
                 if visible ? marked >= 32 : marked <= 2 { return }
                 if clock.now >= deadline {
                     add(XCTAttachment(screenshot: screenshot))
-                    XCTFail("Old tail visible=\(visible), marked columns=\(marked)", line: line)
+                    XCTFail("Old tail visible=\(visible), marked columns=\(marked), "
+                            + "sample=\(region) in \(raw.width)×\(raw.height)", line: line)
                     return
                 }
             } while true
