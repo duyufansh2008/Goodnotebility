@@ -6,6 +6,59 @@ import XCTest
 
 extension PencilTests {
     @MainActor
+    func testLassoResizeReplacesOnlySelectedInkAndRoundTripsThroughHistoryAndDisk() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let marker = PKInk(.marker, color: .orange)
+        var first = mark(CGPoint(x: 80, y: 80), marker, date: Date(timeIntervalSinceReferenceDate: 10), seed: 17)
+        first.mask = UIBezierPath(rect: CGRect(x: 79, y: 75, width: 5, height: 10))
+        var second = mark(CGPoint(x: 220, y: 180), marker, date: Date(timeIntervalSinceReferenceDate: 20), seed: 18)
+        if #available(iOS 27.0, *) {
+            first.renderGroupID = UUID()
+            second.renderGroupID = first.renderGroupID
+        }
+        let store = BoardStore(url: url)
+        try store.save(Board(drawing: PKDrawing(strokes: [first, second])))
+        let c = makeBoard(url)
+        c.instrument = .lasso
+        let before = c.drawing
+        guard before.strokes.count == 2 else { return XCTFail("Expected both marker strokes to reopen.") }
+        XCTAssertNotNil(before.strokes.first?.mask)
+        let history = try XCTUnwrap(c.undoManager)
+        history.removeAllActions()
+        history.groupsByEvent = false
+        lassoRectangle(c, CGRect(x: 70, y: 70, width: 30, height: 30))
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [17])
+
+        let scale = CGAffineTransform(translationX: 80, y: 80).scaledBy(x: 0.5, y: 0.5).translatedBy(x: -80, y: -80)
+        var expected = before.strokes
+        expected[0].transform = expected[0].transform.concatenating(scale)
+        history.beginUndoGrouping()
+        c.transformSelection(by: scale)
+        history.endUndoGrouping()
+        XCTAssertNil(c.inkSelection)
+        let smaller = c.drawing
+        XCTAssertEqual(smaller.strokes.count, 2)
+        XCTAssertTrue(BoardStore.hasPrefix(smaller.strokes, PKDrawing(strokes: expected)))
+        if #available(iOS 27.0, *) {
+            XCTAssertNotEqual(smaller.strokes.first?.id, before.strokes.first?.id)
+            XCTAssertEqual(smaller.strokes.last?.id, before.strokes.last?.id)
+        }
+        c.undo()
+        XCTAssertFalse(history.canUndo)
+        XCTAssertEqual(c.drawing.strokes.count, 2)
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, before))
+        c.redo()
+        XCTAssertEqual(c.drawing.strokes.count, 2)
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, smaller))
+        c.save()
+        XCTAssertEqual(c.status, .saved)
+        let reopened = try store.load().drawing
+        XCTAssertEqual(reopened.strokes.count, 2)
+        XCTAssertTrue(BoardStore.hasPrefix(reopened.strokes, smaller))
+    }
+
+    @MainActor
     func testStraightLassoCrossesOnlyVisibleInkAndIgnoresTapAndErasedGap() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

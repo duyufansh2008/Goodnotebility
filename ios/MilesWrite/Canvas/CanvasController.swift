@@ -703,6 +703,11 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             for index in indices {
                 var copy = strokes[index]
                 copy.transform = copy.transform.concatenating(transform)
+                // A selected stroke can keep its old pixels even after its
+                // bounds change and the native selection is dismissed. Give
+                // only the replacement a new PencilKit identity. Copying the
+                // stroke keeps its mask, grain, wet-ink group and path intact.
+                if #available(iOS 27.0, *), instrument == .lasso { copy.id = UUID() }
                 let bounds = copy.renderBounds
                 guard !bounds.isNull, !bounds.isInfinite, bounds.midX.isFinite, bounds.midY.isFinite else { return nil }
                 if let pages {
