@@ -30,10 +30,11 @@ struct InlineSheet: View {
     let owner: UInt64?
     let viewport: CGRect
     let zoom: CGFloat
+    let work: CGRect
     let close: (String) -> Void
     let commit: (BoardBlock, BoardBlock, UInt64?) -> InlineSheetCommit
 
-    init(block: BoardBlock, owner: UInt64?, viewport: CGRect, zoom: CGFloat,
+    init(block: BoardBlock, owner: UInt64?, viewport: CGRect, zoom: CGFloat, work: CGRect,
          close: @escaping (String) -> Void,
          commit: @escaping (BoardBlock, BoardBlock, UInt64?) -> InlineSheetCommit) {
         _original = State(initialValue: block)
@@ -42,6 +43,7 @@ struct InlineSheet: View {
         self.owner = owner
         self.viewport = viewport
         self.zoom = zoom
+        self.work = work
         self.close = close
         self.commit = commit
     }
@@ -60,40 +62,59 @@ struct InlineSheet: View {
     }
 
     private var editor: some View {
-        GeometryReader { area in
-            let w = max(1, min(area.size.width - 24, max(320, block.frame.width * zoom)))
-            let h = max(1, min(area.size.height - 40, max(240, block.frame.height * zoom)))
-            VStack(spacing: 0) {
-                HStack {
-                    Button("取消") { close(original.id) }.keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("inline-sheet-cancel")
-                    Spacer()
-                    Text(verbatim: block.title).font(.headline).lineLimit(1)
-                    Spacer()
-                    let done = Button("完成") {
-                        switch commit(original, block, admittedOwner) {
-                        case .close, .update: close(original.id)
-                        case .keepDraft: saveConflict = true
-                        }
-                    }.disabled(!block.valid).keyboardShortcut(.defaultAction)
-                        .accessibilityIdentifier("inline-sheet-done")
-                    #if DEBUG && targetEnvironment(simulator)
-                    done.accessibilityValue(Text(verbatim: original.id))
-                    #else
-                    done
-                    #endif
-                }.padding()
-                if saveConflict {
-                    Text("表格没有保存。可以先复制当前编辑的内容。", tableName: "Canvas")
-                        .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
-                        .accessibilityIdentifier("inline-sheet-conflict")
+        let frame = Self.editorFrame(block: block.frame, viewport: viewport, zoom: zoom, work: work)
+        return VStack(spacing: 0) {
+            HStack {
+                Button { close(original.id) } label: {
+                    Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
-                BlockEditor(block: $block)
-            }.frame(width: w, height: h)
-                .background(.background, in: RoundedRectangle(cornerRadius: 16))
-                .shadow(color: .black.opacity(0.13), radius: 12)
-                .position(x: max(w/2, min(area.size.width - w/2, (block.frame.midX - viewport.minX) * zoom)),
-                          y: max(h/2, min(area.size.height - h/2, (block.frame.midY - viewport.minY) * zoom)))
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("inline-sheet-cancel")
+                TextField("标题", text: $block.title)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.headline)
+                    .accessibilityLabel("标题")
+                let done = Button {
+                    switch commit(original, block, admittedOwner) {
+                    case .close, .update: close(original.id)
+                    case .keepDraft: saveConflict = true
+                    }
+                } label: {
+                    Text("完成").fontWeight(.semibold)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .disabled(!block.valid).keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("inline-sheet-done")
+                #if DEBUG && targetEnvironment(simulator)
+                done.accessibilityValue(Text(verbatim: original.id))
+                #else
+                done
+                #endif
+            }.padding(.horizontal, 12).padding(.vertical, 4)
+            if saveConflict {
+                Text("表格没有保存。可以先复制当前编辑的内容。", tableName: "Canvas")
+                    .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+                    .accessibilityIdentifier("inline-sheet-conflict")
+            }
+            BlockEditor(block: $block, inlineTable: true)
         }
+            .frame(width: frame.width, height: frame.height)
+            .background(.background, in: RoundedRectangle(cornerRadius: 16))
+            .shadow(color: .black.opacity(0.13), radius: 12)
+            .position(x: frame.midX, y: frame.midY)
+    }
+
+    // The on-paper preview is small. The editable grid needs room for the
+    // default four columns, five rows and a formula. Keep the history buttons
+    // reachable above it while the desk resizes around the docked keyboard.
+    static func editorFrame(block: CGRect, viewport: CGRect, zoom: CGFloat, work: CGRect) -> CGRect {
+        let top = min(work.width < 248 ? 108 : 56, max(0, work.height - 160))
+        let width = max(1, min(work.width, max(710, block.width * zoom)))
+        let height = max(1, min(work.height - top, max(420, block.height * zoom)))
+        let x = (block.midX - viewport.minX) * zoom - width / 2
+        let y = (block.midY - viewport.minY) * zoom - height / 2
+        return CGRect(x: max(work.minX, min(work.maxX - width, x)),
+                      y: max(work.minY + top, min(work.maxY - height, y)),
+                      width: width, height: height)
     }
 }
