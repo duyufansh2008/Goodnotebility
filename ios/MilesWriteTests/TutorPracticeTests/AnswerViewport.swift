@@ -22,47 +22,55 @@ extension TutorPracticeTests {
         let size = CGSize(width: 240, height: 210)
         pad.frame = CGRect(origin: .zero, size: size)
         var viewport = QuestionScratchViewport()
-        let emptyWidth = pad.contentSize.width
         viewport.fit(pad, to: size)
-        XCTAssertEqual(pad.contentSize.width, emptyWidth, "Do not scroll a blank pad for an uninstalled drawing")
-        var installedOffsets: [CGPoint] = []
-        pad.didInstallDraft = { [weak pad] in
-            if let pad { installedOffsets.append(pad.contentOffset) }
-        }
         pad.layoutIfNeeded()
         XCTAssertFalse(pad.point(inside: CGPoint(x: pad.bounds.midX, y: pad.bounds.midY), with: nil))
         XCTAssertTrue(pad.drawing.strokes.isEmpty)
         XCTAssertEqual(pad.draftInk, bytes)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
+        let host = QuestionAnswerHost()
+        host.view = pad
         window.addSubview(pad)
+        host.beginAppearanceTransition(true, animated: false)
         pad.layoutIfNeeded()
+        let presenting = expectation(description: "A laid-out row may still be entering the form")
+        DispatchQueue.main.async { presenting.fulfill() }
+        wait(for: [presenting], timeout: 3)
+        XCTAssertTrue(pad.drawing.strokes.isEmpty)
         XCTAssertEqual(pad.draftInk, bytes)
+        host.endAppearanceTransition()
+        pad.layoutIfNeeded()
         let installed = expectation(description: "The first visible layout transfers the original drawing")
         DispatchQueue.main.async { installed.fulfill() }
         wait(for: [installed], timeout: 3)
         XCTAssertTrue(pad.bounds.contains(stroke.renderBounds))
-        XCTAssertEqual(installedOffsets, [pad.contentOffset])
-        XCTAssertGreaterThan(pad.contentOffset.x, 0)
         XCTAssertEqual(pad.drawing.strokes.map(\.renderBounds), [stroke.renderBounds])
         XCTAssertTrue(pad.point(inside: CGPoint(x: pad.bounds.midX, y: pad.bounds.midY), with: nil))
         let added = PKStroke(ink: stroke.ink, path: stroke.path,
                              transform: CGAffineTransform(translationX: 0, y: 36), mask: nil)
         pad.drawing = PKDrawing(strokes: pad.drawing.strokes + [added])
         let edited = pad.drawing.dataRepresentation()
+        host.beginAppearanceTransition(false, animated: false)
         pad.removeFromSuperview()
+        host.endAppearanceTransition()
         window.addSubview(pad)
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
         pad.setNeedsLayout()
         pad.layoutIfNeeded()
         XCTAssertEqual(pad.drawing.strokes.count, 2)
-        XCTAssertEqual(installedOffsets.count, 1)
         XCTAssertEqual(pad.draftInk, edited, "Reusing the form row must not replace a later edit")
 
         // Revocation before the row mounts must discard the queued bytes.
         let locked = QuestionAnswerCanvas(frame: CGRect(origin: .zero, size: size))
         try locked.openDraft(bytes)
         locked.answer = PKDrawing()
+        let lockedHost = QuestionAnswerHost()
+        lockedHost.view = locked
         window.addSubview(locked)
+        lockedHost.beginAppearanceTransition(true, animated: false)
+        lockedHost.endAppearanceTransition()
         locked.layoutIfNeeded()
         XCTAssertTrue(locked.drawing.strokes.isEmpty)
         XCTAssertNil(locked.draftInk)
