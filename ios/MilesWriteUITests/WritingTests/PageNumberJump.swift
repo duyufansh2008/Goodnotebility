@@ -153,6 +153,8 @@ extension WritingTests {
             ("named", { field.typeKey(.return, modifierFlags: []) }),
             ("app", { app.typeKey(.return, modifierFlags: []) }),
             ("literal", { field.typeKey("\r", modifierFlags: []) }),
+            ("keypad", { field.typeKey(.enter, modifierFlags: []) }),
+            ("keyLF", { field.typeKey("\n", modifierFlags: []) }),
             ("lineBreak", { field.typeText("\n") }),
             ("onscreen", { tap(app.keyboards.firstMatch.descendants(matching: .any)["Go"].firstMatch) })
         ]
@@ -174,5 +176,43 @@ extension WritingTests {
             XCTAssertTrue(error.waitForNonExistence(timeout: 5))
         }
         XCTAssertTrue(missing.isEmpty, "Missing submissions: \(missing)")
+    }
+
+    @MainActor
+    func testLandscapeSystemFieldKeyboardDelivery() {
+        let app = XCUIApplication()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer {
+            app.terminate()
+            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launchEnvironment["MW_UI_BASELINE_RETURN"] = "1"
+        device.orientation = .landscapeLeft
+        app.launch()
+        let field = app.textFields["baseline-field"].firstMatch
+        let count = app.staticTexts["baseline-count"].firstMatch
+        let cases: [(String, () -> Void)] = [
+            ("named", { field.typeKey(.return, modifierFlags: []) }),
+            ("keypad", { field.typeKey(.enter, modifierFlags: []) }),
+            ("keyLF", { field.typeKey("\n", modifierFlags: []) }),
+            ("lineBreak", { field.typeText("\n") })
+        ]
+        var received = 0
+        for (name, send) in cases {
+            XCTAssertTrue(field.becomesHittable(within: 8))
+            field.tap()
+            field.typeText("1")
+            send()
+            let seen = count.wait(for: \.label, toEqual: String(received + 1), timeout: 3)
+            if seen { received += 1 }
+            print("PageKey baseline", name, seen)
+        }
+        XCTAssertEqual(received, cases.count)
     }
 }

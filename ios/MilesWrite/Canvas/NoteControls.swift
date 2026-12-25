@@ -180,6 +180,12 @@ private struct PageNumberField: UIViewRepresentable {
             #endif
         }
 
+        @objc func submitCommand() {
+            record("command")
+            guard isFirstResponder, markedTextRange == nil, hasText else { return }
+            entry?.submit()
+        }
+
         override func insertText(_ text: String) {
             record(text == "\n" || text == "\r" ? "newline" : "insert")
             // Text input services can deliver a line break as an insertion
@@ -221,6 +227,10 @@ private struct PageNumberField: UIViewRepresentable {
     func makeUIView(context: Context) -> Field {
         let field = Field()
         field.delegate = field
+        // Register before UIKit builds the responder's keyboard shortcut list.
+        let enter = UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(Field.submitCommand))
+        enter.wantsPriorityOverSystemBehavior = true
+        field.addKeyCommand(enter)
         field.keyboardType = UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad
         field.returnKeyType = .go
         field.autocorrectionType = .no

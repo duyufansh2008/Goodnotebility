@@ -36,10 +36,10 @@ struct MilesWriteApp: App {
 
     var body: some Scene {
         WindowGroup {
-            SingleEditor {
+            KeyboardBaselineRoot(content: SingleEditor {
                 mainDesk
                     .modifier(ShelfNavigationHost(workspace: library.workspace, generation: account.generation, locked: account.workspaceLocked, showsShelf: showLibrary))
-            }
+            })
         }
         WindowGroup("PDF 参考窗口", id: "pdf-reference", for: UUID.self) { ticket in
             ReferenceWindow(ticket: ticket.wrappedValue, library: library, account: account)
@@ -47,5 +47,32 @@ struct MilesWriteApp: App {
         WindowGroup("笔记对照", id: NotebookReferenceRoute.group, for: NotebookReferenceRoute.self) { route in
             NotebookReferenceWindow(route: route.wrappedValue, library: library, account: account)
         }
+    }
+}
+
+// Dedicated simulator fixture on this diagnostic branch. An ordinary field in
+// its own scene, before the editor, shortcuts, keyboard commands or a sheet.
+private struct KeyboardBaselineRoot<Content: View>: View {
+    let content: Content
+    @State private var value = ""
+    @State private var count = 0
+
+    var body: some View {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["MW_UI_BASELINE_RETURN"] == "1",
+           OpeningUITestFixture.active?.holdA == true {
+            VStack {
+                TextField("页码", text: $value)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("baseline-field")
+                    .onSubmit { count += 1 }
+                Text(String(count)).accessibilityIdentifier("baseline-count")
+            }.frame(width: 260)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }
