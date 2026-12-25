@@ -223,37 +223,25 @@ extension WritingDesk {
     }
 
     private func boardPicker(width: CGFloat) -> some View {
-        Menu {
-            NotebookSwitchMenu(books: library.books, current: book.id, open: { other in
-                let leavesNotebook = other.id != book.id || other.directory != book.directory
-                let saved = leavesNotebook ? saveCurrentBeforeNotebookDeparture(to: other) : saveCurrent()
-                if saved {
-                    let departingTutor = tutorUI
-                    perform {
-                        try library.open(other)
-                        if let next = TutorPDFQuestion.DeskOwner.newVisit(succeeded: true, leavesDesk: leavesNotebook) {
-                            departingTutor.pdfDeskVisit = next
-                        }
+        NotebookSwitchMenu(books: library.books, current: book, width: width, open: { other in
+            let leavesNotebook = other.id != book.id || other.directory != book.directory
+            let saved = leavesNotebook ? saveCurrentBeforeNotebookDeparture(to: other) : saveCurrent()
+            if saved {
+                let departingTutor = tutorUI
+                perform {
+                    try library.open(other)
+                    if let next = TutorPDFQuestion.DeskOwner.newVisit(succeeded: true, leavesDesk: leavesNotebook) {
+                        departingTutor.pdfDeskVisit = next
                     }
                 }
-            }) {
-                if board.pages != nil {
-                    Button("居中到第一笔", systemImage: "scope") { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) }
-                }
-                Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
-                fileExtras
             }
-        } label: {
-            HStack(spacing: 5) {
-                if width >= 82 {
-                    Text(verbatim: book.name).lineLimit(1).truncationMode(.middle).font(.subheadline)
-                    Spacer(minLength: 0)
-                }
-                if width < 82 { Image(systemName: "books.vertical").font(.subheadline) }
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-            }.padding(.horizontal, width >= 100 ? 14 : 4).frame(width: width, height: 48).deskMaterial()
-        }.accessibilityLabel("切换笔记本")
-         .accessibilityValue(Text(verbatim: book.name)).accessibilityIdentifier("board-picker")
+        }) {
+            if board.pages != nil {
+                Button("居中到第一笔", systemImage: "scope") { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) }
+            }
+            Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
+            fileExtras
+        }
     }
     @ViewBuilder private var contextualBar: some View {
         if board.requiresReadRetry {
