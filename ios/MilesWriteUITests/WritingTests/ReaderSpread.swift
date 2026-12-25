@@ -30,8 +30,8 @@ extension WritingTests {
             app.terminate()
             device.orientation = original.isValidInterfaceOrientation ? original : .portrait
         }
-        app.launch()
         device.orientation = .landscapeLeft
+        app.launch()
 
         func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
             XCTAssertTrue(control.becomesHittable(within: 10), file: file, line: line)
@@ -62,7 +62,12 @@ extension WritingTests {
             XCTAssertTrue(fileTool.becomesHittable(within: 8))
         }
         func openHandout() {
-            tap(button("library-board-" + book))
+            let card = button("library-board-" + book)
+            XCTAssertTrue(card.becomesHittable(within: 10))
+            let window = app.windows.firstMatch.frame
+            XCTAssertGreaterThan(window.width, window.height)
+            XCTAssertTrue(window.contains(card.frame))
+            tap(card)
             XCTAssertTrue(home.hasValue(book, within: 10))
             XCTAssertTrue(surface.appears(within: 8))
             tap(fileTool)
@@ -144,8 +149,8 @@ extension WritingTests {
         // Relaunch on the same UUIDs, without reseeding the file or opening an ink draft.
         app.terminate()
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
-        app.launch()
         device.orientation = .landscapeRight
+        app.launch()
         openHandout()
         XCTAssertTrue(position.hasValue("第 2 页，共 3 页", within: 8))
         XCTAssertTrue(right.becomesHittable(within: 8))
