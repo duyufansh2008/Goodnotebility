@@ -170,7 +170,33 @@ private struct PageNumberField: UIViewRepresentable {
 
     final class Field: UITextField, UITextFieldDelegate {
         var entry: PageNumberField?
+        private var trace = ""
+        func record(_ event: String) {
+            #if DEBUG && targetEnvironment(simulator)
+            guard ProcessInfo.processInfo.environment["MW_UI_JUMP_TRACE"] == "1", hasText else { return }
+            trace = String((trace + " " + event + (isFirstResponder ? "+" : "-") +
+                            (markedTextRange == nil ? "." : "m")).suffix(120))
+            placeholder = trace
+            #endif
+        }
+
+        override func insertText(_ text: String) {
+            record(text == "\n" || text == "\r" ? "newline" : "insert")
+            // Text input services can deliver a line break as an insertion
+            // without sending a physical key press. Never submit a multi-line
+            // paste or commit text while an input method is still composing.
+            if (text == "\n" || text == "\r"), isFirstResponder, hasText, markedTextRange == nil {
+                entry?.submit()
+                return
+            }
+            super.insertText(text)
+        }
+
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            if let key = presses.first?.key {
+                let enter = key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter
+                record(enter ? "enter-\(key.modifierFlags.rawValue)" : "other")
+            } else { record("press") }
             // Leave composition, multi-key chords and modified shortcuts to UIKit.
             guard isFirstResponder, hasText, markedTextRange == nil,
                   presses.count == 1, let key = presses.first?.key,
@@ -183,6 +209,7 @@ private struct PageNumberField: UIViewRepresentable {
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            record("return")
             if isFirstResponder, markedTextRange == nil, hasText { entry?.submit() }
             return false
         }
@@ -214,6 +241,7 @@ private struct PageNumberField: UIViewRepresentable {
         field.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize,
                                                 weight: .regular)
         if field.text != text, field.markedTextRange == nil { field.text = text }
+        field.record("updated")
         if focus && !field.isFirstResponder { field.becomeFirstResponder() }
     }
 }

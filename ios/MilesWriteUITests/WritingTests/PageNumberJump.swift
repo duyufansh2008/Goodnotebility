@@ -11,6 +11,7 @@ extension WritingTests {
         app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launchEnvironment["MW_UI_JUMP_TRACE"] = "1"
         let device = XCUIDevice.shared
         let original = device.orientation
         defer {
@@ -106,7 +107,7 @@ extension WritingTests {
         // Use the physical Return character here and the named key below.
         // Both must submit from the focused number field without a button tap.
         field.typeKey("\r", modifierFlags: [])
-        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8), "Return events: \(field.placeholderValue ?? "none")")
         XCTAssertTrue(number.hasValue(last, within: 8))
 
         tap(number)
@@ -114,7 +115,7 @@ extension WritingTests {
         enter("1")
         XCTAssertTrue(keyboardGo.becomesHittable(within: 6))
         field.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8), "Named Return events: \(field.placeholderValue ?? "none")")
         XCTAssertTrue(number.hasValue(first, within: 8))
         XCTAssertTrue(home.hasValue(notebook.uuidString, within: 8))
         XCTAssertTrue(app.scrollViews["writing-surface"].firstMatch.hasValue("0", within: 8))
