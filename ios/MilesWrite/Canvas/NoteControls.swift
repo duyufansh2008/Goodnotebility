@@ -2,6 +2,11 @@ import SwiftUI
 import VisionKit
 
 extension WritingDesk {
+    func openPageThumbnails() {
+        closePopups()
+        panel = .pages
+    }
+
     @ViewBuilder
     func noteControls(_ layout: DeskLayout) -> some View {
         if let pages = board.pages, !board.isFocused, !filesOpen, !board.palette,
@@ -15,13 +20,14 @@ extension WritingDesk {
                 Button { board.showPage(board.currentPage - 1, explicit: true) } label: {
                     Image(systemName: "chevron.up").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.disabled(board.currentPage == 0).accessibilityLabel("上一页")
-                Button { panel = .pages } label: {
+                Button(action: openPageThumbnails) {
                     VStack(spacing: 4) {
                         Text(verbatim: String(board.currentPage + 1))
                         Divider().frame(width: 12)
                         Text(verbatim: String(pages.count)).foregroundStyle(.secondary)
-                    }.frame(width: 42, height: 50).contentShape(Rectangle())
-                }.accessibilityLabel("页面缩略图")
+                    }.frame(width: 44, height: 50).contentShape(Rectangle())
+                }.accessibilityLabel(Text("页码", tableName: "Documents"))
+                    .accessibilityHint(Text("打开页面缩略图", tableName: "Canvas"))
                     .accessibilityValue(Text("第 \(board.currentPage + 1) 页，共 \(pages.count) 页"))
                     .accessibilityIdentifier("note-page-count")
                 Button { board.showPage(board.currentPage + 1, explicit: true) } label: {
@@ -30,7 +36,7 @@ extension WritingDesk {
             }
             .font(.caption.monospacedDigit()).foregroundStyle(.primary)
             .deskGlass(radius: 20)
-            .offset(x: work.minX, y: max(work.minY + 54, work.maxY - 130))
+            .offset(x: layout.pageStepper.minX, y: layout.pageStepper.minY)
             if board.showPageTools {
                 let width = min(736, max(1, work.width - 62))
                 ViewThatFits(in: .horizontal) {
