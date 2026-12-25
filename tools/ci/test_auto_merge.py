@@ -82,6 +82,18 @@ class AutoMergeTests(unittest.TestCase):
         self.assertFalse(m.coverage(diff, None, {**web, IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS"))}))
         self.assertFalse(m.coverage(diff, None, {IOS: (2, dict(plan="SUCCESS", build="SUCCESS"))}))
 
+    def test_default_test_targets_require_static_checks_and_both_native_jobs(self):
+        for path in m.pr_scope.TEST_TARGET_FILES:
+            diff = [("M", path)]
+            jobs = {WEB: (1, dict(static="SUCCESS")),
+                    IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS", build="SUCCESS"))}
+            self.assertTrue(m.coverage(diff, None, jobs))
+            for workflow, (run, checks) in jobs.items():
+                for job in checks:
+                    with self.subTest(path=path, missing=job):
+                        skipped = {**jobs, workflow: (run, {**checks, job: "SKIPPED"})}
+                        self.assertFalse(m.coverage(diff, None, skipped))
+
     def test_order_and_actual_verdict(self):
         rows = {1: pr(check("plan", IOS), check("enqueue", IOS), status(m.BATCH))}
         ready = {1: m.green(rows[1])}

@@ -46,7 +46,9 @@ class Scope(unittest.TestCase):
             ("ios/MilesWriteUITests/HomeTests.swift", {"simulator"}),
             ("ios/MilesWrite/Assets.xcassets/icon.png", {"shared", "device"}),
             ("ios/MilesWrite/Storage/BoardStore.swift", route.NATIVE),
-            ("ios/MilesWrite.xcodeproj/project.pbxproj", route.NATIVE),
+            ("ios/MilesWrite.xcodeproj/project.pbxproj", route.NATIVE | {"ci"}),
+            ("ios/MilesWrite.xcodeproj/xcshareddata/xcschemes/MilesWrite.xcscheme", route.NATIVE | {"ci"}),
+            ("ios/TestPlans/CoreTests.xctestplan", {"simulator"}),
             ("ios/NoteOCR/Package.swift", route.NATIVE),
             ("src/components/Icon.svelte", route.BROWSER),
             ("server/access.mjs", route.SERVER), ("tests/server/access.mjs", route.SERVER),
@@ -141,6 +143,13 @@ class Scope(unittest.TestCase):
                     lanes = route.scope([("M", path)])
                     self.assertEqual(lanes, {"ci", "device"})
                     self.assertNotIn("simulator", lanes)
+
+    def test_project_and_default_scheme_retain_native_jobs_and_target_checks(self):
+        for path in route.TEST_TARGET_FILES:
+            with self.subTest(path=path), patch.object(route, "MAINTENANCE", route.MAINTENANCE | {path}):
+                diff = [("M", path), ("M", "ios/ci/test_synchronized_targets.py")]
+                self.assertFalse(route.maintenance_only(diff))
+                self.assertEqual(route.scope(diff), route.NATIVE | {"ci"})
 
     def test_packaging_script_routes_only_device_and_ci_while_product_keeps_full_lanes(self):
         package = ("M", "ios/ci/package.sh")
