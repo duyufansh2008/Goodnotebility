@@ -5,8 +5,7 @@ final class SettingsNavigationTests: XCTestCase {
     func testCanvasTextCommitsAndUndoesFromPaper() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
-        app.launchEnvironment["MW_UI_TEXT_FOCUS"] = "1"
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES", "-localOCR", "NO"]
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.appears(within: 15))
@@ -73,10 +72,15 @@ final class SettingsNavigationTests: XCTestCase {
         field.typeText(term)
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", term)).firstMatch
         XCTAssertTrue(row.becomesHittable(within: 12))
+        let scope = app.staticTexts["search-handwriting-scope"].firstMatch
+        XCTAssertTrue(scope.appears(within: 4))
+        XCTAssertEqual(scope.label, "手写识别未开启，未查找手写笔迹。")
+        capture("Search scope with handwriting off")
         row.tap()
         button("返回搜索结果").tap()
         XCTAssertTrue(field.hasValue(term, within: 8))
         XCTAssertTrue(row.becomesHittable(within: 10))
+        XCTAssertTrue(scope.appears(within: 4))
     }
 }
 

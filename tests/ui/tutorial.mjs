@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
-import { fixtureSession, preview } from '../fixtures/accounts.mjs';
+import { fixtureSession, installPaperReader, preview } from '../fixtures/accounts.mjs';
 
 const server=await preview({preview:{host:'127.0.0.1',port:0}});
 const url='http://127.0.0.1:'+server.httpServer.address().port+'/write/';
@@ -12,6 +12,7 @@ try {
     const browser=await ({chromium,webkit})[engine].launch(engine==='webkit'?{executablePath:process.env.WRITE_WEBKIT}:{});
     try{
       const page=await browser.newPage(context);
+      await installPaperReader(page);
       const errors=[];page.on('pageerror',error=>errors.push(error.message));
       await fixtureSession(page,url,'first-user',{tutorial:true});
       await page.goto(url);
@@ -69,6 +70,14 @@ try {
       await page.keyboard.press('Escape');
       await replay.waitFor();
       await page.waitForFunction(()=>document.activeElement?.textContent==='Watch tutorial again');
+      assert.ok(await replay.evaluate(button=>button===document.activeElement));
+      // Enter should reopen the tutorial without another tap or Tab traversal.
+      await page.keyboard.press('Enter');
+      await page.getByRole('heading',{name:titles[0],exact:true}).waitFor();
+      await page.keyboard.press('Escape');
+      await replay.waitFor();
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Watch tutorial again');
+      assert.ok(await replay.evaluate(button=>button===document.activeElement));
 
       await fixtureSession(page,url,'second-user',{tutorial:true});
       await page.emulateMedia({reducedMotion:'reduce'});

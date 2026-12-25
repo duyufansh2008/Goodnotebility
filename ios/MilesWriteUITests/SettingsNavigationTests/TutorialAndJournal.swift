@@ -20,13 +20,27 @@ extension SettingsNavigationTests {
             attachPreview(app, name)
         }
 
-        button("tool-file").tap()
-        XCTAssertTrue(button("file-import").isHittable)
+        let file = button("tool-file")
+        XCTAssertTrue(file.becomesHittable(within: 8))
+        let slot = file.frame
+        file.tap()
+        let fileImport = button("file-import")
+        XCTAssertTrue(fileImport.isHittable)
         XCTAssertTrue(button("photo-import").isHittable)
         XCTAssertTrue(button("file-export-board").isHittable)
         capture("File panel")
-        button("tool-file").tap()
-        button("tool-settings").tap()
+        // Opening the panel must not move the hit point onto the graph tool.
+        XCTAssertTrue(file.isSelected && file.isHittable)
+        let selected = file.frame
+        XCTAssertEqual(selected.midX, slot.midX, accuracy: 1)
+        XCTAssertEqual(selected.midY, slot.midY, accuracy: 1)
+        XCTAssertFalse(selected.intersects(button("graph-tool").frame))
+        file.tap()
+        XCTAssertTrue(fileImport.disappearsAfterInteraction(within: 5))
+        let settings = button("tool-settings")
+        XCTAssertTrue(settings.becomesHittable(within: 5))
+        XCTAssertFalse(file.isSelected)
+        settings.tap()
         let close = button("settings-close")
         capture("Paper settings")
         let about = app.buttons["settings-page-info.circle"].firstMatch

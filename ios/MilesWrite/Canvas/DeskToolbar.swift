@@ -1,6 +1,28 @@
 import PencilKit
 import SwiftUI
 
+// Keep the document and Web identifiers independent of the tool names.
+private extension Instrument {
+    var deskLabel: LocalizedStringKey {
+        switch self {
+        case .move: "选择对象"
+        case .lasso: "套索圈选笔迹"
+        default: LocalizedStringKey(rawValue)
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder func selectionToolHelp(_ tool: Instrument) -> some View {
+        if tool == .move || tool == .lasso {
+            self.help(Text(tool.deskLabel))
+                .accessibilityInputLabels([Text(tool.deskLabel), Text(LocalizedStringKey(tool.rawValue))])
+        } else {
+            self
+        }
+    }
+}
+
 extension WritingDesk {
     func closePopups() {
         board.finishCanvasText()
@@ -104,12 +126,13 @@ extension WritingDesk {
             penButton("ballpoint", "单线笔", style: "单线", slot: 1, step: step)
             penButton("pencil", "铅笔", style: "铅笔", slot: 2, step: step)
             ForEach([Instrument.marker, .eraser, .text, .lasso], id: \.self) { tool in
-                dockButton(tool.web, LocalizedStringKey(tool.rawValue), step, !filesOpen && tool == board.instrument) {
+                dockButton(tool.web, tool.deskLabel, step, !filesOpen && tool == board.instrument) {
                     filesOpen = false
                     if tool == board.instrument {
                         if tool != .lasso { board.palette.toggle() }
                     } else { board.instrument = tool }
                 }
+                .selectionToolHelp(tool)
             }
             Button {
                 closePopups()
@@ -127,10 +150,12 @@ extension WritingDesk {
                 filesOpen.toggle()
             }
             RecordButton(voice: board.voice, step: step, horizontal: toolbarEdge.horizontal, closePopups: closePopups)
-            dockButton("select", "选择", step, !filesOpen && board.instrument == .move) {
+            dockButton("select", Instrument.move.deskLabel, step, !filesOpen && board.instrument == .move) {
                 closePopups()
                 board.instrument = .move
-            }.overlay(alignment: toolbarEdge.horizontal ? .leading : .top) {
+            }
+            .selectionToolHelp(.move)
+            .overlay(alignment: toolbarEdge.horizontal ? .leading : .top) {
                 Rectangle().fill(.secondary.opacity(0.4))
                     .frame(width: toolbarEdge.horizontal ? 0.5 : 24, height: toolbarEdge.horizontal ? 24 : 0.5)
                     .allowsHitTesting(false)
@@ -146,14 +171,25 @@ extension WritingDesk {
 
     func dockButton(_ name: String, _ label: LocalizedStringKey, _ step: CGFloat,
                             _ active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ToolbarGlyph(name: name, active: active).frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step).contentShape(Rectangle())
-                .background {
-                    if active && name == "search" { Lens() }
-                    else if active { Lens().matchedGeometryEffect(id: "tool", in: lens) }
-                }
+        let opensPanel = name == "file" || name == "search"
+        return Button(action: action) {
+            ToolbarGlyph(name: name, active: active)
+                .frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step)
+                .contentShape(Rectangle())
         }.accessibilityLabel(Text(label)).accessibilityIdentifier("tool-" + name)
             .accessibilityAddTraits(active ? .isSelected : [])
+            // A moving lens inside the label can pull its accessibility hit
+            // point into the next slot. Keep it decorative and only move it
+            // between tools. Opening a panel doesn't change the instrument.
+            .background {
+                if active {
+                    Group {
+                        if opensPanel { Lens() }
+                        else { Lens().matchedGeometryEffect(id: "tool", in: lens) }
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
     }
     func pencilWheel(_ point: CGPoint, size: CGSize) -> some View {
         let p = CGPoint(x: min(size.width - 110, max(110, point.x - board.canvas.bounds.minX)),
@@ -186,7 +222,8 @@ extension WritingDesk {
                                 }
                             }
                             .contentShape(Rectangle())
-                    }.accessibilityLabel(Text(LocalizedStringKey(tool.rawValue)))
+                    }.accessibilityLabel(Text(tool.deskLabel))
+                        .selectionToolHelp(tool)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .offset(x: 69 * cos(angle), y: 69 * sin(angle))
                 }
@@ -205,7 +242,7 @@ extension WritingDesk {
     }
     var collapsedToolShortcuts: some View {
         ForEach(Instrument.allCases, id: \.self) { tool in
-            Button(LocalizedStringKey(tool.rawValue)) { selectCollapsedTool(tool) }
+            Button(tool.deskLabel) { selectCollapsedTool(tool) }
                 .keyboardShortcut(key(tool), modifiers: [])
         }
         .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true).allowsHitTesting(false)
@@ -235,7 +272,7 @@ extension WritingDesk {
     var deskShortcuts: some View {
         Group {
             ForEach(Instrument.allCases, id: \.self) { tool in
-                Button(LocalizedStringKey(tool.rawValue)) { closePopups(); board.instrument = tool }
+                Button(tool.deskLabel) { closePopups(); board.instrument = tool }
                     .keyboardShortcut(key(tool), modifiers: [])
             }
             Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)

@@ -75,8 +75,8 @@
 
 | 编号 | 严重度 | 证据状态 | 摘要 | 主要位置 | 详细 |
 |---|---|---|---|---|---|
-| FLOW-01 | P2（由 P1 下调） | 理论风险，需渲染验证 | 带 `/Rotate` 的 PDF 单附件批注导出，变换是否叠加页面旋转未证实；仓库无旋转页测试。`pageSize` 已处理旋转，问题只在渲染变换 | `Documents/DocsRender.swift:514-520`，`Documents/DocsImport.swift:411-413` | [04](04-STUDENT-USER-JOURNEYS.md) |
-| FLOW-02 | P2 | 需真机测文件大小与清晰度 | 整本 PDF 导出的笔迹为位图；单附件导出为矢量注释，两种行为不一致 | `Canvas/NotePages.swift:306-345` | [04](04-STUDENT-USER-JOURNEYS.md) |
+| FLOW-01 | P2（由 P1 下调） | 理论风险，需渲染验证 | 带 `/Rotate` 的 PDF 单附件批注导出，变换是否叠加页面旋转未证实；基线已有未旋转整本像素与单附件结构断言，#462 补旋转页测试。`pageSize` 已处理旋转，问题只在渲染变换 | `Documents/DocsRender.swift:514-520`，`Documents/DocsImport.swift:411-413` | [04](04-STUDENT-USER-JOURNEYS.md) |
+| FLOW-02 | P2 | 需真机测文件大小与清晰度 | 整本 PDF 导出的笔迹为位图；单附件按笔型和遮罩使用 Ink 或 Stamp，两种路径有别 | `Canvas/NotePages.swift:306-345` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-03 | P1（产品决策） | 源码确认 | 应用离开前台即暂停录音；主应用后台模式只有 `processing`，没有 `audio` | `App/WritingDesk.swift:145-150`，`Info.plist:7` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-04 | P2 | 源码确认 | 切换笔记时，上一段录音的写入失败提示随旧画板实例丢失（Issue #359 机制） | `evidence/flow.md` | [04](04-STUDENT-USER-JOURNEYS.md) |
 | FLOW-05 | P2 | 源码确认 | 首次书架的「知道了」同时撤掉使用教程入口（Issue #381 确认） | `Settings/SettingsTutorial.swift:118-145` | [04](04-STUDENT-USER-JOURNEYS.md) |
@@ -126,19 +126,19 @@
 
 | 编号 | 严重度 | 证据状态 | 摘要 | 主要位置 | 详细 |
 |---|---|---|---|---|---|
-| CI-01 | P1 | 源码与测试断言确认；未复现漏测 | 快速通道需按文件收窄：部分原生测试驱动与 CI 判定脚本（`ios/ci/test.sh`、`parallel_gate.py`、`pr_tests.py`、`cached_xcodebuild.py`、`native_slot.py`、`recheck*.py`、`.github/workflows/ios.yml` 等 `ios-*.yml`、`tools/ci/auto_batch.py`、`pr_scope.py` 等）被判为 `maintenance_only`，只跑 Python 单测，不跑 XCTest，且可被自动合并。`ios/ci/package.sh` 被明确排除（`test_pr_scope.py:126-133`）；`test_shards.py`、`test_main_simulator.py`、`offline_gate.py`、`ui_split.py`、`full-test-evidence.py`、`main-test-proof.sh` 也不在快速通道内 | `tools/ci/pr_scope.py`，`tools/ci/test_pr_scope.py:118-133` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-01 | P1 | 已修正，未复现实际漏测 | 驱动、维护工具、设备输入和非维护原生脚本有不同检查路径。保留维护路径，单跑八项冒烟无法覆盖自适应或选测逻辑。#440 加固设备输入，#470 补默认方案与真实目标检查 | `tools/ci/pr_scope.py`、`ios/ci/test_pr_tests.py` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-02 | — | **已撤回**（编号保留） | 批次判定已通过 `test.sh` 调用 `offline_gate.py`/`parallel_gate.py` 校验精确期望集合与计数；`pr_tests.py --verify` 校验变更套件/方法；`auto_batch.py` 运行 `test.sh full` 并检查 `full-test-evidence`。`record-batch` 警告只影响回执生成，主线无有效回执时独立重跑全量。未确认新缺口，不建议重新实现已有保护 | `ios/ci/test.sh`，`ios/ci/offline_gate.py`，`ios/ci/parallel_gate.py`，`ios/ci/pr_tests.py`，`tools/ci/auto_batch.py` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-03 | P1 | **实测**（口径：「Goodnotebility iOS / simulator」，n=158，2026-12-19 后，已用原脚本复现）；根因为待核对假设 | 主工作流模拟器排队 P50 5 秒、P90 86 分钟、P95 117 分钟；执行 P50 14.2 分钟。全部自托管模拟器作业合并口径排队 P90 约 20 分钟（n=426）。所有标签共享同一台 Apple Silicon Mac，`miles-ci` 约 13% 占用不能单独证明整机容量；排队数据不能单独证明根因，需 T4-8 准入日志核对 | `evidence/ci.md` §2.2，`docs/macos-runner.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-04 | P2（由 P1 下调） | 实测（58 份失败日志） | 失败日志中 31 份为功能断言，14 份为界面准备问题，其余待分类 | `evidence/ci.md` §失败分类 | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-05 | P1（历史迁移问题；残留登记需清理） | 实测（694 个作业复算） | 迁移前窗口（2026-12-13 至 12-19）的 694 个作业在名称为「GitHub Actions」的托管 runner 上执行（430 个 `ubuntu-24.04`，254 个带 `xcode-27` 标签，10 个 `ubuntu-latest`），与文档「所有任务在专用 Mac 上执行」不符。迁移后 `runs-on` 已改为自托管标签。`xcode-27` 是否为托管 macOS 镜像标签需核对。另有旧分支仍登记 13 个工作流（含带 `contents: write` 的发布工作流），其登记状态待核实 | `evidence/ci.md` §0 第 6 条 | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-06 | P1 | 设置与源码确认；残余风险 | 公开仓库上的自托管 Mac：fork 审批、`pull_request` 来源条件、零仓库 secret 均到位；残余风险是任何写权限者或旧分支 push 都能在 Mac 上执行代码 | `.github/workflows/` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-07 | P1 | 设置与服务配置摘要确认（已修正表述并脱敏） | 合并闸门为：`main` 有 ruleset 要求「简体中文说明检查」一项；**无人工审批要求**。仓库外的定时服务每 20 秒运行 `auto_merge.py`，使用所有者的凭据（权限偏大，覆盖写入与工作流操作） | GitHub ruleset；脱敏后的仓库外服务配置摘要 | [08](08-CI-CD-AND-RUNNERS.md) |
-| CI-08 | P2 | 度量 | CI 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；`MILES_*` 变量在 CI 代码中出现约 40 次，选测至少四套实现 | `tools/ci/`，`ios/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-08 | P2 | 度量 | CI 控制面约 1.78 万行（YAML 约 2,255、Python 约 14,782、Shell 约 758），相当于原生产品 Swift（63,303 行）的约 28%；40 个不同的 `MILES_*` 词项含脚本局部变量。平台、批次、用例与合并核验各有职责，个别路径规则存在差异 | `tools/ci/`，`ios/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-09 | P2 | 实测 | 自动批量协调器本身不稳定 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-10 | P2 | 实测 | 失败与取消的作业占用大量 runner 时间（2026-12-19 后 iOS 运行：196 成功、40 取消、36 失败） | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
-| CI-11 | P2 | 实测（残留数量待核实） | 一次性与诊断工作流长期残留；仓库外旧分支登记的工作流数量待核实 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-11 | P2 | 登记已核对 | 28 项登记中 13 项不在主线，主线 15 项中尚无确证可删除配置 | `evidence/ci.md` | [08](08-CI-CD-AND-RUNNERS.md) |
 | CI-12 | P3 | 源码确认 | 规则在根 `AGENTS.md`、`docs/`、局部规则中重复，措辞已有差异 | `AGENTS.md`，`docs/macos-runner.md` | [09](09-REPOSITORY-AND-AGENTS.md) |
-| CI-13 | P2 | 待复核 | `main` 推送后的原生验证依赖回执复用，需复核是否会漏测 | `tools/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
+| CI-13 | P2 | 原疑虑已排除 | 未命中回执仍完整回归。独立回执读取期间的重跑竞态见 #455 | `tools/ci/` | [08](08-CI-CD-AND-RUNNERS.md) |
 
 ## 服务端、仓库与代码质量
 

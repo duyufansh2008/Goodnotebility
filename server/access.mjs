@@ -121,7 +121,7 @@ export function openAccess({filename,credentials,origin,google,googleRequest,app
       if(req.method!=='POST')throw fail(405,'请求方法无效');
       // Native proof is self-contained and bound to the verified subject.
       // Cookie output is intentionally omitted: the client clears its own session.
-      return reply(auth.completeDelete(await body(req,1024)));
+      return reply(await auth.completeDelete(req,res,await body(req,1024)));
     }
     if(path==='/write/api/auth/google/start' && req.method==='POST' && auth){
       const data=await body(req,1024);return reply(await auth.start(req,res,data.mode,data.subject));
@@ -132,7 +132,7 @@ export function openAccess({filename,credentials,origin,google,googleRequest,app
       if(s.subject==='admin' || s.subject!==req.headers['x-write-subject'])throw fail(403,'Google 账户已经切换');
       if(req.method==='DELETE'){auth.forget(s.subject,notes);return reply({ok:true});}
       if(req.method!=='POST')throw fail(405,'请求方法无效');
-      return reply(await auth.token(s,notes));
+      return reply(await auth.token(req,s,notes));
     }
     if(path==='/write/api/session' || path==='/write/api/admin-session'){
 
@@ -192,5 +192,5 @@ export function openAccess({filename,credentials,origin,google,googleRequest,app
       db.exec('COMMIT');return reply({versions});
     }catch(err){db.exec('ROLLBACK');throw err;}
   }
-  return {route,session,requireSession,close:()=>{diagnostics.close();renderPerformance.close();db.close();}};
+  return {route,session,requireSession,close:()=>{auth?.close();diagnostics.close();renderPerformance.close();db.close();}};
 }

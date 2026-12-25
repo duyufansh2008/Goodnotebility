@@ -288,7 +288,9 @@ extension CanvasController {
             let started = ProcessInfo.processInfo.systemUptime
             let result = Result<(ticket: CanvasAutosave.JournalBase?, checkpoint: Bool, change: NotebookChangeSet.Commit), Error> {
                 let expected = try sequence.expected()
-                if let base {
+                // The journal is bounded independently of the notebook. When
+                // it fills, checkpoint all pages under the same writer receipt.
+                if let base, readingPages.count <= BoardStore.readingPageLimit {
                     // A viewport or reading-position save carries forward all
                     // committed suffix ink. Only skip verification when there
                     // is no pending content.
@@ -314,12 +316,15 @@ extension CanvasController {
                         let bounds = suffix.strokes.dropFirst(base.suffix.strokes.count).map(\.renderBounds)
                         let region = NotebookChangeSet.Region.make(bounds, pages: pageLayout)
                         let delta: NotebookChangeSet.Scope
+                        // The tail is relative to the checkpoint, but a change
+                        // receipt is relative to the preceding committed tail.
+                        let pageChanged = readingPages != base.suffix.readingPages
                         if contentSaved {
-                            delta = readingPages.isEmpty ? .viewport : .readingPage
-                        } else if readingPages.isEmpty {
+                            delta = pageChanged ? .readingPage : .viewport
+                        } else if !pageChanged {
                             delta = region.map { .appendedInk($0) } ?? .all
                         } else {
-                            // Ink and a page override in one tail cannot narrow either consumer.
+                            // Ink and a page change cannot narrow either consumer.
                             delta = .all
                         }
                         return (ticket, false, .init(before: expected, after: after,

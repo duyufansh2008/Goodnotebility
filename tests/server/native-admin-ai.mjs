@@ -1,6 +1,6 @@
 // Run the real gateway against a private, temporary ChatKit socket.
 import assert from 'node:assert/strict';
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -15,10 +15,16 @@ const folder=mkdtempSync(join(tmpdir(),'miles-native-ai-'));
 let server;
 const socket=join(folder,'test.sock');
 let context;
+const upstreamFailure=randomBytes(16).toString('hex');
 const chat=createServer(async (req,res)=>{
   let data='';
   for await(const bytes of req)data+=bytes;
   context=JSON.parse(data);
+  if(context.question===upstreamFailure){
+    res.writeHead(503);
+    res.end(upstreamFailure);
+    return;
+  }
   res.writeHead(200,{'Content-Type':'text/event-stream'});
   if (context.tools.some(t=>t.function.name==='plot_graph')) {
     res.write('data: '+JSON.stringify({type:'client_effect',name:'canvas.proposal',data:{kind:'plot_graph',graph:'{"series":[{"equation":"y=x^2"}]}'}})+'\n\n');
@@ -29,6 +35,7 @@ const chat=createServer(async (req,res)=>{
       {action:'circle',target:'view',brush:'fountain',color:'#bb2211',width:2,box:[50,120,30,40],value:''}
     ]}})+'\n\n');
   }
+  res.write('data: '+JSON.stringify({type:'thread.item.updated',update:{type:'assistant_message.content_part.text_delta',delta:'fixture'}})+'\n\n');
   res.end('data: '+JSON.stringify({type:'thread.item.done',item:{type:'assistant_message',content:[{text:'fixture'}]}})+'\n\n');
 });
 try {
@@ -46,12 +53,12 @@ try {
   execFileSync('bun',['build','server/assistant.mjs','--target=node','--outfile='+bundle]);
   // Use a fresh real gateway (including its normal quota) for each independent scenario.
   // Sessions live in the fixture DB; the request budget is process-local.
-  async function startGateway(){
+  async function startGateway(stdio=['ignore','ignore','inherit']){
     if(server && server.exitCode===null && server.signalCode===null){
       const exited=once(server,'exit');server.kill();await exited;
     }
     server=spawn(process.execPath,[bundle],{env:{WRITE_PORT:String(port),WRITE_ORIGIN:origin,
-      WRITE_CHATKIT_SOCKET:socket,CREDENTIALS_DIRECTORY:folder,STATE_DIRECTORY:folder},stdio:['ignore','ignore','inherit']});
+      WRITE_CHATKIT_SOCKET:socket,CREDENTIALS_DIRECTORY:folder,STATE_DIRECTORY:folder},stdio});
     for(let count=0;count<100;count++){
       if(server.exitCode!==null || server.signalCode!==null)throw Error('Gateway fixture exited during startup');
       try{const probe=await fetch(origin+'/write/api/session');await probe.arrayBuffer();return;}
@@ -80,9 +87,9 @@ try {
     assert.equal(await post(name,user,'reader'),400);
   }
   const image='data:image/jpeg;base64,'+Buffer.from([255,216,255,192,0,8,8,0,1,0,1,0,0,0,255,217]).toString('base64');
-  async function ask(data) {
+  async function ask(data,headers={}) {
     const response=await fetch(origin+'/write/api/admin/ask',{method:'POST',
-      headers:{cookie:admin,origin,'x-write-subject':'owner','content-type':'application/json',accept:'text/event-stream'},
+      headers:{cookie:admin,origin,'x-write-subject':'owner','content-type':'application/json',accept:'text/event-stream',...headers},
       body:JSON.stringify({question:'explain',history:[],image,threadId:'ee798e01-fc55-4ee7-8562-4ad85731b3e1',
         canvasActions:true,protocol:'chatkit',...data})});
     const text=await response.text();
@@ -154,6 +161,54 @@ try {
   context=undefined;
   assert.equal(await ask({}),429);
   assert.equal(context,undefined,'a rate-limited ask must not reach the ChatKit fixture');
+  // Capture only this isolated gateway. Test both streams after close, including
+  // markers split across chunks. Never print the captured output on failure.
+  await startGateway(['ignore','pipe','pipe']);
+  const closed=once(server,'close');
+  const question=randomBytes(16).toString('hex'), transcript=randomBytes(16).toString('hex');
+  const history=randomBytes(16).toString('hex'), invalid=randomBytes(16).toString('hex');
+  const threadId=randomUUID();
+  const markers=[threadId,question,transcript,history,invalid,upstreamFailure,image.slice(23),
+    admin.split('=')[1],user.split('=')[1]];
+  const overlap=Math.max(...markers.map(value=>value.length))-1;
+  const outputs=[server.stdout,server.stderr].map(stream=>{
+    let tail='',found=false;
+    stream.setEncoding('utf8');
+    stream.on('data',chunk=>{
+      const text=tail+chunk;
+      found ||= markers.some(value=>text.includes(value));
+      tail=text.slice(-overlap);
+    });
+    return ()=>found;
+  });
+  assert.equal(await ask({...summary,study:transcript},{'x-write-model-recipient':'to-tokens-v1'}),200);
+  assert.equal(context.requiredRecipient,'to-tokens-v1');
+  assert.ok(JSON.parse(context.question).study===transcript);
+  const webAsk=async (data,stream=false)=>{
+    const response=await fetch(origin+'/write/api/ask',{method:'POST',
+      headers:{cookie:user,origin,'content-type':'application/json',accept:stream?'text/event-stream':'application/json'},
+      body:JSON.stringify({question,history:[],image,...data})});
+    const body=await response.text();
+    assert.ok(!body.includes(upstreamFailure),'gateway echoed an upstream error body');
+    if(response.ok){
+      if(stream){
+        assert.match(response.headers.get('content-type'),/^text\/event-stream/);
+        assert.ok(body.includes('thread.item.done') && body.includes('fixture'));
+      }else assert.ok(JSON.parse(body).answer==='fixture');
+    }
+    return response.status;
+  };
+  assert.equal(await webAsk({protocol:'chatkit',threadId,canvasActions:true},true),200);
+  assert.ok(context.threadId===threadId && context.image===image);
+  assert.equal(await webAsk({history:[{role:'user',content:history},{role:'assistant',content:'next'}]}),200);
+  assert.ok(context.question===question && JSON.stringify(context.history).includes(history));
+  assert.equal(await webAsk({image:invalid}),400);
+  assert.equal(await webAsk({question:upstreamFailure}),502);
+  assert.ok(context.question===upstreamFailure);
+  assert.ok(server.kill(),'gateway exited before log inspection');
+  await closed;
+  assert.ok(!outputs.some(found=>found()),'gateway logged a session, student input or upstream error body');
+  console.log('Web and native tutor log privacy passed');
   console.log('iPad authentication, localized tutor modes, legacy clients and ask quota passed');
 
 }finally{

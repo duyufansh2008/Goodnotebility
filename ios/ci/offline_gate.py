@@ -103,12 +103,16 @@ def candidate(sha, before, tree, get=api):
     require(pr["merged_at"] and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main"
             and all(local_repository(pr[k]["repo"]) for k in ("base", "head")), "not a merged local PR")
     head = oid(pr["head"]["sha"])
-    runs = get(f"actions/workflows/ios.yml/runs?event=pull_request&head_sha={head}&per_page=1")
-    run, = runs["workflow_runs"]
-    rid, attempt = number(run["id"]), number(run["run_attempt"])
-    require(run["event"] == "pull_request" and run["path"] == ".github/workflows/ios.yml"
-            and run["status"] == "completed" and run["conclusion"] == "success"
-            and run["head_sha"] == head and trusted_source(run), "untrusted run")
+
+    def latest_success():
+        runs = get(f"actions/workflows/ios.yml/runs?event=pull_request&head_sha={head}&per_page=1")
+        run, = runs["workflow_runs"]
+        require(run["event"] == "pull_request" and run["path"] == ".github/workflows/ios.yml"
+                and run["status"] == "completed" and run["conclusion"] == "success"
+                and run["head_sha"] == head and trusted_source(run), "untrusted run")
+        return number(run["id"]), number(run["run_attempt"])
+
+    rid, attempt = latest_success()
     jobs = get(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100")["jobs"]
     job, = [j for j in jobs if j["name"] == "simulator"]
     require(job["run_id"] == rid and job.get("run_attempt", attempt) == attempt and job["head_sha"] == head
@@ -127,6 +131,9 @@ def candidate(sha, before, tree, get=api):
     merge = get("git/commits/" + oid(receipt["merge"]))
     require(merge["sha"] == receipt["merge"] and merge["tree"]["sha"] == tree
             and [p["sha"] for p in merge["parents"]] == [before, head], "different merge parents/tree")
+    # A rerun or a newer run on the same head can supersede the attempt while
+    # we read its jobs, artifact and merge. Recheck the head, not just the ID.
+    require(latest_success() == (rid, attempt), "PR attempt changed")
     return receipt
 
 

@@ -1,6 +1,7 @@
 import Combine
 import Observation
 import os
+import PaperKit
 import PDFKit
 import PencilKit
 import UIKit
@@ -193,6 +194,155 @@ extension PencilTests {
         XCTAssertEqual(try store.load().blocks.map(\.id), [separate.id, lower.id, upper.id])
         let reopened = makeBoard(url)
         try verify(reopened)
+    }
+
+    @MainActor
+    func testRemovingEditedFocusRestoresLastSavedPictureBeforeUndoingSession() throws {
+        let frame = CGRect(x: 200, y: 180, width: 240, height: 180)
+        let bounds = CGRect(x: 0, y: 0, width: 64, height: 48)
+        // XCTest's asynchronous invocation aborted in XCTSwiftErrorObservation
+        // on iOS 27.3. Confine the two PaperKit encodes to a separate task.
+        let ready = XCTestExpectation(description: "Original and edited picture archives")
+        var pictures: Result<(BoardBlock, BoardBlock), Error>?
+        let preparation = Task { @MainActor in
+            defer { ready.fulfill() }
+            do {
+                let old = try await Self.focusPicture(.blue, id: UUID().uuidString, frame: frame, bounds: bounds)
+                try Task.checkCancellation()
+                let edited = try await Self.focusPicture(.red, id: old.id, frame: frame, bounds: bounds)
+                pictures = .success((old, edited))
+            } catch {
+                pictures = .failure(error)
+            }
+        }
+        let result = XCTWaiter.wait(for: [ready], timeout: 30)
+        guard result == .completed else {
+            preparation.cancel()
+            return XCTFail("Preparing focus picture archives failed: \(result)")
+        }
+        let (old, edited) = try XCTUnwrap(pictures).get()
+        try verifyFocusRemoval(old: old, edited: edited, bounds: bounds)
+    }
+
+    @MainActor
+    private static func focusPicture(_ color: UIColor, id: String, frame: CGRect, bounds: CGRect) async throws -> BoardBlock {
+        let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
+            color.setFill()
+            context.fill(bounds)
+        }
+        var block = BoardBlock(id: id, kind: .image, frame: frame, data: try XCTUnwrap(image.pngData()))
+        if #available(iOS 26, *) {
+            var page = PaperMarkup(bounds: bounds)
+            page.insertNewImage(try XCTUnwrap(image.cgImage), frame: bounds, rotation: 0)
+            block.milesPaper = try await page.dataRepresentation()
+        }
+        return block
+    }
+
+    // No suspension between editing, undoing, redoing and reopening the board.
+    @MainActor
+    private func verifyFocusRemoval(old: BoardBlock, edited: BoardBlock, bounds: CGRect) throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BoardStore(url: directory.appending(path: "picture.mwpk"))
+        let frame = old.frame
+        XCTAssertNotEqual(edited.data, old.data)
+        if #available(iOS 26, *) { XCTAssertNotEqual(edited.milesPaper, old.milesPaper) }
+        let below = BoardBlock(kind: .text, frame: frame.offsetBy(dx: -260, dy: 0), text: "Below")
+        let above = BoardBlock(kind: .text, frame: frame.offsetBy(dx: 260, dy: 0), text: "Above")
+        let hidden = mark(above.focusCenter, PKInk(.pen, color: .black), seed: 11)
+        var previous = below
+        previous.text = "Before focus"
+        try store.save(Board(drawing: PKDrawing(strokes: [hidden]), center: old.focusCenter, blocks: [previous, old, above]))
+        // PencilKit can discard the random seed of a non-textured pen when
+        // archiving. Check visible ink and its order after every transition.
+        func assertInk(_ drawing: PKDrawing, edited: Bool = true,
+                       file: StaticString = #filePath, line: UInt = #line) {
+            let starts = drawing.strokes.compactMap { stroke in
+                stroke.path.first?.location.applying(stroke.transform)
+            }
+            XCTAssertEqual(drawing.strokes.count, edited ? 2 : 1, file: file, line: line)
+            XCTAssertEqual(starts, edited ? [above.focusCenter, old.focusCenter] : [above.focusCenter],
+                           file: file, line: line)
+            XCTAssertEqual(drawing.strokes.map { $0.ink.color.inkHex },
+                           edited ? ["#000000", "#0000FF"] : ["#000000"], file: file, line: line)
+        }
+        let board = makeBoard(store.url)
+        XCTAssertTrue(board.ready)
+        // Model an earlier edit without closing a group owned by the run loop.
+        let history = board.history
+        history.groupsByEvent = false
+        history.beginUndoGrouping()
+        board.change(previous.id, to: below)
+        history.endUndoGrouping()
+        history.groupsByEvent = true
+        XCTAssertEqual(history.groupingLevel, 0)
+        board.enterFocus(old)
+        XCTAssertTrue(board.isFocused)
+        XCTAssertTrue(board.drawing.strokes.isEmpty)
+        board.apply(edited, centerNew: false)
+        board.appendInk(mark(old.focusCenter, PKInk(.pen, color: .blue), seed: 12))
+        board.save()
+        XCTAssertEqual(board.status, .saved)
+        let saved = try store.load()
+        XCTAssertEqual(saved.blocks, [below, edited, above])
+        assertInk(saved.drawing)
+
+        // One Remove event exits focus and deletes the edited picture.
+        board.change(old.id, to: nil)
+        XCTAssertFalse(board.isFocused)
+        XCTAssertTrue(board.history === history)
+        XCTAssertTrue(history.groupsByEvent)
+        XCTAssertEqual(history.groupingLevel, 1, "The event still owns its pending close")
+        XCTAssertEqual(board.blocks, [below, above])
+        board.save()
+        let removed = try store.load()
+        XCTAssertEqual(removed.blocks, [below, above])
+        assertInk(removed.drawing)
+        board.undo()
+        XCTAssertFalse(board.isFocused)
+        XCTAssertEqual(board.blocks, saved.blocks)
+        assertInk(board.drawing)
+        board.undo()
+        XCTAssertEqual(board.blocks, [below, old, above])
+        assertInk(board.drawing, edited: false)
+        XCTAssertTrue(board.history.canUndo)
+        board.undo()
+        XCTAssertEqual(board.blocks, [previous, old, above])
+        assertInk(board.drawing, edited: false)
+        XCTAssertFalse(board.history.canUndo)
+        board.redo()
+        XCTAssertEqual(board.blocks, [below, old, above])
+        assertInk(board.drawing, edited: false)
+        board.redo()
+        XCTAssertEqual(board.blocks, saved.blocks)
+        assertInk(board.drawing)
+        board.redo()
+        XCTAssertEqual(board.blocks, [below, above])
+        assertInk(board.drawing)
+        board.undo()
+        board.save()
+        XCTAssertEqual(board.status, .saved)
+        let reopened = makeBoard(store.url)
+        XCTAssertTrue(reopened.ready)
+        XCTAssertEqual(reopened.blocks, saved.blocks)
+        assertInk(reopened.drawing)
+        if #available(iOS 26, *) {
+            let layer = try XCTUnwrap(reopened.blocks.first { $0.id == old.id }?.milesPaper)
+            XCTAssertEqual(try PaperMarkup(dataRepresentation: layer).bounds, bounds)
+        }
+
+        // Entering and leaving an unedited focus must not add an empty undo.
+        reopened.enterFocus(edited)
+        XCTAssertTrue(reopened.isFocused)
+        reopened.change(edited.id, to: nil)
+        XCTAssertFalse(reopened.isFocused)
+        XCTAssertEqual(reopened.blocks, [below, above])
+        reopened.undo()
+        XCTAssertEqual(reopened.blocks, saved.blocks)
+        XCTAssertFalse(reopened.history.canUndo)
+        reopened.save()
+        XCTAssertEqual(reopened.status, .saved)
     }
 
     @MainActor

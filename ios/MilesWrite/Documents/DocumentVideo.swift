@@ -1,13 +1,52 @@
 import AVKit
 import SwiftUI
 
+/// A host can stay mounted behind the shelf. Only the tap that began
+/// loading while this surface was visible may start playback.
+@MainActor
+final class CanvasVideoPlayback {
+    private weak var playing: AVPlayer?
+    private var pending: UUID?
+    private var visible: Bool
+
+    init(visible: Bool) { self.visible = visible }
+
+    func setVisible(_ value: Bool) {
+        visible = value
+        if !value {
+            pending = nil
+            playing?.pause()
+        }
+    }
+
+    func requestPlay() -> UUID? {
+        guard visible else { return nil }
+        let request = UUID()
+        pending = request
+        return request
+    }
+
+    func cancel(_ request: UUID?) {
+        if pending == request { pending = nil }
+    }
+
+    func start(_ player: AVPlayer, for request: UUID) -> Bool {
+        guard visible, request == pending else { return false }
+        pending = nil
+        playing = player
+        player.play()
+        return true
+    }
+}
+
 /// Mounted for the selected video only. Navigation and drawing stay with the
 /// canvas until the user explicitly starts playback over the poster.
 struct BoardVideoPlayer: View {
     let block: BoardBlock
+    let playback: CanvasVideoPlayback
     @State private var player: AVPlayer?
     @State private var file: URL?
-    @State private var loading = false
+    @State private var loading: UUID?
     @State private var failed = false
     @Environment(\.scenePhase) private var phase
 
@@ -15,10 +54,14 @@ struct BoardVideoPlayer: View {
         Group {
             if let player {
                 DocumentVideo(player: player)
-            } else if loading {
+            } else if loading != nil {
                 ProgressView().controlSize(.large)
             } else {
-                Button { failed = false; loading = true } label: {
+                Button {
+                    guard phase == .active, let request = playback.requestPlay() else { return }
+                    failed = false
+                    loading = request
+                } label: {
                     Image(systemName: failed ? "arrow.clockwise.circle.fill" : "play.circle.fill")
                         .font(.system(size: 46)).symbolRenderingMode(.palette)
                         .foregroundStyle(.white, .black.opacity(0.6))
@@ -30,7 +73,11 @@ struct BoardVideoPlayer: View {
             }
         }
         .task(id: loading) {
-            guard loading else { return }
+            guard let request = loading else { return }
+            defer {
+                playback.cancel(request)
+                if loading == request { loading = nil }
+            }
             do {
                 let url = try await Documents.videoFile(block)
                 defer { if file != url { try? FileManager.default.removeItem(at: url) } }
@@ -38,23 +85,29 @@ struct BoardVideoPlayer: View {
                 let asset = AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue])
                 guard try await asset.load(.isPlayable) else { throw DocumentError.unsupported }
                 try Task.checkCancellation()
+                guard phase == .active, loading == request else { return }
                 let video = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+                guard playback.start(video, for: request) else { return }
                 file = url
                 player = video
-                if phase == .active { video.play() }
             } catch {
                 if !Task.isCancelled { failed = true }
             }
-            loading = false
         }
-        .onChange(of: phase) { _, phase in if phase != .active { player?.pause() } }
+        .onChange(of: phase) { _, phase in
+            guard phase != .active else { return }
+            playback.cancel(loading)
+            loading = nil
+            player?.pause()
+        }
         .onDisappear {
+            playback.cancel(loading)
             player?.pause()
             player?.replaceCurrentItem(with: nil)
             player = nil
             if let file { try? FileManager.default.removeItem(at: file) }
             file = nil
-            loading = false
+            loading = nil
         }
     }
 }

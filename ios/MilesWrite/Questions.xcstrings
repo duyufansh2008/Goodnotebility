@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "找不到原纸页，题卡仍保留在题目本中。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The original page is unavailable. Your question is still in the question book."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到原紙頁，題卡仍保留在題目本中。"
+          }
+        }
+      }
+    },
     "选区太大，请缩小圈选后再收录。": {
       "extractionState": "manual",
       "localizations": {

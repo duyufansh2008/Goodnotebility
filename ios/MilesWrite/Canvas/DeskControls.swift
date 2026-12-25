@@ -1,15 +1,10 @@
 import PencilKit
 import SwiftUI
 
-extension DeskLayout {
-    static func controlInsets(window: CGRect, region: CGRect, edges: EdgeInsets) -> EdgeInsets {
-        // A docked keyboard can both shorten the proposed region and appear
-        // in its safe area. Both describe the same occluded strip.
-        EdgeInsets(top: region.minY - window.minY + edges.top,
-                   leading: region.minX - window.minX + edges.leading,
-                   bottom: max(0, window.maxY - region.maxY, edges.bottom),
-                   trailing: window.maxX - region.maxX + edges.trailing)
-    }
+extension CanvasController {
+    // Empty pages keep their quick actions across a failed save. Give recovery
+    // the footer until a successful write releases it, without clearing that state.
+    var pageFooterShowsStatus: Bool { !showPageTools || status == .failed }
 }
 
 extension WritingDesk {
@@ -36,9 +31,14 @@ extension WritingDesk {
                 Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             }
             ShapeOfferControl(state: board.inkControls, size: size, apply: board.applyShape)
-            noteControls(layout)
-            navigationControls(layout)
-            toolPanels(layout)
+            // Full-screen presentation can leave the covered editor in the
+            // window's accessibility tree. Remove only the editor actions,
+            // keeping the tutor and inline sheet mounted with their drafts.
+            if !reading {
+                noteControls(layout)
+                navigationControls(layout)
+                toolPanels(layout)
+            }
             if let staged { placement(staged, size: size) }
             if let point = board.pencilMenu {
                 pencilWheel(point, size: size)
@@ -46,7 +46,7 @@ extension WritingDesk {
             if board.instrument == .lasso, let ink = board.inkSelection {
                 LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
             }
-            contextualControls(layout)
+            if !reading { contextualControls(layout) }
             QuestionPlaybackChoices(voice: board.voice, pages: board.pages, visible: acceptsQuestionPlayback,
                                     work: layout.work, choose: chooseQuestionPlayback) {
                 if questionUI.collected == nil, let studyReturn, !editorBusy {
@@ -140,7 +140,7 @@ extension WritingDesk {
                 }.accessibilityLabel("页面缩略图").accessibilityIdentifier("note-pages")
             }.foregroundStyle(.primary)
              .offset(x: layout.pageActions.minX, y: layout.pageActions.minY)
-            if !board.showPageTools || board.status == .failed {
+            if board.pageFooterShowsStatus {
                 statusBar(width: min(288, max(48, layout.workWidth - 104)))
                     .position(x: layout.workCenter, y: layout.work.maxY - 24)
             }

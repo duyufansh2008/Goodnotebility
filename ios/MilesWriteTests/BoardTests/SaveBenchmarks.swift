@@ -14,28 +14,38 @@ private final class SaveSamples {
         let scenario: String
         let iteration: Int
         let actionMS: Double
+        let acknowledgmentWaitMS: Double?
         let cpuMS: Double?
         let footprintMB: Double?
         let storage: BoardStore.SaveMetrics
+        var inlinePDFBytes: Int? = nil
     }
 
+    enum Trigger { case inactivity, scheduled }
     let meter = OSAllocatedUnfairLock(initialState: BoardStore.SaveMetrics())
     private var rows = [Sample]()
 
     func capture(_ scenario: String, _ iteration: Int = 1, saving board: CanvasController? = nil,
+                 trigger: Trigger = .inactivity, inlinePDF: Data? = nil,
                  _ action: () throws -> Void) async throws {
         meter.withLock { $0 = BoardStore.SaveMetrics() }
         let cpu = Darwin.clock()
         let start = ProcessInfo.processInfo.systemUptime
         try action()
-        let actionMS = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        let actionEnd = ProcessInfo.processInfo.systemUptime
+        var waitMS: Double?
         if let board {
             // Wait for the actual acknowledgment. Recording queue and writer
             // intervals inside the snapshot avoids measuring the waiter's wakeup.
             XCTAssertEqual(board.status, .pending, scenario)
             let terminal = XCTestExpectation(description: scenario)
+            let received = OSAllocatedUnfairLock(initialState: Double?.none)
             let observation = board.$status.first { $0 == .saved || $0 == .failed }
-                .sink { _ in terminal.fulfill() }
+                .sink { _ in
+                    let elapsed = (ProcessInfo.processInfo.systemUptime - actionEnd) * 1000
+                    received.withLock { $0 = elapsed }
+                    terminal.fulfill()
+                }
             defer { observation.cancel() }
             if board.inkBusy {
                 // PencilKit closes this transaction on the next main-queue turn.
@@ -44,26 +54,42 @@ private final class SaveSamples {
                 }
                 XCTAssertFalse(board.inkBusy)
             }
-            board.saveForInactivity()
+            if trigger == .inactivity { board.saveForInactivity() }
             let result = await XCTWaiter.fulfillment(of: [terminal], timeout: 10)
             XCTAssertEqual(result, .completed, scenario)
             guard board.status == .saved else {
                 XCTFail("Save did not complete for \(scenario): \(board.status)")
                 throw CocoaError(.fileWriteUnknown)
             }
+            waitMS = try XCTUnwrap(received.withLock { $0 })
         }
         let endCPU = Darwin.clock()
         let unavailable = clock_t(truncatingIfNeeded: -1)
         let data = meter.withLock { $0 }
-        rows.append(Sample(scenario: scenario, iteration: iteration, actionMS: actionMS,
-                           cpuMS: endCPU >= cpu && cpu != unavailable && endCPU != unavailable
-                               ? Double(endCPU - cpu) * 1000 / Double(CLOCKS_PER_SEC) : nil,
-                           footprintMB: PerformanceDiagnostics.memoryMB(), storage: data))
-        if board != nil {
+        var row = Sample(scenario: scenario, iteration: iteration, actionMS: (actionEnd - start) * 1000,
+                         acknowledgmentWaitMS: waitMS,
+                         cpuMS: endCPU >= cpu && cpu != unavailable && endCPU != unavailable
+                             ? Double(endCPU - cpu) * 1000 / Double(CLOCKS_PER_SEC) : nil,
+                         footprintMB: PerformanceDiagnostics.memoryMB(), storage: data)
+        if let board {
             XCTAssertEqual(data.checkpoints + data.journals, 1, scenario)
             XCTAssertEqual(data.encodedBytes, data.writtenBytes, scenario)
             XCTAssertGreaterThan(data.writtenBytes, 0, scenario)
+            if let inlinePDF {
+                // A single embedded document in a binary plist. Examine only
+                // the file just written, after every timing sample is frozen.
+                let file = data.checkpoints == 1 ? board.store.url : board.store.url.appendingPathExtension("ink")
+                let payload = try Data(contentsOf: file)
+                XCTAssertEqual(payload.count, data.writtenBytes, scenario)
+                let embedded = payload.range(of: inlinePDF)
+                XCTAssertEqual(embedded != nil, data.checkpoints == 1, scenario)
+                if let embedded {
+                    XCTAssertNil(payload.range(of: inlinePDF, in: embedded.upperBound..<payload.endIndex), scenario)
+                }
+                row.inlinePDFBytes = embedded?.count ?? 0
+            }
         }
+        rows.append(row)
     }
 
     func report(in test: XCTestCase) throws {
@@ -86,7 +112,7 @@ private final class SaveSamples {
 }
 
 extension BoardTests {
-    private func benchmarkInk(_ count: Int) -> PKDrawing {
+    func benchmarkInk(_ count: Int) -> PKDrawing {
         let nib = PKInk(.pen, color: .black)
         let points = (0..<12).map { i in
             PKStrokePoint(location: CGPoint(x: i, y: i % 3), timeOffset: Double(i) / 120,
@@ -270,5 +296,77 @@ extension BoardTests {
         store.saveMeter = nil
         XCTAssertEqual(try store.load().zoom, 2)
         XCTAssertEqual(try store.load().drawing.strokes.count, 1)
+    }
+}
+
+extension BoardTests {
+    @MainActor
+    func testScheduledAutosaveCoalescesEraserCallbacksAndKeepsThePDFOnZoom() async throws {
+        let box = CGRect(x: 0, y: 0, width: 480, height: 640)
+        let bytes = UIGraphicsPDFRenderer(bounds: box).pdfData { context in
+            for page in 0..<12 {
+                context.beginPage()
+                context.cgContext.fill(CGRect(x: 20, y: 30 * page, width: 100, height: 8))
+            }
+        }
+        let pdf = BoardBlock(kind: .pdf, frame: box.offsetBy(dx: 3750, dy: 2960), data: bytes,
+                             pdfSizes: Array(repeating: box.size, count: 12))
+        let ink = benchmarkInk(2_000)
+        var scene = Board(drawing: ink, center: pdf.focusCenter, blocks: [pdf], paper: .plain)
+        scene.tools.lastTool = Instrument.eraser.web
+        try store.save(scene, sharePDF: false)
+        let samples = SaveSamples()
+        store.saveMeter = samples.meter
+        let board = openBoard()
+        if !board.ready { board.restore() }
+        guard board.ready, board.instrument == .eraser else {
+            return XCTFail("The stored eraser fixture did not open with the expected tool")
+        }
+        let dates = board.canvas.drawing.strokes.map { $0.path.creationDate }
+        guard dates.count == 2_000 else { return XCTFail("Loaded \(dates.count) strokes") }
+        let changes = 12, removed = 5
+        for pass in 1...2 {
+            let prior = board.contentRevision
+            let before = try store.journalFiles()
+            // One continuous gesture per burst. Feed successive PencilKit
+            // results and let the real debounce and writer finish unassisted.
+            try await samples.capture("erase-burst-autosave", pass, saving: board,
+                                      trigger: .scheduled, inlinePDF: bytes) {
+                board.canvasViewDidBeginUsingTool(board.canvas)
+                var drawing = board.canvas.drawing
+                guard drawing.strokes.count >= changes * removed else { throw CocoaError(.fileReadCorruptFile) }
+                for _ in 0..<changes {
+                    drawing.strokes.removeLast(removed)
+                    board.canvas.drawing = drawing
+                    board.canvasViewDrawingDidChange(board.canvas)
+                }
+                board.canvasViewDidEndUsingTool(board.canvas)
+            }
+            XCTAssertEqual(board.contentRevision - prior, changes)
+            let metrics = samples.meter.withLock { $0 }
+            XCTAssertEqual(metrics.snapshots, 1)
+            XCTAssertEqual(metrics.checkpoints, 1)
+            let after = try store.journalFiles()
+            XCTAssertNotEqual(after.base, before.base)
+            XCTAssertNil(after.suffix)
+            let saved = try store.load()
+            XCTAssertEqual(saved.blocks.first?.data, bytes)
+            let retained = dates.dropLast(changes * removed * pass)
+            XCTAssertTrue(saved.drawing.strokes.map { $0.path.creationDate }.elementsEqual(retained))
+            XCTAssertEqual(try store.loadPrevious().drawing.strokes.count, dates.count - changes * removed * (pass - 1))
+        }
+
+        let checkpoint = try Data(contentsOf: store.url)
+        try await samples.capture("zoom-autosave", saving: board, trigger: .scheduled, inlinePDF: bytes) {
+            board.setZoom(1.5)
+        }
+        XCTAssertEqual(samples.meter.withLock { $0.journals }, 1)
+        XCTAssertEqual(try Data(contentsOf: store.url), checkpoint)
+        let restored = try store.load()
+        XCTAssertEqual(restored.zoom, 1.5)
+        XCTAssertEqual(restored.center, board.boardCenter)
+        XCTAssertEqual(restored.blocks.first?.data, bytes)
+        XCTAssertEqual(restored.drawing.strokes.count, dates.count - 2 * changes * removed)
+        try samples.report(in: self)
     }
 }

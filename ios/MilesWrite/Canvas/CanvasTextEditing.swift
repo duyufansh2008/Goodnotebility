@@ -18,7 +18,7 @@ import SwiftUI
 // The editor stays over the same paper, not in a separate window or sheet.
 // Its document-space bounds use the same world transform as BlockLayer.
 @MainActor private final class CanvasTypingView: UITextView {
-    var escape: (() -> Void)?
+    var escape: (() -> Bool)?
     override var keyCommands: [UIKeyCommand]? {
         let undo = UIKeyCommand(input: "z", modifierFlags: .command, action: #selector(undoTyping))
         let redo = UIKeyCommand(input: "z", modifierFlags: [.command, .shift], action: #selector(redoTyping))
@@ -35,11 +35,8 @@ import SwiftUI
         guard isFirstResponder, markedTextRange == nil, let manager = undoManager, manager.canRedo else { return }
         manager.redo()
     }
-    @objc private func cancelTyping() {
-        guard markedTextRange == nil else { return }
-        escape?()
-    }
-    override func accessibilityPerformEscape() -> Bool { escape?(); return true }
+    @objc private func cancelTyping() { _ = escape?() }
+    override func accessibilityPerformEscape() -> Bool { escape?() ?? false }
 }
 
 private struct CanvasTextPromotion {
@@ -221,7 +218,13 @@ extension CanvasController {
             guard let self, let s, self.inlineText === s else { return }
             self.finishCanvasText()
         }
-        input.escape = { [weak self] in self?.finishCanvasText(cancel: true) }
+        // Both hardware Escape and VoiceOver belong to this field. Leave
+        // provisional text to the input method and ignore a retired field.
+        input.escape = { [weak self, weak s] in
+            guard let self, let s, self.inlineText === s, s.editor.markedTextRange == nil else { return false }
+            self.finishCanvasText(cancel: true)
+            return true
+        }
         beginTextSession(s, editor: input)
         #if DEBUG && targetEnvironment(simulator)
         traceTextFocus("mount")

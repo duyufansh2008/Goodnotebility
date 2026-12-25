@@ -130,10 +130,12 @@ struct QuestionPlaybackAnchor: Equatable {
     let local: CGRect
     let world: CGRect
     private let pdf: Data?
+    private let sheet: QuestionSheetAnchor?
 
     init?(target: Destination, source: BoardBlock?) {
         guard let local = target.bounds, Self.valid(local),
               target.block == source?.id else { return nil }
+        self.sheet = target.questionSheet
         self.block = target.block
         self.page = target.page
         self.local = local
@@ -152,7 +154,8 @@ struct QuestionPlaybackAnchor: Equatable {
         }
     }
 
-    func stillMatches(in blocks: [BoardBlock]) -> Bool {
+    func stillMatches(in blocks: [BoardBlock], pages: NotePages? = nil) -> Bool {
+        if let sheet { return block == nil && page == nil && pdf == nil && sheet.resolve(in: pages) == world }
         guard let block else { return page == nil && pdf == nil }
         guard let source = blocks.first(where: { $0.id == block }) else { return false }
         if let pdf {
@@ -177,7 +180,8 @@ enum QuestionPlaybackLiveSource: Equatable {
     case pdf(id: String, page: Int, bytes: Data)
 
     @MainActor
-    static func capture(_ target: Destination, board: CanvasController) -> Self? {
+    static func capture(_ destination: Destination, board: CanvasController) -> Self? {
+        guard let target = destination.resolvingSheet(in: board.pages) else { return nil }
         if target.pageCoordinates {
             guard let source = board.allBlocks.first(where: { $0.id == target.block }),
                   source.kind == .pdf, let page = target.page, (0..<Documents.pageCount(source)).contains(page),
@@ -338,7 +342,7 @@ final class RecordingSession: ObservableObject {
     /// never start a player until an exact offered item is chosen.
     func reviewInk(at anchor: QuestionPlaybackAnchor, scope: QuestionPlaybackScope) -> Bool {
         cancelQuestionPlayback()
-        guard let board, board.ready, !locked, anchor.stillMatches(in: board.blocks),
+        guard let board, board.ready, !locked, anchor.stillMatches(in: board.blocks, pages: board.pages),
               board.blocks.contains(where: { $0.recording?.ink.isEmpty == false }) else { return false }
         let options = QuestionPlaybackOffer.candidates(in: board.blocks, keys: questionInkKeys(anchor, board: board))
         guard let first = options.first else { return false }
@@ -352,7 +356,7 @@ final class RecordingSession: ObservableObject {
         guard let offer = questionPlaybackOffer, offer.id == nonce else { return false }
         cancelQuestionPlayback()
         guard let board, board.ready, !locked, offer.scope == scope,
-              offer.anchor.stillMatches(in: board.blocks) else { return false }
+              offer.anchor.stillMatches(in: board.blocks, pages: board.pages) else { return false }
         let live = QuestionPlaybackOffer.candidates(in: board.blocks, keys: questionInkKeys(offer.anchor, board: board), only: option.id)
         guard offer.authenticates(option, in: live, scope: scope) else { return false }
         return startQuestionPlayback(option)

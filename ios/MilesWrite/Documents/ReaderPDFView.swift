@@ -136,8 +136,19 @@ struct PDFReader: UIViewRepresentable {
             guard !updating, let view = observedView, ObjectIdentifier(view) == source,
                   let page = view.currentPage, let document = view.document else { return }
             let index = document.index(for: page)
-            guard index != NSNotFound, selection.wrappedValue != index else { return }
-            if view.displayMode == .twoUp, index / 2 == selection.wrappedValue / 2 { return }
+            let selected = selection.wrappedValue
+            guard index != NSNotFound, selected != index else { return }
+            // PDFKit can report the leading page again when the ink overlay is
+            // rebuilt. Keep the chosen side until we leave the spread or zoom
+            // and pan the selected page out of the continuous viewport.
+            if index / 2 == selected / 2 {
+                if view.displayMode == .twoUp { return }
+                if view.displayMode == .twoUpContinuous {
+                    let fit = view.scaleFactorForSizeToFit
+                    guard fit > 0, view.scaleFactor > fit * 1.05,
+                          !view.visiblePages.contains(where: { document.index(for: $0) == selected }) else { return }
+                }
+            }
             selection.wrappedValue = index
         }
     }

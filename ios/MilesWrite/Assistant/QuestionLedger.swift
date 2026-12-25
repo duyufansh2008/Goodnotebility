@@ -22,6 +22,34 @@ struct QuestionSource: Codable, Equatable {
     var bounds: CGRect?
     var turn: UUID?
     var pageCoordinates: Bool?
+    var sheet: QuestionSheetAnchor?
+
+    func destination(listen: Bool) -> Destination {
+        let center = bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Board().center
+        return Destination(point: center, block: block, page: page, bounds: bounds,
+                           pageCoordinates: pageCoordinates == true, reviewInk: listen, questionSheet: sheet)
+    }
+}
+
+/// The legacy world rectangle remains readable by previous versions. New
+/// paper selections also identify the physical sheet, independent of its order.
+struct QuestionSheetAnchor: Codable, Equatable {
+    let id: UUID
+    let local: CGRect
+
+    init?(_ bounds: CGRect, in pages: NotePages?) {
+        guard let pages, let index = pages.ownedSheetIndex(for: bounds), pages.valid else { return nil }
+        let frame = pages.frame(index)
+        id = pages.sheets[index].id
+        local = bounds.offsetBy(dx: -frame.minX, dy: -frame.minY)
+    }
+
+    func resolve(in pages: NotePages?) -> CGRect? {
+        guard let pages, pages.valid, let index = pages.sheets.firstIndex(where: { $0.id == id }) else { return nil }
+        let frame = pages.frame(index)
+        let rect = local.offsetBy(dx: frame.minX, dy: frame.minY)
+        return pages.ownedSheetIndex(for: rect) == index ? rect : nil
+    }
 }
 
 extension TutorMistake {

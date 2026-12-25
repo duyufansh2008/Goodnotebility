@@ -629,14 +629,14 @@ enum TutorWorkspace {
         return Array(terms.map(BoardSearchIndex.fold).filter { $0.count >= 2 && seen.insert($0).inserted }.prefix(5))
     }
 
-    private static func autoPrompt(_ question: String) -> Bool {
-        [String(localized: "请帮我理解当前画布上的内容"), String(localized: "请总结附件内容"),
-         "请帮我理解当前画布上的内容", "请总结附件内容", "請幫我理解目前畫布上的內容", "請摘要附件內容",
+    // Older prompts may be pasted as plain text, without the send plan's origin.
+    private static func legacyPrompt(_ question: String) -> Bool {
+        ["请帮我理解当前画布上的内容", "请总结附件内容", "請幫我理解目前畫布上的內容", "請摘要附件內容",
          "Help me understand the current canvas.", "Summarize the attachment"].contains(question.tutorTrim)
     }
 
     static func eligible(_ blocks: [BoardBlock], question: String, selected: String?, video: BoardBlock?) -> [BoardBlock] {
-        guard !autoPrompt(question), safe(question) else { return [] }
+        guard !legacyPrompt(question), safe(question) else { return [] }
         let kinds: [(BlockKind, [String])] = [
             (.pdf, ["pdf"]), (.word, ["word", "docx"]), (.sheet, ["excel","表格","试算表","試算表","spreadsheet"]),
             (.presentation, ["ppt","幻灯片","投影片","课件","簡報","slides"]),
@@ -663,12 +663,37 @@ enum TutorWorkspace {
         }.suffix(12))
     }
 
+    // Title matches permit excerpts without a keyword hit. Keep the historical
+    // non-reference words, independent of the active UI language. If a mention is
+    // ambiguous, never expand a previously limited lookup to the whole workspace.
+    static func bookScope(_ available: [Notebook], in query: String) -> (candidates: [Notebook], named: Set<UUID>) {
+        let legacyPlaceholders: Set<String> = ["画板", "新建画板", "Board"]
+        let mentioned = available.filter { !legacyPlaceholders.contains($0.name) && mentions($0.name, in: query) }
+        guard !mentioned.isEmpty else { return (available, []) }
+
+        var exact = Set<UUID>(), partial = Set<UUID>()
+        for book in mentioned {
+            let title = book.name.tutorTrim
+            // An unnumbered generic noun, including traditional Chinese, is not
+            // sufficient to select a whole notebook.
+            guard !["画板", "新建画板", "board", "newboard"].contains(BoardSearchIndex.fold(title)) else { continue }
+            if let range = query.range(of: title, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]),
+               !(title.last?.isNumber == true && query[range.upperBound...].first?.isNumber == true) {
+                exact.insert(book.id)
+            } else if book.waitingForName != true, (title as NSString).deletingPathExtension != title {
+                partial.insert(book.id)
+            }
+        }
+        let named = exact.isEmpty ? partial : exact
+        return (named.isEmpty ? mentioned : mentioned.filter { named.contains($0.id) }, named)
+    }
+
     /// Use existing local OCR caches/engines only. Never initiate a download or a
     /// cloud request from the tutor's local search pass.
     static func lookup(_ query: String, books: [Notebook], current: Notebook,
                        blocks: [BoardBlock], recognize: Bool, limit: Int, semantic: Bool = false,
                        includeCurrent: Bool = true) async throws -> [TutorExcerpt] {
-        guard limit > 0, !current.archived, !autoPrompt(query), safe(query) else { return [] }
+        guard limit > 0, !current.archived, !legacyPrompt(query), safe(query) else { return [] }
         let tokens = terms(query)
         let available = books.filter { book in
             !book.archived && (includeCurrent || book.id != current.id) &&
@@ -677,11 +702,7 @@ enum TutorWorkspace {
             book.store.url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path ==
                 current.directory.resolvingSymlinksInPath().standardizedFileURL.path
         }
-        let named = available.filter { book in
-            ![String(localized: "画板"), "画板", "新建画板", "Board"].contains(book.name) &&
-                mentions(book.name, in: query)
-        }
-        let candidates = named.isEmpty ? available : named
+        let (candidates, named) = bookScope(available, in: query)
         let requestedNames = ["有哪些画板","有哪些畫板","列出画板","list boards","list notebooks"].contains {
             query.localizedStandardContains($0)
         }
@@ -706,7 +727,7 @@ enum TutorWorkspace {
         for book in candidates {
             try Task.checkCancellation()
             let local = book.id == current.id
-            let namedBoard = named.contains { $0.id == book.id }
+            let namedBoard = named.contains(book.id)
             if local || namedBoard {
                 let scene: Board
                 if local { scene = Board(blocks: blocks.filter { $0.kind != .recording }) }
@@ -726,7 +747,7 @@ enum TutorWorkspace {
                     let matches = tokens.filter { folded.contains($0) }
                     guard !matches.isEmpty || namedBoard else { continue }
                     let snippet = matches.first.flatMap { BoardSearchIndex.excerpt(row.text, matching: $0) } ?? String(row.text.prefix(128))
-                    let score = matches.count * 12 + (namedBoard ? 10 : 0) + (row.label == searchText("名称") ? 0 : 4)
+                    let score = matches.count * 12 + (namedBoard ? 10 : 0) + (row.isBlockTitle == true ? 0 : 4)
                     append(book, label: row.label, text: snippet, point: row.point, block: row.block, page: row.page, score: score)
                 }
             } else {
@@ -736,7 +757,7 @@ enum TutorWorkspace {
                         for hit in hits {
                             let matches = tokens.filter { BoardSearchIndex.fold(hit.snippet).contains($0) }
                             append(book, label: hit.label, text: hit.snippet, point: hit.point, block: hit.block, page: hit.page,
-                                   score: matches.count * 12 + (hit.label == searchText("名称") ? 0 : 4))
+                                   score: matches.count * 12 + (hit.isBlockTitle ? 0 : 4))
                         }
                     }
                 } catch { try Task.checkCancellation() }

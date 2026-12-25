@@ -146,3 +146,68 @@ extension AssistantTests {
         XCTAssertEqual(requests.count, 1)
     }
 }
+
+extension AssistantTests {
+    @MainActor
+    func testIncrementalConsentExplainsTheCurrentTransferWithoutExpandingTheGrant() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let permissions = TutorPermissions(defaults: defaults)
+        let scope = "sample", receiver = "managed:miles.bar:to-tokens:v1"
+        let label = TutorRoute.managedRecipient
+        let earlier: TutorDisclosure = [.materials, .history]
+        try await permissions.authorize(earlier, scope: scope, receiver: receiver, label: label,
+                                        validate: {}, prompt: { _, _ in true })
+        let data = TutorDisclosure.content(["pages": ["private-example"], "context": "private-example"], naming: true)
+        var prompts = 0
+        func attempt(_ allow: Bool) async throws {
+            try await permissions.authorize(data, scope: scope, receiver: receiver, label: label, validate: {},
+                prompt: { destination, adding in
+                    prompts += 1
+                    XCTAssertEqual(adding, .naming)
+                    let message = data.consentMessage(destination: destination, adding: adding)
+                    XCTAssertTrue(message.contains("miles.bar → To-Tokens"))
+                    XCTAssertTrue(message.contains(TutorDisclosure.naming.message))
+                    XCTAssertTrue(message.contains(TutorDisclosure.materials.message))
+                    XCTAssertFalse(message.contains(TutorDisclosure.history.message))
+                    XCTAssertFalse(message.contains("private-example"))
+                    return allow
+                })
+        }
+        do { try await attempt(false); XCTFail("Declining the expanded request must block dispatch") }
+        catch is TutorError {}
+        XCTAssertTrue(permissions.permits(earlier, scope: scope, receiver: receiver))
+        XCTAssertFalse(permissions.permits(data, scope: scope, receiver: receiver))
+        try await attempt(true)
+        try await attempt(false)
+        XCTAssertEqual(prompts, 2)
+        XCTAssertFalse(permissions.permits(.transcript, scope: scope, receiver: receiver))
+        XCTAssertFalse(permissions.permits(data, scope: scope, receiver: "https://provider.invalid"))
+        permissions.revoke(scope)
+        XCTAssertFalse(permissions.permits(data, scope: scope, receiver: receiver))
+
+        let external = "https://provider.invalid"
+        let transcript = TutorDisclosure.transcript.consentMessage(destination: external, adding: .transcript)
+        XCTAssertTrue(transcript.contains(external))
+        XCTAssertTrue(transcript.contains(TutorDisclosure.transcript.message))
+        XCTAssertFalse(transcript.contains(label))
+        XCTAssertFalse(transcript.contains(TutorDisclosure.question.message))
+    }
+
+    func testEveryConsentMessageHasTranslatedScopeAndPurpose() throws {
+        let keys = [
+            "建议笔记名称", "整理录音要点", "回答问题或协助编辑", "本次发送：%@",
+            "新增授权：%@\n本次还会发送（已授权）：%@",
+            "接收方：%@\n用途：%@\n%@\n\n本空间会记住对此接收方的授权，可在「AI 模型」撤回。"
+        ]
+        for locale in ["en", "zh-Hant"] {
+            let folder = try XCTUnwrap(Bundle.main.path(forResource: locale, ofType: "lproj"))
+            let bundle = try XCTUnwrap(Bundle(path: folder))
+            for key in keys {
+                XCTAssertNotEqual(bundle.localizedString(forKey: key, value: "NOT_TRANSLATED", table: "Assistant"),
+                                  "NOT_TRANSLATED", "\(locale) \(key)")
+            }
+        }
+    }
+}

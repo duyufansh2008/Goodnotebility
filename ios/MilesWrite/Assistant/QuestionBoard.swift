@@ -67,8 +67,14 @@ enum QuestionFilter: String, CaseIterable {
 struct QuestionTile: View {
     let card: TutorMistake
     let scope: String?
+    // The same face also lives under positioned handwriting on the board.
+    // Only grid previews can reflow independently of their saved bounds.
+    var enlargedGrid = false
     @State private var picture: UIImage?
+
     var body: some View {
+        let topic = QuestionIntake.display(card.topic)
+        let details = [card.subject, card.tag].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Label(LocalizedStringKey(card.state.rawValue), systemImage: card.state == .wrong ? "exclamationmark.circle" : "bookmark")
@@ -76,21 +82,39 @@ struct QuestionTile: View {
                 Spacer(minLength: 4)
                 if card.starred == true { Image(systemName: "star.fill").foregroundStyle(.orange) }
                 if card.locked == true { Image(systemName: "lock") }
-                Text(verbatim: QuestionIntake.display(card.topic)).lineLimit(1).truncationMode(.tail).foregroundStyle(QuestionText.secondary)
+                if !enlargedGrid {
+                    Text(verbatim: topic).lineLimit(1).truncationMode(.tail).foregroundStyle(QuestionText.secondary)
+                }
             }.font(.subheadline.weight(.medium))
-            Text(verbatim: QuestionIntake.display(card.prompt)).font(.system(size: 17, weight: .medium)).lineSpacing(2).lineLimit(picture == nil ? 6 : 3).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+            if enlargedGrid && !topic.isEmpty {
+                Text(verbatim: topic).font(.subheadline).foregroundStyle(QuestionText.secondary).lineLimit(2)
+            }
+            Text(verbatim: QuestionIntake.display(card.prompt))
+                .font(enlargedGrid ? .body.weight(.medium) : .system(size: 17, weight: .medium))
+                .lineSpacing(2).lineLimit(picture == nil ? 6 : 3)
+                .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 82, alignment: .leading).accessibilityLabel("圈选笔迹")
             }
             Spacer(minLength: 0)
             HStack {
-                Text(verbatim: [card.subject, card.tag].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                Spacer()
-                if let page = card.origin.page { Text("第 \(page + 1) 页") }
-                Color.clear.frame(width: 30, height: 20)
-            }.font(.caption).foregroundStyle(QuestionText.secondary).lineLimit(1)
+                if enlargedGrid {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !details.isEmpty { Text(verbatim: details).lineLimit(2) }
+                        if let page = card.origin.page { Text("第 \(page + 1) 页") }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.body).foregroundStyle(QuestionText.accent)
+                } else {
+                    Text(verbatim: details).lineLimit(1)
+                    Spacer()
+                    if let page = card.origin.page { Text("第 \(page + 1) 页").lineLimit(1) }
+                    Color.clear.frame(width: 30, height: 20)
+                }
+            }.font(.caption).foregroundStyle(QuestionText.secondary)
         }
-        .dynamicTypeSize(...DynamicTypeSize.large)
+        .dynamicTypeSize(...(enlargedGrid ? DynamicTypeSize.accessibility5 : .large))
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
@@ -143,6 +167,7 @@ struct QuestionSaveNavigation: Equatable {
 @MainActor
 struct QuestionBoard: View {
     @Environment(\.dynamicTypeSize) private var filterTextSize
+    @ScaledMetric(relativeTo: .body) private var gridColumnWidth: CGFloat = 280
     @Environment(\.horizontalSizeClass) private var filterWidth
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
@@ -350,18 +375,24 @@ struct QuestionBoard: View {
     }
 
     private var questionGrid: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 280, maximum: 480), spacing: 16)], spacing: 16) {
+        let enlarged = filterTextSize > .large
+        let singleColumn = filterTextSize.isAccessibilitySize || (enlarged && filterWidth == .compact)
+        let minimum = min(480, max(280, gridColumnWidth))
+        let column = GridItem(singleColumn ? .flexible() : .adaptive(minimum: minimum, maximum: 480), spacing: 16)
+        return ScrollView {
+            LazyVGrid(columns: [column], spacing: 16) {
                 ForEach(matches) { card in
                     Button {
                         board.selected = card.faceID
                         presentCard(card)
                     } label: {
-                        QuestionTile(card: card, scope: scope)
-                            .frame(height: 252)
+                        QuestionTile(card: card, scope: scope, enlargedGrid: enlarged)
+                            .frame(height: enlarged ? nil : 252)
                             .overlay(alignment: .bottomTrailing) {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .foregroundStyle(QuestionText.accent).frame(width: 44, height: 44)
+                                if !enlarged {
+                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                        .foregroundStyle(QuestionText.accent).frame(width: 44, height: 44)
+                                }
                             }
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                             .contentShape(Rectangle())
@@ -837,9 +868,7 @@ struct QuestionBoard: View {
             error = String(localized: "原画板已移走或已归档。")
             return
         }
-        let point = source.bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? Board().center
-        let target = Destination(point: point, block: source.block, page: source.page, bounds: source.bounds,
-                                 pageCoordinates: source.pageCoordinates == true, reviewInk: listen)
+        let target = source.destination(listen: listen)
         if listen {
             guard let admitted = availableFilterScope, playbackGeneration == account.generation,
                   library.workspaceIsReadable else { return }

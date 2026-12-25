@@ -88,6 +88,127 @@ class InterleavedEvidence(unittest.TestCase):
         self.assertEqual(output.getvalue(), self.log.read_text())
         self.assertEqual(gate.validate(totals, output.getvalue().splitlines(), cases), [gate.WIDGET])
 
+    def test_single_recognizer_and_shape_diagnostics_preserve_method_and_raw_log(self):
+        notice = ("2026-12-25 06:03:38.253818+0800 MilesWrite[123:456] "
+                  "[RemoteRecognizer] Remote connection to handwritingd was invalidated")
+        shape = ("2026-12-25 05:14:51.255876+0800 MilesWrite[987:654] "
+                 "[TextTransform] Error: Unable to build an alphashape for point set with 6 points, alpha = 4.00")
+        first = line(UNIT).replace("BoardTests", "BoardTe" + notice + "\nsts") + "\r\n"
+        second = shape.replace("[TextTransform]", "[Text" + line(UI) + "\r\nTransform]") + "\n"
+        mixed = first + second
+        expected = notice + "\n" + line(UNIT) + "\r\n" + line(UI) + "\r\n" + shape + "\n"
+        for raw in (mixed.replace("handwritingd", "other"), mixed.replace("alpha = 4.00", "alpha = 4"),
+                    mixed.replace(" passed ", " failed "), mixed.replace(" passed ", " skipped "),
+                    mixed.replace("1.0 seconds", "... seconds"), mixed + first, mixed.rstrip()):
+            self.log.write_bytes(raw.encode())
+            with self.subTest(raw=raw), patch("subprocess.check_output") as get, self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(2), {UNIT, UI}, print, self.bundle)
+            get.assert_not_called()
+            self.assertEqual(self.log.read_bytes(), raw.encode())
+            self.assertFalse(self.raw.exists())
+        self.log.write_bytes(mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UNIT))), self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(2), {UNIT, UI}, print, self.bundle)
+        self.assertFalse(self.raw.exists())
+        self.assertEqual(self.log.read_bytes(), mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UNIT, UI))) as get:
+            parallel.validate_log(self.log, summary(2), {UNIT, UI}, lambda _: None, self.bundle)
+        get.assert_called_once()
+        self.assertEqual(self.raw.read_bytes(), mixed.encode())
+        self.assertEqual(self.log.read_bytes(), expected.encode())
+
+    def test_second_handwriting_notice_inside_a_pass_needs_exact_method_evidence(self):
+        case = "MilesWriteTests/PencilTests/testOfflineGraphManualFallbackAndAmbiguity"
+        notice = ("2026-12-22 00:47:19.354211+0800 MilesWrite[44273:13700999] "
+                  "[RemoteRecognizer] Remote connection to handwritingd was invalidated\n")
+        result = line(case).replace("1.0", "0.006") + "\r\n"
+        mixed = result.replace("passed", "passed" + REFLOW + "\r\n" + notice)
+        for text in (mixed.replace("44273:13700999", "54321:13700999"), mixed.replace("handwritingd", "other"),
+                     mixed.replace("passed", "failed"), mixed.replace("passed", "skipped"),
+                     mixed.replace(notice, notice * 2), mixed.replace(notice, notice + line(UI) + "\n"),
+                     result.replace("passed", "pas" + REFLOW + "\n" + notice + "sed"),
+                     result.replace("Ambiguity", "Ambi" + REFLOW + "\n" + notice + "guity"),
+                     mixed.replace("0.006", ".."), mixed.replace("0.006", "1" * 1024),
+                     mixed.replace(" (0.006", " missing (0.006"), mixed.rstrip(), mixed + result):
+            self.log.write_bytes(text.encode())
+            with self.subTest(text=text), patch("subprocess.check_output") as get, self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+            get.assert_not_called()
+            self.assertEqual(self.log.read_bytes(), text.encode())
+            self.assertFalse(self.raw.exists())
+
+        self.log.write_bytes(mixed.encode())
+        with self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(1), {case}, print)
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UI))), self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+        self.assertFalse(self.raw.exists())
+        self.assertEqual(self.log.read_bytes(), mixed.encode())
+        before, after = line(UNIT) + "\n", line(UI) + "\r\n"
+        self.log.write_bytes((before + mixed + after).encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UNIT, case, UI))) as get:
+            parallel.validate_log(self.log, summary(3), {UNIT, case, UI}, lambda _: None, self.bundle)
+        get.assert_called_once()
+        self.assertEqual(self.raw.read_bytes(), (before + mixed + after).encode())
+        self.assertEqual(self.log.read_bytes(), (before + REFLOW + "\r\n" + notice + result + after).encode())
+
+    def test_recognizer_burst_inside_method_name_still_requires_exact_bundle_and_inventory(self):
+        case = "MilesWriteTests/PencilTests/testQuickActionsPressureAndRealCanvasBinding"
+        result = line(case).replace("1.0 seconds", "0.011 seconds") + "\r\n"
+        notices = [f"2026-12-25 12:50:13.878{stamp}+0800 MilesWrite[123:{i}] "
+                   "[RemoteRecognizer] Remote connection to handwritingd was invalidated\n"
+                   for i, stamp in enumerate((358, 470, 481))]
+        burst = "".join(notices)
+        mixed = result.replace("Pressure", "Press" + burst + "ure")
+        for text in (mixed.replace("[123:0]", "[456:0]"), mixed.replace("[123:2]", "[456:2]"),
+                     mixed.replace(notices[1], "other\n"), mixed.replace(notices[2], line(UI) + "\n"),
+                     mixed.replace(burst, burst * 11), mixed.replace(" passed ", " failed "),
+                     mixed.replace(" passed ", " skipped "), mixed.replace("0.011", "..."),
+                     mixed.replace("Binding", "Other"), mixed.rstrip(), mixed + result):
+            self.log.write_bytes(text.encode())
+            with self.subTest(text=text[:128]), patch("subprocess.check_output") as get, self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+            get.assert_not_called()
+            self.assertFalse(self.raw.exists())
+            self.assertEqual(self.log.read_bytes(), text.encode())
+
+        self.log.write_bytes(mixed.encode())
+        with self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(1), {case}, print)
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(UI))), self.assertRaises(ValueError):
+            parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+        self.assertFalse(self.raw.exists())
+        self.assertEqual(self.log.read_bytes(), mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(case))) as get:
+            parallel.validate_log(self.log, summary(1), {case}, lambda _: None, self.bundle)
+        get.assert_called_once()
+        self.assertEqual(self.raw.read_bytes(), mixed.encode())
+        self.assertEqual(self.log.read_bytes(), (burst + result).encode())
+
+    def test_pass_inside_reflow_timestamp_with_a_burst_of_recognizer_notices(self):
+        case = "MilesWriteTests/PencilTests/testPlacedGraphUsesFullBackingThroughEveryZoomFrame"
+        result = line(case).replace("1.0", "0.046") + "\n"
+        notices = [f"2026-12-22 00:47:19.36{i:04}+0800 MilesWrite[44273:{13701000+i}] "
+                   "[RemoteRecognizer] Remote connection to handwritingd was invalidated\r\n" for i in range(14)]
+        burst = "".join(notices)
+        mixed = REFLOW[:18] + result + burst + REFLOW[18:] + "\n"
+        for text in (mixed.replace(notices[7], "other\n"), mixed.replace("44273:13701007", "54321:13701007"),
+                     REFLOW[:70] + result + burst + REFLOW[70:] + "\n",
+                     mixed.replace(burst, burst * 3), mixed.replace("9.323361", "9.32336"),
+                     mixed.replace(" passed ", " failed "), mixed.replace(" passed ", " skipped "),
+                     mixed.replace(notices[-1], line(UI) + "\n"), mixed.rstrip()):
+            self.log.write_bytes(text.encode())
+            with self.subTest(text=text[:128]), patch("subprocess.check_output") as get, self.assertRaises(ValueError):
+                parallel.validate_log(self.log, summary(1), {case}, print, self.bundle)
+            get.assert_not_called()
+            self.assertEqual(self.log.read_bytes(), text.encode())
+        self.log.write_bytes(mixed.encode())
+        with patch("subprocess.check_output", return_value=json.dumps(result_tree(case))) as get:
+            parallel.validate_log(self.log, summary(1), {case}, lambda _: None, self.bundle)
+        get.assert_called_once()
+        self.assertEqual(self.raw.read_bytes(), mixed.encode())
+        self.assertEqual(self.log.read_bytes(), (result + burst + REFLOW + "\n").encode())
+
     def test_timestamp_interrupted_by_a_buffer_of_complete_tests(self):
         # An observed main log had four additional tests before the rest of the timestamp.
         cases = [UNIT] + [UNIT + str(i) for i in range(4)]
@@ -404,6 +525,28 @@ class Gates(unittest.TestCase):
                 gate.candidate(D, A, TREE, get)
         with self.assertRaises(ValueError):
             gate.candidate(D, A, B, get)
+
+        # The old successful job and receipt are still readable if a new
+        # attempt or another PR run on the same head starts during the lookup.
+        for latest in [[], [dict(run, run_attempt=3)], [dict(run, id=31)],
+                       [dict(run, status="in_progress", conclusion=None)],
+                       [dict(run, conclusion="failure")], [dict(run, triggering_actor=None)],
+                       [dict(run, head_sha=A)], [dict(run, path=".github/workflows/other.yml")]]:
+            merge_checked = False
+
+            def changed_after_merge(path, binary=False):
+                nonlocal merge_checked
+                if merge_checked and path.startswith("actions/workflows/"):
+                    self.assertEqual(path, f"actions/workflows/ios.yml/runs?event=pull_request&head_sha={B}&per_page=1")
+                    return dict(workflow_runs=latest)
+                if path == f"git/commits/{C}":
+                    merge_checked = True
+                return get(path, binary)
+
+            with self.subTest(latest=latest):
+                with self.assertRaises(ValueError):
+                    gate.candidate(D, A, TREE, changed_after_merge)
+                self.assertTrue(merge_checked, "the original receipt must reach the merge lookup")
 
     def test_main_only_and_changed_dependencies_fail_closed(self):
         with tempfile.TemporaryDirectory() as d:
