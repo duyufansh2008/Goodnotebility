@@ -85,31 +85,73 @@ struct NotePages: Codable, Equatable {
         return min(8, max(0.125, width / Self.size.width))
     }
 
+    // An interruption may persist the native stroke before bounded(_:)
+    // runs. Use the same starting sheet for an unfinished stroke crossing
+    // the reserve boundary. Never reconstruct its path, pressure or mask.
+    func inkSheet(_ stroke: PKStroke) -> Int {
+        let bounds = stroke.renderBounds
+        let fallback = index(bounds.midY)
+        // The same stroke can still straddle the edge after the reserve
+        // becomes a stored sheet. Keep its owner stable on the next edit.
+        let sheet = frame(fallback)
+        guard bounds.minY < sheet.minY || bounds.maxY > sheet.maxY,
+              stroke.mask == nil, let first = stroke.path.first else { return fallback }
+        let start = first.location.applying(stroke.transform)
+        let origin = index(start.y)
+        return frame(origin).contains(start) ? origin : fallback
+    }
+
+    // Count the extra sheet only when the same buckets used by the
+    // renderer contain content. Avoid enumerating normal in-bounds ink.
+    func pdfPageCount(drawing: PKDrawing, blocks: [BoardBlock], blockIndex: CanvasSpatialIndex? = nil) -> Int {
+        let saved = sheets.count
+        guard count > saved else { return saved }
+        // The mounted editor already has a spatial index for large boards.
+        // A detached export always evaluates its own immutable snapshot.
+        if let blockIndex {
+            if blockIndex.candidates(in: frame(saved)).contains(where: { index(blocks[$0].frame.midY) == saved }) {
+                return count
+            }
+        } else if blocks.contains(where: { index($0.frame.midY) == saved }) { return count }
+        let bounds = drawing.bounds
+        guard !bounds.isNull, index(bounds.maxY) == saved else { return saved }
+        return drawing.strokes.contains(where: { inkSheet($0) == saved }) ? count : saved
+    }
+
     /// Move a whole page in one undo transaction. Resolve ownership before
     /// changing any positions, so drawings cannot move twice on a swap.
-    func reordered(_ scene: Board, into updated: [Sheet]) -> Board {
+    func reordered(_ scene: Board, into updated: [Sheet]) -> Board? {
         var result = scene
-        var next = self
-        next.sheets = updated
+        var occupiedReserve = false
         let positions = Dictionary(uniqueKeysWithValues: updated.enumerated().map { ($1.id, $0) })
-        func displacement(_ y: CGFloat) -> CGFloat? {
-            let i = index(y)
+        func displacement(_ i: Int) -> CGFloat? {
+            // A checkpoint can capture ink before PencilKit ends contact and
+            // promotes the reserve. It has no ID that a page edit could delete.
+            if i == sheets.count {
+                occupiedReserve = true
+                return CGFloat(updated.count - i) * Self.pitch
+            }
             guard sheets.indices.contains(i), let to = positions[sheets[i].id] else { return nil }
             return CGFloat(to - i) * Self.pitch
         }
-        result.pages = next
         result.blocks = scene.blocks.compactMap { item in
-            guard let dy = displacement(item.frame.midY) else { return nil }
+            guard let dy = displacement(index(item.frame.midY)) else { return nil }
             var copy = item
             copy.frame = item.frame.offsetBy(dx: 0, dy: dy)
             return copy
         }
         let strokes: [PKStroke] = scene.drawing.strokes.compactMap { stroke in
-            guard let dy = displacement(stroke.renderBounds.midY) else { return nil }
+            guard let dy = displacement(inkSheet(stroke)) else { return nil }
             var copy = stroke
             if dy != 0 { copy.transform = stroke.transform.concatenating(CGAffineTransform(translationX: 0, y: dy)) }
             return copy
         }
+        var next = NotePages(sheets: updated)
+        if occupiedReserve {
+            guard updated.count < Self.limit else { return nil }
+            next.sheets.append(Sheet(pattern: pattern(sheets.count)))
+        }
+        result.pages = next
         result.drawing = PKDrawing(strokes: strokes)
         return result
     }
@@ -266,8 +308,13 @@ struct NoteRenderer {
     init(_ scene: Board, pages: NotePages) {
         self.scene = scene
         self.pages = pages
-        strokes = Dictionary(grouping: scene.drawing.strokes) { pages.index($0.renderBounds.midY) }
+        strokes = Dictionary(grouping: scene.drawing.strokes) { pages.inkSheet($0) }
         objects = Dictionary(grouping: scene.blocks) { pages.index($0.frame.midY) }
+    }
+
+    var pdfPageCount: Int {
+        let saved = pages.sheets.count
+        return strokes[saved] != nil || objects[saved] != nil ? pages.count : saved
     }
 
     /// Read-only reference excerpts share the renderer’s existing per-sheet bucket.
@@ -311,7 +358,7 @@ struct NoteRenderer {
             throw DocumentError.invalid
         }
         defer { output.closePDF() }
-        for index in pages.sheets.indices {
+        for index in 0..<pdfPageCount {
             // Return to the UI event loop, not a timer and not a detached renderer.
             await Self.yieldPDFEventTurn()
             try Task.checkCancellation()
@@ -344,7 +391,7 @@ struct NoteRenderer {
     }
 
     private func drawPDF(_ output: UIGraphicsPDFRendererContext, cancellable: Bool = false, onInvalidInk: () -> Void = {}) {
-        for i in pages.sheets.indices {
+        for i in 0..<pdfPageCount {
             if cancellable && Task.isCancelled { break }
             autoreleasepool {
                 output.beginPage()

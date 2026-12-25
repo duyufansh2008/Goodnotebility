@@ -286,7 +286,7 @@ extension PencilTests {
         let pages = try XCTUnwrap(c.pages)
         XCTAssertEqual(pages.sheets.count, 2)
         XCTAssertEqual(try Documents.document(NoteRenderer(c.scene, pages: pages).pdf()).pageCount, 2)
-        let moved = pages.reordered(c.scene, into: Array(pages.sheets.reversed()))
+        let moved = try XCTUnwrap(pages.reordered(c.scene, into: Array(pages.sheets.reversed())))
         XCTAssertEqual(moved.drawing.strokes.count, 1)
         XCTAssertEqual(moved.drawing.bounds.midY, 90, accuracy: 1)
     }

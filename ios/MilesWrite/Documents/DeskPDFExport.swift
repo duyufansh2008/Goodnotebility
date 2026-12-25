@@ -96,7 +96,7 @@ enum NotebookPDFExport {
         try await renderer.writePDFPages(to: draft, check: check, completed: completed)
         try Task.checkCancellation()
         try check()
-        guard CGPDFDocument(draft as CFURL)?.numberOfPages == pages.sheets.count else {
+        guard CGPDFDocument(draft as CFURL)?.numberOfPages == renderer.pdfPageCount else {
             throw DocumentError.invalid
         }
         try manager.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: draft.path)
@@ -186,7 +186,8 @@ extension WritingDesk {
         }
         #endif
         let title = book.name
-        exportUI.progress = NotebookPDFExportProgress(ticket: ticket, total: pages.sheets.count)
+        let total = pages.pdfPageCount(drawing: scene.drawing, blocks: scene.blocks)
+        exportUI.progress = NotebookPDFExportProgress(ticket: ticket, total: total)
         busy = true
         exportUI.task = Task { @MainActor in
             var unpublished: NotebookPDFExport.Prepared?

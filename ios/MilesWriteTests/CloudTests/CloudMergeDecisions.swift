@@ -68,7 +68,7 @@ extension CloudTests {
         edited.blocks = [text]
         let edit = try WebBoard.export(edited, visible: .zero)
         for order in [[a, NotePages.Sheet(), b], [b, a], [a]] {
-            let reorganized = pages.reordered(original, into: order)
+            let reorganized = try XCTUnwrap(pages.reordered(original, into: order))
             let layout = try WebBoard.export(reorganized, visible: .zero)
             for (local, remote) in [(layout, edit), (edit, layout)] {
                 let peer = try incoming(remote, original: saved)

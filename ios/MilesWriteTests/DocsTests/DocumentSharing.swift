@@ -242,6 +242,27 @@ extension DocsTests {
         XCTAssertTrue(actual.page(at: 0)?.string?.contains("FIRST HANDOUT") == true)
         XCTAssertTrue(actual.page(at: 2)?.string?.contains("LAST HANDOUT") == true)
         XCTAssertEqual(try Data(contentsOf: original.url), before)
+
+        // Simulate a checkpoint taken before PencilKit promoted the last
+        // writing surface. Export directly without a page edit or a save.
+        let interrupted = BoardStore(url: root.appending(path: "held.mwpk"))
+        scene.drawing = PKDrawing(strokes: [redStroke(y: pages.frame(3).minY + 180)])
+        try interrupted.save(scene)
+        let files = try interrupted.journalFiles()
+        let held = try interrupted.load()
+        XCTAssertEqual(held.pages, pages)
+        XCTAssertEqual(pages.pdfPageCount(drawing: held.drawing, blocks: held.blocks), 4)
+        var progress = [Int]()
+        let recovered = try await NotebookPDFExport.prepareNotebook(held, pages: pages, job: UUID(), title: "Held",
+                                                                     parent: root, check: {}, completed: { progress.append($0) })
+        XCTAssertEqual(progress, [1, 2, 3, 4])
+        let document = try XCTUnwrap(PDFDocument(url: recovered.url))
+        XCTAssertEqual(document.pageCount, 4)
+        let recoveredPage = try XCTUnwrap(document.page(at: 3))
+        XCTAssertGreaterThan(try redPixels(recoveredPage).count, 5)
+        XCTAssertEqual(try redPixels(XCTUnwrap(document.page(at: 0))).count, 0)
+        XCTAssertEqual(try interrupted.journalFiles(), files)
+        XCTAssertEqual(try Data(contentsOf: original.url), before)
     }
 
     func testDeskShareDismissalIsSessionScopedAndOnlyRemovesItsOwnedTemporaryDirectory() throws {

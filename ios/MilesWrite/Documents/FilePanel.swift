@@ -23,6 +23,17 @@ enum FilePanelLayout {
 }
 
 extension WritingDesk {
+    private func notebookPDFPageCount(_ pages: NotePages) -> Int {
+        let live = pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks, blockIndex: board.blockIndex)
+        guard let original = board.focus?.original else { return live }
+        // Avoid merging the entire focused drawing just to label a menu.
+        guard live > pages.sheets.count ||
+              pages.pdfPageCount(drawing: original.drawing, blocks: original.blocks) > pages.sheets.count
+        else { return live }
+        let scene = board.scene
+        return pages.pdfPageCount(drawing: scene.drawing, blocks: scene.blocks)
+    }
+
     func webFiles(width: CGFloat) -> some View {
         let items = board.blocks.filter { $0.kind != .text }
         let pdfs = items.filter { $0.kind == .pdf }
@@ -100,7 +111,7 @@ extension WritingDesk {
                     board.selected = nil
                     board.inkSelection = nil
                 }
-                fileAction(String(localized: "分享整本 PDF · \(pages.sheets.count) 页"), "doc.richtext",
+                fileAction(String(localized: "分享整本 PDF · \(notebookPDFPageCount(pages)) 页"), "doc.richtext",
                            purpose: "用于交作业或分享") {
                     filesOpen = false
                     sharePDF()
@@ -246,7 +257,7 @@ extension WritingDesk {
                 }
             }
             if let pages = board.pages {
-                Button("分享整本 PDF · \(pages.sheets.count) 页", systemImage: "doc.richtext") {
+                Button("分享整本 PDF · \(notebookPDFPageCount(pages)) 页", systemImage: "doc.richtext") {
                     filesOpen = false
                     sharePDF()
                 }
