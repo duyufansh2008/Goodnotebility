@@ -197,16 +197,35 @@ extension PencilTests {
     }
 
     @MainActor
-    func testRemovingEditedFocusRestoresLastSavedPictureBeforeUndoingSession() async throws {
+    func testRemovingEditedFocusRestoresLastSavedPictureBeforeUndoingSession() throws {
         let frame = CGRect(x: 200, y: 180, width: 240, height: 180)
         let bounds = CGRect(x: 0, y: 0, width: 64, height: 48)
-        let old = try await focusPicture(.blue, id: UUID().uuidString, frame: frame, bounds: bounds)
-        let edited = try await focusPicture(.red, id: old.id, frame: frame, bounds: bounds)
+        // XCTest's asynchronous invocation aborted in XCTSwiftErrorObservation
+        // on iOS 27.3. Confine the two PaperKit encodes to a separate task.
+        let ready = XCTestExpectation(description: "Original and edited picture archives")
+        var pictures: Result<(BoardBlock, BoardBlock), Error>?
+        let preparation = Task { @MainActor in
+            defer { ready.fulfill() }
+            do {
+                let old = try await Self.focusPicture(.blue, id: UUID().uuidString, frame: frame, bounds: bounds)
+                try Task.checkCancellation()
+                let edited = try await Self.focusPicture(.red, id: old.id, frame: frame, bounds: bounds)
+                pictures = .success((old, edited))
+            } catch {
+                pictures = .failure(error)
+            }
+        }
+        let result = XCTWaiter.wait(for: [ready], timeout: 30)
+        guard result == .completed else {
+            preparation.cancel()
+            return XCTFail("Preparing focus picture archives failed: \(result)")
+        }
+        let (old, edited) = try XCTUnwrap(pictures).get()
         try verifyFocusRemoval(old: old, edited: edited, bounds: bounds)
     }
 
     @MainActor
-    private func focusPicture(_ color: UIColor, id: String, frame: CGRect, bounds: CGRect) async throws -> BoardBlock {
+    private static func focusPicture(_ color: UIColor, id: String, frame: CGRect, bounds: CGRect) async throws -> BoardBlock {
         let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
             color.setFill()
             context.fill(bounds)
@@ -220,8 +239,7 @@ extension PencilTests {
         return block
     }
 
-    // Keep the two live controllers, drawings and undo managers in one synchronous
-    // scope, released before XCTest tears down the asynchronous PaperKit fixture.
+    // No suspension between editing, undoing, redoing and reopening the board.
     @MainActor
     private func verifyFocusRemoval(old: BoardBlock, edited: BoardBlock, bounds: CGRect) throws {
         let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
