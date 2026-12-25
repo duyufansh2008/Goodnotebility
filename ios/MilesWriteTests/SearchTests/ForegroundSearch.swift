@@ -12,22 +12,8 @@ extension SearchTests {
         }
     }
 
-}
-
-// Temporary additional coverage for the fixed native services diagnostic.
-// Keep the original SearchTests case as well. No changes to the runner or selectors.
-extension NativeServicesTests {
     @MainActor
-    func testForegroundWindowScopesWithNativeIndexNotifications() async throws {
-        for area in [BoardSearchScope.current, .category("Physics"), .all] {
-            try await checkForegroundSearch(area)
-        }
-    }
-}
-
-extension XCTestCase {
-    @MainActor
-    fileprivate func checkForegroundSearch(_ area: BoardSearchScope) async throws {
+    private func checkForegroundSearch(_ area: BoardSearchScope) async throws {
         let fixture = UUID()
         let folder = URL.temporaryDirectory.appending(path: fixture.uuidString)
         let preferences = try XCTUnwrap(UserDefaults(suiteName: fixture.uuidString))
