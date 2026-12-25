@@ -224,30 +224,25 @@ extension WritingDesk {
 
     private func boardPicker(width: CGFloat) -> some View {
         Menu {
-            ForEach(library.books.filter { !$0.archived }) { other in
-                Button {
-                    let leavesNotebook = other.id != book.id || other.directory != book.directory
-                    let saved = leavesNotebook ? saveCurrentBeforeNotebookDeparture(to: other) : saveCurrent()
-                    if saved {
-                        let departingTutor = tutorUI
-                        perform {
-                            try library.open(other)
-                            if let next = TutorPDFQuestion.DeskOwner.newVisit(succeeded: true, leavesDesk: leavesNotebook) {
-                                departingTutor.pdfDeskVisit = next
-                            }
+            NotebookSwitchMenu(books: library.books, current: book.id, open: { other in
+                let leavesNotebook = other.id != book.id || other.directory != book.directory
+                let saved = leavesNotebook ? saveCurrentBeforeNotebookDeparture(to: other) : saveCurrent()
+                if saved {
+                    let departingTutor = tutorUI
+                    perform {
+                        try library.open(other)
+                        if let next = TutorPDFQuestion.DeskOwner.newVisit(succeeded: true, leavesDesk: leavesNotebook) {
+                            departingTutor.pdfDeskVisit = next
                         }
                     }
-                } label: {
-                    if other.id == book.id { Label(other.name, systemImage: "checkmark") }
-                    else { Text(verbatim: other.name) }
                 }
+            }) {
+                if board.pages != nil {
+                    Button("居中到第一笔", systemImage: "scope") { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) }
+                }
+                Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
+                fileExtras
             }
-            Divider()
-            if board.pages != nil {
-                Button("居中到第一笔", systemImage: "scope") { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) }
-            }
-            Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
-            fileExtras
         } label: {
             HStack(spacing: 5) {
                 if width >= 82 {
