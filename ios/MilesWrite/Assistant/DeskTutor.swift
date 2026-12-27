@@ -41,6 +41,7 @@ extension WritingDesk {
     }
 
     func showTutor(auto: Bool, focus: TutorFocus? = nil) {
+        board.tutorWriting.pause()
         if !tutorUI.visible || focus != nil { tutorUI.focus = focus }
         if focus != nil && board.instrument == .lasso { board.instrument = .pen }
         tutorUI.collapsedAt = nil

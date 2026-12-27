@@ -58,7 +58,13 @@ extension WritingDesk {
             }
     }
 
-    @ViewBuilder func toolbar(_ layout: DeskLayout) -> some View {
+    private struct DockButtons: View {
+        let source: DeskControlSource
+        var body: some View { source.desk.toolButtons(step: source.layout.step) }
+    }
+
+    @ViewBuilder func toolbar(_ source: DeskControlSource) -> some View {
+        let layout = source.layout
         if let drag = toolbarDrag {
             let target = DeskLayout(safe: layout.safe, edge: layout.nearest(to: drag.location),
                                     paged: board.pages != nil, focused: board.isFocused)
@@ -77,10 +83,10 @@ extension WritingDesk {
         stack {
             dockHandle(layout)
             if layout.scrolls {
-                ScrollView(horizontal ? .horizontal : .vertical) { toolButtons(step: layout.step) }
+                ScrollView(horizontal ? .horizontal : .vertical) { DockButtons(source: source) }
                     .scrollIndicatorsFlash(onAppear: true)
             } else {
-                toolButtons(step: layout.step)
+                DockButtons(source: source)
             }
         }
         .padding(4)

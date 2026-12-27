@@ -197,6 +197,12 @@ extension WritingDesk {
                         share("pdf") { GraphDrawing(graph:graph,size:graph.outputSize(item.frame)).pdf() }
                     }
                 }
+                if item.diagram?.solid != nil {
+                    Button {
+                        pending = item
+                        panel = .plot
+                    } label: { Label { Text("旋转立体图", tableName: "Assistant") } icon: { Image(systemName:"rotate.3d") } }
+                }
                 if item.diagram?.plot != nil {
                     Button("编辑函数图", systemImage: "function") {
                         pending = item
