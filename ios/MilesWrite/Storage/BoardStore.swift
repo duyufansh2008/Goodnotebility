@@ -205,8 +205,8 @@ struct BoardStore {
         }
     }
 
-    static func install(_ checkpoint: SyncCheckpoint) throws {
-        _ = try checkpoint.target.publishCheckpoint(checkpoint.bytes, expected: checkpoint.replacing)
+    static func install(_ checkpoint: SyncCheckpoint, didPublish: () -> Void = {}) throws {
+        _ = try checkpoint.target.publishCheckpoint(checkpoint.bytes, expected: checkpoint.replacing, didPublish: didPublish)
     }
 
     /// The staged checkpoint and its attachments remain private until the
@@ -265,7 +265,7 @@ struct BoardStore {
 
     /// One commit point for editor checkpoints and remote merges. The captured
     /// receipt belongs to these bytes, not to a later, independently installed file.
-    private func publishCheckpoint(_ bytes: Data, expected: JournalFiles?) throws -> JournalFiles {
+    private func publishCheckpoint(_ bytes: Data, expected: JournalFiles?, didPublish: () -> Void = {}) throws -> JournalFiles {
         let fm = FileManager.default
         let parent = url.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -303,6 +303,7 @@ struct BoardStore {
                 saveMeter?.withLock { $0.writtenBytes += bytes.count }
                 #endif
             }
+            didPublish()
             if let predecessor {
                 // Only advance rollback history after the live checkpoint commits.
                 // If stopped between the two renames, both the new checkpoint and
