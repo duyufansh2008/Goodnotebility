@@ -222,6 +222,7 @@ final class LiveSession {
         memos = []
         memoOpen = false
         receipts = []
+        paperInk = [:]
         sheets = []
     }
 

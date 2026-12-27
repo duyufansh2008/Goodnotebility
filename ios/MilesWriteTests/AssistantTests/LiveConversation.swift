@@ -122,12 +122,52 @@ extension AssistantTests {
         XCTAssertEqual(LiveIntent.requestedPages(multi),2)
         XCTAssertEqual(LiveIntent.sourcePages(multi),[4,5,6])
         XCTAssertEqual(LiveIntent.sourcePages("总结第十一页"),[11])
+        XCTAssertEqual(LiveIntent.sourcePages("总结第 4、6 页"),[4,6])
+        XCTAssertEqual(LiveIntent.sourcePages("总结第4页和第六页"),[4,6])
+        XCTAssertNil(LiveIntent.requestedPages("总结第4、6页"))
         let steps = [LiveStep(say:"",mark:"circle",target:[50,90,20,10],page:1),LiveStep(say:"讲义",page:2)]
         let groups = try LivePages.compose(steps,count:2,startingAt:3)
         XCTAssertEqual(groups.count,1)
         let block = try XCTUnwrap(groups.first?.first)
         XCTAssertTrue(NotePages().frame(3).contains(block.frame))
         XCTAssertThrowsError(try LivePages.compose(Array(steps.prefix(1)),count:1,startingAt:0))
+    }
+
+    @MainActor func testLiveRetractOnAnotherPDFSpreadPreservesStudentInk() throws {
+        let size = CGSize(width:200,height:300)
+        let pdf = UIGraphicsPDFRenderer(bounds:CGRect(origin:.zero,size:size)).pdfData { ctx in
+            for _ in 0..<4 { ctx.beginPage() }
+        }
+        var file = BoardBlock(kind:.pdf,frame:CGRect(x:40,y:60,width:402,height:300),
+                              data:pdf,mode:"flip",pdfSizes:Array(repeating:size,count:4))
+        let nib = try TutorNib(TutorStep(action:.highlight,target:"new",brush:"auto",width:0),
+                               height:12,accent:"#0000FF")
+        let generated = try nib.stroke([CGPoint(x:65,y:175),CGPoint(x:123,y:175)],date:Date())
+        let student = try nib.stroke([CGPoint(x:65,y:195),CGPoint(x:123,y:195)],date:Date().addingTimeInterval(-10))
+        var drawing = PKDrawing(strokes:[student,generated])
+        var scene = Board(drawing:drawing,center:CGPoint(x:210,y:210),blocks:[file])
+        let item = try TutorWritingReceipt(question:"one",page:"live",location:generated.renderBounds,
+                                           blocks:[],strokes:[generated])
+        let session = LiveSession()
+        session.remember(item,in:scene)
+        XCTAssertEqual(session.paperInk.count,1)
+        XCTAssertTrue(try Documents.collectPageInk(&file,drawing:&drawing))
+        file.page = 2
+        scene.drawing = drawing
+        scene.blocks = [file]
+        XCTAssertTrue(scene.drawing.strokes.isEmpty)
+        let (restored,count) = try session.removingWriting(from:scene)
+        XCTAssertEqual(count,1)
+        let hidden = try XCTUnwrap(restored.blocks[0].markupInk?[0])
+        let kept = try PKDrawing(data:hidden)
+        XCTAssertEqual(kept.strokes.map(\.groupKey),[student.groupKey])
+        file.page = 0
+        XCTAssertTrue(try Documents.restorePageInk(&file,drawing:&drawing))
+        scene.blocks = [file]
+        scene.drawing = drawing
+        let (returned,removed) = try session.removingWriting(from:scene)
+        XCTAssertEqual(removed,1)
+        XCTAssertEqual(returned.drawing.strokes.map(\.groupKey),[student.groupKey])
     }
 
     func testLiveEndOfUtteranceWaitsForSpeechAndSilence() {

@@ -184,7 +184,7 @@ extension WritingDesk {
                 try route.check(account)
                 guard board.contentRevision == expected else { throw CancellationError() }
                 let item = try board.appendWriting(edit,question:UUID().uuidString,leaf:leaf)
-                session.receipts.append(item)
+                session.remember(item,in:board.scene)
                 player.clear()
                 expected = board.contentRevision
                 if board.status == .failed { throw CocoaError(.fileWriteUnknown) }

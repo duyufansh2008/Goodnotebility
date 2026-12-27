@@ -216,7 +216,7 @@ struct LiveStep: Equatable {
     static func remove(on board:CanvasController, session:LiveSession) throws {
         guard board.acceptsTutorWriting else { throw TutorError() }
         let before = board.scene
-        let (stripped,removed) = TutorWritingReceipt.removing(session.receipts,from:before)
+        let (stripped,removed) = try session.removingWriting(from:before)
         var next = stripped
         // Remove only untouched, now empty Live pages. Reordering also
         // checks for cross-page ink, foreign objects and reserved sheets.
@@ -233,9 +233,9 @@ struct LiveStep: Equatable {
                 next = restored
             }
         }
-        if !removed.isEmpty || next.pages != before.pages { board.installPages(next,replacing:before); board.save() }
+        if removed > 0 || next.pages != before.pages { board.installPages(next,replacing:before); board.save() }
         guard board.status != .failed else { throw CocoaError(.fileWriteUnknown) }
-        let preserved = removed.count != session.receipts.count
+        let preserved = removed != session.receipts.count
         session.clearPaper()
         session.caption = preserved ? String(localized:"已保留手动修改过的内容",table:"Assistant") : String(localized:"已撤回本次书写",table:"Assistant")
     }

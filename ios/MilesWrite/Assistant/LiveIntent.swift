@@ -106,8 +106,15 @@ enum LiveIntent: Equatable {
 
     /// A source page is not an instruction to create that many sheets.
     static func sourcePages(_ raw:String) -> Set<Int> {
-        let q = compact(raw.replacingOccurrences(of:"-",with:"到").replacingOccurrences(of:"–",with:"到"))
+        let q = raw.folding(options:.widthInsensitive,locale:Locale(identifier:"zh_CN"))
+            .filter { !$0.isWhitespace }
+            .replacingOccurrences(of:"-",with:"到").replacingOccurrences(of:"–",with:"到")
         var result = Set<Int>()
+        for match in q.matches(of: /第[0-9一二两三四五六七八九十]{1,4}(?:页?[、,，和与及]第?[0-9一二两三四五六七八九十]{1,4})+页/) {
+            for number in match.output.matches(of: /[0-9一二两三四五六七八九十]{1,4}/) {
+                if let n = pageNumber(number.output) { result.insert(n) }
+            }
+        }
         for match in q.matches(of: /第?([0-9一二两三四五六七八九十]{1,4})页?(?:到|至)第?([0-9一二两三四五六七八九十]{1,4})页/) {
             if let a = pageNumber(match.1), let b = pageNumber(match.2) {
                 result.formUnion(min(a,b)...max(a,b))
