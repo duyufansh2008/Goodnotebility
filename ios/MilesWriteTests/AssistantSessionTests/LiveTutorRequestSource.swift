@@ -445,7 +445,7 @@ extension AssistantSessionTests {
         for leaf in job.ordered(all:job.allByDefault) {
             var page = try await TutorWritingPage.prepare(leaf,screenshot:nil,recognize:false)
             let body = try TutorWritingSession.pageRequest(job,leaf:leaf,image:page.image,brief:false)
-            let reply = try await TutorProvider.respond(relay,naming:false,body:body,verify:{
+            let reply = try await TutorProvider.respond(relay,naming:false,body:body,writingPage:true,verify:{
                 try policy.checkSource(in:editor,focus:nil)
             },transport:{ request in
                 requests.append(leaf.number)
@@ -453,6 +453,9 @@ extension AssistantSessionTests {
                 XCTAssertNil(payload["tools"])
                 let messages = try XCTUnwrap(payload["messages"] as? [TutorJSON])
                 XCTAssertEqual(messages.count,2)
+                let system = try XCTUnwrap(messages.first?["content"] as? String)
+                XCTAssertTrue(system.contains(TutorWritingAnswer.instructions))
+                XCTAssertFalse(system.contains("Markdown"))
                 let parts = try XCTUnwrap(messages.last?["content"] as? [TutorJSON])
                 XCTAssertEqual(parts.count,2)
                 let text = try XCTUnwrap(parts.first?["text"] as? String)

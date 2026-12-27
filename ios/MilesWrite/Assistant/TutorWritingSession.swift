@@ -186,7 +186,7 @@ final class TutorWritingSession {
             managedCalls.append(Date())
             caption = String(localized:"正在核对卷面",table:"Assistant")
         }
-        let result = try await Tutor.stream(account:account,route:job.route,body:body,webDispatch:{ [weak self] in
+        let result = try await Tutor.stream(account:account,route:job.route,body:body,writingPage:true,webDispatch:{ [weak self] in
             guard let self else { throw CancellationError() }
             try self.verify(token)
             guard leaf.matches(board.allBlocks) else { throw TutorError("资料已改变，请重新提问") }
