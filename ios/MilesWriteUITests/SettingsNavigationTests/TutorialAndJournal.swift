@@ -7,8 +7,20 @@ extension SettingsNavigationTests {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
         app.launch()
+        // Settings can mount the desk before the first notebook is visible.
+        // Exercise that cold path here and keep the text test opening paper first.
+        let shelfSettings = app.buttons["library-settings"].firstMatch
+        XCTAssertTrue(shelfSettings.appears(within: 15))
+        XCTAssertTrue(shelfSettings.becomesHittable(within: 5))
+        shelfSettings.tap()
+        let dismiss = app.buttons["settings-close"].firstMatch
+        XCTAssertTrue(dismiss.appears(within: 10))
+        XCTAssertTrue(dismiss.becomesHittable(within: 5))
+        dismiss.tap()
+        XCTAssertTrue(dismiss.disappearsAfterInteraction(within: 5))
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.appears(within: 15))
+        XCTAssertTrue(create.becomesHittable(within: 5))
         create.tap()
 
         func button(_ id: String) -> XCUIElement {
