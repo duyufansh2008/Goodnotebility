@@ -13,12 +13,14 @@ extension WritingTests {
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
         let device = XCUIDevice.shared
         let original = device.orientation
-        defer {
-            app.terminate()
-            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        addTeardownBlock {
+            await MainActor.run {
+                XCUIApplication().terminate()
+                XCUIDevice.shared.orientation = original.isValidInterfaceOrientation ? original : .portrait
+            }
         }
-        app.launch()
         device.orientation = .landscapeLeft
+        app.launch()
         createInfiniteWhiteboard(in: app)
         let home = app.buttons["go-home"].firstMatch
         XCTAssertTrue(home.becomesHittable(within: 10))
