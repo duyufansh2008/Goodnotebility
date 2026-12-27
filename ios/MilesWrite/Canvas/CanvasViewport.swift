@@ -83,6 +83,7 @@ extension CanvasController {
     }
 
     func beginBoardZoom(at focus: CGPoint) {
+        tutorWriting.pause()
         guard ready, !zoomingBoard, focus.x.isFinite, focus.y.isFinite,
               Board.magnification.contains(canvas.zoomScale) else { return }
         DeviceEvents.record(.zoom)
@@ -204,6 +205,8 @@ extension CanvasController {
         viewport.measuredZoom = zoom
         meter.tick(lowPower: lowPower, action: scaling ? .zoom : .pan, distance: distance)
     }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { tutorWriting.pause() }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !applyingViewport else { return }
