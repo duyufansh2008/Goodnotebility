@@ -7,6 +7,44 @@ private func fileLabel(_ key: String) -> String {
     NSLocalizedString(key, tableName: "FilePanel", comment: "")
 }
 
+private struct FileLabelRow: View {
+    let title: String
+    let icon: String
+    let purpose: String?
+    @Environment(\.dynamicTypeSize) private var deskTypeSize
+
+    init(_ title: String, _ icon: String, purpose: String? = nil) {
+        self.title = title
+        self.icon = icon
+        self.purpose = purpose
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if icon == "square.and.arrow.up" { DeskIcon("upload", size: 16) }
+            else if icon == "square.and.arrow.down" { DeskIcon("download", size: 16) }
+            else { Image(systemName: icon).font(.system(size: 16)).frame(width: 16) }
+            let label = Text(title).lineLimit(deskTypeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
+            if let purpose {
+                VStack(alignment: .leading, spacing: 2) {
+                    label
+                    Text(verbatim: purpose).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                label
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 44)
+        .padding(.vertical, 2).padding(.horizontal, 14)
+        .foregroundStyle(Color.primary)
+        .contentShape(Rectangle())
+    }
+}
+
 enum FilePanelLayout {
     static func selected(_ items: [BoardBlock], preferred: String?) -> BoardBlock? {
         items.first { $0.id == preferred && $0.kind == .pdf } ?? items.last { $0.kind == .pdf }
@@ -34,7 +72,20 @@ extension WritingDesk {
         return pages.pdfPageCount(drawing: scene.drawing, blocks: scene.blocks)
     }
 
-    func webFiles(width: CGFloat) -> some View {
+    private struct FileSections: View {
+        let source: DeskControlSource
+        let items: [BoardBlock]
+        let pdfs: [BoardBlock]
+        let pdf: BoardBlock?
+        let maxRows: CGFloat
+        let expanded: Bool
+
+        var body: some View {
+            source.desk.fileSections(items, pdfs, pdf, maxRows, expanded: expanded)
+        }
+    }
+
+    func webFiles(_ source: DeskControlSource) -> some View {
         let items = board.blocks.filter { $0.kind != .text }
         let pdfs = items.filter { $0.kind == .pdf }
         let preferred = board.tools.selectedPDF ?? (board.activeBlock?.kind == .pdf ? board.selected : nil)
@@ -42,14 +93,14 @@ extension WritingDesk {
         let maxRows: CGFloat = min(176, CGFloat(items.count + items.filter { $0.kind == .sheet }.count) * 44)
 
         return ViewThatFits(in: .vertical) {
-            fileSections(items, pdfs, pdf, maxRows)
+            FileSections(source: source, items: items, pdfs: pdfs, pdf: pdf, maxRows: maxRows, expanded: false)
             ScrollView {
-                fileSections(items, pdfs, pdf, maxRows, expanded: true)
+                FileSections(source: source, items: items, pdfs: pdfs, pdf: pdf, maxRows: maxRows, expanded: true)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
         .padding(6)
-        .frame(width: width)
+        .frame(width: source.layout.panelWidth)
         .background { fileGlass }
         .font(.subheadline.weight(.medium))
         .accessibilityElement(children: .contain)
@@ -89,7 +140,7 @@ extension WritingDesk {
     }
 
     private func fileSections(_ items: [BoardBlock], _ pdfs: [BoardBlock],
-                              _ pdf: BoardBlock?, _ height: CGFloat, expanded: Bool = false) -> some View {
+                              _ pdf: BoardBlock?, _ height: CGFloat, expanded: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if !items.isEmpty {
                 if expanded { fileRows(items) }
@@ -188,7 +239,7 @@ extension WritingDesk {
                 if let original = originalHandout(pdf) {
                     let label = fileLabel("分享或拖出原始 PDF（不含笔记批注）")
                     ShareLink(item: original, preview: SharePreview(original.filename, image: Image(systemName: "doc"))) {
-                        fileLabelRow(label, "doc")
+                        FileLabelRow(label, "doc")
                     }
                     .buttonStyle(FileRowStyle())
                     .draggable(original) { Label(original.filename, systemImage: "doc") }
@@ -201,7 +252,7 @@ extension WritingDesk {
                 Button {
                     filesOpen = false
                     confirmLessonExport = true
-                } label: { fileLabelRow(String(localized: "导出离线课堂笔记", table: "Documents"), "waveform") }
+                } label: { FileLabelRow(String(localized: "导出离线课堂笔记", table: "Documents"), "waveform") }
                 .buttonStyle(.plain).disabled(busy || board.voice.capturing)
                 .accessibilityIdentifier("export-offline-lesson")
             }
@@ -270,7 +321,7 @@ extension WritingDesk {
             Button("导入旧版 .mileswrite 备份", systemImage: "clock.arrow.circlepath") {
                 beginFileBackup(.restoreLegacyBackup)
             }.modifier(BackupAvailability(ink: board.inkControls, notReady: !board.ready))
-        } label: { fileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
+        } label: { FileLabelRow(fileLabel("更多操作"), "ellipsis.circle") }
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
             .disabled(busy)
@@ -280,7 +331,7 @@ extension WritingDesk {
         LazyVStack(spacing: 0) {
             ForEach(items) { item in
                 Button { visit(item) } label: {
-                    fileLabelRow(item.title.isEmpty ? fileLabel("文档") : item.title,
+                    FileLabelRow(item.title.isEmpty ? fileLabel("文档") : item.title,
                                  item.kind == .recording ? "waveform" : item.kind == .image ? "photo" : "doc")
                 }
                 .buttonStyle(FileRowStyle())
@@ -301,35 +352,10 @@ extension WritingDesk {
         }
     }
 
-    private func fileLabelRow(_ title: String, _ icon: String, purpose: String? = nil) -> some View {
-        HStack(spacing: 10) {
-            if icon == "square.and.arrow.up" { DeskIcon("upload", size: 16) }
-            else if icon == "square.and.arrow.down" { DeskIcon("download", size: 16) }
-            else { Image(systemName: icon).font(.system(size: 16)).frame(width: 16) }
-            let label = Text(title).lineLimit(deskTypeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
-                .fixedSize(horizontal: false, vertical: true)
-            if let purpose {
-                VStack(alignment: .leading, spacing: 2) {
-                    label
-                    Text(verbatim: purpose).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-            } else {
-                label
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 44)
-        .padding(.vertical, 2).padding(.horizontal, 14)
-        .foregroundStyle(Color.primary)
-        .contentShape(Rectangle())
-    }
-
     private func fileAction(_ title: String, _ icon: String, purpose: String? = nil,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            fileLabelRow(fileLabel(title), icon, purpose: purpose.map(fileLabel))
+            FileLabelRow(fileLabel(title), icon, purpose: purpose.map(fileLabel))
         }
         .buttonStyle(FileRowStyle())
         .disabled(busy)

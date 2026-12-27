@@ -71,6 +71,12 @@ enum TutorCompatibility: Error { case tools, streaming }
 
 // Normalize streamed Chat Completions to the same validated proposal path as JSON.
 struct TutorCompletion: Sendable {
+    // Repeated SSE metadata can outweigh the actual text by orders of
+    // magnitude. Keep probes, individual frames and decoded payloads bounded.
+    static func wireLimit(events: Bool, limit: Int) -> Int {
+        events && limit == 1_048_576 ? 8 * 1_048_576 : limit
+    }
+
     // A cached [String: Any] would share a non-Sendable object graph. Keep the
     // original immutable bytes and materialize a local schema only for tool requests.
     private static let contract: Data? = Bundle.main.url(forResource: "TutorTools", withExtension: "json")

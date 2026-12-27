@@ -154,3 +154,20 @@ extension AssistantTests {
         XCTAssertEqual(twice.prompt.components(separatedBy: String(localized: "接着上次未完成的回答继续")).count, 2)
     }
 }
+
+extension AssistantTests {
+    func testLongEventStreamAllowsFrameOverheadButCapsAnswerAndProbes() throws {
+        let limit = 1_048_576
+        XCTAssertEqual(TutorCompletion.wireLimit(events:false,limit:limit),limit)
+        XCTAssertEqual(TutorCompletion.wireLimit(events:true,limit:65536),65536)
+        let frame = Data(#"data: {"id":"provider-completion","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"简析"}}]}"#.utf8)
+        var parser = TutorCompletion()
+        for _ in 0..<10000 { _ = try parser.feed(frame,now:0) }
+        let size = (frame.count+2)*10000
+        XCTAssertGreaterThan(size,limit)
+        XCTAssertLessThan(size,TutorCompletion.wireLimit(events:true,limit:limit))
+        XCTAssertEqual(parser.answer.utf16.count,20000)
+        let extra = "data: {\"choices\":[{\"delta\":{\"content\":\"" + String(repeating:"a",count:44001) + "\"}}]}"
+        XCTAssertThrowsError(try parser.feed(Data(extra.utf8)))
+    }
+}
