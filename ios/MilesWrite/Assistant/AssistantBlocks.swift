@@ -258,6 +258,7 @@ struct BlockContent: View {
 
 struct BlockEditor: View {
     @Binding var block: BoardBlock
+    var inlineTable = false
     @State private var preview = false
     @State private var share: TutorShare?
     @State private var error: String?
@@ -265,8 +266,10 @@ struct BlockEditor: View {
     private var columns: Int { max(1, block.rows.map(\.count).max() ?? 1) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextField("标题", text: $block.title).font(.title3.bold()).textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: inlineTable ? 6 : 12) {
+            if !inlineTable {
+                TextField("标题", text: $block.title).font(.title3.bold()).textFieldStyle(.roundedBorder)
+            }
             if block.kind == .sheet {
                 gridToolbar
                 if let index = focusedCell {
@@ -298,7 +301,7 @@ struct BlockEditor: View {
                                     TextField("", text: cell(r, c))
                                         .focused($focusedCell, equals: r * 12 + c)
                                         .textInputAutocapitalization(.never).autocorrectionDisabled().padding(.horizontal, 7)
-                                        .frame(width: 155, height: 42)
+                                        .frame(width: 155, height: inlineTable ? 44 : 42)
                                         .background(r == 0 ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.06))
                                         .accessibilityLabel("第 \(r + 1) 行，第 \(c + 1) 列")
                                 }
@@ -321,7 +324,8 @@ struct BlockEditor: View {
             }
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
         }
-        .padding()
+        .padding(.horizontal)
+        .padding(.vertical, inlineTable ? 6 : nil)
     }
 
     private func cell(_ row: Int, _ column: Int) -> Binding<String> {
