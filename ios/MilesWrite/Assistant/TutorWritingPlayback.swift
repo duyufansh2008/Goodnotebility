@@ -59,6 +59,9 @@ import SwiftUI
               validity: @MainActor () throws -> Void) async throws {
         let reduced = UIAccessibility.isReduceMotionEnabled
         let fast = rate >= 3 || reduced
+        #if DEBUG && targetEnvironment(simulator)
+        if PaperUIRelay.book != nil && fast { throw TutorError() }
+        #endif
         try await focus(edit.bounds,in:board,work:work,fast:fast)
         try validity()
         clear()
@@ -144,6 +147,12 @@ import SwiftUI
                 tip.add(move,forKey:"write")
                 shape.add(draw,forKey:"stroke")
                 CATransaction.commit()
+                #if DEBUG && targetEnvironment(simulator)
+                if PaperUIRelay.book != nil {
+                    guard shape.animation(forKey:"stroke") != nil, tip.animation(forKey:"write") != nil,
+                          !tip.isHidden, view.window != nil else { throw TutorError() }
+                }
+                #endif
                 try await wait(seconds)
             }
         }
@@ -174,6 +183,11 @@ import SwiftUI
                 reveal.toValue = rows == 1 ? block.frame.width:block.frame.height
                 reveal.duration = seconds
                 mask.add(reveal,forKey:"show")
+                #if DEBUG && targetEnvironment(simulator)
+                if PaperUIRelay.book != nil {
+                    guard mask.animation(forKey:"show") != nil, host.view.window != nil else { throw TutorError() }
+                }
+                #endif
                 try await wait(seconds)
             }
         }

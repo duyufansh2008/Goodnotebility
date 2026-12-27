@@ -50,6 +50,9 @@ final class TutorWritingSession {
     @ObservationIgnored private var localOnly = false
     @ObservationIgnored private var recognize = false
     @ObservationIgnored private var style = TutorNotebookStyle()
+    #if DEBUG && targetEnvironment(simulator)
+    @ObservationIgnored private var focusedIDs = Set<String>()
+    #endif
     @ObservationIgnored private let playback = TutorWritingPlayback()
     @ObservationIgnored private var task: Task<Void,Never>?
     @ObservationIgnored private var generation = UUID()
@@ -284,7 +287,24 @@ final class TutorWritingSession {
                 if UIAccessibility.isVoiceOverRunning {
                     UIAccessibility.post(notification:.announcement,argument:caption)
                 }
+                #if DEBUG && targetEnvironment(simulator)
+                let beforeY = board.visible.midY
+                if PaperUIRelay.book != nil {
+                    guard rate == 1, edit.review == nil, edit.blocks.contains(where: { $0.text.contains("利息计入其他收入") }),
+                          leaf.number > 7 || edit.ink.contains(where:{ $0.ink.inkType == .pencil }),
+                          (item.choiceBox == nil) == !edit.ink.contains(where:{ $0.ink.inkType == .fountainPen }),
+                          (item.highlightBox == nil) == !edit.ink.contains(where:{ $0.ink.inkType == .marker })
+                    else { throw TutorError() }
+                }
+                #endif
                 try await playback.play(edit,on:board,work:work,rate:rate) { try self.verify(token) }
+                #if DEBUG && targetEnvironment(simulator)
+                if PaperUIRelay.book != nil {
+                    if abs(board.visible.midY-beforeY) > 50 { focusedIDs.insert(item.id) }
+                    if item.id == "15" && focusedIDs.count < 3 { throw TutorError() }
+                    if item.id == "10" && focusedIDs.count < 20 { throw TutorError() }
+                }
+                #endif
                 try verify(token)
                 try job.route.check(account)
                 guard leaf.matches(board.allBlocks) else { throw TutorError("资料已改变，请重新提问") }

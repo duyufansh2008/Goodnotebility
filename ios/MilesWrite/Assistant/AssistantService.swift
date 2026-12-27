@@ -659,6 +659,9 @@ enum TutorVault {
     }
 
     static func read(_ scope: String) throws -> TutorProfile? {
+        #if DEBUG && targetEnvironment(simulator)
+        if PaperUIRelay.book != nil { return PaperUIRelay.profile }
+        #endif
         var request = query(scope)
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -774,6 +777,9 @@ enum TutorProvider {
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
         config.urlCache = nil
+        #if DEBUG && targetEnvironment(simulator)
+        if PaperUIRelay.book != nil { config.protocolClasses = [PaperUIRelay.self] }
+        #endif
         config.timeoutIntervalForRequest = 90
         config.timeoutIntervalForResource = 120
         return URLSession(configuration: config, delegate: CloudTransport(), delegateQueue: nil)
@@ -827,6 +833,19 @@ enum TutorProvider {
             guard bytes.count <= 5 * 1024 * 1024 else { throw TutorError("画面和附件超过 5 MB，请减少附件后重试", table: "Assistant") }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = bytes
+            #if DEBUG && targetEnvironment(simulator)
+            if PaperUIRelay.book != nil, address.host == "exam.invalid" {
+                guard body["tools"] == nil, let messages = body["messages"] as? [TutorJSON], messages.count == 2,
+                      let system = messages.first?["content"] as? String, system.contains(TutorWritingAnswer.instructions),
+                      let parts = messages.last?["content"] as? [TutorJSON], parts.count == 2,
+                      let text = parts.first?["text"] as? String, text.contains(ExamUIData.question),
+                      text.contains("choiceBox"), text.contains("highlightBox"), text.contains("pencils"),
+                      let image = parts.last?["image_url"] as? TutorJSON, image["url"] is String,
+                      let page = (1...11).first(where:{ text.contains("only the supplied page \($0).") })
+                else { throw TutorError() }
+                request.setValue(String(page),forHTTPHeaderField:"X-Synthetic-Page")
+            }
+            #endif
         }
         return request
     }
