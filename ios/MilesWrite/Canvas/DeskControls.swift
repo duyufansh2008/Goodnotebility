@@ -27,6 +27,12 @@ extension WritingDesk {
         }
     }
 
+    private var writingObscured: Bool {
+        phase != .active || showLibrary || showQuestions || reading || showSettings || filesOpen ||
+        account.workspaceLocked || panel != nil || sharing != nil || sheetInPlace != nil ||
+        board.isFocused || board.typingOnCanvas || board.palette || !tutorUI.collapsed
+    }
+
     private func controls(size: CGSize, layout: DeskLayout) -> some View {
         ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
@@ -96,6 +102,10 @@ extension WritingDesk {
                     .allowsHitTesting(false)
             }
             if tutorUI.visible { tutor(in: layout) }
+            if board.tutorWriting.presented {
+                TutorWritingControls(session:board.tutorWriting,layout:layout,lowPower:lowPower,
+                    blocked:writingObscured)
+            }
             if let block = sheetInPlace {
                 InlineSheet(block: block, owner: inlineSheetOwnerGeneration, viewport: board.visible,
                             zoom: board.canvas.zoomScale, close: { id in

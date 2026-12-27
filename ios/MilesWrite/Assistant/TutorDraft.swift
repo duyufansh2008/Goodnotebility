@@ -325,7 +325,14 @@ struct TutorPlanner {
             guard let capture, !step.box.isEmpty else { throw TutorError() }
             rect = capture
         default:
-            if step.target.hasPrefix("object:") { rect = try reference(step).canvasBounds }
+            if step.target.hasPrefix("pdf:") {
+                // Text, sheets and diagrams also support boxes on a reviewed PDF.
+                // Never fall through to an unrelated ink-selection request.
+                guard !step.box.isEmpty else { throw TutorError("找不到唯一原文，请圈选原文或指定区域。", table: "Assistant") }
+                let (boxes, map) = try pdf(step)
+                guard let box = boxes.first, map.b == 0, map.c == 0 else { throw TutorError() }
+                return box.applying(map)
+            } else if step.target.hasPrefix("object:") { rect = try reference(step).canvasBounds }
             else if step.target.hasPrefix("last:"), let i = Int(step.target.dropFirst(5)), let previous,
                     previous.parts.indices.contains(i-1) { rect = previous.parts[i-1].bounds }
             else {

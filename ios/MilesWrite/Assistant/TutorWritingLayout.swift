@@ -1,0 +1,243 @@
+import UIKit
+import PencilKit
+
+struct TutorWritingEdit {
+    let target: CGRect
+    var review: String?
+    var ink = [PKStroke]()
+    var blocks = [BoardBlock]()
+    var bounds: CGRect {
+        let strokes = ink.reduce(target) { $0.union($1.renderBounds) }
+        return blocks.reduce(strokes) { $0.union($1.canvasBounds) }
+    }
+}
+
+/// Placement uses the reviewed page image plus *current* objects and ink.
+/// Every coordinate accepted from the model is relative to one frozen leaf.
+@MainActor
+struct TutorWritingLayout {
+    let leaf: TutorWritingLeaf
+    let paper: TutorWritingPage
+    let scene: Board
+    let style: TutorNotebookStyle
+    private var occupied: [CGRect]
+    private let handwriting: [CGRect]
+    private var serial = 0
+    private let epoch = Date()
+    private var page: CGRect { leaf.area }
+
+    init(leaf: TutorWritingLeaf, paper: TutorWritingPage, scene: Board, style: TutorNotebookStyle) {
+        self.leaf = leaf
+        self.paper = paper
+        self.scene = scene
+        self.style = style
+        let bounds = leaf.area
+        let ink = scene.drawing.strokes.map(\.renderBounds).filter { $0.intersects(bounds) }
+        handwriting = ink
+        occupied = scene.blocks.filter {
+            if leaf.source == nil && ($0.kind == .pdf || ($0.kind == .image && $0.diagram == nil && $0.mathArchive == nil)) {
+                return false // The frozen viewport mask already includes this background.
+            }
+            return $0.id != leaf.source?.id && $0.canvasBounds.intersects(bounds)
+        }.map(\.canvasBounds) + ink
+    }
+
+    private func clear(_ rect: CGRect) -> Bool {
+        let check = rect.insetBy(dx:-2,dy:-2)
+        guard page.contains(check), !paper.mask.occupied(check,on:page),
+              !occupied.contains(where:{ $0.intersects(check) }) else { return false }
+        if let pages = scene.pages, !pages.frame(pages.index(rect.midY)).contains(check) { return false }
+        return true
+    }
+
+    /// Prefer the offered space, then the same line and nearby margin. Keep
+    /// the search bounded even on a very large infinite-canvas viewport.
+    private mutating func place(_ size:CGSize, near target:CGRect, suggested:CGRect?) throws -> CGRect {
+        guard size.width > 0, size.height > 0, size.width < page.width, size.height < page.height else {
+            throw TutorError("题旁空间不足",table:"Assistant")
+        }
+        let right = page.maxX-size.width-6
+        let left = page.minX+6
+        let xs = [target.maxX+12,right,target.minX,target.minX-size.width-12,left,page.midX-size.width/2]
+        var starts = [CGPoint]()
+        if let s = suggested { starts += [s.origin, CGPoint(x:s.midX-size.width/2,y:s.midY-size.height/2)] }
+        let reach = min(0.24*page.height,max(110,size.height+40))
+        for step in 0...14 {
+            let delta = CGFloat(step)*reach/14
+            let ys = [target.midY-size.height/2+delta,target.midY-size.height/2-delta,target.maxY+6+delta]
+            for y in ys {
+                for x in xs { starts.append(CGPoint(x:x,y:y)) }
+            }
+        }
+        for start in starts {
+            let box = CGRect(origin:start,size:size)
+            if clear(box) {
+                occupied.append(box)
+                return box
+            }
+        }
+        throw TutorError("题旁空间不足",table:"Assistant")
+    }
+
+    private mutating func strokes(_ lines:[[CGPoint]], using nib:TutorNib) throws -> [PKStroke] {
+        var result = [PKStroke]()
+        for line in lines {
+            serial += 1
+            guard serial <= 400 else { throw TutorError() }
+            let stroke = try nib.stroke(line,date:epoch.addingTimeInterval(Double(serial)/100000))
+            guard page.contains(stroke.renderBounds) else { throw TutorError() }
+            result.append(stroke)
+        }
+        return result
+    }
+
+    private mutating func mark(_ action:String, target:CGRect, edit:inout TutorWritingEdit) throws {
+        guard ["circle","check","highlight","underline"].contains(action),
+              target.height < page.height*0.15, target.width < page.width*0.9 else { return }
+        let alreadyMarked = handwriting.contains { $0.intersects(target.insetBy(dx:-2,dy:-2)) }
+        if alreadyMarked && action != "circle" && action != "check" { return }
+        let type: TutorStep.Action
+        switch action {
+        case "check": type = .path
+        case "circle": type = alreadyMarked ? .path : .circle
+        case "highlight": type = .highlight
+        default: type = .underline
+        }
+        let step = TutorStep(action:type,target:"new",brush:type == .circle ? "fountain":"auto",
+                             width:type == .highlight ? 0 : Double(max(1,min(2.6,page.width/440))))
+        let nib = try TutorNib(step,height:target.height,accent:style.accent)
+        let lines: [[CGPoint]]
+        if type == .path {
+            let candidates = [target.maxX+8,target.minX-23,target.maxX+17,target.minX-31]
+            guard let check = candidates.map({ CGRect(x:$0,y:target.midY-6,width:14,height:12) })
+                .first(where: { clear($0) }) else { return }
+            lines = [[CGPoint(x:check.minX,y:check.midY),CGPoint(x:check.midX-2,y:check.maxY),
+                      CGPoint(x:check.maxX,y:check.minY)]]
+        } else {
+            let box = type == .circle ? target.insetBy(dx:-2,dy:-2) : target
+            lines = try nib.lines(box,alphabet:style.alphabet)
+        }
+        let made = try strokes(lines,using:nib)
+        if made.contains(where:{ stroke in occupied.contains { $0.intersects(stroke.renderBounds) } }) { return }
+        occupied += made.map(\.renderBounds)
+        edit.ink += made
+    }
+
+    private mutating func note(_ text:String, heading:Bool, target:CGRect, hint:CGRect?) throws -> BoardBlock {
+        var block = try Tutor.textBlock(text)
+        let size = min(20,max(12,page.width/55)) * (heading ? 1.34 : 1)
+        block.size = size
+        block.color = style.accent
+        let maxWidth = min(460,page.width-20)
+        let preferred = min(maxWidth,max(105,hint?.width ?? page.width*0.36))
+        for w in [preferred,min(218,maxWidth),min(158,maxWidth),maxWidth] where w > 30 {
+            let rect = (text as NSString).boundingRect(with:CGSize(width:w-16,height:32768),
+                options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:UIFont.systemFont(ofSize:size)],context:nil)
+            let footprint = CGSize(width:min(w,ceil(rect.width)+18),height:ceil(rect.height*1.18)+16)
+            if let box = try? place(footprint,near:target,suggested:hint) {
+                block.frame = box
+                return block
+            }
+        }
+        throw TutorError("题旁空间不足",table:"Assistant")
+    }
+
+    private mutating func visual(_ item:TutorWritingAnswer, target:CGRect, hint:CGRect?, edit:inout TutorWritingEdit) throws {
+        guard let visual = item.visual, !["","heading","none"].contains(visual) else { return }
+        let value = item.value ?? ""
+        switch visual {
+        case "formula":
+            let width = min(420,max(80,CGFloat(value.count)*12+8))
+            var proposal = self
+            if let box = try? proposal.place(CGSize(width:width,height:26),near:target,suggested:hint),
+               let lines = try? TutorNib.write(value,in:box,alphabet:style.alphabet) {
+                let nib = try TutorNib(TutorStep(action:.handwriting,target:"new",brush:"pencil"),height:24,accent:style.accent)
+                edit.ink += try proposal.strokes(lines,using:nib)
+                self = proposal
+            } else { edit.blocks.append(try note(value,heading:false,target:target,hint:hint)) }
+        case "sheet":
+            guard let rows = item.rows, rows.allSatisfy({ $0.allSatisfy { $0.count <= 100 } }) else { throw TutorError() }
+            var block = try Tutor.output(["kind":"sheet","place":false,"title":item.id,"rows":rows],previous:nil)
+            let cols = rows.map(\.count).max() ?? 1
+            let size = CGSize(width:min(page.width-18,max(225,CGFloat(cols)*110)),
+                              height:max(64,CGFloat(rows.count)*32))
+            block.frame = try place(size,near:target,suggested:hint)
+            edit.blocks.append(block)
+        case "graph":
+            let (graph,_) = try GraphProposal.read(value,base:MathGraph())
+            let frame = try place(CGSize(width:320,height:215),near:target,suggested:hint)
+            edit.blocks.append(try graph.block(BoardBlock(kind:.image,frame:frame)))
+        case "flow","mindmap","timeline","chart":
+            guard let action = TutorStep.Action(rawValue:visual) else { throw TutorError() }
+            let step = TutorStep(action:action,target:"new",value:value)
+            let diagram = try TutorDiagramLayout(step)
+            let box = try place(diagram.size,near:target,suggested:hint)
+            let result = try diagram.render(in:box)
+            edit.blocks += result.blocks
+            edit.ink += try strokes(result.lines,using:TutorNib(step,height:3,accent:style.accent))
+        case "sketch":
+            guard let paths = item.lines, !paths.isEmpty else { throw TutorError() }
+            let box = try place(CGSize(width:230,height:164),near:target,suggested:hint)
+            let lines = try paths.map { points -> [CGPoint] in
+                guard (2...128).contains(points.count) else { throw TutorError() }
+                return try points.map { pair in
+                    guard pair.count == 2, pair.allSatisfy({ $0.isFinite && (0...1000).contains($0) }) else { throw TutorError() }
+                    return CGPoint(x:box.minX+pair[0]*box.width/1000,y:box.minY+pair[1]*box.height/1000)
+                }
+            }
+            let nib = try TutorNib(TutorStep(action:.path,target:"new"),height:2,accent:style.accent)
+            edit.ink += try strokes(lines,using:nib)
+        case "solid":
+            guard let solid = item.solid else { throw TutorError() }
+            var block = try TutorPlot.block(solid.projected())
+            block.title = item.id
+            block.frame = try place(CGSize(width:288,height:180),near:target,suggested:hint)
+            edit.blocks.append(block)
+        default: throw TutorError()
+        }
+    }
+
+    mutating func prepare(_ item:TutorWritingAnswer, brief:Bool, hints:Bool) throws -> TutorWritingEdit {
+        guard let target = paper.target(item,leaf:leaf) else {
+            throw TutorError("无法核对题目位置",table:"Assistant")
+        }
+        var edit = TutorWritingEdit(target:target)
+        let hint = item.rect(item.space,in:page)
+        if !hints { try mark(item.mark ?? "",target:target,edit:&edit) }
+        let answer = hints ? "" : (item.answer ?? "").tutorTrim
+        let reason = brief && !hints ? "" : (item.reason ?? "").tutorTrim
+        let circled = item.mark == "circle" && !edit.ink.isEmpty && answer.count <= 2
+        let text = [circled ? "" : answer,reason].filter { !$0.isEmpty }.joined(separator:" · ")
+        guard !text.isEmpty || circled || (!brief && !hints && item.visual != nil) else { throw TutorError() }
+        var missing = [String]()
+        if !brief && !hints {
+            var candidate = self
+            var draft = edit
+            do {
+                try candidate.visual(item,target:target,hint:hint,edit:&draft)
+                self = candidate
+                edit = draft
+            } catch {
+                missing.append(String(localized:"请核对图表或公式",table:"Assistant"))
+            }
+        }
+        if !text.isEmpty {
+            let label = item.id + "  " + text
+            if let block = try? note(label,heading:item.visual == "heading",target:target,hint:hint) {
+                edit.blocks.append(block)
+            } else {
+                if !circled && !answer.isEmpty && !reason.isEmpty,
+                   let compact = try? note(item.id+"  "+answer,heading:false,target:target,hint:hint) {
+                    edit.blocks.append(compact)
+                }
+                if edit.ink.isEmpty && edit.blocks.isEmpty { throw TutorError("题旁空间不足",table:"Assistant") }
+                missing.append(String(localized:"题旁空间不足",table:"Assistant")+"\n"+text)
+            }
+        }
+        if !missing.isEmpty { edit.review = missing.joined(separator:"\n") }
+        guard !edit.ink.isEmpty || !edit.blocks.isEmpty, !hints || !reason.isEmpty,
+              edit.blocks.allSatisfy({ $0.valid && page.contains($0.canvasBounds) }),
+              edit.ink.allSatisfy({ page.contains($0.renderBounds) }) else { throw TutorError() }
+        return edit
+    }
+}

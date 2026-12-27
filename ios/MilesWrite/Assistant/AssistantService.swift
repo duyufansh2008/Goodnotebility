@@ -130,6 +130,7 @@ struct TutorThread: Identifiable, Codable {
     var updated: Date?
     var customTitle: String?
     var lessonNotes: [TutorNote]?
+    var writingProgress: TutorWritingProgress?
     var title: String {
         if let name = customTitle?.tutorTrim, !name.isEmpty { return name.tutorLimit(80) }
         return turns.first?.question.tutorLimit(36) ?? String(localized: "新对话")

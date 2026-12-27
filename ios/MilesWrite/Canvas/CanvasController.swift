@@ -773,6 +773,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     }
 
     let tutorGhost = TutorGhost()
+    let tutorWriting = TutorWritingSession()
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()

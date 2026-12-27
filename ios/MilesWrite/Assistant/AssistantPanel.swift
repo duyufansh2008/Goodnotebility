@@ -50,6 +50,7 @@ struct AssistantPanel: View {
     var expand: (() -> Void)? = nil
     var expanded = false
     @State private var plan: TutorDraft?
+    @State private var writingOffer: TutorWritingPlan?
     @State private var progressCount = 1
     @State private var receipt: TutorReceipt?
     private struct CopyReceipt: Equatable {
@@ -136,7 +137,7 @@ struct AssistantPanel: View {
 
     private var collapsedIdleScope: TutorCanvasShortcutScope? {
         // Don't scan input, transcripts or the canvas while the panel is expanded.
-        guard minimized, hasActiveBoard else { return nil }
+        guard minimized, hasActiveBoard, controller?.tutorWriting.presented != true else { return nil }
         guard message.isEmpty, attachments.pages.isEmpty, attachments.name.isEmpty, attachments.item == nil, focus == nil,
               !explicitWeb, !contextRequested, !pinScreenshot, !request.isRunning,
               request.pending == nil, request.retry == nil, request.interrupted.isEmpty, request.partial.isEmpty,
@@ -224,13 +225,25 @@ struct AssistantPanel: View {
         // A minimized panel keeps its session and requests, but no hidden
         // controls, keyboard or transcript need to remain in the view tree.
         ZStack {
-            if !minimized { panel }
+            if !minimized {
+                if let job = writingOffer {
+                    TutorWritingConsent(job:job,prior:thread.writingProgress,
+                        approve:{ all,resume,local in startWriting(job,all:all,resume:resume,local:local) },
+                        chat:{ chatOnly(job) },cancel:{ writingOffer = nil })
+                    .id(job.id)
+                } else { panel }
+            }
         }
         .onChange(of: collapsedIdleScope, initial: true) { _, scope in reportIdle(scope) }
-        .onChange(of:minimized) { _,hidden in if hidden { dictation.cancel() } }
+        .onChange(of:minimized) { _,hidden in
+            if hidden { dictation.cancel(); writingOffer = nil }
+            else { controller?.tutorWriting.pause() }
+        }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
             copyReceipt = nil
             dictation.cancel()
+            writingOffer = nil
+            controller?.tutorWriting.pause()
             suspendScopedPDFQuestion()
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
@@ -299,6 +312,7 @@ struct AssistantPanel: View {
         .onReceive(NotificationCenter.default.publisher(for: TutorModelChoice.changed)) { change in
             guard (change.object as? String) == providerScope, (provider == .apple) != appleSelected else { return }
             studySession = nil
+            endWriting()
             cancel()
             request.reset()
             refreshDestination()
@@ -310,6 +324,7 @@ struct AssistantPanel: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: TutorPermissions.revoked)) { change in
             guard (change.object as? String) == providerScope else { return }
+            endWriting()
             explicitWeb = false
             if request.pending?.publicLookup != nil || (provider == .custom && request.isRunning) {
                 cancel()
@@ -328,10 +343,17 @@ struct AssistantPanel: View {
             if request.pending?.publicLookup != nil { cancel() }
             refreshDestination()
         }
-        .onChange(of: library.canvasID) { _, _ in studySession = nil }
-        .onChange(of: library.workspace) { _, _ in studySession = nil }
+        .onChange(of: library.canvasID) { _, _ in
+            studySession = nil
+            endWriting()
+        }
+        .onChange(of: library.workspace) { _, _ in
+            studySession = nil
+            endWriting()
+        }
         .onChange(of: account.workspaceLocked) { _, locked in
             if locked {
+                endWriting()
                 observePDFDesk(false)
                 studySession = nil
                 conversations.dismiss()
@@ -430,6 +452,7 @@ struct AssistantPanel: View {
     }
 
     private func leaveConversation() {
+        endWriting()
         // A compact sheet may cover the panel. Its own dismissal ends sharing.
         conversations.dismissIfStale(in: activeScope)
         dictation.cancel()
@@ -468,6 +491,7 @@ struct AssistantPanel: View {
     }
 
     private func resetTools() {
+        endWriting()
         copyReceipt = nil
         dictation.cancel()
         clearPreview()
@@ -860,6 +884,7 @@ struct AssistantPanel: View {
 
     private func select(_ item: TutorThread) {
         guard canChangeConversation else { return }
+        endWriting()
         copyReceipt = nil
         clearPreview()
         receipt = nil
@@ -1027,6 +1052,33 @@ struct AssistantPanel: View {
                         added.insert(turn.id)
                     } catch { errorText = error.localizedDescription }
                 }.disabled(added.contains(turn.id) || request.isRunning)
+            }
+            if turn.toolName == "live_writing", thread.writingProgress?.reportID == turn.id,
+               thread.writingProgress?.written.isEmpty == false {
+                Menu {
+                    Button { retractWriting(turn.id,all:false) } label: { Text("撤回上题",tableName:"Assistant") }
+                    Button(role:.destructive) { retractWriting(turn.id,all:true) } label: {
+                        Text("撤回本次书写",tableName:"Assistant")
+                    }
+                } label: { Image(systemName:"arrow.uturn.backward.circle").frame(width:44,height:44) }
+                    .accessibilityLabel(Text("撤回本次书写",tableName:"Assistant"))
+                    .disabled(request.isRunning)
+            }
+            if turn.id == thread.turns.last?.id, turn.toolName != "live_writing",
+               turn.isEdit != true, !appleSelected, !textOnly, includeHistory, focus == nil,
+               turn.providerID?.hasPrefix("pdf-leaf:") == false, controller?.tutorWriting.presented == false,
+               !turn.answer.isEmpty, turn.publicEvidence == nil, message.isEmpty, !explicitWeb,
+               activePDFQuestion == nil, plan == nil, attachments.pages.isEmpty {
+                Button {
+                    let input = TutorInput(text:String(localized:"写到原题旁",table:"Assistant"))
+                    let policy = makeSendPlan(input,canvas:false,access:readSendAccess())
+                    if case .ordinary = policy.mode { _ = offerWriting(input,policy:policy) }
+                } label: {
+                    ViewThatFits {
+                        Text("写到原题旁",tableName:"Assistant").fixedSize()
+                        Image(systemName:"pencil.and.outline")
+                    }
+                }.disabled(request.isRunning).accessibilityLabel(Text("写到原题旁",tableName:"Assistant"))
             }
             Spacer(minLength: 0)
             Button {
@@ -1469,6 +1521,7 @@ struct AssistantPanel: View {
         case .local:
             sendApple(outgoing, canvas: canvasRequest, fromComposer: fromComposer, proposal: nil, plan: sendPlan)
         case .ordinary:
+            if fromComposer && !canvasRequest && offerWriting(outgoing,policy:sendPlan) { return }
             sendCustom(outgoing, fromComposer: fromComposer, plan: sendPlan)
         }
     }
@@ -1731,7 +1784,86 @@ struct AssistantPanel: View {
         }
     }
 
-    private func sendCustom(_ draft: TutorInput, fromComposer: Bool, plan sendPlan: TutorSendPlan) {
+    private func retractWriting(_ report:UUID, all:Bool) {
+        guard hasActiveBoard, let board = controller, !request.isRunning, !account.workspaceLocked,
+              board.editorOwnerGeneration == account.generation, board.acceptsTutorWriting,
+              var progress = conversations.current.writingProgress, progress.reportID == report else { return }
+        let requested = all ? progress.written : Array(progress.written.suffix(1))
+        do {
+            board.tutorWriting.close()
+            let removed = try board.retractWriting(requested)
+            progress.forget(removed)
+            var updated = conversations.current
+            updated.writingProgress = progress
+            try conversations.updateNotes(updated,boardID:boardID)
+            errorText = removed.count == requested.count ? "" : String(localized:"已保留你修改过的批注",table:"Assistant")
+        } catch { errorText = error.localizedDescription }
+    }
+
+    private func endWriting() {
+        writingOffer = nil
+        controller?.tutorWriting.close()
+    }
+
+    private func offerWriting(_ input:TutorInput, policy:TutorSendPlan) -> Bool {
+        guard let intent = TutorWritingIntent(input.text), let board = controller, hasActiveBoard,
+              !request.isRunning, edit == nil, input.pages.isEmpty, attachments.item == nil,
+              input.previousAnswer.isEmpty, input.frozenPlan == nil, !policy.pinned, focus == nil,
+              policy.fields.contains(.picture), policy.selection == nil, activePDFQuestion == nil else { return false }
+        do {
+            guard !board.tutorWriting.running, board.acceptsTutorWriting else { throw TutorError("请结束当前编辑后继续",table:"Assistant") }
+            let route = try TutorRoute(account:account)
+            let target = route.personal.map { TutorSendPlan.Target.relay($0.id,$0.base) } ?? .managed
+            guard policy.identity == sendIdentity(target) else { throw CloudFailure.identity }
+            try policy.checkSource(in:board,focus:focus?.id)
+            let job = try TutorWritingPlan(input:input,intent:intent,policy:policy,route:route,editor:board,
+                                           canvas:library.canvasID,previous:thread.turns.last(where:{ $0.toolName != "live_writing" }))
+            if intent.followUp && job.history.isEmpty && !thread.turns.isEmpty {
+                throw TutorError("请允许使用上一轮回答，或重新说明书写内容。",table:"Assistant")
+            }
+            speech.stop()
+            writingOffer = job
+            errorText = ""
+        } catch { errorText = error.localizedDescription }
+        return true
+    }
+
+    private func currentWritingOffer(_ job:TutorWritingPlan) -> Bool {
+        let editor = controller
+        guard job.id == writingOffer?.id, !minimized, hasActiveBoard, !request.isRunning,
+              job.canvas == library.canvasID, editor?.contentRevision == job.revision,
+              activePDFQuestion == nil, pdfReview == nil, edit == nil, focus == nil,
+              makeSendPlan(job.input,canvas:false,access:readSendAccess()) == job.policy else {
+            writingOffer = nil
+            errorText = String(localized:"发送范围已变化。请查看当前范围后再发送。",table:"Assistant")
+            return false
+        }
+        return true
+    }
+
+    private func startWriting(_ job:TutorWritingPlan, all:Bool, resume:Bool, local:Bool) {
+        guard currentWritingOffer(job), let board = controller, let collapse else { return }
+        writingOffer = nil
+        do {
+            try board.tutorWriting.begin(job,all:all,on:board,account:account,library:library,
+                conversations:conversations,style:course,recognize:imageOCR && !lowPower,resume:resume,local:local)
+            clearPreview()
+            receipt = nil
+            message = ""
+            request.reset()
+            contextRequested = false
+            collapse()
+        } catch { errorText = error.localizedDescription }
+    }
+
+    private func chatOnly(_ job:TutorWritingPlan) {
+        guard currentWritingOffer(job) else { return }
+        writingOffer = nil
+        if job.intent.followUp && !job.history.isEmpty { message = ""; return }
+        sendCustom(job.input,fromComposer:true,plan:job.policy,explainOnly:true)
+    }
+
+    private func sendCustom(_ draft: TutorInput, fromComposer: Bool, plan sendPlan: TutorSendPlan, explainOnly:Bool = false) {
         guard hasActiveBoard, !request.isRunning else { return }
         if fromComposer, let item = attachments.item, !draft.pages.isEmpty {
             let requested = TutorSources.requestedPages(draft.text)
@@ -1806,7 +1938,7 @@ struct AssistantPanel: View {
         let liveGraph = applied.flatMap { item in available.first { $0 == item && item.id == thread.turns.last?.output?.id } }
         let sourceGraph = selected ?? liveGraph
         let intent = TutorIntent(question,continuing:previousGraph != nil || sourceGraph != nil)
-        let chosen: TutorIntent.Route = outgoing.previousAnswer.isEmpty ? intent.route : .explain
+        let chosen: TutorIntent.Route = outgoing.previousAnswer.isEmpty && !explainOnly ? intent.route : .explain
         let drawingRequest = chosen == .graph
         let wantsTool = drawingRequest || chosen == .plan
         let seed = sourceGraph?.mathGraph ?? previousGraph ?? MathGraph()
