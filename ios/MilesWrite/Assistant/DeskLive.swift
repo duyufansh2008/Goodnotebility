@@ -88,7 +88,7 @@ extension WritingDesk {
             try library.applyLiveCategories(edits,undo:undo)
             session.applied = undo ? [] : edits
             session.proposals = []
-            session.narrate(undo ? String(localized:"已撤回分类") : String(localized:"已整理笔记") + " · \(edits.count)")
+            session.narrate(undo ? String(localized:"已撤回分类",table:"Assistant") : String(localized:"已整理笔记",table:"Assistant") + " · \(edits.count)")
             session.resumeSoon()
         } catch { session.caption = error.localizedDescription; session.proposals = [] }
     }
@@ -125,7 +125,7 @@ extension WritingDesk {
                 try await liveWritePages([.init(say:memo.text,text:memo.text,equation:memo.equation,table:memo.table)],
                                          count:1,session:session,check:valid)
                 session.memos.removeAll { $0.id == memo.id }
-                session.caption = String(localized:"已写入新页")
+                session.caption = String(localized:"已写入新页",table:"Assistant")
                 session.turn = nil
                 session.resumeSoon()
                 return
@@ -150,18 +150,18 @@ extension WritingDesk {
                 try openCandidate(session)
             case .organize:
                 session.proposals = LiveIntent.categories(library.books)
-                if session.proposals.isEmpty { session.narrate(String(localized:"没有可自动分类的笔记")) }
+                if session.proposals.isEmpty { session.narrate(String(localized:"没有可自动分类的笔记",table:"Assistant")) }
                 else { session.phase = .idle }
             case .mistakes(let today):
                 let cards = try await TutorMistakeStore.shared.read(owner.workspace)
                 try valid()
                 let entries = LiveMistakes.collect(cards,today:today,book:showLibrary || today ? nil : book.id)
-                if entries.isEmpty { session.narrate(String(localized:"没有找到已记录的错题")); break }
+                if entries.isEmpty { session.narrate(String(localized:"没有找到已记录的错题",table:"Assistant")); break }
                 var notebook = Board.notebook()
                 let groups = try LivePages.compose(entries,count:1,startingAt:0)
                 notebook.pages = NotePages(sheets:groups.map { _ in .init() })
                 notebook.blocks = groups.flatMap { $0 }
-                let title = String(localized:"错题本") + " · " + Date.now.formatted(date:.abbreviated,time:.omitted)
+                let title = String(localized:"错题本",table:"Assistant") + " · " + Date.now.formatted(date:.abbreviated,time:.omitted)
                 guard showLibrary || saveCurrentBeforeNotebookDeparture() else { throw CocoaError(.fileWriteUnknown) }
                 let id = UUID()
                 session.plannedBook = id
@@ -169,16 +169,16 @@ extension WritingDesk {
                 showLibrary = false
                 session.narrate(title + " · \(entries.count)")
             case .remove:
-                guard !showLibrary else { session.narrate(String(localized:"请先打开笔记")); break }
+                guard !showLibrary else { session.narrate(String(localized:"请先打开笔记",table:"Assistant")); break }
                 liveErase(session)
                 return
             case .page(let delta,let teach):
-                guard !showLibrary else { throw TutorError("请先打开笔记") }
+                guard !showLibrary else { throw TutorError("请先打开笔记",table:"Assistant") }
                 let destination = try await livePage(delta)
                 try valid()
                 if teach {
                     try await liveLesson(turn,session,check:valid)
-                } else { session.narrate(String(localized:"第 \(destination+1) 页")) }
+                } else { session.narrate(String(localized:"第 \(destination+1) 页",table:"Assistant")) }
             case .lesson:
                 try await liveLesson(turn,session,check:valid)
             }
@@ -191,14 +191,14 @@ extension WritingDesk {
             session.interrupt()
             session.retry = turn.pinID == nil ? turn.text : nil
             session.transcript = ""
-            session.caption = error is CancellationError ? String(localized:"已暂停") : error.localizedDescription
+            session.caption = error is CancellationError ? String(localized:"已暂停",table:"Assistant") : error.localizedDescription
         }
     }
 
     private func openCandidate(_ session:LiveSession) throws {
         guard session.candidates.indices.contains(session.candidateIndex),
               let item = library.books.first(where:{ !$0.archived && $0.id == session.candidates[session.candidateIndex] })
-        else { throw TutorError("没有找到其他匹配的笔记") }
+        else { throw TutorError("没有找到其他匹配的笔记",table:"Assistant") }
         guard showLibrary ? saveCurrent() : saveCurrentBeforeNotebookDeparture(to:item) else { throw CocoaError(.fileWriteUnknown) }
         if item.id != book.id {
             session.plannedBook = item.id
@@ -212,7 +212,7 @@ extension WritingDesk {
         guard board.acceptsTutorWriting else { throw TutorError() }
         if let pages = board.pages {
             let target = board.currentPage+delta
-            guard pages.sheets.indices.contains(target) else { throw TutorError("已经到达页边界") }
+            guard pages.sheets.indices.contains(target) else { throw TutorError("已经到达页边界",table:"Assistant") }
             try await liveFocusPage(target,pages:pages)
             return target
         }
@@ -223,7 +223,7 @@ extension WritingDesk {
             try await LivePan.move(board,to:CGPoint(x:next.area.midX,y:next.area.midY),scale:board.canvas.zoomScale,clock:live?.playback)
             return next.number-1
         }
-        throw TutorError("已经到达页边界")
+        throw TutorError("已经到达页边界",table:"Assistant")
     }
 
     func liveFocusPage(_ index:Int,pages:NotePages) async throws {

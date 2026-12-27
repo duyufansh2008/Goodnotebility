@@ -50,8 +50,8 @@ struct LiveLaunch: View {
             }.buttonStyle(.plain).accessibilityLabel(Text(verbatim:"Live"))
                 .accessibilityIdentifier(mic ? "chat-live" : "global-live")
                 .contextMenu {
-                    Button { start(point,true) } label: { Label("键盘输入",systemImage:"keyboard") }.accessibilityIdentifier("live-keyboard")
-                    if let dictate { Button(action:dictate) { Label("本机语音输入",systemImage:"mic") } }
+                    Button { start(point,true) } label: { Label(String(localized:"键盘输入",table:"Assistant"),systemImage:"keyboard") }.accessibilityIdentifier("live-keyboard")
+                    if let dictate { Button(action:dictate) { Label(String(localized:"本机语音输入",table:"Assistant"),systemImage:"mic") } }
                 }
         }.frame(width:44,height:44)
     }
@@ -89,12 +89,12 @@ struct LiveSurface: View {
                         else if let name = session.permission {
                             HStack {
                                 Text(verbatim:name).font(.footnote).lineLimit(3)
-                                Button("允许本轮 Live",action:approve).buttonStyle(.borderedProminent)
+                                Button(String(localized:"允许本轮 Live",table:"Assistant"),action:approve).buttonStyle(.borderedProminent)
                                     .accessibilityIdentifier("live-approve")
                             }.padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
                         } else if session.keyboard {
                             HStack {
-                                TextField("输入问题",text:$session.draft,axis:.vertical).lineLimit(1...3)
+                                TextField(String(localized:"输入问题",table:"Assistant"),text:$session.draft,axis:.vertical).lineLimit(1...3)
                                     .focused($typing).submitLabel(.send).onSubmit(send).accessibilityIdentifier("live-input")
                                 Button(action:send) { Image(systemName:"arrow.up.circle.fill").font(.title2).frame(width:44,height:44) }
                                     .disabled(session.draft.tutorTrim.isEmpty).accessibilityIdentifier("live-send")
@@ -111,7 +111,7 @@ struct LiveSurface: View {
                         LivePulse(session:session)
                             .frame(width:compact ? 38 : 54,height:compact ? 38 : 54).frame(minWidth:44,minHeight:44)
                     }.buttonStyle(.plain).accessibilityIdentifier("live-orb")
-                        .accessibilityLabel(Text(LocalizedStringKey(session.phase == .listening ? "发送" : "打断并说话")))
+                        .accessibilityLabel(Text(LocalizedStringKey(session.phase == .listening ? "发送" : "打断并说话"),tableName:"Assistant"))
                     if landed {
                         LiveCaptions(session:session).frame(maxWidth:min(294,max(110,geo.size.width-155)),alignment:.leading)
                             .transition(.opacity.combined(with:.scale(scale:0.92,anchor:.leading)))
@@ -144,7 +144,7 @@ struct LiveSurface: View {
                         }
                     }.padding()
                 }.defaultScrollAnchor(.bottom)
-                    .navigationTitle("Live 字幕")
+                    .navigationTitle(Text("Live 字幕",tableName:"Assistant"))
                     .toolbar { Button("完成") { session.showingHistory = false } }
             }.presentationDetents([.medium,.large])
         }
@@ -172,9 +172,9 @@ struct LiveSurface: View {
                 }
             }.frame(maxHeight:182)
             HStack {
-                Button("取消") { session.proposals = []; session.resumeSoon() }
+                Button(String(localized:"取消",table:"Assistant")) { session.proposals = []; session.resumeSoon() }
                 Spacer()
-                Button("确认分类") { apply(false) }.buttonStyle(.borderedProminent)
+                Button(String(localized:"确认分类",table:"Assistant")) { apply(false) }.buttonStyle(.borderedProminent)
             }
         }.font(.callout).padding(16).background(.regularMaterial,in:RoundedRectangle(cornerRadius:23))
     }
@@ -199,15 +199,15 @@ struct LiveSurface: View {
             }
             if !session.memos.isEmpty { action("note.text","便签") { session.memoOpen.toggle() }.accessibilityIdentifier("live-memos") }
             Menu {
-                Toggle("联网",isOn:Binding(get:{session.online},set:{ value in
+                Toggle(String(localized:"联网",table:"Assistant"),isOn:Binding(get:{session.online},set:{ value in
                     session.online = value
                     UserDefaults.standard.set(value,forKey:"live.online")
                     if !value { session.interrupt() }
                 }))
-                if !session.history.isEmpty { Button("查看字幕") { session.showingHistory = true } }
-                if !session.applied.isEmpty { Button("撤回分类") { apply(true) } }
-                if let query = session.retry { Button("重试") { session.submit(query) } }
-                Button("打断并说话",action:microphone)
+                if !session.history.isEmpty { Button(String(localized:"查看字幕",table:"Assistant")) { session.showingHistory = true } }
+                if !session.applied.isEmpty { Button(String(localized:"撤回分类",table:"Assistant")) { apply(true) } }
+                if let query = session.retry { Button(String(localized:"重试",table:"Assistant")) { session.submit(query) } }
+                Button(String(localized:"打断并说话",table:"Assistant"),action:microphone)
             } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }
             if session.hasWriting {
                 action("eraser","撤回本次书写",erase).accessibilityIdentifier("live-erase")
@@ -219,7 +219,7 @@ struct LiveSurface: View {
 
     private func action(_ icon:String,_ title:String,_ run:@escaping () -> Void) -> some View {
         Button(action:run) { Image(systemName:icon).frame(width:44,height:44).contentShape(Circle()) }
-            .accessibilityLabel(Text(LocalizedStringKey(title)))
+            .accessibilityLabel(Text(LocalizedStringKey(title),tableName:"Assistant"))
     }
 }
 
@@ -250,10 +250,10 @@ extension LivePhase {
     var label: String {
         switch self {
         case .idle: return "Live"
-        case .listening: return String(localized:"正在听")
-        case .working: return String(localized:"思考中")
-        case .speaking: return String(localized:"讲解中")
-        case .paused: return String(localized:"已暂停")
+        case .listening: return String(localized:"正在听",table:"Assistant")
+        case .working: return String(localized:"思考中",table:"Assistant")
+        case .speaking: return String(localized:"讲解中",table:"Assistant")
+        case .paused: return String(localized:"已暂停",table:"Assistant")
         }
     }
 }
@@ -267,13 +267,13 @@ private struct LiveMemoPad: View {
         VStack {
             HStack {
                 Image(systemName:"note.text")
-                Menu("便签") {
+                Menu(String(localized:"便签",table:"Assistant")) {
                     ForEach(session.memos) { memo in
                         Button { selected = memo.id } label: { Text(verbatim:String(memo.text.prefix(22))) }
                     }
                 }
                 Spacer()
-                Button("写入新页") { if let current { pin(current) } }.accessibilityIdentifier("live-pin")
+                Button(String(localized:"写入新页",table:"Assistant")) { if let current { pin(current) } }.accessibilityIdentifier("live-pin")
                 Button { session.memoOpen = false } label: { Image(systemName:"xmark").frame(width:40,height:40) }
             }.font(.subheadline.bold())
             Divider()

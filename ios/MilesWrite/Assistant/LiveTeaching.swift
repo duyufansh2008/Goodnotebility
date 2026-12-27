@@ -51,12 +51,12 @@ extension WritingDesk {
             session.pendingView = board.visible
             session.pendingRevision = board.contentRevision
             session.pendingPage = board.currentPage
-            let content = shelf ? String(localized:"文字对话") :
-                (leaves.isEmpty ? String(localized:"本笔记随问发送画面 · 对话 · 书写") : String(localized:"全部 \(leaves.count) 页 · 对话 · 书写"))
+            let content = shelf ? String(localized:"文字对话",table:"Assistant") :
+                (leaves.isEmpty ? String(localized:"本笔记随问发送画面 · 对话 · 书写",table:"Assistant") : String(localized:"全部 \(leaves.count) 页 · 对话 · 书写",table:"Assistant"))
             session.permission = "\(title)  ·  \(content)"
             session.pendingKey = grant
             session.retry = LiveIntent.parse(words) == .page(-1,teach:true) || LiveIntent.parse(words) == .page(1,teach:true)
-                ? String(localized:"讲解当前画面里的类似题") : words
+                ? String(localized:"讲解当前画面里的类似题",table:"Assistant") : words
             session.phase = .idle
             return
         }
@@ -68,12 +68,12 @@ extension WritingDesk {
             try validate()
             guard session.accessKey == grant, shelf || (board.acceptsTutorWriting && board.contentRevision == revision &&
                 board.visible == viewport && TutorSources.permitsCanvasCapture(board.allBlocks,in:viewport)) else {
-                throw TutorError("资料已改变，请重新提问")
+                throw TutorError("资料已改变，请重新提问",table:"Assistant")
             }
         }
         try frozen()
         session.transcript = ""
-        session.caption = String(localized:"正在看这道题")
+        session.caption = String(localized:"正在看这道题",table:"Assistant")
         if !shelf && leaves.isEmpty {
             guard let image = board.tutorSnapshot() else { throw TutorError() }
             evidence = try await TutorWritingPage.prepare(leaf,screenshot:image,recognize:false)
