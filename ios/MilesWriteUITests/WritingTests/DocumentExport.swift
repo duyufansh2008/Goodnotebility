@@ -178,7 +178,7 @@ extension WritingTests {
             app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "graph-tool", "数学"))
         }
         let graphButtons = mathButtons()
-        let otherTool = graphButtons.firstMatch
+        let otherTool = graphButtons.element(boundBy: 0)
         let progress = app.descendants(matching: .any).matching(identifier: "notebook-pdf-preparing")
         let cancels = app.buttons.matching(identifier: "notebook-pdf-cancel")
         let shares = app.descendants(matching: .any).matching(identifier: "activityCollectionView")
@@ -241,8 +241,19 @@ extension WritingTests {
         let windowFrame = window.frame
         let graphFrame = otherTool.frame
         XCTAssertTrue(windowFrame.contains(graphFrame))
-        XCTAssertGreaterThan(graphFrame.width, 0)
-        XCTAssertGreaterThan(graphFrame.height, 0)
+        XCTAssertGreaterThanOrEqual(graphFrame.width, 44)
+        XCTAssertGreaterThanOrEqual(graphFrame.height, 44)
+        XCTAssertLessThan(graphFrame.height, windowFrame.height / 4)
+        XCTAssertLessThan(graphFrame.width, windowFrame.width / 4)
+        // The first accessibility snapshot after changing the glass toolbar's
+        // enabled state can carry its container's frame. Require the actual
+        // button to settle back at precisely the recorded coordinates.
+        func checkGraphFrame(_ button: XCUIElement) {
+            if button.frame != graphFrame {
+                XCTAssertTrue(button.wait(for: \.frame, toEqual: graphFrame, timeout: 4), button.debugDescription)
+            }
+            XCTAssertEqual(button.frame, graphFrame)
+        }
         let graphPoint = CGPoint(x: graphFrame.midX, y: graphFrame.midY)
         exportFromFiles()
         let cancel = cancels.firstMatch
@@ -257,7 +268,7 @@ extension WritingTests {
         let coveredButtons = mathButtons().allElementsBoundByIndex
         XCTAssertLessThanOrEqual(coveredButtons.count, 1)
         if let covered = coveredButtons.first {
-            XCTAssertEqual(covered.frame, graphFrame)
+            checkGraphFrame(covered)
             XCTAssertFalse(covered.isEnabled)
         }
         XCTAssertTrue(windowFrame.contains(cancel.frame))
@@ -279,11 +290,13 @@ extension WritingTests {
         cancel.tap()
         XCTAssertTrue(progress.firstMatch.waitForNonExistence(timeout: 8))
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
-        let restored = mathButtons()
-        XCTAssertTrue(restored.firstMatch.becomesHittable(within: 6))
-        XCTAssertEqual(restored.count, 1)
-        XCTAssertEqual(restored.firstMatch.frame, graphFrame)
         checkEditor(2, pageLabel: "第 2 页，共 3 页")
+        let restored = mathButtons().allElementsBoundByIndex
+        XCTAssertEqual(restored.count, 1)
+        if let button = restored.first {
+            XCTAssertTrue(button.becomesHittable(within: 6))
+            checkGraphFrame(button)
+        }
         XCTAssertTrue(pen.isSelected)
         XCTAssertFalse(tutor.isSelected)
         XCTAssertFalse(shares.firstMatch.exists)
