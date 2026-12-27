@@ -260,6 +260,7 @@ struct TutorWritingControls: View {
                         Toggle(isOn:$model.brief) { Text("后面只写答案",tableName:"Assistant") }
                     }
                     Button { details = false; session.run() } label: { Text("继续书写",tableName:"Assistant") }
+                        .accessibilityIdentifier("tutor-write-resume")
                     if session.canSkip {
                         Button { details = false; session.skip() } label: { Text("跳过此题",tableName:"Assistant") }
                     }
@@ -271,7 +272,9 @@ struct TutorWritingControls: View {
                 Button(role:.destructive) {
                     details = false
                     session.retract(all:true)
-                } label: { Text("撤回本次书写",tableName:"Assistant") }.disabled(session.count == 0)
+                } label: { Text("撤回本次书写",tableName:"Assistant") }
+                    .accessibilityIdentifier("tutor-write-retract-all")
+                    .disabled(session.count == 0)
                 if !session.written.isEmpty {
                     Section {
                         ForEach(session.written) { record in
