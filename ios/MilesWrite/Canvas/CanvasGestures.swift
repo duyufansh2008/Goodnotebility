@@ -59,6 +59,7 @@ extension CanvasController {
     @objc func turnObject(_ gesture: UIRotationGestureRecognizer) { transformObject(gesture) }
 
     private func transformObject(_ gesture: UIGestureRecognizer) {
+        if gesture.state == .began { tutorWriting.pause() }
         if gesture.state == .began, transformSource == nil {
             guard !zoomingBoard, let block = target(for: gesture) else { return }
             DeviceEvents.record(.object)
@@ -199,6 +200,7 @@ extension CanvasController {
     }
 
     @objc func tap(_ gesture: UITapGestureRecognizer) {
+        tutorWriting.pause()
         finishCanvasText()
         let position = point(gesture)
         let touched = hit(position)
@@ -261,6 +263,7 @@ extension CanvasController {
     }
 
     @objc func dragBlock(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .began { tutorWriting.pause() }
         guard !zoomingBoard, transformSource == nil else { return }
         switch gesture.state {
         case .began:

@@ -20,7 +20,19 @@ extension WritingDesk {
                 }
             }
         case .plot:
-            if let plot = pending.diagram?.plot {
+            if let solid = pending.diagram?.solid {
+                TutorSolidEditor(original: solid) { updated in
+                    guard !account.workspaceLocked, library.current.id == book.id,
+                          board.editorOwnerGeneration == account.generation,
+                          board.canEditPages, board.blocks.contains(pending) else { throw TutorError("资料已改变，请重新提问") }
+                    var replacement = pending
+                    replacement.diagram = updated.diagram
+                    replacement.data = updated.data
+                    replacement.thumbnail = nil
+                    guard replacement.valid else { throw TutorError() }
+                    board.apply(replacement, centerNew: false)
+                }
+            } else if let plot = pending.diagram?.plot {
                 TutorPlotEditor(plot: plot) { updated in
                     guard !account.workspaceLocked, library.current.id == book.id,
                           board.ready, board.blocks.contains(pending) else { throw TutorError("资料已改变，请重新提问") }
