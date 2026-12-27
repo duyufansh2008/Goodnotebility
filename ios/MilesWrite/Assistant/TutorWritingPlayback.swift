@@ -38,21 +38,8 @@ import SwiftUI
         let to = CGPoint(x:keepColumn ? from.x : target.midX+(board.view.bounds.midX-safe.midX)/scale,
                          y:target.midY+(board.view.bounds.midY-safe.midY)/scale)
         let travel = hypot(to.x-from.x,to.y-from.y)*scale
-        let frames = fast || travel > available.height*1.8 ? 1 : min(24,max(10,Int(travel/22)))
-        for i in 1...frames {
-            try Task.checkCancellation()
-            guard board.acceptsTutorWriting else { throw TutorError() }
-            let t = CGFloat(i)/CGFloat(frames)
-            let f = t*t*(3-2*t)
-            let center = CGPoint(x:from.x+(to.x-from.x)*f,y:from.y+(to.y-from.y)*f)
-            if abs(z-scale) < 0.001 { board.go(to:center,animated:false) }
-            else {
-                board.applyZoom(z+(scale-z)*f,anchor:center,
-                                at:CGPoint(x:board.view.bounds.midX,y:board.view.bounds.midY))
-            }
-            if frames > 1 { try await wait(1.0/60) }
-        }
-        if !fast { try await wait(0.095) }
+        try await LivePan.move(board, to:to, scale:scale, instant:fast, distance:travel)
+        if !fast { try await wait(0.04) }
     }
 
     func play(_ edit:TutorWritingEdit, on board:CanvasController, work:CGRect, rate:Double,
@@ -163,15 +150,19 @@ import SwiftUI
                 let rows = block.kind == .sheet ? max(1,block.rows.count) :
                     (block.kind == .text ? max(1,Int((block.frame.height-10)/(block.size*1.3))) : 1)
                 let seconds = min(1.45,0.38+Double(rows-1)*0.15)/rate
-                let mask = CALayer()
-                mask.backgroundColor = UIColor.black.cgColor
+                let mask = CAGradientLayer()
+                mask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+                mask.locations = [0,0.86,1]
+                mask.startPoint = .zero
+                mask.endPoint = rows == 1 ? CGPoint(x:1,y:0) : CGPoint(x:0,y:1)
                 mask.anchorPoint = .zero
                 mask.position = .zero
-                mask.bounds = host.view.bounds
+                mask.bounds = CGRect(x:0,y:0,width:block.frame.width*1.18,height:block.frame.height*1.18)
                 host.view.layer.mask = mask
                 let reveal = CABasicAnimation(keyPath:rows == 1 ? "bounds.size.width":"bounds.size.height")
                 reveal.fromValue = 0
-                reveal.toValue = rows == 1 ? block.frame.width:block.frame.height
+                reveal.toValue = (rows == 1 ? block.frame.width:block.frame.height)*1.18
+                reveal.timingFunction = CAMediaTimingFunction(name:.easeInEaseOut)
                 reveal.duration = seconds
                 mask.add(reveal,forKey:"show")
                 try await wait(seconds)

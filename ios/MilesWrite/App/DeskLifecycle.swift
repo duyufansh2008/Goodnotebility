@@ -72,6 +72,7 @@ extension WritingDesk {
                 }
             }
             .overlay { if showLibrary { webHome } }
+            .overlay { liveControls }
             #if DEBUG && targetEnvironment(simulator)
             .modifier(OpeningFixtureOverlay(book: book, opening: board.openingReadOnly,
                                             shelf: showLibrary, returned: openingFixtureReturned))

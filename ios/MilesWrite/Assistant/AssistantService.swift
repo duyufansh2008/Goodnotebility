@@ -941,7 +941,7 @@ extension TutorProvider {
         // General chat asks for Markdown, which conflicts with the page
         // decoder. This contract is selected by the session, never by text.
         if writingPage {
-            instructions = TutorWritingAnswer.instructions + "\n" + (try TutorPrompts.text("language", language:language))
+            instructions = (body["liveLesson"] as? Bool == true ? LiveStep.instructions : TutorWritingAnswer.instructions) + "\n" + (try TutorPrompts.text("language", language:language))
         } else if keys.isEmpty { instructions = try TutorCompletion.guidance(body) }
         else { instructions = try TutorPrompts.joined(keys, language: language) }
         var messages: [TutorJSON] = [["role": "system", "content": instructions]]

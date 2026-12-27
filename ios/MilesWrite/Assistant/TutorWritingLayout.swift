@@ -459,4 +459,35 @@ struct TutorWritingLayout {
               edit.ink.allSatisfy({ page.contains($0.renderBounds) }) else { throw TutorError() }
         return edit
     }
+
+    mutating func live(_ step:LiveStep) -> (TutorWritingEdit, LiveSession.Memo?) {
+        let item = TutorWritingAnswer(id:"Live",target:step.target ?? [],mark:step.mark)
+        let hint = item.rect(step.target,in:page)
+        let anchor = hint ?? CGRect(x:page.midX,y:page.midY,width:1,height:1)
+        var edit = TutorWritingEdit(target:anchor)
+        if let hint, paper.mask.occupied(hint,on:page),
+           !scene.blocks.contains(where: { $0.kind == .recording && $0.canvasBounds.intersects(hint) }),
+           scene.pages.map({ $0.frame($0.index(hint.midY)).contains(hint.insetBy(dx:-5,dy:-5)) }) ?? true {
+            try? mark(step.mark,target:hint,edit:&edit)
+        }
+        let plot = step.figure()
+        var planned = self
+        do {
+            if step.memo { throw TutorError() }
+            var additions = [BoardBlock]()
+            if !step.text.isEmpty {
+                additions.append(try planned.note(step.text,heading:false,target:anchor,hint:nil))
+            }
+            if var block = plot {
+                let height: CGFloat = block.kind == .sheet ? max(90,CGFloat(block.rows.count)*38) : 186
+                block.frame = try planned.place(CGSize(width:304,height:height),near:anchor,suggested:nil)
+                additions.append(block)
+            }
+            edit.blocks = additions
+            self = planned
+            return (edit,nil)
+        } catch {
+            return (edit,.init(text:step.text.isEmpty ? step.say : step.text,plot:plot,equation:step.equation,table:step.table))
+        }
+    }
 }

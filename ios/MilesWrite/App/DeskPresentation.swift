@@ -138,9 +138,9 @@ extension WritingDesk {
                     TutorDraftCache.put(TutorInput(text: prompt), boardID: key)
                     showLibrary = false
                     showTutor(auto: false)
-                })
+                }).overlay(alignment:.bottomTrailing) { liveCoverButton }
             }
-            .fullScreenCover(isPresented: $showSettings) { webSettings }
+            .fullScreenCover(isPresented: $showSettings) { webSettings.overlay(alignment:.bottomTrailing) { liveCoverButton } }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
             .fullScreenCover(isPresented: $reading, onDismiss: {
                 if ownsReader(readerTicket) { board.finishReading(pending) }

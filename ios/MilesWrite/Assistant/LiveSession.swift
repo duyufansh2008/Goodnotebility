@@ -1,0 +1,232 @@
+import SwiftUI
+import Observation
+import AVFoundation
+
+struct LiveWindow<Content: View>: View {
+    @State private var session = LiveSession()
+    @ViewBuilder let content: () -> Content
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        content()
+            .environment(session)
+            .onChange(of:phase) { _, next in
+                if next == .background { session.end() }
+                else if next == .inactive && session.input.listening { session.interrupt() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in session.end() }
+            .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)) { notice in
+                if (notice.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue {
+                    session.interrupt()
+                }
+            }
+            .onDisappear { session.end() }
+    }
+}
+
+enum LivePhase: Equatable { case idle, listening, working, speaking, paused }
+
+/// End a turn only after both speech and a trailing quiet interval. A
+/// room-noise sample or a speech asset download is not a message.
+struct LiveGate {
+    private var noise = 18.0
+    private var lastSpeech: Double?
+    private var began: Double?
+    mutating func sample(_ level: UInt8, at time: Double) -> Bool {
+        let value = Double(level)
+        if value > min(130,max(42,noise*1.7)) {
+            if began == nil { began = time }
+            lastSpeech = time
+        } else { noise = 0.93*noise + 0.07*value }
+        guard let lastSpeech, let began else { return false }
+        return lastSpeech-began > 0.12 && time-lastSpeech > 1.05
+    }
+}
+
+@MainActor @Observable
+final class LiveSession {
+    struct Turn: Identifiable {
+        let id = UUID()
+        let text: String
+    }
+    struct Memo: Identifiable {
+        let id = UUID()
+        let text: String
+        let plot: BoardBlock?
+        var equation = ""
+        var table: [[String]]?
+    }
+
+    var active = false
+    var phase = LivePhase.idle
+    var caption = ""
+    var transcript = ""
+    var level: Double = 0
+    var origin: CGPoint?
+    var turn: Turn?
+    var keyboard = false
+    var draft = ""
+    var spoken = UserDefaults.standard.bool(forKey:"live.spoken")
+    var online = UserDefaults.standard.object(forKey:"live.online") as? Bool ?? true
+    var proposals: [LiveCategory] = []
+    var applied: [LiveCategory] = []
+    var memos: [Memo] = []
+    var memoOpen = false
+    var receipts: [TutorWritingReceipt] = []
+    var sheets: [UUID] = []
+    var candidates: [UUID] = []
+    var candidateIndex = 0
+    var retry: String?
+    var permission: String?
+    var accessKey: String?
+    var pendingKey: String?
+    var paused = false
+    @ObservationIgnored var previous: [[String:String]] = []
+    @ObservationIgnored var scope: TutorCanvasShortcutScope?
+    @ObservationIgnored var plannedBook: UUID?
+    @ObservationIgnored var wantsVoice = true
+    @ObservationIgnored let speech = TutorSpeech()
+    @ObservationIgnored let input = TutorDictation()
+    @ObservationIgnored private var gate = LiveGate()
+    @ObservationIgnored private var audioID = UUID()
+    @ObservationIgnored private weak var voice: RecordingSession?
+    @ObservationIgnored private var continuation: Task<Void,Never>?
+    @ObservationIgnored var playback = TutorWritingPlayback()
+
+    var hasWriting: Bool { !memos.isEmpty || !receipts.isEmpty || !sheets.isEmpty }
+
+    func attach(to next: TutorCanvasShortcutScope, voice: RecordingSession) {
+        if let scope, scope != next {
+            let ownSwitch = scope.workspace == next.workspace && scope.generation == next.generation &&
+                            plannedBook == next.book
+            guard ownSwitch else { end(); return }
+            plannedBook = nil
+            clearPaper()
+            previous = []
+            retry = nil
+            accessKey = nil; pendingKey = nil
+            self.scope = next
+            self.voice = voice
+            resumeSoon()
+            return
+        }
+        self.scope = next
+        self.voice = voice
+    }
+
+    func begin(at point: CGPoint?, voice: RecordingSession, scope: TutorCanvasShortcutScope, typing: Bool = false) {
+        end()
+        attach(to:scope,voice:voice)
+        wantsVoice = !typing
+        keyboard = typing
+        origin = point
+        active = true
+        if typing { phase = .idle }
+        else { listen() }
+    }
+
+    func listen() {
+        guard active, let voice, !keyboard, turn == nil, !paused else { return }
+        continuation?.cancel()
+        speech.stop()
+        input.cancel()
+        let id = UUID()
+        audioID = id
+        level = 0
+        gate = LiveGate()
+        transcript = ""
+        phase = .listening
+        input.begin(voice, liveMeter:{ [weak self] time,level in
+            guard let self, self.audioID == id, self.input.listening else { return }
+            self.level = 0.62*self.level + 0.38*min(1,Double(level)/170)
+            if self.gate.sample(level,at:time) { self.input.finish() }
+        }, partial:{ [weak self] words in
+            guard let self, self.audioID == id else { return }
+            self.transcript = words
+        }, completion:{ [weak self] words in
+            guard let self, self.audioID == id else { return }
+            self.submit(words)
+        }, failed:{ [weak self] error in
+            guard let self, self.audioID == id else { return }
+            self.caption = error
+            self.phase = .paused
+            self.level = 0
+        })
+    }
+
+    func interrupt() {
+        guard active else { return }
+        continuation?.cancel()
+        audioID = UUID()
+        input.cancel()
+        speech.stop()
+        playback.clear()
+        turn = nil
+        permission = nil
+        level = 0
+        paused = false
+        phase = .paused
+    }
+
+    func submit(_ words: String) {
+        guard active, !words.tutorTrim.isEmpty else { return }
+        interrupt()
+        proposals = []
+        retry = nil
+        keyboard = false
+        draft = ""
+        transcript = words
+        caption = ""
+        phase = .working
+        turn = Turn(text:words.tutorTrim)
+    }
+
+    func clearPaper() {
+        memos = []
+        memoOpen = false
+        receipts = []
+        sheets = []
+    }
+
+    func end() {
+        interrupt()
+        scope = nil
+        plannedBook = nil
+        voice = nil
+        active = false
+        previous = []
+        candidates = []
+        proposals = []
+        applied = []
+        accessKey = nil; pendingKey = nil
+        retry = nil
+        draft = ""
+        transcript = ""
+        caption = ""
+        clearPaper()
+    }
+
+    func narrate(_ value: String) {
+        phase = .speaking
+        caption = value
+        transcript = ""
+        if spoken, !value.isEmpty { speech.read(value,id:UUID()) }
+    }
+
+    func waitForVoice() async throws {
+        while speech.current != nil || paused { try await Task.sleep(for:.milliseconds(70)) }
+        try Task.checkCancellation()
+    }
+
+    func resumeSoon() {
+        continuation?.cancel()
+        continuation = Task { [weak self] in
+            do {
+                try await self?.waitForVoice()
+                guard let self, self.active, self.turn == nil, !self.keyboard, !self.paused else { return }
+                if self.wantsVoice { self.listen() }
+                else { self.phase = .idle; self.keyboard = true }
+            } catch {}
+        }
+    }
+}

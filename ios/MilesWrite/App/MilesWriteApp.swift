@@ -37,7 +37,7 @@ struct MilesWriteApp: App {
     var body: some Scene {
         WindowGroup {
             SingleEditor {
-                mainDesk
+                LiveWindow { mainDesk }
                     .modifier(ShelfNavigationHost(workspace: library.workspace, generation: account.generation, locked: account.workspaceLocked, showsShelf: showLibrary))
             }
         }

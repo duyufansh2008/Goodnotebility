@@ -418,7 +418,7 @@ struct TutorMarkdown: View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(entries.indices, id: \.self) { index in
                 switch entries[index] {
-                case .paragraph(let text): TutorRichText(source: text)
+                case .paragraph(let text): TutorRichText(source:text,live:streaming)
                 case .table(let rows):
                     ScrollView(.horizontal) {
                         Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
