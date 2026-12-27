@@ -71,8 +71,8 @@ final class LiveInkLabel: UILabel {
             fade.colors = [UIColor.black.cgColor,UIColor.black.cgColor,UIColor.black.withAlphaComponent(0.23).cgColor]
             fade.locations = [0,1,1]
             let animation = CABasicAnimation(keyPath:"locations")
-            animation.fromValue = [0,0,0]
-            animation.toValue = [0,1,1]
+            animation.fromValue = [0.0,0.0,0.34]
+            animation.toValue = [0.0,1.0,1.0]
             animation.duration = 0.24
             animation.fillMode = .backwards
             animation.beginTime = CACurrentMediaTime()+min(0.18,Double(index)*0.05)

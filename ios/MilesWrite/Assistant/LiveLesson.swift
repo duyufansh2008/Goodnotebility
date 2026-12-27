@@ -88,8 +88,10 @@ struct LiveStep: Equatable {
             pages[pages.count-1].append(block)
             y += height+18
         }
-        for (index, step) in steps.enumerated() {
-            let requested = step.page ?? (1+index*count/steps.count)
+        let numbered = Set(steps.compactMap(\.page)) == Set(1...count)
+        let sections = numbered ? steps.sorted { ($0.page ?? 1) < ($1.page ?? 1) } : steps
+        for (index, step) in sections.enumerated() {
+            let requested = numbered ? (step.page ?? 1) : (1+index*count/sections.count)
             if pages.isEmpty || (requested > pages.count && pages.count < count) { try begin() }
             let content = step.text.isEmpty ? step.say : step.text
             var remaining = content[...]
@@ -119,24 +121,45 @@ struct LiveStep: Equatable {
         return pages.filter { !$0.isEmpty }
     }
 
-    static func insert(_ steps:[LiveStep],count:Int,board:CanvasController,session:LiveSession) throws -> [Int] {
-        guard board.acceptsTutorWriting, let original = board.pages else { throw TutorError() }
-        let start = min(original.sheets.count,board.currentPage+1)
-        let groups = try compose(steps,count:count,startingAt:start)
-        guard !groups.isEmpty else { throw TutorError() }
+    /// Insert one sheet when playback reaches it. Earlier receipts can move
+    /// with that sheet only if the user's copy was still untouched before
+    /// this specific insertion. Never re-sign a manually modified object.
+    static func insert(at index:Int,board:CanvasController,session:LiveSession) throws {
+        guard board.acceptsTutorWriting, let original = board.pages,
+              index >= 0, index <= original.sheets.count else { throw TutorError() }
+        let before = board.scene
+        let added = NotePages.Sheet()
         var sheets = original.sheets
-        let added = groups.map { _ in NotePages.Sheet() }
-        sheets.insert(contentsOf:added,at:start)
-        let items = groups.flatMap { $0 }
-        let receipt = try TutorWritingReceipt(question:UUID().uuidString,page:"Live",
-            location:original.frame(start),blocks:items,strokes:[])
+        sheets.insert(added,at:index)
         let origin = board.boardCenter
-        guard board.editPages(sheets,focus:board.currentPage,additions:items) else { throw TutorError() }
+        guard board.editPages(sheets,focus:board.currentPage) else { throw TutorError() }
         board.go(to:origin,animated:false)
-        session.sheets.append(contentsOf:added.map(\.id))
-        session.receipts.append(receipt)
-        board.save()
-        return Array(start..<(start+groups.count))
+        session.sheets.append(added.id)
+        session.receipts = shifted(session.receipts,from:before,to:board.scene)
+    }
+
+    static func shifted(_ records:[TutorWritingReceipt],from before:Board,to after:Board) -> [TutorWritingReceipt] {
+        guard before.drawing.strokes.count == after.drawing.strokes.count else { return records }
+        return records.map { receipt in
+            guard receipt.intact(in:before) else { return receipt }
+            let ids = Set(receipt.ids), keys = Set(receipt.keys)
+            let blocks = after.blocks.filter { ids.contains($0.id) }
+            let ink = zip(before.drawing.strokes,after.drawing.strokes).compactMap { old, new in
+                keys.contains(old.groupKey) ? new : nil
+            }
+            guard blocks.map(\.id) == receipt.ids, ink.count == keys.count else { return receipt }
+            return (try? TutorWritingReceipt(question:receipt.question,page:receipt.page,location:receipt.location,
+                                             blocks:blocks,strokes:ink,number:receipt.number)) ?? receipt
+        }
+    }
+
+    static func extensionOrigin(_ scene:Board,view:CGRect) -> CGPoint {
+        var area = CGRect(origin:CGPoint(x:view.midX-NotePages.size.width/2,y:view.maxY+28),size:NotePages.size)
+        let occupied = scene.blocks.map(\.canvasBounds) + scene.drawing.strokes.map(\.renderBounds)
+        for box in occupied.sorted(by:{ $0.minY < $1.minY }) where box.intersects(area) {
+            area.origin.y = box.maxY+28
+        }
+        return area.origin
     }
 
     static func remove(on board:CanvasController, session:LiveSession) throws {
@@ -160,6 +183,7 @@ struct LiveStep: Equatable {
             }
         }
         if !removed.isEmpty || next.pages != before.pages { board.installPages(next,replacing:before); board.save() }
+        guard board.status != .failed else { throw CocoaError(.fileWriteUnknown) }
         let preserved = removed.count != session.receipts.count
         session.clearPaper()
         session.caption = preserved ? String(localized:"已保留手动修改过的内容") : String(localized:"已撤回本次书写")

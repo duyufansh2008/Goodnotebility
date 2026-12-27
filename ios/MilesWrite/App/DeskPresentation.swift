@@ -153,7 +153,7 @@ extension WritingDesk {
                                    commitMarkup: { page, ink in
                         guard reading, ownsReader(ticket) else { throw ReaderMarkupCommitError.stale }
                         try board.commitReaderMarkup(from: page, ink: ink)
-                    })
+                    }).overlay(alignment:.bottomTrailing) { liveCoverButton }
                 } else {
                     Color(uiColor: .systemBackground).ignoresSafeArea()
                 }

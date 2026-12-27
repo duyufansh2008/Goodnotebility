@@ -7,6 +7,32 @@ import SwiftUI
     private var overlay: UIView?
     private var previews = [UIViewController]()
 
+    private var pauseStart: CFTimeInterval?
+    private var pauseDuration = 0.0
+    var time: CFTimeInterval { (pauseStart ?? CACurrentMediaTime()) - pauseDuration }
+
+    func setPaused(_ paused: Bool) {
+        let now = CACurrentMediaTime()
+        if paused, pauseStart == nil {
+            pauseStart = now
+            if let layer = overlay?.layer {
+                let local = layer.convertTime(now,from:nil)
+                layer.speed = 0
+                layer.timeOffset = local
+            }
+        } else if !paused, let start = pauseStart {
+            pauseDuration += now-start
+            pauseStart = nil
+            if let layer = overlay?.layer {
+                let offset = layer.timeOffset
+                layer.speed = 1
+                layer.timeOffset = 0
+                layer.beginTime = 0
+                layer.beginTime = layer.convertTime(now,from:nil)-offset
+            }
+        }
+    }
+
     func clear() {
         overlay?.layer.removeAllAnimations()
         overlay?.removeFromSuperview()
@@ -15,7 +41,11 @@ import SwiftUI
     }
 
     private func wait(_ seconds:Double) async throws {
-        try await Task.sleep(for:.milliseconds(max(1,Int(seconds*1000))))
+        let end = time + seconds
+        while pauseStart != nil || time < end {
+            try await Task.sleep(for:.seconds(pauseStart == nil ? max(0.001,end-time) : 0.05))
+        }
+        try Task.checkCancellation()
     }
 
     private func focus(_ target:CGRect, in board:CanvasController, work:CGRect, fast:Bool) async throws {
@@ -38,7 +68,7 @@ import SwiftUI
         let to = CGPoint(x:keepColumn ? from.x : target.midX+(board.view.bounds.midX-safe.midX)/scale,
                          y:target.midY+(board.view.bounds.midY-safe.midY)/scale)
         let travel = hypot(to.x-from.x,to.y-from.y)*scale
-        try await LivePan.move(board, to:to, scale:scale, instant:fast, distance:travel)
+        try await LivePan.move(board, to:to, scale:scale, instant:fast, distance:travel, clock:self)
         if !fast { try await wait(0.04) }
     }
 
@@ -46,7 +76,9 @@ import SwiftUI
               validity: @MainActor () throws -> Void) async throws {
         let reduced = UIAccessibility.isReduceMotionEnabled
         let fast = rate >= 3 || reduced
+        try await wait(0)
         try await focus(edit.bounds,in:board,work:work,fast:fast)
+        try await wait(0)
         try validity()
         clear()
         let view = UIView(frame:board.view.bounds)

@@ -6,7 +6,7 @@ extension WritingDesk {
         if let live, !account.workspaceLocked, !showingIntro {
             ZStack(alignment:.bottomTrailing) {
                 if live.active {
-                    LiveSurface(session:live, apply:{ liveApply(live,undo:$0) },
+                    LiveSurface(session:live, approve:{ approveLive(live) }, apply:{ liveApply(live,undo:$0) },
                                 erase:{ liveErase(live) }, pin:{ livePin($0,in:live) })
                         .transition(.opacity)
                 } else if (showLibrary || (!focusMode && !tutorUI.visible && !board.tutorWriting.presented &&
@@ -27,6 +27,10 @@ extension WritingDesk {
                 if live.plannedBook == nil {
                     live.interrupt()
                     live.previous = []
+                    live.history = []
+                    live.retry = nil
+                    live.proposals = []
+                    live.memoOpen = false
                     live.accessKey = nil
                     live.transcript = ""
                     live.caption = ""
@@ -65,6 +69,17 @@ extension WritingDesk {
         }).padding(20)
     }
 
+    private func approveLive(_ session:LiveSession) {
+        guard session.active, session.scope == tutorCanvasScope,
+              let words = session.retry, let pending = session.pendingKey else { return }
+        if showLibrary || (session.pendingView == board.visible && session.pendingRevision == board.contentRevision &&
+                           session.pendingPage == board.currentPage) {
+            session.accessKey = pending
+        } else { session.accessKey = nil }
+        session.pendingKey = nil
+        session.submit(words)
+    }
+
     private func liveApply(_ session:LiveSession,undo:Bool) {
         guard session.scope == tutorCanvasScope, !account.workspaceLocked else { return }
         session.interrupt()
@@ -90,16 +105,8 @@ extension WritingDesk {
     private func livePin(_ memo:LiveSession.Memo,in session:LiveSession) {
         guard session.scope == tutorCanvasScope, !showLibrary, !account.workspaceLocked else { return }
         session.interrupt()
-        do {
-            let indices = try LivePages.insert([.init(say:memo.text,text:memo.text,equation:memo.equation,
-                                                       table:memo.table)],count:1,board:board,session:session)
-            if let first = indices.first { board.showPage(first,explicit:true) }
-            guard board.status != .failed else { throw CocoaError(.fileWriteUnknown) }
-            session.memos.removeAll { $0.id == memo.id }
-            session.memoOpen = false
-            session.caption = String(localized:"已写入新页")
-            session.resumeSoon()
-        } catch { session.caption = error.localizedDescription }
+        session.memoOpen = false
+        session.submit(memo.text.isEmpty ? "Live" : memo.text,pin:memo.id)
     }
 
     private func performLive(_ turn:LiveSession.Turn,_ session:LiveSession) async {
@@ -113,6 +120,16 @@ extension WritingDesk {
         }
         do {
             try valid()
+            if let id = turn.pinID {
+                guard let memo = session.memos.first(where:{ $0.id == id }), !showLibrary else { throw TutorError() }
+                try await liveWritePages([.init(say:memo.text,text:memo.text,equation:memo.equation,table:memo.table)],
+                                         count:1,session:session,check:valid)
+                session.memos.removeAll { $0.id == memo.id }
+                session.caption = String(localized:"已写入新页")
+                session.turn = nil
+                session.resumeSoon()
+                return
+            }
             var command = LiveIntent.parse(turn.text)
             if showLibrary && command == .lesson {
                 let s = LiveIntent.compact(turn.text)
@@ -152,6 +169,7 @@ extension WritingDesk {
                 showLibrary = false
                 session.narrate(title + " · \(entries.count)")
             case .remove:
+                guard !showLibrary else { session.narrate(String(localized:"请先打开笔记")); break }
                 liveErase(session)
                 return
             case .page(let delta,let teach):
@@ -171,7 +189,7 @@ extension WritingDesk {
             guard session.turn?.id == turn.id else { return }
             session.plannedBook = nil
             session.interrupt()
-            session.retry = turn.text
+            session.retry = turn.pinID == nil ? turn.text : nil
             session.transcript = ""
             session.caption = error is CancellationError ? String(localized:"已暂停") : error.localizedDescription
         }
@@ -202,7 +220,7 @@ extension WritingDesk {
            let leaves = try? TutorWritingLeaf.pdf(file,all:board.blocks),
            let index = leaves.firstIndex(where:{ $0.area.contains(board.boardCenter) }), leaves.indices.contains(index+delta) {
             let next = leaves[index+delta]
-            try await LivePan.move(board,to:CGPoint(x:next.area.midX,y:next.area.midY),scale:board.canvas.zoomScale)
+            try await LivePan.move(board,to:CGPoint(x:next.area.midX,y:next.area.midY),scale:board.canvas.zoomScale,clock:live?.playback)
             return next.number-1
         }
         throw TutorError("已经到达页边界")
@@ -212,7 +230,7 @@ extension WritingDesk {
         let rect = pages.frame(index)
         let scale = min(board.canvas.zoomScale, max(board.canvas.minimumZoomScale,
             min(board.canvas.bounds.width/(rect.width+48),board.canvas.bounds.height/(rect.height+48))))
-        try await LivePan.move(board,to:CGPoint(x:rect.midX,y:rect.midY),scale:scale)
+        try await LivePan.move(board,to:CGPoint(x:rect.midX,y:rect.midY),scale:scale,clock:live?.playback)
         guard pages == board.pages, board.visible.intersects(rect) else { throw CancellationError() }
     }
 }

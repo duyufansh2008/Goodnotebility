@@ -29,6 +29,34 @@ extension AssistantTests {
         XCTAssertTrue(LiveIntent.matches("打开一下",list).isEmpty)
     }
 
+    func testLiveEraseDoesNotFollowNegationOrQuotation() {
+        for input in ["不要全部擦掉","先别全部擦掉","我没说要清除批注","全部擦掉？","“撤回本次”是什么意思", "怎么清除批注"] {
+            XCTAssertNotEqual(LiveIntent.parse(input),.remove,input)
+        }
+        XCTAssertEqual(LiveIntent.parse("请帮我全部擦掉吧。"),.remove)
+    }
+
+    @MainActor func testLiveInsertBeforeEarlierWritingLeavesManualEditsIntact() throws {
+        var scene = Board.notebook()
+        let sheets = [NotePages.Sheet(),NotePages.Sheet()]
+        let pages = NotePages(sheets:sheets)
+        scene.pages = pages
+        scene.blocks = (0..<2).map { i in
+            BoardBlock(kind:.text,frame:CGRect(x:40,y:NotePages.pitch+CGFloat(40+i*100),width:280,height:46),text:"Live")
+        }
+        let records = try scene.blocks.map {
+            try TutorWritingReceipt(question:$0.id,page:"2",location:$0.frame,blocks:[$0],strokes:[])
+        }
+        scene.blocks[0].text = "我修改过"
+        let moved = try XCTUnwrap(pages.reordered(scene,into:[sheets[0],.init(),sheets[1]]))
+        let updated = LivePages.shifted(records,from:scene,to:moved)
+        let (restored,removed) = TutorWritingReceipt.removing(updated,from:moved)
+        XCTAssertEqual(removed.count,1)
+        XCTAssertEqual(restored.blocks.map(\.text),["我修改过"])
+        let origin = LivePages.extensionOrigin(restored,view:pages.frame(1))
+        XCTAssertGreaterThan(origin.y,restored.blocks[0].frame.maxY)
+    }
+
     func testLiveEndOfUtteranceWaitsForSpeechAndSilence() {
         var gate = LiveGate()
         XCTAssertFalse(gate.sample(18,at:0))

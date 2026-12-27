@@ -15,7 +15,8 @@ enum LiveIntent: Equatable {
         func has(_ words: String...) -> Bool { words.contains { value.contains($0) } }
         if has("不用退出","不要翻","别翻","不要打开","不要删除","别擦","怎么打开","如何整理","不要整理","别整理") { return .lesson }
         if has("退出live","结束live","结束对话","退出语音","先到这里","停止对话","endlive") { return .finish }
-        if has("全部擦掉","擦掉刚才","撤回本次","清除批注","撤回全部","清空本次","undoall") { return .remove }
+        if value.wholeMatch(of: /(?:好|好的|可以|那|现在|请|帮我|给我|麻烦|请你|把|把你|你|把刚才的|把刚刚的|本次|刚才的|这些)*(?:全部擦掉|全部撤回|擦掉全部|擦掉刚才的批注|撤回本次(?:书写|批注)?|清除批注|撤回全部|清空本次(?:书写|批注)?|undoall)(?:吧|了|一下)?/) != nil,
+           !raw.contains("?"), !raw.contains("？"), !raw.contains("“"), !raw.contains("\"") { return .remove }
         if has("返回书架","回到书架","打开书架","回书架","openlibrary") { return .shelf }
         if has("错题","錯題","mistakes"), has("整理","收集","归纳","汇总","总结","collect") {
             return .mistakes(today:has("今天","今日","today"))
@@ -29,7 +30,7 @@ enum LiveIntent: Equatable {
             return .find(raw)
         }
         let teach = has("讲","解释","类似","分析","解析","比较","做法","explain","相似","一样的题")
-        if has("上一页","上页","前一页","往前翻","previouspage") { return .page(-1,teach:teach) }
+        if has("上一页","上页","前一页","前面一页","往前翻","previouspage") { return .page(-1,teach:teach) }
         if has("下一页","后面一页","往后翻","nextpage"), !has("新开","新建","插入","新加") { return .page(1,teach:teach) }
         return .lesson
     }

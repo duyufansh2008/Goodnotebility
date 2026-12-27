@@ -3,6 +3,8 @@ import Observation
 import AVFoundation
 
 struct LiveWindow<Content: View>: View {
+    @ObservedObject var account: CloudAccount
+    @ObservedObject var library: Library
     @State private var session = LiveSession()
     @ViewBuilder let content: () -> Content
     @Environment(\.scenePhase) private var phase
@@ -10,9 +12,12 @@ struct LiveWindow<Content: View>: View {
     var body: some View {
         content()
             .environment(session)
+            .onChange(of:account.workspaceLocked || !library.workspaceIsReadable) { _, locked in if locked { session.end() } }
+            .onChange(of:account.generation) { _,_ in session.end() }
+            .onChange(of:library.workspace) { _,_ in session.end() }
             .onChange(of:phase) { _, next in
                 if next == .background { session.end() }
-                else if next == .inactive && session.input.listening { session.interrupt() }
+                else if next == .inactive && (session.input.listening || session.turn != nil || session.speech.current != nil) { session.interrupt() }
             }
             .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in session.end() }
             .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)) { notice in
@@ -48,6 +53,7 @@ final class LiveSession {
     struct Turn: Identifiable {
         let id = UUID()
         let text: String
+        var pinID: UUID?
     }
     struct Memo: Identifiable {
         let id = UUID()
@@ -72,6 +78,7 @@ final class LiveSession {
     var applied: [LiveCategory] = []
     var memos: [Memo] = []
     var memoOpen = false
+    @ObservationIgnored var managedCalls = [Date]()
     var receipts: [TutorWritingReceipt] = []
     var sheets: [UUID] = []
     var candidates: [UUID] = []
@@ -80,7 +87,15 @@ final class LiveSession {
     var permission: String?
     var accessKey: String?
     var pendingKey: String?
-    var paused = false
+    var paused = false {
+        didSet { playback.setPaused(paused) }
+    }
+    var history: [String] = []
+    var showingHistory = false
+    var pendingView: CGRect?
+    var pendingRevision: Int?
+    var pendingPage: Int?
+    @ObservationIgnored private var quietTask: Task<Void,Never>?
     @ObservationIgnored var previous: [[String:String]] = []
     @ObservationIgnored var scope: TutorCanvasShortcutScope?
     @ObservationIgnored var plannedBook: UUID?
@@ -142,12 +157,21 @@ final class LiveSession {
             if self.gate.sample(level,at:time) { self.input.finish() }
         }, partial:{ [weak self] words in
             guard let self, self.audioID == id else { return }
+            guard words != self.transcript else { return }
             self.transcript = words
+            self.quietTask?.cancel()
+            guard !words.tutorTrim.isEmpty else { return }
+            self.quietTask = Task { [weak self] in
+                do { try await Task.sleep(for:.seconds(2)) } catch { return }
+                guard let self, self.audioID == id, self.input.listening else { return }
+                self.input.finish()
+            }
         }, completion:{ [weak self] words in
             guard let self, self.audioID == id else { return }
             self.submit(words)
         }, failed:{ [weak self] error in
             guard let self, self.audioID == id else { return }
+            self.transcript = ""
             self.caption = error
             self.phase = .paused
             self.level = 0
@@ -157,6 +181,8 @@ final class LiveSession {
     func interrupt() {
         guard active else { return }
         continuation?.cancel()
+        quietTask?.cancel()
+        transcript = ""
         audioID = UUID()
         input.cancel()
         speech.stop()
@@ -168,7 +194,7 @@ final class LiveSession {
         phase = .paused
     }
 
-    func submit(_ words: String) {
+    func submit(_ words: String, pin: UUID? = nil) {
         guard active, !words.tutorTrim.isEmpty else { return }
         interrupt()
         proposals = []
@@ -178,10 +204,12 @@ final class LiveSession {
         transcript = words
         caption = ""
         phase = .working
-        turn = Turn(text:words.tutorTrim)
+        turn = Turn(text:words.tutorTrim,pinID:pin)
     }
 
     func clearPaper() {
+        history = []
+        showingHistory = false
         memos = []
         memoOpen = false
         receipts = []
@@ -208,6 +236,7 @@ final class LiveSession {
 
     func narrate(_ value: String) {
         phase = .speaking
+        if !value.isEmpty && value != history.last { history.append(value) }
         caption = value
         transcript = ""
         if spoken, !value.isEmpty { speech.read(value,id:UUID()) }

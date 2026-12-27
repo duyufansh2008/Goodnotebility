@@ -5,6 +5,7 @@ import UIKit
     private weak var board: CanvasController?
     private var link: CADisplayLink?
     private var continuation: CheckedContinuation<Void,Error>?
+    private weak var clock: TutorWritingPlayback?
     private var start: CFTimeInterval?
     private let from, to: CGPoint
     private let z, scale: CGFloat
@@ -20,11 +21,12 @@ import UIKit
     }
 
     static func move(_ board: CanvasController, to: CGPoint, scale: CGFloat, instant: Bool = false,
-                     distance: CGFloat? = nil) async throws {
+                     distance: CGFloat? = nil, clock: TutorWritingPlayback? = nil) async throws {
         try Task.checkCancellation()
         let origin = board.boardCenter
         let travel = distance ?? hypot(to.x-origin.x,to.y-origin.y)*board.canvas.zoomScale
         let motion = LivePan(board,end:to,zoom:scale,distance:travel)
+        motion.clock = clock
         guard !instant, !UIAccessibility.isReduceMotionEnabled, travel > 1 else {
             try motion.apply(1)
             return
@@ -46,8 +48,9 @@ import UIKit
     }
 
     @objc private func frame(_ link: CADisplayLink) {
-        if start == nil { start = link.timestamp }
-        let t = min(1,max(0,(link.targetTimestamp - (start ?? link.timestamp))/duration))
+        let now = clock?.time ?? link.targetTimestamp
+        if start == nil { start = now }
+        let t = min(1,max(0,(now - (start ?? now))/duration))
         do {
             try apply(CGFloat(t*t*(3-2*t)))
             if t >= 1 { finish(.success(())) }

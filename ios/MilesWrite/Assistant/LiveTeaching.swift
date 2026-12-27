@@ -31,17 +31,28 @@ extension WritingDesk {
         let summary = ["总结","整理成笔记","概括","summarize"].contains(where:prompt.contains)
         let source = !shelf && summary && !prompt.contains("这页") && !prompt.contains("当前页")
             ? board.blocks.first(where:{ $0.kind == .pdf && $0.frame.intersects(board.visible) }) : nil
-        let leaves = try source.map { try TutorWritingLeaf.pdf($0,all:board.blocks) } ?? []
+        let leaves = try source.map { file -> [TutorWritingLeaf] in
+            if TutorWritingLeaf.split(file) == nil && !file.continuousPDF {
+                return (0..<Documents.pageCount(file)).map {
+                    TutorWritingLeaf(source:file,page:$0,number:$0+1,area:file.frame)
+                }
+            }
+            return try TutorWritingLeaf.pdf(file,all:board.blocks)
+        } ?? []
         let newPages = LiveIntent.requestedPages(words) ?? (summary && !leaves.isEmpty ? 3 : nil)
         let onMemo = prompt.contains("便签") || prompt.contains("便利贴") ||
             (newPages == nil && (prompt.contains("出一道") || prompt.contains("出题")))
-        let policy = route.disclosureReceiver + "|" + route.providerID + "|" + library.canvasID
+        let policy = route.disclosureReceiver + "|" + route.providerID + "|" + library.canvasID + "|" + String(describing:epoch)
         let title = route.personal?.base.host ?? TutorRoute.managedRecipient
         let grant = policy + (shelf ? "|text" : "|view") +
             (leaves.isEmpty ? "" : "|pdf|" + leaves.map(\.id).joined(separator:","))
         if session.accessKey != grant {
+            session.previous = []
+            session.pendingView = board.visible
+            session.pendingRevision = board.contentRevision
+            session.pendingPage = board.currentPage
             let content = shelf ? String(localized:"文字对话") :
-                (leaves.isEmpty ? String(localized:"当前画面 · 对话 · 书写") : String(localized:"全部 \(leaves.count) 页 · 对话 · 书写"))
+                (leaves.isEmpty ? String(localized:"本笔记随问发送画面 · 对话 · 书写") : String(localized:"全部 \(leaves.count) 页 · 对话 · 书写"))
             session.permission = "\(title)  ·  \(content)"
             session.pendingKey = grant
             session.retry = LiveIntent.parse(words) == .page(-1,teach:true) || LiveIntent.parse(words) == .page(1,teach:true)
@@ -94,6 +105,18 @@ extension WritingDesk {
                 body["textOnly"] = true
                 body["question"] = words
             }
+            if route.personal == nil {
+                while let first = session.managedCalls.first, session.managedCalls.count >= 5 {
+                    let remaining = 61+first.timeIntervalSinceNow
+                    if remaining <= 0 { session.managedCalls.removeFirst(); continue }
+                    session.caption = String(localized:"正在等待下一页请求",table:"Assistant")
+                    try await Task.sleep(for:.seconds(min(61,remaining)))
+                    try frozen()
+                }
+                session.managedCalls.append(.now)
+            }
+            try await session.waitForVoice()
+            try frozen()
             let response = try await Tutor.stream(account:account,route:route,body:body,
                 writingPage:page != nil,webDispatch:frozen) { progress in
                 guard session.turn?.id == turn.id, !session.paused else { return }
@@ -119,23 +142,8 @@ extension WritingDesk {
         if shelf { session.narrate(spoken); return }
         try await session.waitForVoice()
         try frozen()
-        if let newPages, board.pages != nil {
-            let indices = try LivePages.insert(steps,count:newPages,board:board,session:session)
-            let revision = board.contentRevision
-            if let pages = board.pages {
-                for (offset,index) in indices.enumerated() {
-                    try validate()
-                    guard revision == board.contentRevision else { throw CancellationError() }
-                    try await liveFocusPage(index,pages:pages)
-                    try validate()
-                    let lines = steps.enumerated().filter {
-                        ($0.element.page ?? (1 + $0.offset*newPages/steps.count)) == offset+1
-                    }.map { $0.element.say }
-                    session.narrate(lines.isEmpty ? String(localized:"第 \(index+1) 页") : lines.joined(separator:" "))
-                    try await session.waitForVoice()
-                    if !session.spoken { try await Task.sleep(for:.milliseconds(450)) }
-                }
-            }
+        if let newPages {
+            try await liveWritePages(steps,count:newPages,session:session,check:validate)
             return
         }
         guard let evidence else { throw TutorError() }
@@ -147,7 +155,7 @@ extension WritingDesk {
             try await session.waitForVoice()
             try validate()
             guard board.acceptsTutorWriting, board.contentRevision == expected else { throw CancellationError() }
-            if onMemo || newPages != nil { step.memo = true }
+            if onMemo { step.memo = true }
             if step.text.isEmpty && step.equation.isEmpty && step.mark.isEmpty && !step.say.isEmpty &&
                 (summary || prompt.contains("写下") || prompt.contains("讲一下")) { step.text = step.say }
             var layout = TutorWritingLayout(leaf:leaf,paper:evidence,scene:board.scene,style:TutorNotebookStyle())
@@ -168,12 +176,64 @@ extension WritingDesk {
                 session.receipts.append(item)
                 player.clear()
                 expected = board.contentRevision
-                board.save()
                 if board.status == .failed { throw CocoaError(.fileWriteUnknown) }
             } else if !session.spoken {
                 try await Task.sleep(for:.milliseconds(min(3500,max(640,step.say.count*54))))
             }
         }
+    }
+
+    func liveWritePages(_ steps:[LiveStep],count:Int,session:LiveSession,
+                        check:@escaping TutorWeb.DispatchCheck) async throws {
+        try check()
+        let start = board.pages.map { min($0.sheets.count,board.currentPage+1) } ?? 0
+        let groups = try LivePages.compose(steps,count:count,startingAt:start)
+        guard !groups.isEmpty else { throw TutorError() }
+        let player = TutorWritingPlayback()
+        session.playback = player
+        defer { player.clear() }
+        var revision = board.contentRevision
+        func ready() throws {
+            try check()
+            guard board.acceptsTutorWriting, board.contentRevision == revision else { throw CancellationError() }
+        }
+        for (offset,group) in groups.enumerated() {
+            try await session.waitForVoice()
+            try ready()
+            let index = start+offset
+            let area: CGRect
+            if board.pages != nil {
+                try LivePages.insert(at:index,board:board,session:session)
+                revision = board.contentRevision
+                guard let pages = board.pages else { throw CancellationError() }
+                area = pages.frame(index)
+                try await liveFocusPage(index,pages:pages)
+            } else {
+                let origin = LivePages.extensionOrigin(board.scene,view:board.visible)
+                area = CGRect(origin:origin,size:NotePages.size)
+                try await LivePan.move(board,to:CGPoint(x:area.midX,y:area.midY),
+                    scale:min(board.canvas.zoomScale,board.view.bounds.width/(area.width+64)),clock:player)
+            }
+            let leaf = TutorWritingLeaf(source:nil,page:index,number:index+1,area:area)
+            for var block in group {
+                try await session.waitForVoice()
+                try ready()
+                if board.pages == nil {
+                    block.frame = block.frame.offsetBy(dx:area.minX,dy:area.minY-CGFloat(index)*NotePages.pitch)
+                }
+                if block.kind == .text { session.narrate(block.text) }
+                let edit = TutorWritingEdit(target:block.frame,blocks:[block])
+                let work = board.view.bounds.inset(by:UIEdgeInsets(top:36,left:30,bottom:186,right:42))
+                try await player.play(edit,on:board,work:work,rate:1,validity:ready)
+                while session.paused { try await Task.sleep(for:.milliseconds(60)) }
+                try ready()
+                let record = try board.appendWriting(edit,question:UUID().uuidString,leaf:leaf)
+                session.receipts.append(record)
+                revision = board.contentRevision
+                player.clear()
+            }
+        }
+        if board.status == .failed { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// Public queries never carry a screenshot or a previous message.
