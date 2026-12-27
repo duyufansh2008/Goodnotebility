@@ -8,7 +8,7 @@ struct LiveCategory: Identifiable {
 
 enum LiveIntent: Equatable {
     case find(String), another, organize, mistakes(today: Bool), shelf
-    case page(Int, teach: Bool), remove, finish, lesson
+    case page(Int, teach: Bool), pinMemo, remove, finish, lesson
 
     static func parse(_ raw: String) -> Self {
         let value = compact(raw)
@@ -17,6 +17,8 @@ enum LiveIntent: Equatable {
         if has("退出live","结束live","结束对话","退出语音","先到这里","停止对话","endlive") { return .finish }
         if value.wholeMatch(of: /(?:好|好的|可以|那|现在|请|帮我|给我|麻烦|请你|把|把你|你|把刚才的|把刚刚的|本次|刚才的|这些)*(?:全部擦掉|全部撤回|擦掉全部|擦掉刚才的批注|撤回本次(?:书写|批注)?|清除批注|撤回全部|清空本次(?:书写|批注)?|undoall)(?:吧|了|一下)?/) != nil,
            !raw.contains("?"), !raw.contains("？"), !raw.contains("“"), !raw.contains("\"") { return .remove }
+        if has("便签","便利贴","刚才那道","这道练习","刚出的题","刚刚那道"), has("写到","放到","移到","写入","放在","放进"),
+           has("新页","新开","下一页","另外一页","新的一页"), !has("不要","别把","不用") { return .pinMemo }
         if has("返回书架","回到书架","打开书架","回书架","openlibrary") { return .shelf }
         if has("错题","錯題","mistakes"), has("整理","收集","归纳","汇总","总结","collect") {
             return .mistakes(today:has("今天","今日","today"))
@@ -41,8 +43,13 @@ enum LiveIntent: Equatable {
     }
 
     static func matches(_ query: String, _ books: [Notebook]) -> [UUID] {
+        let numerals: [Character:Character] = ["零":"0","〇":"0","一":"1","二":"2","三":"3","四":"4","五":"5","六":"6","七":"7","八":"8","九":"9"]
         var key = compact(query)
-        for filler in ["帮我","给我","我记得","上次","一下","有一份","有一本","有一道","有个","请","查找","找","打开","搜索","搜","切换到","那本","这个","那个","年的","的","吧","笔记本","笔记","卷子","试卷","卷","pdf","notebook","open","find"] {
+        if let year = key.firstMatch(of: /[一二][九零〇][零〇一二三四五六七八九]{2}/) {
+            let digits = String(year.output.map { numerals[$0] ?? $0 })
+            key.replaceSubrange(year.range,with:digits)
+        }
+        for filler in ["帮我","给我","我记得","上次","麻烦","一下啊","帮忙","之前","我想","那张","那份","一下","有一份","有一本","有一道","有个","请","查找","找","打开","搜索","搜","切换到","那本","啊","呀","这个","那个","年的","的","吧","笔记本","笔记","卷子","试卷","卷","pdf","notebook","open","find"] {
             key = key.replacingOccurrences(of:filler,with:"")
         }
         guard !key.isEmpty else { return [] }
@@ -88,18 +95,44 @@ enum LiveIntent: Equatable {
         }
     }
 
+    private static func pageNumber(_ value:Substring) -> Int? {
+        let digit = ["一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9]
+        if let n = Int(value) { return n > 0 ? n : nil }
+        if let i = value.firstIndex(of:"十") {
+            return (digit[String(value[..<i])] ?? 1)*10+(digit[String(value[value.index(after:i)...])] ?? 0)
+        }
+        return digit[String(value)]
+    }
+
+    /// A source page is not an instruction to create that many sheets.
+    static func sourcePages(_ raw:String) -> Set<Int> {
+        let q = compact(raw.replacingOccurrences(of:"-",with:"到").replacingOccurrences(of:"–",with:"到"))
+        var result = Set<Int>()
+        for match in q.matches(of: /第?([0-9一二两三四五六七八九十]{1,4})页?(?:到|至)第?([0-9一二两三四五六七八九十]{1,4})页/) {
+            if let a = pageNumber(match.1), let b = pageNumber(match.2) {
+                result.formUnion(min(a,b)...max(a,b))
+            }
+        }
+        for match in q.matches(of: /第([0-9一二两三四五六七八九十]{1,4})页/) {
+            if let n = pageNumber(match.1) { result.insert(n) }
+        }
+        if let match = q.firstMatch(of: /前([0-9一二两三四五六七八九十]{1,4})页/), let n = pageNumber(match.1) {
+            result.formUnion(1...n)
+        }
+        return result
+    }
+
     static func requestedPages(_ raw: String) -> Int? {
         let q = compact(raw)
         if q.contains("不要新开") || q.contains("不要新建") { return nil }
-        guard q.contains("页") || q.contains("newpage") else { return nil }
-        let summary = q.contains("总结") || q.contains("概括") || q.contains("笔记")
-        let insert = ["新开","新建","新增","加一页","插入","另起","开一页","newpage"].contains(where:q.contains)
-        guard insert || summary else { return nil }
-        if let m = q.firstMatch(of: /([0-9]{1,3}|[一二两三四五六七八九十])页/) {
-            let n = String(m.1)
-            if let v = Int(n), v > 0 { return v }
-            if let v = ["一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9,"十":10][n] { return v }
+        if let match = q.firstMatch(of: /(?:新开|新建|新增|加|插入|另起|开|整理成|总结成|写成|做成|分成|做|写|分)([0-9一二两三四五六七八九十]{1,4})页/) {
+            return pageNumber(match.1)
         }
-        return insert ? 1 : nil
+        if sourcePages(raw).isEmpty,
+           let match = q.firstMatch(of: /([0-9一二两三四五六七八九十]{1,4})页(?:的)?(?:笔记|讲义|总结)/) {
+            return pageNumber(match.1)
+        }
+        return ["新开","新建","新增","插入","另起","newpage"].contains(where:q.contains) &&
+               (q.contains("页") || q.contains("newpage")) ? 1 : nil
     }
 }

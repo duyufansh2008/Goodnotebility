@@ -766,6 +766,7 @@ struct AssistantPanel: View {
             } label: { DeskIcon("close",size:17).frame(width:44,height:44).contentShape(Rectangle()) }
                 .accessibilityLabel(Text("关闭画布助教", tableName: "Assistant")).accessibilityIdentifier("chat-close")
         }.padding(.horizontal,12).padding(.top,6).foregroundStyle(.primary)
+            .buttonStyle(LivePressStyle())
     }
 
     private func clearPreview() {
@@ -1160,7 +1161,8 @@ struct AssistantPanel: View {
                 Button("再次提问", systemImage: "arrow.uturn.backward") { message = turn.question }.disabled(request.isRunning)
                 ShareLink(item: body) { Label("分享回答", systemImage: "square.and.arrow.up") }
             } label: { AnswerMenuLabel(copied: copyReceipt?.turnID == turn.id) }
-        }.font(.subheadline).buttonStyle(.bordered)
+        }.font(.subheadline).foregroundStyle(.secondary).buttonStyle(LivePressStyle())
+            .frame(minHeight:44)
     }
 
     private func copyAnswer(_ turnID: UUID) {

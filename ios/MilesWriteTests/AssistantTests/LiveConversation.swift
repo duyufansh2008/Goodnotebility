@@ -7,6 +7,7 @@ extension AssistantTests {
         XCTAssertEqual(LiveIntent.parse("好，那你帮我看下上一页吧，我记得上一页有个类似的题目。"),.page(-1,teach:true))
         XCTAssertEqual(LiveIntent.parse("你给我讲一下这道题该怎么做吧。"),.lesson)
         XCTAssertEqual(LiveIntent.parse("给我再出一道题呗"),.lesson)
+        XCTAssertEqual(LiveIntent.parse("把刚才那道练习写到新页上"),.pinMemo)
         XCTAssertEqual(LiveIntent.parse("不是这个，是另外一个"),.another)
         XCTAssertEqual(LiveIntent.requestedPages("不不不，那你给我在下面新开一页再给我写道题"),1)
         XCTAssertEqual(LiveIntent.requestedPages("新开三页给这份课件总结一下笔记"),3)
@@ -27,6 +28,7 @@ extension AssistantTests {
         XCTAssertEqual(LiveIntent.matches("我记得上次有一道 BFS 2017年的卷子，帮我打开一下",list),[a.id,b.id])
         XCTAssertEqual(LiveIntent.categories(list).map(\.id),[a.id,c.id])
         XCTAssertTrue(LiveIntent.matches("打开一下",list).isEmpty)
+        XCTAssertEqual(LiveIntent.matches("帮我找一下啊，我记得上次有一道 BFS 二零一七年的卷子，帮我打开一下",list),[a.id,b.id])
     }
 
     func testLiveEraseDoesNotFollowNegationOrQuotation() {
@@ -57,6 +59,77 @@ extension AssistantTests {
         XCTAssertGreaterThan(origin.y,restored.blocks[0].frame.maxY)
     }
 
+    @MainActor func testLiveCategoriesAreAtomicAndUndoSkipsRenamedCategories() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let library = Library(root:root)
+        let first = UUID(), second = UUID()
+        try library.create(.notebook(),title:"电脑编程",id:first)
+        try library.create(.notebook(),title:"数学讲义",id:second)
+        let books = library.books.filter { $0.id == first || $0.id == second }
+        let changes = LiveIntent.categories(books)
+        XCTAssertEqual(try library.applyLiveCategories(changes),2)
+        try library.categorize(try XCTUnwrap(library.books.first { $0.id == first }),as:"我的课")
+        XCTAssertEqual(try library.applyLiveCategories(changes,undo:true),1)
+        let opened = Library(root:root)
+        XCTAssertEqual(opened.books.first { $0.id == first }?.category,"我的课")
+        XCTAssertNil(opened.books.first { $0.id == second }?.category)
+        XCTAssertThrowsError(try opened.applyLiveCategories(changes))
+        XCTAssertNil(opened.books.first { $0.id == second }?.category)
+    }
+
+    @MainActor func testLiveSwitchDiscardsTurnAndHistoryButKeepsCandidates() {
+        let first = TutorCanvasShortcutScope(generation:1,workspace:"a",book:UUID(),canvas:"1")
+        let second = TutorCanvasShortcutScope(generation:1,workspace:"a",book:UUID(),canvas:"2")
+        let session = LiveSession(), voice = RecordingSession()
+        session.begin(at:nil,voice:voice,scope:first,typing:true)
+        session.candidates = [first.book,second.book]
+        session.accessKey = "first"
+        session.previous = [["role":"user","content":"first"]]
+        session.plannedBook = second.book
+        session.attach(to:second,voice:voice)
+        XCTAssertNil(session.accessKey)
+        XCTAssertTrue(session.previous.isEmpty)
+        XCTAssertEqual(session.candidates,[first.book,second.book])
+        XCTAssertTrue(session.active)
+        session.submit("讲解这道题")
+        session.attach(to:first,voice:voice)
+        XCTAssertFalse(session.active)
+        XCTAssertNil(session.turn)
+        XCTAssertTrue(session.candidates.isEmpty)
+    }
+
+    @MainActor func testLiveOnlyIncludesRecordedMistakesInScopeAndDay() {
+        let now = Date()
+        let id = UUID()
+        var item = TutorMistake(id:UUID(),book:id,bounds:nil,prompt:"Today",reason:"one",solution:"two")
+        item.created = now
+        var previous = item
+        previous.created = now.addingTimeInterval(-172800)
+        var locked = item
+        locked.locked = true
+        let source = [item,previous,locked]
+        XCTAssertEqual(LiveMistakes.collect(source,today:true,book:nil,now:now).count,1)
+        XCTAssertEqual(LiveMistakes.collect(source,today:false,book:id,now:now).count,2)
+        XCTAssertTrue(LiveMistakes.collect(source,today:false,book:UUID(),now:now).isEmpty)
+    }
+
+    @MainActor func testLiveLessonKeepsSourceAndOutputPagesSeparate() throws {
+        let ask = "总结第4页"
+        XCTAssertNil(LiveIntent.requestedPages(ask))
+        XCTAssertEqual(LiveIntent.sourcePages(ask),[4])
+        let multi = "把第4到6页的内容总结成两页笔记"
+        XCTAssertEqual(LiveIntent.requestedPages(multi),2)
+        XCTAssertEqual(LiveIntent.sourcePages(multi),[4,5,6])
+        XCTAssertEqual(LiveIntent.sourcePages("总结第十一页"),[11])
+        let steps = [LiveStep(say:"",mark:"circle",target:[50,90,20,10],page:1),LiveStep(say:"讲义",page:2)]
+        let groups = try LivePages.compose(steps,count:2,startingAt:3)
+        XCTAssertEqual(groups.count,1)
+        let block = try XCTUnwrap(groups.first?.first)
+        XCTAssertTrue(NotePages().frame(3).contains(block.frame))
+        XCTAssertThrowsError(try LivePages.compose(Array(steps.prefix(1)),count:1,startingAt:0))
+    }
+
     func testLiveEndOfUtteranceWaitsForSpeechAndSilence() {
         var gate = LiveGate()
         XCTAssertFalse(gate.sample(18,at:0))
@@ -71,6 +144,10 @@ extension AssistantTests {
         let steps = try LiveStep.decode(#"[{"say":"看这个函数","equation":"y=x^2","text":"向上开口","mark":"circle","target":[70,70,40,20]},{"say":"找顶点","text":"顶点在原点"},{"say":"试一试","text":"练习"}]"#)
         let pages = try LivePages.compose(steps,count:3,startingAt:1)
         XCTAssertEqual(pages.count,3)
+        let handout = try LivePages.compose([LiveStep(say:"定义。推导。例题。")],count:3,startingAt:0)
+        XCTAssertEqual(handout.map { $0.first?.text },["定义。","推导。","例题。"])
+        let marks = try LiveStep.decode(#"[{"target":[10,20,20,10],"mark":"circle"}]"#)
+        XCTAssertEqual(marks.first?.mark,"circle")
         XCTAssertNotNil(pages.first?.last?.diagram)
         for (i,items) in pages.enumerated() {
             XCTAssertTrue(items.allSatisfy { NotePages().frame(i+1).contains($0.frame) && $0.valid })

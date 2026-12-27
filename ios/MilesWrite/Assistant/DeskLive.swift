@@ -9,7 +9,7 @@ extension WritingDesk {
                     LiveSurface(session:live, approve:{ approveLive(live) }, apply:{ liveApply(live,undo:$0) },
                                 erase:{ liveErase(live) }, pin:{ livePin($0,in:live) })
                         .transition(.opacity)
-                } else if (showLibrary || (!focusMode && !tutorUI.visible && !board.tutorWriting.presented &&
+                } else if (showLibrary || (!focusMode && (!tutorUI.visible || tutorUI.collapsed) && !board.tutorWriting.presented &&
                                            !board.palette && !board.typingOnCanvas && !board.voice.expanded)) &&
                             !showSettings && !showQuestions && !reading {
                     LiveLaunch(start:{ point, typing in startLive(at:point,typing:typing) })
@@ -28,6 +28,7 @@ extension WritingDesk {
                     live.interrupt()
                     live.previous = []
                     live.history = []
+                    live.showingHistory = false
                     live.retry = nil
                     live.proposals = []
                     live.memoOpen = false
@@ -85,10 +86,11 @@ extension WritingDesk {
         session.interrupt()
         do {
             let edits = undo ? session.applied : session.proposals
-            try library.applyLiveCategories(edits,undo:undo)
+            let changed = try library.applyLiveCategories(edits,undo:undo)
             session.applied = undo ? [] : edits
             session.proposals = []
-            session.narrate(undo ? String(localized:"已撤回分类",table:"Assistant") : String(localized:"已整理笔记",table:"Assistant") + " · \(edits.count)")
+            let result = undo ? String(localized:"已撤回分类",table:"Assistant") : String(localized:"已整理笔记",table:"Assistant")
+            session.narrate(result + " · \(changed)")
             session.resumeSoon()
         } catch { session.caption = error.localizedDescription; session.proposals = [] }
     }
@@ -136,6 +138,7 @@ extension WritingDesk {
                 if s.contains("整理") && !s.contains("总结") { command = .organize }
                 else if s.contains("打开") || s.contains("找一下") { command = .find(turn.text) }
             }
+            if command != .remove { session.memoOpen = false }
             switch command {
             case .finish: session.end(); return
             case .shelf:
@@ -168,6 +171,10 @@ extension WritingDesk {
                 try library.create(notebook,title:title,id:id)
                 showLibrary = false
                 session.narrate(title + " · \(entries.count)")
+            case .pinMemo:
+                guard !showLibrary, let memo = session.memos.last else { throw TutorError("没有可写入的便签",table:"Assistant") }
+                livePin(memo,in:session)
+                return
             case .remove:
                 guard !showLibrary else { session.narrate(String(localized:"请先打开笔记",table:"Assistant")); break }
                 liveErase(session)
@@ -208,15 +215,58 @@ extension WritingDesk {
         session.narrate(item.name)
     }
 
+    var liveDocument: BoardBlock? {
+        let view = board.visible
+        func overlap(_ file:BoardBlock) -> CGFloat {
+            let rect = file.frame.intersection(view)
+            return rect.width*rect.height
+        }
+        return board.blocks.filter { $0.kind == .pdf && $0.frame.intersects(view) }
+            .max { overlap($0) < overlap($1) }
+    }
+
     private func livePage(_ delta:Int) async throws -> Int {
         guard board.acceptsTutorWriting else { throw TutorError() }
+        if var file = liveDocument, !file.continuousPDF, Documents.pageCount(file) > 1 {
+            let leaves = try TutorWritingLeaf.pdf(file,all:board.blocks)
+            let index = leaves.first(where:{ $0.area.contains(board.boardCenter) })?.page ?? file.page
+            let next = index+delta
+            guard (0..<Documents.pageCount(file)).contains(next) else {
+                throw TutorError("已经到达页边界",table:"Assistant")
+            }
+            let from = board.boardCenter
+            if !leaves.contains(where:{ $0.page == next }) {
+                file.page = next
+                let tool = board.instrument
+                let selection = board.selected
+                if !reduceMotion {
+                    let transition = CATransition()
+                    transition.type = .push
+                    transition.subtype = delta < 0 ? .fromLeft : .fromRight
+                    transition.duration = 0.29
+                    board.view.layer.add(transition,forKey:"live-sheet")
+                }
+                board.apply(file,centerNew:false)
+                board.instrument = tool
+                board.selected = selection
+                guard let updated = board.blocks.first(where:{ $0.id == file.id }), updated.page == next else {
+                    throw TutorError()
+                }
+                board.go(to:from,animated:false)
+                file = updated
+            }
+            guard let target = try TutorWritingLeaf.pdf(file,all:board.blocks).first(where:{ $0.page == next }) else { throw TutorError() }
+            try await LivePan.move(board,to:CGPoint(x:target.area.midX,y:target.area.midY),
+                                   scale:board.canvas.zoomScale,clock:live?.playback)
+            return next
+        }
         if let pages = board.pages {
             let target = board.currentPage+delta
             guard pages.sheets.indices.contains(target) else { throw TutorError("已经到达页边界",table:"Assistant") }
             try await liveFocusPage(target,pages:pages)
             return target
         }
-        if let file = board.blocks.first(where:{ $0.kind == .pdf && $0.frame.intersects(board.visible) }),
+        if let file = liveDocument,
            let leaves = try? TutorWritingLeaf.pdf(file,all:board.blocks),
            let index = leaves.firstIndex(where:{ $0.area.contains(board.boardCenter) }), leaves.indices.contains(index+delta) {
             let next = leaves[index+delta]

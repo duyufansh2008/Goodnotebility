@@ -45,12 +45,15 @@ struct LiveStep: Equatable {
             let text = (row["text"] as? String ?? row["answer"] as? String ?? "").tutorTrim
             let say = (row["say"] as? String ?? row["reason"] as? String ?? text).tutorTrim
             let equation = (row["equation"] as? String ?? "").tutorTrim
-            guard !say.isEmpty || !text.isEmpty || !equation.isEmpty else { return nil }
+            let table = row["table"] as? [[String]]
+            let mark = (row["mark"] as? String ?? "").lowercased()
+            guard !say.isEmpty || !text.isEmpty || !equation.isEmpty || table?.isEmpty == false ||
+                  (["circle","highlight","check","underline"].contains(mark) && row["target"] != nil) else { return nil }
             let numbers = row["target"] as? [NSNumber]
             let rect = numbers?.allSatisfy { CFGetTypeID($0) != CFBooleanGetTypeID() } == true ? numbers?.map(\.doubleValue) : nil
-            return Self(say:say.isEmpty ? text : say,text:text,mark:row["mark"] as? String ?? "",
+            return Self(say:say.isEmpty ? text : say,text:text,mark:mark,
                         target:rect,equation:equation,memo:row["memo"] as? Bool == true,
-                        page:row["page"] as? Int,table:row["table"] as? [[String]])
+                        page:row["page"] as? Int,table:table)
         }
         guard !steps.isEmpty else { throw TutorError() }
         return steps
@@ -68,6 +71,31 @@ struct LiveStep: Equatable {
 }
 
 @MainActor enum LivePages {
+    /// When a provider sends a whole handout in one paragraph, distribute
+    /// complete sentences before falling back to natural overflow.
+    static func sections(_ steps:[LiveStep],count:Int) -> [LiveStep] {
+        guard steps.count < count else { return steps }
+        return steps.flatMap { step -> [LiveStep] in
+            let text = step.text.isEmpty ? step.say : step.text
+            var lines = [String]()
+            var line = ""
+            for character in text {
+                line.append(character)
+                if "。！？!?\n".contains(character) || line.hasSuffix(". ") {
+                    if !line.tutorTrim.isEmpty { lines.append(line.tutorTrim) }
+                    line = ""
+                }
+            }
+            if !line.tutorTrim.isEmpty { lines.append(line.tutorTrim) }
+            guard lines.count > 1 else { return [step] }
+            var sections = lines.dropLast().map { LiveStep(say:$0,text:$0) }
+            var last = step
+            last.text = lines.last ?? text
+            sections.append(last)
+            return sections
+        }
+    }
+
     /// Keep an editable text object per section. Split long text by
     /// measured line fragments, so no paragraph is lost at a page edge.
     static func compose(_ steps: [LiveStep], count: Int, startingAt start: Int) throws -> [[BoardBlock]] {
@@ -88,9 +116,12 @@ struct LiveStep: Equatable {
             pages[pages.count-1].append(block)
             y += height+18
         }
+        let steps = Self.sections(steps,count:count)
         let numbered = Set(steps.compactMap(\.page)) == Set(1...count)
         let sections = numbered ? steps.sorted { ($0.page ?? 1) < ($1.page ?? 1) } : steps
         for (index, step) in sections.enumerated() {
+            let figure = step.figure()
+            guard !step.text.tutorTrim.isEmpty || !step.say.tutorTrim.isEmpty || figure != nil else { continue }
             let requested = numbered ? (step.page ?? 1) : (1+index*count/sections.count)
             if pages.isEmpty || (requested > pages.count && pages.count < count) { try begin() }
             let content = step.text.isEmpty ? step.say : step.text
@@ -116,9 +147,12 @@ struct LiveStep: Equatable {
                     try place(BoardBlock(kind:.text,title:"Live",text:text,color:"#182539",size:font),height:height)
                 }
             }
-            if let graph = step.figure() { try place(graph,height:graph.kind == .sheet ? min(800,max(100,CGFloat(graph.rows.count)*40)):390) }
+            if let graph = figure { try place(graph,height:graph.kind == .sheet ? min(800,max(100,CGFloat(graph.rows.count)*40)):390) }
         }
-        return pages.filter { !$0.isEmpty }
+        // Never compact after placement. Coordinates already include each
+        // page's absolute offset in the document.
+        guard !pages.isEmpty, pages.allSatisfy({ !$0.isEmpty }) else { throw TutorError() }
+        return pages
     }
 
     /// Insert one sheet when playback reaches it. Earlier receipts can move

@@ -18,6 +18,7 @@ final class TutorDictation: ObservableObject {
     #endif
     func begin(_ voice: RecordingSession,
                liveMeter: (@MainActor @Sendable (Double, UInt8) -> Void)? = nil,
+               preparation: (@MainActor @Sendable (String) -> Void)? = nil,
                partial: (@MainActor @Sendable (String) -> Void)? = nil,
                completion: @escaping (String) -> Void, failed: @escaping (String) -> Void) {
         guard !active else { return }
@@ -87,7 +88,14 @@ final class TutorDictation: ObservableObject {
                 audio = capture
                 try capture.start()
                 listening = true
-                let rows = try await SpeechNotes.recognize(.microphone(samples),engine:engine,locale:locale) { [weak self] text in
+                let rows = try await SpeechNotes.recognize(.microphone(samples),engine:engine,locale:locale,
+                    preparing:{ [weak self] message in
+                        Task { @MainActor in
+                            guard let self, self.token == id else { return }
+                            self.caption = message
+                            preparation?(message)
+                        }
+                    }) { [weak self] text in
                     Task { @MainActor in if self?.token == id { self?.caption = text; partial?(text) } }
                 }
                 try Task.checkCancellation()
