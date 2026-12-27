@@ -8,10 +8,17 @@ extension HomeTests {
         let app = XCUIApplication()
         let device = XCUIDevice.shared
         let original = device.orientation
-        defer {
-            app.terminate()
-            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        // An XCTest failure can abort the method before Swift unwinds it.
+        // Restore the display even if a query fails during the first launch.
+        addTeardownBlock {
+            await MainActor.run {
+                XCUIApplication().terminate()
+                XCUIDevice.shared.orientation = original.isValidInterfaceOrientation ? original : .portrait
+            }
         }
+        // Start both shelf layouts in landscape. During an in-app rotation
+        // the old portrait hit point can still be reported as hittable.
+        device.orientation = .landscapeLeft
         let question = "Circuit \(Int.random(in: 100000...999999)): A lamp and a resistor are connected in series. " +
             "How does the current through the lamp change when a second identical resistor is added in series?"
         let addButton = app.buttons["questions-add"].firstMatch
@@ -29,7 +36,8 @@ extension HomeTests {
                                    "-nativePrivacyNoticeSeen", "YES", "-questionGrid", "YES",
                                    "-UIPreferredContentSizeCategoryName", category.rawValue]
             app.launch()
-            device.orientation = .landscapeLeft
+            XCTAssertTrue(window.appears(within: 8))
+            XCTAssertGreaterThan(window.frame.width, window.frame.height)
             tap(app.buttons["library-questions"].firstMatch)
             XCTAssertTrue(addButton.becomesEnabled(within: 10))
             XCTAssertTrue(app.buttons["手写画板"].firstMatch.becomesHittable(within: 6))
