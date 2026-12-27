@@ -76,6 +76,37 @@ extension SettingsNavigationTests {
     }
 
     @MainActor
+    func testPrivacyAcknowledgementKeepsTutorialEntryForVisit() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let base = ["-AppleLanguages", "(zh-Hans)"]
+        app.launchArguments = base + ["--reset-tutorial-offer"]
+        app.launch()
+        let create = app.buttons["library-create"].firstMatch
+        XCTAssertTrue(create.becomesHittable(within: 12))
+        let acknowledge = app.buttons["知道了"].firstMatch
+        XCTAssertTrue(acknowledge.becomesHittable(within: 8))
+        acknowledge.tap()
+        let privacy = app.descendants(matching: .any)["tutorial-privacy"].firstMatch
+        XCTAssertTrue(privacy.waitForNonExistence(timeout: 5))
+        let tutorial = app.buttons["tutorial-shelf-open"].firstMatch
+        XCTAssertTrue(tutorial.becomesHittable(within: 8), "Acknowledging privacy must keep the tutorial entry available.")
+        XCTAssertTrue(app.descendants(matching: .any)["tutorial-offer"].firstMatch.appears(within: 5))
+        tutorial.tap()
+        let close = app.buttons["tutorial-close"].firstMatch
+        XCTAssertTrue(close.becomesHittable(within: 8))
+        close.tap()
+        XCTAssertTrue(create.becomesHittable(within: 8))
+        app.terminate()
+        app.launchArguments = base
+        app.launch()
+        XCTAssertTrue(create.becomesHittable(within: 8))
+        XCTAssertFalse(tutorial.exists, "The entry stays for this visit, not as a permanent shelf prompt.")
+        XCTAssertFalse(privacy.exists)
+        app.terminate()
+    }
+
+    @MainActor
     func testFirstVisitCanSkipOrFinishWithoutAnotherPrompt() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
