@@ -172,8 +172,6 @@ extension WritingTests {
         let page = app.buttons["note-page-count"].firstMatch
         let pen = app.buttons["tool-pencil"].firstMatch
         let tutor = app.buttons["tool-search"].firstMatch
-        // When the desk is accessibility-hidden, a toolbar container can
-        // inherit a child's identifier. Resolve the specific control afresh.
         func mathButtons() -> XCUIElementQuery {
             app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "graph-tool", "数学"))
         }
@@ -245,14 +243,17 @@ extension WritingTests {
         XCTAssertGreaterThanOrEqual(graphFrame.height, 44)
         XCTAssertLessThan(graphFrame.height, windowFrame.height / 4)
         XCTAssertLessThan(graphFrame.width, windowFrame.width / 4)
-        // The first accessibility snapshot after changing the glass toolbar's
-        // enabled state can carry its container's frame. Require the actual
-        // button to settle back at precisely the recorded coordinates.
+        // After the desk is hidden/restored, XCUI can expose the glass
+        // capsule as the button frame. Its chart image is the framed label
+        // with the rectangular contentShape in DeskToolbar. In that case
+        // require exactly that child at the original target, pixel for pixel.
         func checkGraphFrame(_ button: XCUIElement) {
-            if button.frame != graphFrame {
-                XCTAssertTrue(button.wait(for: \.frame, toEqual: graphFrame, timeout: 4), button.debugDescription)
-            }
-            XCTAssertEqual(button.frame, graphFrame)
+            let frame = button.frame
+            if frame == graphFrame { return }
+            let labels = button.images.matching(identifier: "chart.xyaxis.line").allElementsBoundByIndex
+            XCTAssertEqual(labels.count, 1, button.debugDescription)
+            XCTAssertTrue(frame.contains(graphFrame))
+            XCTAssertEqual(labels.first?.frame, graphFrame)
         }
         let graphPoint = CGPoint(x: graphFrame.midX, y: graphFrame.midY)
         exportFromFiles()
