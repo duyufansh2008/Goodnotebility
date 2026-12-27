@@ -127,7 +127,7 @@ final class TutorWritingSession {
         else { throw TutorError("资料已改变，请重新提问") }
     }
 
-    func pause(caller:String = #fileID, line:Int = #line) {
+    func pause() {
         guard running || state == .waitingForCanvas else { return }
         generation = UUID()
         task?.cancel()
@@ -135,9 +135,6 @@ final class TutorWritingSession {
         playback.clear()
         state = .paused
         caption = String(localized:"已暂停书写",table:"Assistant")
-        #if DEBUG && targetEnvironment(simulator)
-        if PaperUIRelay.book != nil { caption += " \(caller) \(line)" }
-        #endif
     }
 
     func run() {

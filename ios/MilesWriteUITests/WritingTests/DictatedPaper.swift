@@ -2,7 +2,7 @@ import XCTest
 
 extension WritingTests {
     @MainActor
-    func testDirectSendOnPageFourAllowsPausesCompletesAndRetracts() {
+    func testWritingDirectSendOnPageFourAllowsPausesCompletesAndRetracts() {
         continueAfterFailure = false
         let app = XCUIApplication()
         let id = UUID().uuidString
@@ -58,7 +58,7 @@ extension WritingTests {
         tap("tutor-write-progress")
         XCTAssertTrue(button("4 · 11").appears(within:8),app.debugDescription)
         tap("快速")
-        tap("继续书写")
+        tap("tutor-write-resume")
         let complete = app.buttons.matching(NSPredicate(format:"identifier == %@ AND label CONTAINS %@",
                                                         "tutor-write-progress","书写结束")).firstMatch
         XCTAssertTrue(complete.appears(within:150),app.debugDescription)
@@ -68,7 +68,7 @@ extension WritingTests {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"identifier == %@ AND label CONTAINS %@",
                     "tutor-write-progress","33")).firstMatch.appears(within:8),app.debugDescription)
         tap("tutor-write-progress")
-        tap("撤回本次书写")
+        tap("tutor-write-retract-all")
         XCTAssertTrue(undo.wait(for:\.isEnabled,toEqual:false,timeout:8),app.debugDescription)
         XCTAssertTrue(progress.label.contains("0"),progress.label)
         capture("PaperReview-restored")

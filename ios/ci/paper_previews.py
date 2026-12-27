@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import sys
 
-METHOD = "WritingTests/testDirectSendOnPageFourAllowsPausesCompletesAndRetracts"
+METHOD = "WritingTests/testWritingDirectSendOnPageFourAllowsPausesCompletesAndRetracts"
 IMAGE = re.compile(r"PaperReview-(consent|first|complete|restored)(?:[_. -].*)?")
 
 
