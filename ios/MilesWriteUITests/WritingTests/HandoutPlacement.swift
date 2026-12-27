@@ -17,9 +17,11 @@ extension WritingTests {
         app.launchEnvironment["MW_UI_PLACEMENT_B"] = book
         let device = XCUIDevice.shared
         let original = device.orientation
-        defer {
-            app.terminate()
-            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        addTeardownBlock {
+            await MainActor.run {
+                XCUIApplication().terminate()
+                XCUIDevice.shared.orientation = original.isValidInterfaceOrientation ? original : .portrait
+            }
         }
         app.launch()
         let window = app.windows.firstMatch
