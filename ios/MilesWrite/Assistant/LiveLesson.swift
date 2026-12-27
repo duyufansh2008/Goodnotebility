@@ -186,6 +186,6 @@ struct LiveStep: Equatable {
         guard board.status != .failed else { throw CocoaError(.fileWriteUnknown) }
         let preserved = removed.count != session.receipts.count
         session.clearPaper()
-        session.caption = preserved ? String(localized:"已保留手动修改过的内容") : String(localized:"已撤回本次书写")
+        session.caption = preserved ? String(localized:"已保留手动修改过的内容",table:"Assistant") : String(localized:"已撤回本次书写",table:"Assistant")
     }
 }

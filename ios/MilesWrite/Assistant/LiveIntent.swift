@@ -84,7 +84,7 @@ enum LiveIntent: Equatable {
             guard !book.archived, book.category?.isEmpty != false else { return nil }
             let name = compact(book.name)
             guard let match = topics.first(where:{ $0.1.contains(where:{ name.contains($0) }) }) else { return nil }
-            return LiveCategory(book:book,label:match.0)
+            return LiveCategory(book:book,label:NSLocalizedString(match.0,tableName:"Assistant",comment:"Notebook category"))
         }
     }
 
