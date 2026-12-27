@@ -124,7 +124,9 @@ struct TutorWritingLayout {
         for line in lines {
             serial += 1
             guard serial <= 400 else { throw TutorError() }
-            let stroke = try nib.stroke(line,date:epoch.addingTimeInterval(Double(serial)/100000))
+            // Match StrokeAssist: the native marker supplies translucency.
+            // The preview layer's alpha must not also attenuate its samples.
+            let stroke = try nib.stroke(line,date:epoch.addingTimeInterval(Double(serial)/100000),markerOpacity:1)
             guard page.contains(stroke.renderBounds) else { throw TutorError() }
             result.append(stroke)
         }

@@ -5,7 +5,7 @@ import re
 import sys
 
 METHOD = "WritingTests/testWritingDirectSendOnPageFourAllowsPausesCompletesAndRetracts"
-IMAGE = re.compile(r"PaperReview-(consent|first|complete|restored|motion[0-9]+)(?:[_. -].*)?")
+IMAGE = re.compile(r"PaperReview-(consent|first|finish|complete|restored|motion[0-9]+)(?:[_. -].*)?")
 
 
 def select(results):
@@ -28,7 +28,7 @@ def select(results):
             if not data.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError("Expected PNG screenshot")
             images[key] = data
-    if set(images) != {"consent", "first", "complete", "restored"} | {f"motion{i}" for i in range(22)}:
+    if set(images) != {"consent", "first", "finish", "complete", "restored"} | {f"motion{i}" for i in range(22)}:
         raise ValueError("Expected all synthetic exam screenshots")
     target = results / "paper"
     target.mkdir()

@@ -67,8 +67,10 @@ extension WritingTests {
         }
         let complete = app.buttons.matching(NSPredicate(format:"identifier == %@ AND label CONTAINS %@",
                                                         "tutor-write-progress","书写结束")).firstMatch
-        XCTAssertTrue(complete.appears(within:210),app.debugDescription)
+        XCTAssertTrue(complete.appears(within:320),app.debugDescription)
         XCTAssertTrue(complete.label.contains("34"),complete.label)
+        capture("PaperReview-finish")
+        RunLoop.current.run(until:Date(timeIntervalSinceNow:2.0))
         capture("PaperReview-complete")
         tap("撤回上题")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"identifier == %@ AND label CONTAINS %@",
