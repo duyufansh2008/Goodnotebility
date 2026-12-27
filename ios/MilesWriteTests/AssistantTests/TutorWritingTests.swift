@@ -328,7 +328,7 @@ extension AssistantTests {
             anchors:[:],numbers:["14":CGRect(x:80,y:170,width:25,height:18),
                                 "15":CGRect(x:80,y:380,width:25,height:18)])
         let leaf = TutorWritingLeaf(source:nil,page:0,number:4,area:area)
-        let student = BoardBlock(kind:.text,text:"原有笔记",frame:CGRect(x:602,y:305,width:143,height:65))
+        let student = BoardBlock(kind:.text,frame:CGRect(x:602,y:305,width:143,height:65),text:"原有笔记")
         let row = TutorWritingAnswer(id:"14",target:[102,156,35,20],quote:"14",answer:"A",reason:"不影响毛利",
                                      space:[100,360,340,70],answerSpace:[150,190,70,60])
         var layout = TutorWritingLayout(leaf:leaf,paper:page,scene:Board(blocks:[student]),style:TutorNotebookStyle())
