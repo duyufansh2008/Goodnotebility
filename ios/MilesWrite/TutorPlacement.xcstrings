@@ -1,0 +1,182 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "选中要写的短文字，再点「使用选中文字」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a short passage, then tap Use Selected Text."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選中要寫的短文字，再點「使用所選文字」。"
+          }
+        }
+      }
+    },
+    "使用选中文字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Selected Text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用所選文字"
+          }
+        }
+      }
+    },
+    "在原页空白处拖一个框。此时还未写入。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag a box in a blank area of the original page. Nothing has been written yet."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在原頁空白處拖一個框。此時尚未寫入。"
+          }
+        }
+      }
+    },
+    "目前只能写入 1 至 12 个英文字母、数字或其间的空格。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose 1 to 12 English letters, digits, or spaces between them."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前只能寫入 1 至 12 個英文字母、數字或其間的空格。"
+          }
+        }
+      }
+    },
+    "这里放不下，或已有笔迹。请在同页另选空白处。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This area is too small or already contains ink. Choose another blank area on this page."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這裡放不下，或已有筆跡。請在同頁另選空白處。"
+          }
+        }
+      }
+    },
+    "这次操作无法继续。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This action can’t continue."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法繼續這次操作。"
+          }
+        }
+      }
+    },
+    "选区需要看见原页。你仍可回到助教查看答案。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecting an area requires seeing the page. You can still return to Tutor for the answer."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選區需要看見原頁。你仍可回到助教查看答案。"
+          }
+        }
+      }
+    },
+    "预览，尚未写入。确认后只批注这一页。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview only. Confirm to annotate just this page."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預覽，尚未寫入。確認後只批註這一頁。"
+          }
+        }
+      }
+    },
+    "写入这一页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write on This Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "寫入這一頁"
+          }
+        }
+      }
+    },
+    "所选文字已保存为本页批注。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected text was saved as a page annotation."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選文字已儲存為本頁批註。"
+          }
+        }
+      }
+    },
+    "未能确认是否已保存。请先查看原页，不要重复写入。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t confirm it was saved. Check the page first to avoid adding it twice."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能確認是否已儲存。請先查看原頁，不要重複寫入。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
