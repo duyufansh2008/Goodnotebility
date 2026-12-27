@@ -115,6 +115,23 @@ jobs:
           name: iPad-recheck-failure-${{ matrix.part }}-${{ github.run_attempt }}
           path: ${{ steps.tests.outputs.dir }}/
           retention-days: 7
+      - name: 提取合成试卷的书写过程截图
+        if: success() && env.RECHECK_SUITE == 'writing' && github.ref == 'refs/heads/validation/ios-live-orb' && github.event_name == 'workflow_dispatch'
+        id: paper
+        env:
+          RESULTS: ${{ steps.tests.outputs.dir }}
+        run: |
+          xcrun xcresulttool export attachments --path "$RESULTS/Test.xcresult" --output-path "$RESULTS/attachments"
+          python3 -B ios/ci/paper_previews.py "$RESULTS"
+          echo "captured=true" >> "$GITHUB_OUTPUT"
+      - name: 保留合成试卷书写截图
+        if: success() && steps.paper.outputs.captured == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: iPad-paper-review
+          path: ${{ steps.tests.outputs.dir }}/paper/*.png
+          if-no-files-found: error
+          retention-days: 3
       - name: 仅选取临时书架的两张预览
         id: shelf
         if: success() && env.RECHECK_SUITE == 'home'

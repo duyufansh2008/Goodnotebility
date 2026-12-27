@@ -216,8 +216,122 @@ private struct LastNotebookRemovalUITestFixture {
     }
 }
 
+/// Synthetic scanned paper. Page 1 is a cover, pages 2–7 contain 30
+/// multiple-choice questions and the remaining pages have written answers.
+enum ExamUIData {
+
+    static func questions(on page: Int) -> [Int] {
+        if page == 1 { return [] }
+        if page > 7 { return [page + 23] }
+        let start = 1 + (page - 2) * 5
+        return Array(start..<(start + 5))
+    }
+
+    static func rows(_ page: Int) -> [[String: Any]] {
+        if page == 2 { return [["say":"换个条件试试。","text":"练习：将 y = x² 向左平移三格，新的顶点在哪里？","memo":true]] }
+        if page == 3 { return [["say":"在下面新开一页。","text":"新练习   /   试着画出 y = x² − 4，标出它与横轴的两个交点。","equation":"y=x^2-4"]] }
+        return [
+            ["say":"先看函数的平方项。系数是正数，图像向上开口。","mark":"highlight","target":[310,125,145,50],"text":"二次项系数为正，开口向上。"],
+            ["say":"让括号里的值等于零，找到顶点。","text":"顶点在原点。","mark":"circle","target":[248,332,88,44]],
+            ["say":"取左右两组对称点，画出抛物线。","equation":"y=x^2"]
+        ]
+    }
+
+    @MainActor static func notebook() -> Board {
+        var scene = Board.notebook()
+        var pages = NotePages()
+        pages.sheets = (0..<11).map { _ in NotePages.Sheet() }
+        scene.pages = pages
+        scene.zoom = 0.86
+        scene.center = CGPoint(x:pages.frame(3).midX,y:pages.frame(3).midY)
+        let bounds = pages.frame(0)
+        scene.blocks = (1...11).map { page in
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let scan = UIGraphicsImageRenderer(bounds:bounds,format:format).image { c in
+                UIColor(white:0.91,alpha:1).setFill()
+                c.fill(bounds)
+                func printLine(_ text:String, _ x:CGFloat, _ y:CGFloat) {
+                    (text as NSString).draw(at:CGPoint(x:x,y:y),withAttributes:[
+                        .font:UIFont.systemFont(ofSize:15,weight:.medium),.foregroundColor:UIColor.black])
+                }
+                printLine("Functions   /   Practice paper     \(page)",80,14)
+                for (i,id) in questions(on:page).enumerated() {
+                    let y = CGFloat(44+i*181)*bounds.height/1000
+                    if id == 14 {
+                        UIColor.yellow.setFill()
+                        c.fill(CGRect(x:221,y:y,width:129,height:19))
+                    }
+                    printLine("\(id).",85,y)
+                    printLine("For y = x², find the vertex and sketch the graph.",133,y)
+                    if id <= 30 {
+                        printLine("Vertex                         Direction",178,y+25)
+                        for (j,letter) in ["A","B","C","D"].enumerated() {
+                            let line = y + 48 + CGFloat(j)*21
+                            let gross = j < 2 ? "(0, 0)" : "(0, 1)"
+                            let net = j % 2 == 0 ? "Up" : "Down"
+                            printLine(letter+".",134,line)
+                            printLine(gross,178,line)
+                            printLine(net,314,line)
+                            if (id == 14 && j == 0) || (id == 15 && j == 3) {
+                                UIColor.systemBlue.setStroke()
+                                UIBezierPath(ovalIn:CGRect(x:125,y:line-1,width:31,height:21)).stroke()
+                            }
+                        }
+                    }
+                }
+            }
+            let bytes = UIGraphicsPDFRenderer(bounds:bounds).pdfData { c in
+                c.beginPage()
+                scan.draw(in:bounds)
+            }
+            return BoardBlock(kind:.pdf,title:"Accounting.pdf · \(page)",frame:pages.frame(page-1),
+                              data:bytes,pdfSizes:[bounds.size])
+        }
+        return scene
+    }
+}
+
+final class PaperUIRelay: URLProtocol, @unchecked Sendable {
+    static let book = ProcessInfo.processInfo.environment["MW_UI_SCAN_BOOK"].flatMap(UUID.init(uuidString:))
+    static let profile = try? TutorProfile(endpoint:"https://exam.invalid",key:UUID().uuidString,
+                                           assistant:"fixture",naming:"fixture")
+    override class func canInit(with request:URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        do {
+            guard let url = request.url, url.host == "exam.invalid",
+                  let token = request.value(forHTTPHeaderField:"X-Synthetic-Page"),
+                  let page = Int(token), (1...11).contains(page) else { throw URLError(.unsupportedURL) }
+            let json = try JSONSerialization.data(withJSONObject:ExamUIData.rows(page))
+            let frame = try JSONSerialization.data(withJSONObject:["choices":[["delta":["content":String(decoding:json,as:UTF8.self)]]]])
+            // Force page 4 to cross the previous 1 MiB wire threshold.
+            let padding = page == 4 ? String(repeating:":" + String(repeating:" ",count:1024) + "\n",count:1024) : ""
+            var data = Data((padding+"data: ").utf8)
+            data.append(frame)
+            data.append(Data("\n\ndata: [DONE]\n\n".utf8))
+            let headers = ["Content-Type":"text/event-stream","Content-Length":String(data.count)]
+            guard let reply = HTTPURLResponse(url:url,statusCode:200,httpVersion:"HTTP/1.1",headerFields:headers)
+            else { throw URLError(.badServerResponse) }
+            client?.urlProtocol(self,didReceive:reply,cacheStoragePolicy:.notAllowed)
+            client?.urlProtocol(self,didLoad:data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self,didFailWithError:error) }
+    }
+}
+
 enum SimulatorLaunch {
     @MainActor static func libraryIfRequested() -> Library? {
+        if let id = PaperUIRelay.book {
+            let root = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+            let library = Library(root:root)
+            do { try library.create(ExamUIData.notebook(),title:"Accounting practice",id:id) }
+            catch { fatalError("Unable to create synthetic paper") }
+
+            return library
+        }
         if LastNotebookRemovalUITestFixture.isRequested {
             guard !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
                   let seeded = try? LastNotebookRemovalUITestFixture.library() else {

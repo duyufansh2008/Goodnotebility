@@ -13,6 +13,9 @@ final class TutorDictation: ObservableObject {
     private weak var session: RecordingSession?
     private var hasAudioSession = false
 
+    #if DEBUG && targetEnvironment(simulator)
+    private var example = 0
+    #endif
     func begin(_ voice: RecordingSession,
                liveMeter: (@MainActor @Sendable (Double, UInt8) -> Void)? = nil,
                partial: (@MainActor @Sendable (String) -> Void)? = nil,
@@ -27,6 +30,31 @@ final class TutorDictation: ObservableObject {
         active = true
         session = voice
         voice.dictating = true
+        #if DEBUG && targetEnvironment(simulator)
+        if PaperUIRelay.book != nil, let liveMeter {
+            let phrases = ["你给我讲一下这道题该怎么做吧。","好，那你帮我看下上一页吧，我记得上一页有个类似的题目。","那还有什么吗？再给我出一道题呗。","不不不，那你给我在下面新开一页再给我写道题。"]
+            listening = true
+            recognition = Task { [weak self] in
+                guard let self, self.example < phrases.count else { return }
+                let words = phrases[self.example]
+                if self.example > 0 {
+                    while self.listening && self.token == id { try? await Task.sleep(for:.milliseconds(40)) }
+                }
+                guard self.token == id else { return }
+                for n in 1...words.count {
+                    try? await Task.sleep(for:.milliseconds(55))
+                    guard self.token == id else { return }
+                    liveMeter(Double(n)*0.055,UInt8(n % 3 == 0 ? 165 : 74))
+                    partial?(String(words.prefix(n)))
+                }
+                guard self.token == id else { return }
+                self.example += 1
+                self.cancel()
+                completion(words)
+            }
+            return
+        }
+        #endif
         let engine = VoiceEngine.current
         let locale = voice.language
         recognition = Task { [weak self] in
