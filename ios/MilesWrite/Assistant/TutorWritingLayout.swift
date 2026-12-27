@@ -152,8 +152,11 @@ struct TutorWritingLayout {
         case "highlight": type = .highlight
         default: type = .underline
         }
-        let step = TutorStep(action:type,target:"new",brush:type == .circle ? "fountain":"auto",
-                             width:type == .highlight ? 0 : Double(max(1,min(2.6,page.width/440))))
+        // A small option ring needs a uniform line in the saved drawing,
+        // not the pressure taper of a fountain pen.
+        let width = type == .circle ? max(2.1,min(3,page.width/325)) : max(1,min(2.6,page.width/440))
+        let step = TutorStep(action:type,target:"new",brush:type == .circle ? "monoline":"auto",
+                             width:type == .highlight ? 0 : Double(width))
         let nib = try TutorNib(step,height:target.height,accent:style.accent)
         let lines: [[CGPoint]]
         if type == .path {
@@ -162,6 +165,13 @@ struct TutorWritingLayout {
                 .first(where: { clear($0) }) else { return }
             lines = [[CGPoint(x:check.minX,y:check.midY),CGPoint(x:check.midX-2,y:check.maxY),
                       CGPoint(x:check.maxX,y:check.minY)]]
+        } else if type == .highlight {
+            // Keep intermediate samples along the sweep so PencilKit can
+            // rasterize a marker across the whole phrase after the preview.
+            let steps = max(16,min(160,Int(ceil(target.width/4))))
+            lines = [(0...steps).map { i in
+                CGPoint(x:target.minX+target.width*CGFloat(i)/CGFloat(steps),y:target.midY)
+            }]
         } else {
             let box = type == .circle ? target.insetBy(dx:-2,dy:-2) : target
             lines = try nib.lines(box,alphabet:style.alphabet)

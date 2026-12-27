@@ -516,7 +516,7 @@ extension AssistantSessionTests {
                         XCTAssertTrue(explanation.text.contains("Net profit increases"))
                     }
                     XCTAssertEqual(edit.ink.contains { $0.ink.inkType == .marker },item.highlightBox != nil,item.id)
-                    XCTAssertEqual(edit.ink.contains { $0.ink.inkType == .fountainPen },item.choiceBox != nil,item.id)
+                    XCTAssertEqual(edit.ink.contains { $0.ink.inkType == .monoline || $0.ink.inkType == .pen },item.choiceBox != nil,item.id)
                 } else {
                     let choice = try XCTUnwrap(edit.blocks.first)
                     XCTAssertTrue(edit.ink.isEmpty)
@@ -538,8 +538,11 @@ extension AssistantSessionTests {
         XCTAssertEqual(saved.blocks.count,11+(pencil ? 34 : 68))
         if pencil {
             XCTAssertEqual(saved.drawing.strokes.filter { $0.ink.inkType == .marker }.count,33)
-            XCTAssertEqual(saved.drawing.strokes.filter { $0.ink.inkType == .fountainPen }.count,28)
+            XCTAssertEqual(saved.drawing.strokes.filter { $0.ink.inkType == .monoline || $0.ink.inkType == .pen }.count,28)
             XCTAssertGreaterThanOrEqual(saved.drawing.strokes.filter { $0.ink.inkType == .pencil }.count,30)
+            let first = try XCTUnwrap(receipts.first)
+            let strokes = saved.drawing.strokes.filter { first.keys.contains($0.groupKey) }
+            try assertVisiblePaperInk(strokes)
         }
         XCTAssertTrue(receipts.allSatisfy { $0.intact(in:saved) })
         let last = try XCTUnwrap(receipts.popLast())
@@ -550,5 +553,34 @@ extension AssistantSessionTests {
         let original = try store.load()
         XCTAssertEqual(original.blocks,notebook.blocks)
         XCTAssertEqual(original.drawing.strokes.count,notebook.drawing.strokes.count)
+    }
+}
+
+extension AssistantSessionTests {
+    // Stroke counts alone cannot detect a ring that fades away after playback.
+    @MainActor private func assertVisiblePaperInk(_ strokes:[PKStroke]) throws {
+        for marker in [false,true] {
+            let stroke = try XCTUnwrap(strokes.first { stroke in
+                let type = stroke.ink.inkType
+                return marker ? type == .marker : (type == .monoline || type == .pen)
+            })
+            let bounds = stroke.renderBounds.insetBy(dx:-3,dy:-3)
+            let image = try XCTUnwrap(PKDrawing(strokes:[stroke]).image(from:bounds,scale:2).cgImage)
+            let w = image.width, h = image.height
+            var pixels = [UInt8](repeating:255,count:4*w*h)
+            try pixels.withUnsafeMutableBytes { raw in
+                let ctx = try XCTUnwrap(CGContext(data:raw.baseAddress,width:w,height:h,bitsPerComponent:8,
+                    bytesPerRow:w*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+                ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+            }
+            var quadrants = [0,0,0,0]
+            for i in 0..<(w*h) {
+                let r = Int(pixels[4*i]), g = Int(pixels[4*i+1]), b = Int(pixels[4*i+2])
+                if marker ? min(r,g)-b > 28 : r-max(g,b) > 55 {
+                    quadrants[(i%w < w/2 ? 0:1)+(i/w < h/2 ? 0:2)] += 1
+                }
+            }
+            XCTAssertTrue(quadrants.allSatisfy { $0 >= 24 },"marker=\(marker), visible pixels=\(quadrants)")
+        }
     }
 }
