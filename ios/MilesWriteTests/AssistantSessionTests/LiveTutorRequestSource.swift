@@ -399,3 +399,118 @@ extension AssistantSessionTests {
         XCTAssertEqual(try store.load().blocks, notebook.blocks)
     }
 }
+
+extension AssistantSessionTests {
+    @MainActor
+    func testDirectSendDictatedExamFromFourthScanPersistsSeparateAnswersAndRetractsAll() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        let library = Library(root:directory)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.protocolClasses = [TutorSourceLoginStub.self]
+        let account = CloudAccount(configuration:configuration,stateDirectory:directory)
+        defer {
+            account.session.invalidateAndCancel()
+            try? FileManager.default.removeItem(at:directory)
+        }
+        account.configureSync(id:library.current.id,title:"guest",library:library,save:{ true }) { Data() }
+        try await account.admin("fixture","mock")
+        let notebook = TutorExamFixture.notebook()
+        let store = BoardStore(url:directory.appending(path:"practice.mwpk"))
+        try store.save(notebook)
+        let editor = CanvasController(store:store,openingOwnerGeneration:{ account.generation })
+        editor.view.frame = CGRect(x:0,y:0,width:1194,height:834)
+        editor.view.setNeedsLayout()
+        editor.view.layoutIfNeeded()
+        if !editor.ready { editor.restore() }
+        editor.applyZoom(1.56,anchor:notebook.center,at:CGPoint(x:597,y:417))
+        let input = TutorInput(text:TutorExamFixture.question)
+        let conversations = TutorConversations()
+        let identity = TutorSendPlan.Identity(workspace:library.workspace,book:library.current.id,
+            thread:conversations.current.id,board:UUID().uuidString,scope:"fixture",
+            generation:account.generation,revision:nil,permissionEpoch:nil,target:.managed)
+        let policy = TutorSendPlan(identity:identity,access:.init(target:.managed),input:input,
+            forced:false,canvas:false,privateContext:false,pendingEdit:false,selection:nil,selectedObject:nil,
+            hasAttachment:false,pinned:false,textOnly:false,includeBoard:true,inspect:false,includeHistory:true,
+            includeMemory:true,permitsPublicRoute:false)
+        let intent = try XCTUnwrap(TutorWritingIntent.offer(for:input,policy:policy,retry:nil,source:nil))
+        let job = try TutorWritingPlan(input:input,intent:intent,policy:policy,route:TutorRoute(account:account),
+            editor:editor,canvas:library.canvasID,previous:nil)
+        XCTAssertEqual(intent.placement,.belowWithRightNote)
+        XCTAssertTrue(job.allByDefault && intent.checkCoverage)
+        XCTAssertFalse(intent.followUp || intent.hints || intent.brief)
+        XCTAssertEqual(job.ordered(all:false).map(\.number),[4])
+        XCTAssertEqual(editor.scene.blocks,notebook.blocks)
+        // No dispatch during the chat-to-paper transition. A later view
+        // appearance cannot override a pause, even on the same canvas.
+        let session = TutorWritingSession()
+        try session.begin(job,all:true,on:editor,account:account,library:library,conversations:conversations,
+                          style:TutorNotebookStyle(),recognize:false,resume:false,local:false)
+        XCTAssertEqual(session.state,.waitingForCanvas)
+        session.canvasReady()
+        XCTAssertTrue(session.running)
+        session.pause()
+        session.canvasReady()
+        XCTAssertEqual(session.state,.paused)
+        XCTAssertTrue(session.written.isEmpty)
+        let relay = try TutorProfile(endpoint:"https://provider.invalid",key:UUID().uuidString,
+                                     assistant:"model",naming:"title")
+        var receipts = [TutorWritingReceipt]()
+        var requests = [Int]()
+        for leaf in job.ordered(all:job.allByDefault) {
+            var page = try await TutorWritingPage.prepare(leaf,screenshot:nil,recognize:false)
+            let body = try TutorWritingSession.pageRequest(job,leaf:leaf,image:page.image,brief:false)
+            let reply = try await TutorProvider.respond(relay,naming:false,body:body,writingPage:true,verify:{
+                try policy.checkSource(in:editor,focus:nil)
+            },transport:{ request in
+                requests.append(leaf.number)
+                let payload = try XCTUnwrap(JSONSerialization.jsonObject(with:XCTUnwrap(request.httpBody)) as? TutorJSON)
+                XCTAssertNil(payload["tools"])
+                let messages = try XCTUnwrap(payload["messages"] as? [TutorJSON])
+                XCTAssertEqual(messages.count,2)
+                let system = try XCTUnwrap(messages.first?["content"] as? String)
+                XCTAssertTrue(system.contains(TutorWritingAnswer.instructions))
+                XCTAssertFalse(system.contains("Markdown"))
+                let parts = try XCTUnwrap(messages.last?["content"] as? [TutorJSON])
+                XCTAssertEqual(parts.count,2)
+                let text = try XCTUnwrap(parts.first?["text"] as? String)
+                XCTAssertTrue(text.contains(input.text) && text.contains("answerSpace"))
+                XCTAssertEqual((parts.last?["image_url"] as? TutorJSON)?["url"] as? String,page.image)
+                let json = try JSONSerialization.data(withJSONObject:TutorExamFixture.rows(leaf.number))
+                return try JSONSerialization.data(withJSONObject:["choices":[["message":["content":String(decoding:json,as:UTF8.self)]]]])
+            },update:{ _ in })
+            let answers = try TutorWritingAnswer.decode(reply.answer)
+            for item in answers { page.numbers[item.id] = try XCTUnwrap(page.numberBox(item,leaf:leaf)) }
+            for item in answers {
+                var layout = TutorWritingLayout(leaf:leaf,paper:page,scene:editor.scene,style:TutorNotebookStyle())
+                let edit = try layout.prepare(item,brief:false,hints:false,placement:intent.placement)
+                XCTAssertEqual(edit.blocks.count,2)
+                XCTAssertNil(edit.review)
+                let choice = try XCTUnwrap(edit.blocks.first)
+                let explanation = try XCTUnwrap(edit.blocks.last)
+                XCTAssertEqual(choice.text,item.answer)
+                XCTAssertTrue(explanation.text.contains("利息计入其他收入"))
+                XCTAssertGreaterThan(choice.frame.minY,edit.target.minY+120)
+                XCTAssertGreaterThan(explanation.frame.minX,leaf.area.midX)
+                XCTAssertGreaterThan(explanation.frame.minY,edit.target.maxY)
+                XCTAssertFalse(choice.frame.intersects(explanation.frame))
+                XCTAssertTrue(leaf.area.contains(edit.bounds))
+                for block in edit.blocks { XCTAssertFalse(page.mask.occupied(block.frame,on:leaf.area)) }
+                receipts.append(try editor.appendWriting(edit,question:item.id,leaf:leaf))
+            }
+        }
+        XCTAssertEqual(requests,[4,5,6,7,8,9,10,11,1,2,3])
+        XCTAssertEqual(receipts.count,34)
+        XCTAssertEqual(Set(receipts.map(\.question)).count,34)
+        editor.save()
+        let saved = try store.load()
+        XCTAssertEqual(saved.blocks.count,11+68)
+        XCTAssertTrue(receipts.allSatisfy { $0.intact(in:saved) })
+        let last = try XCTUnwrap(receipts.popLast())
+        XCTAssertEqual(try editor.retractWriting([last]),[last])
+        XCTAssertEqual(editor.scene.blocks.count,11+66)
+        XCTAssertEqual(try editor.retractWriting(receipts).count,33)
+        editor.save()
+        XCTAssertEqual(try store.load().blocks,notebook.blocks)
+    }
+}

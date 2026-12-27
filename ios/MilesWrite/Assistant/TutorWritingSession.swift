@@ -4,7 +4,7 @@ import UIKit
 
 @MainActor @Observable
 final class TutorWritingSession {
-    enum State { case idle, running, paused, finished, stopped }
+    enum State { case idle, waitingForCanvas, running, paused, finished, stopped }
     struct Issue: Identifiable {
         let id = UUID()
         let label: String
@@ -93,6 +93,19 @@ final class TutorWritingSession {
         }
         checkpoint.reportID = nil
         progress = checkpoint
+        // SwiftUI can mount the controls before the chat panel has finished
+        // collapsing. Do not start sending from behind that panel.
+        state = .waitingForCanvas
+    }
+
+    func canvasReady() {
+        guard state == .waitingForCanvas, let plan, let board else { return }
+        guard board.contentRevision == plan.revision,
+              plan.screenshot == nil || board.visible == plan.viewport else {
+            pause()
+            error = String(localized:"资料已改变，请重新提问")
+            return
+        }
         run()
     }
 
@@ -115,7 +128,7 @@ final class TutorWritingSession {
     }
 
     func pause() {
-        guard running else { return }
+        guard running || state == .waitingForCanvas else { return }
         generation = UUID()
         task?.cancel()
         task = nil
@@ -125,7 +138,9 @@ final class TutorWritingSession {
     }
 
     func run() {
-        guard (state == .idle || state == .paused), plan != nil, ownsEditor, let board, board.acceptsTutorWriting else {
+        guard state == .waitingForCanvas || state == .paused else { return }
+        guard plan != nil, ownsEditor, let board, board.acceptsTutorWriting else {
+            pause()
             error = String(localized:"请结束当前编辑后继续",table:"Assistant")
             return
         }
@@ -186,7 +201,7 @@ final class TutorWritingSession {
             managedCalls.append(Date())
             caption = String(localized:"正在核对卷面",table:"Assistant")
         }
-        let result = try await Tutor.stream(account:account,route:job.route,body:body,webDispatch:{ [weak self] in
+        let result = try await Tutor.stream(account:account,route:job.route,body:body,writingPage:true,webDispatch:{ [weak self] in
             guard let self else { throw CancellationError() }
             try self.verify(token)
             guard leaf.matches(board.allBlocks) else { throw TutorError("资料已改变，请重新提问") }
@@ -348,7 +363,7 @@ final class TutorWritingSession {
     }
 
     func stop() {
-        guard running || state == .paused else { return }
+        guard running || state == .waitingForCanvas || state == .paused else { return }
         pause()
         finish(stopped:true)
     }

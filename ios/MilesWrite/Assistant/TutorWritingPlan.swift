@@ -5,7 +5,7 @@ import UIKit
 /// Only an explicit user instruction or its validated retry can open this sheet. Citations can
 /// disambiguate a source, never set the permission to use it.
 struct TutorWritingIntent {
-    enum Placement { case automatic, belowQuestion, belowNumber }
+    enum Placement { case automatic, belowQuestion, belowNumber, belowWithRightNote }
     let placement: Placement
     let whole: Bool
     let currentPageOnly: Bool
@@ -23,6 +23,7 @@ struct TutorWritingIntent {
             .replacingOccurrences(of: "標", with: "标").replacingOccurrences(of: "頁", with: "页")
             .replacingOccurrences(of: "這", with: "这").replacingOccurrences(of: "號", with: "号")
             .replacingOccurrences(of: "處", with: "处").replacingOccurrences(of: "個", with: "个")
+            .replacingOccurrences(of: "後", with: "后").replacingOccurrences(of: "選項", with: "选项")
             .replacingOccurrences(of: "’", with: "'")
         let s = q.filter { !$0.isWhitespace }
         func any(_ list: [String]) -> Bool { list.contains { s.contains($0) } }
@@ -37,19 +38,30 @@ struct TutorWritingIntent {
         func containsPattern(_ pattern: String) -> Bool {
             s.range(of: pattern, options: .regularExpression) != nil
         }
-        let below = #"(?:下方|下面|底下|下边|下邊|正下|下侧|下側|下的空白|下(?=写|填|标))"#
+        let below = #"(?:后|后面|之后)?(?:正|左|右)?(?:下角|下方|下面|底下|下边|下邊|正下|下侧|下側|下的空白|下(?=写|填|标))"#
         let anchor = #"(?:题(?:目|号|干)?|小问|小問|选项|選項|答案栏|答案欄|横线|橫線)(?:的)?"#
         let underNumber = containsPattern(#"题号(?:的)?"# + below) ||
             matches(#"\b(?:below|under|beneath)\b.{0,24}\bquestion numbers?\b"#)
         let underQuestion = containsPattern(anchor + below) ||
             matches(#"\b(?:below|under|beneath)\b.{0,24}\b(?:questions?|problems?|exercises?)\b"#)
-        let beside = containsPattern(anchor + #"(?:旁|边上|邊上|左侧|左側|右侧|右側|后面|後面|后方|後方|留白|空白)"#)
+        let beside = containsPattern(anchor + #"(?:旁|边上|邊上|[左右](?:侧|側|边|邊)|后面|后方|留白|空白)"#)
         let blank = any(["空白处","空白位置","留白处","空白区域","空白區域","答题区","答题區","答题栏","答题欄","横线上","橫線上"])
         let action = containsPattern(#"(?:写|填(?!空题)|标(?!题)|圈|画(?!板|布|面)|批注|注释|注釋|放在|放到|贴|貼|添加|加上|注明)(?!着|著|的|了什么|了什麼)"#) ||
             matches(#"\b(?:write|fill|annotate|put|mark|add|print|draw)\b"#)
-        let reportsExistingWork = containsPattern(#"(?:(?<![帮幫给給替为為请請])我(?:写|填|标|画)在[^，。！？,!?]{0,24}(?:对吗|正确吗|合理吗|的答案|的解析)|已写在|已经写|写好了|填好了|写的是什么|写的什麼|写了什么|写着什么|写得对吗|写对了吗)"#)
-        let located = action && (underNumber || underQuestion || beside || blank)
-        placement = underNumber ? .belowNumber : underQuestion ? .belowQuestion : .automatic
+        let reportsExistingWork = containsPattern(#"(?:(?<![帮幫给給替为為请請])我(?:写|填|标|画)在[^，。！？,!?]{0,24}(?:对吗|正确吗|合理吗|的答案|的解析)|已写在|已经写|写好了|填好了|写的是|写的什么|写的什麼|写在[^，。！？,!?]{0,24}(?:对吗|合理吗|正确吗)|写了什么|写着什么|写得对吗|写对了吗)"#)
+        // Speech recognition can insert words between the question, the
+        // writing verb and the destination. Don't require a fixed word order.
+        let exam = any(["题","选项","卷","pdf","试纸","答题卡"])
+        let position = containsPattern(#"(?:[左右正]?(?:下方|下边|下角|下面)|右侧|左侧|题后|原处|对应位置|留白)"#)
+        let directive = containsPattern(#"(?:写|填|标|放|圈|画|批注)(?:在|到|至|于|入|上|进|帶|带)|(?:把|将|將)[^，。！？,!?]*(?:答案|选项|解析|解答)[^，。！？,!?]*(?:写|填|放|标|圈)"#)
+        let positioned = exam && directive && position
+        let located = action && (underNumber || underQuestion || beside || blank || positioned)
+        let rightNote = any(["右下","lowerright","bottomright"]) &&
+            any(["解析","分析","解释","解釋","思路","理由","说明","說明","简析","簡析","explanation","reason"])
+        if underNumber { placement = .belowNumber }
+        else if rightNote && (underQuestion || positioned) { placement = .belowWithRightNote }
+        else if underQuestion || (positioned && containsPattern(below)) { placement = .belowQuestion }
+        else { placement = .automatic }
 
         let shortcut = any(["写到原题旁","writebesidethequestions"])
         let explicit = matches(#"(写|填|标|標|抄|放|贴|貼|批注|画|圈).{0,12}(卷|纸|原题|题旁|画板|画布|笔记上|筆記上|讲义|講義|pdf|頁上|页上)|(?:卷子?|试题|原题|纸面|画布|画板|笔记|筆記|pdf|讲义|講義).{0,15}(写上|写出|填上|标上|標上|圈出|圈上|批注|做笔记|做筆記|画出|写答案|做批注)|\b(write|annotate|mark|fill|draw|put|circle)\b.{0,40}\b(paper|worksheet|pdf|canvas|exam|page|sheet)\b"#)
@@ -68,7 +80,7 @@ struct TutorWritingIntent {
             any(["画上去","圈上去","填上去","标上去","卷子上","卷上","写在","写到","写回","写上","写入","原题旁","putit","writethem","writeit"])
         followUp = shortcut || refersBack || shortRequest
         currentPageOnly = any(["这页","这一页","本页","当前页","當前页","thispage","currentpage"])
-        let everyQuestion = any(["整张","整張","整份","整卷","整套","全卷","全部","所有","每题","每个题","每道题","每一","逐题","各题","全份","entire","whole","every","eachquestion","eachproblem","allpages","allanswers","alltheanswers"])
+        let everyQuestion = any(["整个pdf","整本","全套","全篇","每小题","整张","整張","整份","整卷","整套","全卷","全部","所有","每题","每个题","每道题","每一","逐题","各题","全份","entire","whole","every","eachquestion","eachproblem","allpages","allanswers","alltheanswers"])
         whole = !currentPageOnly && everyQuestion
         checkCoverage = everyQuestion || followUp
         brief = any(["只圈","只写答案","只填","仅答案","只要答案","只标答案","answeronly","answersonly","circleonly"])
@@ -94,6 +106,21 @@ struct TutorWritingIntent {
         guard !input.text.tutorTrim.isEmpty, input.pdfQuestion == nil, input.publicLookup == nil,
               input.pages.isEmpty else { return nil }
         return input
+    }
+
+    // Selecting another page invalidates an interrupted chat. Only the
+    // explicit writing action can carry its text into a fresh consent.
+    static func reviewText(_ input: TutorInput, retry: TutorInput?, policy: TutorSendPlan,
+                           source: TutorInput.FirstQuestionSource?) -> TutorInput? {
+        guard let retry, input == retry, input.id == retry.id, let frozen = retry.frozenPlan,
+              case .ordinary = frozen.mode, frozen.identity == policy.identity, frozen.fields == policy.fields,
+              retry.forbidsWebSearch, retry.name.isEmpty, !retry.permitsRetry(policy, source: source),
+              manualInput(draft: TutorInput(text:""), retry:retry, policy:policy) != nil,
+              Self(retry.text, manual:true)?.followUp == false else { return nil }
+        if let prior = retry.firstQuestionSource {
+            guard prior.canvas == source?.canvas, prior.revision == source?.revision else { return nil }
+        }
+        return TutorInput(text:retry.text).withoutWebSearch()
     }
 
     // A retry must still be the same failed turn, on the same permitted source.

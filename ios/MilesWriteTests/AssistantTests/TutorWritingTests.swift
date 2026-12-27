@@ -265,3 +265,82 @@ extension AssistantTests {
         XCTAssertThrowsError(try solid.projected())
     }
 }
+
+extension AssistantTests {
+    func testDictatedExamSeparatesScopeActionAndRelativeLocations() throws {
+        for prompt in [TutorExamFixture.question,
+                       "幫我看整個 PDF。把選項寫在題後正下方，解析放在每道題的右下角。",
+                       "批注整个PDF。把答案写到各题留出来的位置，在右下方补上解析。",
+                       "每题的答案填在题后，理由写在右下角"] {
+            let intent = try XCTUnwrap(TutorWritingIntent(prompt),prompt)
+            XCTAssertTrue(intent.whole && intent.checkCoverage,prompt)
+            XCTAssertEqual(intent.placement,.belowWithRightNote,prompt)
+        }
+        XCTAssertEqual(TutorWritingIntent("答案写到题后正下方")?.placement,.belowQuestion)
+        XCTAssertFalse(try XCTUnwrap(TutorWritingIntent("只做这页，每题右下方写解析")).whole)
+        for prompt in ["你看整个 PDF，每道题都给我一个答案和解析","题目的右下方写的是什么",
+                       "我写在题后正下方的答案对吗","只解释题目右下角的标记","这道题右下方是什么",
+                       "每道题都不要把选项写在题后正下方","答案写在右下角合理吗"] {
+            XCTAssertNil(TutorWritingIntent(prompt),prompt)
+        }
+    }
+
+    @MainActor func testStaleWritingReviewRequiresExplicitFreshConsentAndNoOldContents() throws {
+        let id = TutorSendPlan.Identity(workspace:"guest",book:UUID(),thread:UUID(),board:"book",
+            scope:"fixture",generation:7,revision:nil,permissionEpoch:nil,target:.managed)
+        let request = TutorInput(text:TutorExamFixture.question)
+        func plan(_ selection:String?, textOnly:Bool = false) -> TutorSendPlan {
+            TutorSendPlan(identity:id,access:.init(target:.managed),input:request,forced:false,canvas:false,
+                privateContext:false,pendingEdit:false,selection:nil,selectedObject:selection,hasAttachment:false,
+                pinned:false,textOnly:textOnly,includeBoard:true,inspect:false,includeHistory:true,
+                includeMemory:false,permitsPublicRoute:false)
+        }
+        let source = TutorInput.FirstQuestionSource(canvas:"exam",revision:2,viewport:.zero)
+        var failed = request.withoutWebSearch().frozenForRetry(plan(nil))
+        failed.firstQuestionSource = source
+        failed.previousAnswer = "我会按整份试卷逐题填写答案"
+        let changed = plan("five")
+        XCTAssertThrowsError(try TutorWritingIntent.offer(for:failed,policy:changed,retry:failed,source:source))
+        let clean = try XCTUnwrap(TutorWritingIntent.reviewText(failed,retry:failed,policy:changed,source:source))
+        XCTAssertEqual(clean.prompt,request.text)
+        XCTAssertNil(clean.frozenPlan)
+        XCTAssertNotEqual(clean.id,failed.id)
+        XCTAssertTrue(clean.forbidsWebSearch)
+        XCTAssertTrue(try XCTUnwrap(TutorWritingIntent.offer(for:clean,policy:changed,retry:failed,source:source,manual:true)).whole)
+        XCTAssertNil(TutorWritingIntent.reviewText(failed,retry:failed,policy:plan("five",textOnly:true),source:source))
+        XCTAssertNil(TutorWritingIntent.reviewText(failed,retry:failed,policy:changed,source:nil))
+        XCTAssertNil(TutorWritingIntent.reviewText(failed,retry:nil,policy:changed,source:source))
+        XCTAssertNil(TutorWritingIntent.reviewText(failed,retry:failed,policy:changed,
+            source:.init(canvas:"other",revision:2,viewport:.zero)))
+    }
+}
+
+extension AssistantTests {
+    @MainActor func testLowerRightLayoutRejectsMisplacedHintsAndKeepsStudentNotes() throws {
+        let area = CGRect(x:0,y:0,width:768,height:1086)
+        let image = UIGraphicsImageRenderer(size:area.size).image { c in
+            UIColor.white.setFill()
+            c.fill(area)
+            UIColor.black.setFill()
+            c.fill(CGRect(x:80,y:170,width:415,height:120))
+        }
+        let page = TutorWritingPage(image:"",mask:try TutorPaperMask(XCTUnwrap(image.cgImage)),
+            anchors:[:],numbers:["14":CGRect(x:80,y:170,width:25,height:18),
+                                "15":CGRect(x:80,y:380,width:25,height:18)])
+        let leaf = TutorWritingLeaf(source:nil,page:0,number:4,area:area)
+        let student = BoardBlock(kind:.text,frame:CGRect(x:602,y:305,width:143,height:65),text:"原有笔记")
+        let row = TutorWritingAnswer(id:"14",target:[102,156,35,20],quote:"14",answer:"A",reason:"不影响毛利",
+                                     space:[100,360,340,70],answerSpace:[150,190,70,60])
+        var layout = TutorWritingLayout(leaf:leaf,paper:page,scene:Board(blocks:[student]),style:TutorNotebookStyle())
+        let edit = try layout.prepare(row,brief:false,hints:false,placement:.belowWithRightNote)
+        XCTAssertEqual(edit.blocks.count,2)
+        let answer = try XCTUnwrap(edit.blocks.first)
+        let reason = try XCTUnwrap(edit.blocks.last)
+        XCTAssertEqual(answer.text,"A")
+        XCTAssertGreaterThan(answer.frame.minY,290)
+        XCTAssertGreaterThan(reason.frame.minX,area.midX)
+        XCTAssertLessThan(edit.bounds.maxY,380)
+        XCTAssertFalse(reason.frame.intersects(student.frame))
+        XCTAssertFalse(answer.frame.intersects(reason.frame))
+    }
+}

@@ -110,7 +110,9 @@ struct TutorWritingConsent: View {
                     Text("只在聊天里",tableName:"Assistant").frame(maxWidth:.infinity,minHeight:44)
                 }.buttonStyle(.bordered)
             }.padding(22)
-        }.accessibilityAction(.escape) { cancel() }
+        }
+        .deskGlass(radius:26)
+        .accessibilityAction(.escape) { cancel() }
     }
 }
 
@@ -236,7 +238,11 @@ struct TutorWritingControls: View {
             if old != new && !session.question.isEmpty { session.pause() }
             session.work = new
         }
-        .onChange(of:blocked,initial:true) { _,value in if value { session.pause() } }
+        .onChange(of:blocked) { _,value in if value { session.pause() } }
+        .task(id:blocked) {
+            guard !blocked, !Task.isCancelled else { return }
+            session.canvasReady()
+        }
         .sheet(isPresented:$details) { detailPanel }
     }
 
@@ -254,6 +260,7 @@ struct TutorWritingControls: View {
                         Toggle(isOn:$model.brief) { Text("后面只写答案",tableName:"Assistant") }
                     }
                     Button { details = false; session.run() } label: { Text("继续书写",tableName:"Assistant") }
+                        .accessibilityIdentifier("tutor-write-resume")
                     if session.canSkip {
                         Button { details = false; session.skip() } label: { Text("跳过此题",tableName:"Assistant") }
                     }
@@ -265,7 +272,9 @@ struct TutorWritingControls: View {
                 Button(role:.destructive) {
                     details = false
                     session.retract(all:true)
-                } label: { Text("撤回本次书写",tableName:"Assistant") }.disabled(session.count == 0)
+                } label: { Text("撤回本次书写",tableName:"Assistant") }
+                    .accessibilityIdentifier("tutor-write-retract-all")
+                    .disabled(session.count == 0)
                 if !session.written.isEmpty {
                     Section {
                         ForEach(session.written) { record in

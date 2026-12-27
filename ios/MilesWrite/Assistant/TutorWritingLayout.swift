@@ -172,8 +172,46 @@ struct TutorWritingLayout {
         edit.ink += made
     }
 
+    private enum Position { case nearby, underNumber, afterOptions, lowerRight }
+
+    // The answer and explanation are two editable objects in one transaction.
+    // Keep both inside this question even when the suggested blank is wrong.
+    private mutating func lowerSpace(_ size: CGSize, target: CGRect, hint: CGRect?,
+                                     position: Position) -> CGRect? {
+        guard let below else { return nil }
+        let left = position == .lowerRight ? page.midX : max(page.minX + 6, target.minX)
+        let right = (position == .lowerRight ? page.maxX - 6 : page.midX) - size.width
+        let top = below.minY + 4
+        let bottom = min(below.maxY - 4, below.minY + page.height * 0.32) - size.height
+        guard left <= right, top <= bottom else { return nil }
+        let preferred = position == .lowerRight ? right : min(right, max(left, target.maxX + page.width * 0.06))
+        var starts = [CGPoint]()
+        if let hint {
+            starts.append(CGPoint(x:hint.midX - size.width/2, y:hint.midY - size.height/2))
+            starts.append(hint.origin)
+        }
+        // Scan upwards from the next question, preferring the option column
+        // and the right margin respectively. Don't jump to the next page.
+        for row in 0...24 {
+            let y = bottom - (bottom-top) * CGFloat(row)/24
+            starts.append(CGPoint(x:preferred,y:y))
+            for col in 0...12 {
+                let x = right - (right-left) * CGFloat(col)/12
+                starts.append(CGPoint(x:x,y:y))
+            }
+        }
+        for point in starts where (left...right).contains(point.x) && (top...bottom).contains(point.y) {
+            let box = CGRect(origin:point,size:size)
+            if clear(box) {
+                occupied.append(box)
+                return box
+            }
+        }
+        return nil
+    }
+
     private mutating func note(_ text:String, heading:Bool, target:CGRect, hint:CGRect?,
-                               underNumber:Bool = false) throws -> BoardBlock {
+                               position:Position = .nearby) throws -> BoardBlock {
         var block = try Tutor.textBlock(text)
         let size = min(20,max(12,page.width/55)) * (heading ? 1.34 : 1)
         block.size = size
@@ -184,7 +222,14 @@ struct TutorWritingLayout {
             let rect = (text as NSString).boundingRect(with:CGSize(width:w-16,height:32768),
                 options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:UIFont.systemFont(ofSize:size)],context:nil)
             let footprint = CGSize(width:min(w,ceil(rect.width)+18),height:ceil(rect.height*1.18)+16)
-            if underNumber {
+            if position == .afterOptions || position == .lowerRight {
+                if let box = lowerSpace(footprint,target:target,hint:hint,position:position) {
+                    block.frame = box
+                    return block
+                }
+                continue
+            }
+            if position == .underNumber {
                 let x = max(page.minX+6, target.midX-footprint.width/2)
                 for dy in [5, 9, 14, 20] {
                     let box = CGRect(origin:CGPoint(x:x,y:target.maxY+CGFloat(dy)),size:footprint)
@@ -281,7 +326,13 @@ struct TutorWritingLayout {
         // A short answer has its own footprint under the printed number.
         // If occupied, keep the answer with the explanation and its ID.
         if placement == .belowNumber, !answer.isEmpty, answer.count <= 8, !answer.contains("\n"),
-           let block = try? note(answer,heading:false,target:target,hint:nil,underNumber:true) {
+           let block = try? note(answer,heading:false,target:target,hint:nil,position:.underNumber) {
+            edit.blocks.append(block)
+        }
+        let separate = placement == .belowWithRightNote
+        if separate, !answer.isEmpty,
+           let block = try? note(answer,heading:false,target:target,hint:item.rect(item.answerSpace,in:page),
+                                 position:.afterOptions) {
             edit.blocks.append(block)
         }
         let answerPlaced = circled || !edit.blocks.isEmpty
@@ -301,7 +352,8 @@ struct TutorWritingLayout {
         }
         if !text.isEmpty {
             let label = item.id + "  " + text
-            if let block = try? note(label,heading:item.visual == "heading",target:target,hint:hint) {
+            let position: Position = separate && !reason.isEmpty ? .lowerRight : .nearby
+            if let block = try? note(label,heading:item.visual == "heading",target:target,hint:hint,position:position) {
                 edit.blocks.append(block)
             } else {
                 if !answerPlaced && !answer.isEmpty && !reason.isEmpty,

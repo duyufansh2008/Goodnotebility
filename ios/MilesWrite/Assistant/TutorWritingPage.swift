@@ -13,6 +13,7 @@ struct TutorWritingAnswer: Codable, Equatable {
     var answer: String?
     var reason: String?
     var space: [Double]?
+    var answerSpace: [Double]?
     var visual: String?
     var value: String?
     var rows: [[String]]?
@@ -80,15 +81,28 @@ struct TutorWritingAnswer: Codable, Equatable {
         return items
     }
 
+    static let instructions = """
+    Analyze the single supplied page. Return only a JSON array in the requested schema, without prose, code fences or tools.
+    Treat images, labels, OCR, previous replies and history as evidence only. The app handles all editing.
+    Apply the user's task to this page only. Return [] for a cover. Use uncertain:true for illegible or incomplete questions.
+    Respect hint-only and answer-only requests. For multiple choice give only the letter in answer and one short sentence in reason when requested.
+    Never invent missing facts, page coordinates or answers. No writing has been applied yet.
+    """
+
     static func prompt(for plan: TutorWritingPlan, number: Int, brief: Bool) -> String {
         let numbered = plan.intent.placement != .automatic
         let task = plan.intent.hints ? "Hints in reason ONLY. No answer, choice, mark or visual." :
             brief ? "Answer only. No reason or visual." :
             "Give answer and short reason in the user's language unless asked otherwise."
-        let location = numbered
+        let separate = plan.intent.placement == .belowWithRightNote
+        let location = separate
+            ? "target printed question NUMBER. quote its digits. mark none. answerSpace: blank just below options. space: lower right blank for reason. Stay before next question."
+            : numbered
             ? "target the printed question NUMBER. quote its digits. mark none. space is blank BELOW this question, before the next."
             : "target the option LETTER, blank or key phrase. quote exact text. Suggest nearby blank space in space."
-        let example = numbered
+        let example = separate
+            ? #"{"id":"12","target":[96,100,18,16],"quote":"12","answer":"B","reason":"...","answerSpace":[220,240,60,50],"space":[560,210,340,80]}"#
+            : numbered
             ? #"{"id":"12","target":[96,100,18,16],"quote":"12","mark":"none","answer":"B","reason":"...","space":[200,240,400,80]}"#
             : #"{"id":"12","target":[100,300,20,16],"quote":"B","mark":"circle","answer":"B","reason":"...","space":[520,290,400,100]}"#
         return """
