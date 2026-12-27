@@ -1528,6 +1528,16 @@ struct AssistantPanel: View {
                 return
             }
         }
+        if manualWriting, currentDraft.isEmpty, !request.isRunning,
+           let fresh = TutorWritingIntent.reviewText(outgoing, retry:request.retry, policy:current,
+                                                      source:questionSource(current)),
+           makeSendPlan(fresh, canvas:false, access:access) == current {
+            // Restore just the user's words to the visible composer. No
+            // retry, selection or interrupted response is silently replayed.
+            message = fresh.text
+            _ = offerWriting(fresh, policy:current, manual:true)
+            return
+        }
         guard outgoing.permitsRetry(current, source: questionSource(current)) else {
             errorText = String(localized: "发送范围已变化。请查看当前范围后再发送。", table: "Assistant")
             return

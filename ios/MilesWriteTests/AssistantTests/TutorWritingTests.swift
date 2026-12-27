@@ -265,3 +265,52 @@ extension AssistantTests {
         XCTAssertThrowsError(try solid.projected())
     }
 }
+
+extension AssistantTests {
+    func testDictatedExamSeparatesScopeActionAndRelativeLocations() throws {
+        for prompt in [TutorExamFixture.question,
+                       "幫我看整個 PDF。把選項寫在題後正下方，解析放在每道題的右下角。",
+                       "批注整个PDF。把答案写到各题留出来的位置，在右下方补上解析。",
+                       "每题的答案填在题后，理由写在右下角"] {
+            let intent = try XCTUnwrap(TutorWritingIntent(prompt),prompt)
+            XCTAssertTrue(intent.whole && intent.checkCoverage,prompt)
+            XCTAssertEqual(intent.placement,.belowWithRightNote,prompt)
+        }
+        XCTAssertEqual(TutorWritingIntent("答案写到题后正下方")?.placement,.belowQuestion)
+        XCTAssertFalse(try XCTUnwrap(TutorWritingIntent("只做这页，每题右下方写解析")).whole)
+        for prompt in ["你看整个 PDF，每道题都给我一个答案和解析","题目的右下方写的是什么",
+                       "我写在题后正下方的答案对吗","只解释题目右下角的标记","这道题右下方是什么",
+                       "每道题都不要把选项写在题后正下方","答案写在右下角合理吗"] {
+            XCTAssertNil(TutorWritingIntent(prompt),prompt)
+        }
+    }
+
+    @MainActor func testStaleWritingReviewRequiresExplicitFreshConsentAndNoOldContents() throws {
+        let id = TutorSendPlan.Identity(workspace:"guest",book:UUID(),thread:UUID(),board:"book",
+            scope:"fixture",generation:7,revision:nil,permissionEpoch:nil,target:.managed)
+        let request = TutorInput(text:TutorExamFixture.question)
+        func plan(_ selection:String?, textOnly:Bool = false) -> TutorSendPlan {
+            TutorSendPlan(identity:id,access:.init(target:.managed),input:request,forced:false,canvas:false,
+                privateContext:false,pendingEdit:false,selection:nil,selectedObject:selection,hasAttachment:false,
+                pinned:false,textOnly:textOnly,includeBoard:true,inspect:false,includeHistory:true,
+                includeMemory:false,permitsPublicRoute:false)
+        }
+        let source = TutorInput.FirstQuestionSource(canvas:"exam",revision:2,viewport:.zero)
+        var failed = request.withoutWebSearch().frozenForRetry(plan(nil))
+        failed.firstQuestionSource = source
+        failed.previousAnswer = "我会按整份试卷逐题填写答案"
+        let changed = plan("five")
+        XCTAssertThrowsError(try TutorWritingIntent.offer(for:failed,policy:changed,retry:failed,source:source))
+        let clean = try XCTUnwrap(TutorWritingIntent.reviewText(failed,retry:failed,policy:changed,source:source))
+        XCTAssertEqual(clean.prompt,request.text)
+        XCTAssertNil(clean.frozenPlan)
+        XCTAssertNotEqual(clean.id,failed.id)
+        XCTAssertTrue(clean.forbidsWebSearch)
+        XCTAssertTrue(try XCTUnwrap(TutorWritingIntent.offer(for:clean,policy:changed,retry:failed,source:source,manual:true)).whole)
+        XCTAssertNil(TutorWritingIntent.reviewText(failed,retry:failed,policy:plan("five",textOnly:true),source:source))
+        XCTAssertNil(TutorWritingIntent.reviewText(failed,retry:failed,policy:changed,source:nil))
+        XCTAssertNil(TutorWritingIntent.reviewText(failed,retry:nil,policy:changed,source:source))
+        XCTAssertNil(TutorWritingIntent.reviewText(failed,retry:failed,policy:changed,
+            source:.init(canvas:"other",revision:2,viewport:.zero)))
+    }
+}

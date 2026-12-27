@@ -869,15 +869,19 @@ enum TutorProvider {
             case 300...399: throw TutorError("已阻止接口重定向，请直接填写最终地址。", table: "Assistant")
             default: throw TutorError("请求失败，请确认接口地址、模型及图片输入能力。", table: "Assistant")
             }
-            guard http.expectedContentLength <= limit else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
-            if stream, http.mimeType?.lowercased() == "text/event-stream" {
+            let events = stream && http.mimeType?.lowercased() == "text/event-stream"
+            let wireLimit = TutorCompletion.wireLimit(events:events, limit:limit)
+            guard http.expectedContentLength <= wireLimit else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
+            if events {
                 var parser = TutorCompletion()
                 var line = Data()
                 var size = 0
                 do {
                     for try await byte in bytes {
                         size += 1
-                        guard size <= limit else { throw TutorError("接口返回的内容过大。", table: "Assistant") }
+                        guard size <= wireLimit, byte == 10 || line.count < limit else {
+                            throw TutorError("接口返回的内容过大。", table: "Assistant")
+                        }
                         if size % 8192 == 0 { try Task.checkCancellation() }
                         if byte != 10 { line.append(byte); continue }
                         if let text = try parser.feed(line) { await update(text) }
