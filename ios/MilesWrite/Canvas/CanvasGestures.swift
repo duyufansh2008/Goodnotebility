@@ -133,15 +133,18 @@ extension CanvasController {
         let location = gesture.location(in: canvas)
         return CGPoint(x: location.x / canvas.zoomScale - inkOrigin.x, y: location.y / canvas.zoomScale - inkOrigin.y)
     }
+    // In text mode one paper tap belongs to the inline editor. A simultaneous
+    // canvas tap can request its own edit menu as the keyboard is appearing.
+    func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        guard gesture === typeTap, instrument == .text, let tap = other as? UITapGestureRecognizer,
+              tap.numberOfTapsRequired == 1, tap.numberOfTouchesRequired == 1,
+              let host = tap.view else { return false }
+        return host === canvas || host.isDescendant(of: canvas)
+    }
+
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        // PencilKit installs its own tap recognizers on the scroll content.
-        // Let the text tool observe a single tap even if one of them wins.
-        if g === typeTap || other === typeTap {
-            let peer = g === typeTap ? other : g
-            if peer is UITapGestureRecognizer, let host = peer.view,
-               host === canvas || host.isDescendant(of: canvas) { return true }
-        }
-        return g === trace || other === trace || g === pinch || other === pinch
+        g === trace || other === trace || g === pinch || other === pinch
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -227,6 +230,9 @@ extension CanvasController {
             return
         }
         if gesture === typeTap {
+            #if DEBUG && targetEnvironment(simulator)
+            traceTextFocus("tap")
+            #endif
             guard ready, instrument == .text, !zoomingBoard, !canvas.isDragging else { return }
             if store.practiceLayout { textPoint = position }
             else { beginCanvasText(at: position, afterViewUpdate: true) }
