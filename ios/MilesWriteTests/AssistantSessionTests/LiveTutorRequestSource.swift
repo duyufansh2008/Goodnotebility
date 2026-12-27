@@ -564,7 +564,20 @@ extension AssistantSessionTests {
                 let type = stroke.ink.inkType
                 return marker ? type == .marker : (type == .monoline || type == .pen)
             })
-            if marker { XCTAssertTrue(stroke.path.allSatisfy { $0.opacity == 1 }) }
+            if marker {
+                // PencilKit can normalize a marker sample when it archives it.
+                // Compare against an independently archived full-opacity path.
+                let controls = stroke.path.map {
+                    PKStrokePoint(location:$0.location,timeOffset:$0.timeOffset,size:$0.size,opacity:1,
+                                  force:$0.force,azimuth:$0.azimuth,altitude:$0.altitude)
+                }
+                let reference = PKStroke(ink:stroke.ink,path:PKStrokePath(controlPoints:controls,
+                                             creationDate:stroke.path.creationDate))
+                let archive = PKDrawing(strokes:[reference]).dataRepresentation()
+                let expected = try XCTUnwrap(try PKDrawing(data:archive).strokes.first)
+                XCTAssertEqual(stroke.path.map(\.opacity),expected.path.map(\.opacity))
+                print("Persisted marker opacity and reference",stroke.path.first?.opacity ?? -1,expected.path.first?.opacity ?? -1)
+            }
             let bounds = stroke.renderBounds.insetBy(dx:-3,dy:-3)
             let image = try XCTUnwrap(PKDrawing(strokes:[stroke]).image(from:bounds,scale:2).cgImage)
             let w = image.width, h = image.height
