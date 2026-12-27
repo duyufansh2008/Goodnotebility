@@ -24,6 +24,11 @@ final class SettingsNavigationTests: XCTestCase {
         // the first page itself and use its title to locate the blank paper.
         let title = button("note-title")
         XCTAssertTrue(title.becomesHittable(within: 6))
+        // iPadOS can propagate the enclosing strip's identifier to each child.
+        let pageActions = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR identifier == %@ OR label == %@",
+            "note-new-content", "note-add-following-page", "加一页同样的纸")).firstMatch
+        XCTAssertTrue(pageActions.becomesHittable(within: 6))
         let tool = button("tool-text")
         XCTAssertTrue(tool.becomesEnabled(within: 6))
         tool.tap()
@@ -39,9 +44,10 @@ final class SettingsNavigationTests: XCTestCase {
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "First text tap"
             add(screenshot)
-            XCTFail("Text tap \(point), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists)\n\(app.debugDescription)")
+            XCTFail("Text tap \(point), selected=\(tool.isSelected), editor exists=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists), focus=\(paper.label)\n\(app.debugDescription)")
             return
         }
+        XCTAssertTrue(pageActions.disappearsAfterInteraction(within: 4))
         XCTAssertFalse(app.buttons["text-done"].exists)
         XCTAssertFalse(app.buttons["text-cancel"].exists)
         let term = "Miles\(Int.random(in: 100000...999999))"
@@ -87,6 +93,12 @@ extension SettingsNavigationTests {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
                                "-nativePrivacyNoticeSeen", "YES"]
+        // A previous test may have left an open editor or extra archived
+        // notebooks. Reopen this same disposable shelf across termination.
+        app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launchEnvironment["MW_UI_INK_DIAGNOSTIC"] = "1"
         app.launch()
 
         func button(_ identifier: String) -> XCUIElement { app.buttons[identifier].firstMatch }
@@ -98,7 +110,9 @@ extension SettingsNavigationTests {
             control.tap()
         }
         func ink(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
-            XCTAssertTrue(paper.hasValue(String(count), within: 12), "Expected \(count) strokes.", file: file, line: line)
+            XCTAssertTrue(paper.hasValue(String(count), within: 12),
+                          "Expected \(count) strokes. \(paper.exists ? paper.label : "Surface unavailable")",
+                          file: file, line: line)
         }
         func currentID() throws -> String {
             XCTAssertTrue(home.becomesHittable(within: 10))
@@ -112,7 +126,10 @@ extension SettingsNavigationTests {
         }
         func makeNote(strokes: Int) throws -> String {
             tap(create)
+            let id = try currentID()
             ink(0)
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'ready=true'"), object: paper)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, paper.label)
             let pen = button("tool-pencil")
             if !pen.isSelected { tap(pen) }
             tap(pen)
@@ -123,10 +140,12 @@ extension SettingsNavigationTests {
             XCTAssertTrue(finger.waitForNonExistence(timeout: 6))
             draw(from: .init(dx: 0.38, dy: 0.39), to: .init(dx: 0.55, dy: 0.46))
             if strokes == 2 {
+                ink(1)
                 draw(from: .init(dx: 0.38, dy: 0.51), to: .init(dx: 0.55, dy: 0.58))
             }
             ink(strokes)
-            return try currentID()
+            XCTAssertEqual(try currentID(), id)
+            return id
         }
         let boards = button("settings-page-book.closed")
         let boardList = app.scrollViews["settings-content-book.closed"].firstMatch
@@ -219,6 +238,7 @@ extension SettingsNavigationTests {
         tap(home)
 
         app.terminate()
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
         app.launch()
         let workingTile = button("library-board-\(working)")
         let restoredTile = button("library-board-\(toRemove)")

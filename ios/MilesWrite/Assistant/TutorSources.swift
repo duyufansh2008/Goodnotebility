@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import PDFKit
 import UIKit
@@ -98,9 +99,106 @@ enum TutorSources {
         return pages
     }
 
+    // A bounded fingerprint, not the PDF or an authority to read/write it.
+    struct PDFOriginBytes: Equatable, Sendable {
+        let count: Int
+        let digest: [UInt8]
+
+        init(_ bytes: Data) {
+            count = bytes.count
+            digest = Array(SHA256.hash(data: bytes))
+        }
+    }
+
     struct PDFLeaf: Equatable {
+        struct OriginIdentity: Equatable, Sendable {
+            let blockID: String
+            let physicalPage: Int
+            let original: PDFOriginBytes
+            let pageInk: PDFOriginBytes?
+        }
+
         let document: BoardBlock
         let page: Int
+
+        @MainActor
+        func originIdentity() async throws -> OriginIdentity? {
+            // Keep the optional local proof within the native placement preview's
+            // original-PDF size ceiling. A larger PDF can still be answered normally.
+            let maxProofBytes = 16 * 1024 * 1024
+            guard document.kind == .pdf, page > 0, let bytes = document.data,
+                  (1...maxProofBytes).contains(bytes.count) else { return nil }
+            let blockID = document.id
+            let physicalPage = page - 1
+            let ink = document.pageInk?[physicalPage]
+            guard (ink?.count ?? 0) <= maxProofBytes - bytes.count else { return nil }
+            let hash = Task.detached(priority: .userInitiated) { () throws -> OriginIdentity in
+                try Task.checkCancellation()
+                let identity = OriginIdentity(blockID: blockID, physicalPage: physicalPage,
+                                              original: PDFOriginBytes(bytes), pageInk: ink.map { PDFOriginBytes($0) })
+                try Task.checkCancellation()
+                return identity
+            }
+            return try await withTaskCancellationHandler(operation: {
+                let identity = try await hash.value
+                try Task.checkCancellation()
+                return identity
+            }, onCancel: { hash.cancel() })
+        }
+
+        private struct ArchiveStamp: Sendable {
+            let turnID: UUID
+            let question: PDFOriginBytes
+            let answer: PDFOriginBytes
+            let label: PDFOriginBytes
+            let providerID: String?
+            let isEdit: Bool?
+            let excludeFromPractice: Bool?
+        }
+
+        // TutorArchive.store intentionally reuses an existing turn file for its ID.
+        // This confirms matching stored content, not that a new per-turn file was created.
+        @MainActor
+        static func archiveContains(_ expected: TutorTurn, source: OriginIdentity, at archive: URL) async -> Bool {
+            guard !Task.isCancelled, let reference = expected.references?.first, expected.references?.count == 1,
+                  reference.blockID == source.blockID, reference.page == source.physicalPage,
+                  reference.seconds == nil, expected.isEdit != true else { return false }
+            let stamp = ArchiveStamp(turnID: expected.id, question: PDFOriginBytes(Data(expected.question.utf8)),
+                                    answer: PDFOriginBytes(Data(expected.answer.utf8)), label: PDFOriginBytes(Data(reference.label.utf8)),
+                                    providerID: expected.providerID, isEdit: expected.isEdit, excludeFromPractice: expected.excludeFromPractice)
+            let path = TutorArchive.file(archive, expected.id)
+            let read = Task.detached(priority: .userInitiated) {
+                matchingStoredTurn(stamp, source: source, path: path)
+            }
+            return await withTaskCancellationHandler(operation: {
+                let matches = await read.value
+                return matches && !Task.isCancelled
+            }, onCancel: { read.cancel() })
+        }
+
+        private static func matchingStoredTurn(_ stamp: ArchiveStamp, source: OriginIdentity, path: URL) -> Bool {
+            let maxBytes = 512 * 1024
+            let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
+            guard !Task.isCancelled, let resource = try? path.resourceValues(forKeys: keys),
+                  resource.isRegularFile == true, resource.isSymbolicLink == false,
+                  let size = resource.fileSize, (1...maxBytes).contains(size),
+                  let handle = try? FileHandle(forReadingFrom: path) else { return false }
+            defer { try? handle.close() }
+            guard let file = try? handle.read(upToCount: maxBytes + 1), file.count == size,
+                  !Task.isCancelled, let saved = try? PropertyListDecoder().decode(TutorTurn.self, from: file),
+                  saved.id == stamp.turnID,
+                  PDFOriginBytes(Data(saved.answer.utf8)) == stamp.answer,
+                  PDFOriginBytes(Data(saved.question.utf8)) == stamp.question,
+                  saved.providerID == stamp.providerID,
+                  saved.sources.isEmpty, saved.snippets == nil, saved.output == nil, saved.nativeSteps == nil,
+                  saved.publicEvidence == nil, saved.isEdit == stamp.isEdit,
+                  saved.excludeFromPractice == stamp.excludeFromPractice,
+                  let references = saved.references, references.count == 1,
+                  references[0].blockID == source.blockID, references[0].page == source.physicalPage,
+                  references[0].seconds == nil,
+                  PDFOriginBytes(Data(references[0].label.utf8)) == stamp.label else { return false }
+            return !Task.isCancelled
+        }
 
         func isCurrent(in blocks: [BoardBlock]) -> Bool {
             guard document.kind == .pdf, page > 0 else { return false }
