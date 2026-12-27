@@ -14,6 +14,7 @@ extension CanvasController {
     // Refuse a transiently unsafe history request before UndoManager pops the
     // inverse. Finishing typing still checkpoints the IME exactly as before.
     private func prepareHistoryNavigation() -> Bool {
+        tutorWriting.pause()
         guard CanvasInkControlState.HistoryBarrier.current(ink: inkBusy, recording: voice.locked,
                                                            layout: historyLayoutBarrier) == nil else { return false }
         finishCanvasText()

@@ -23,7 +23,7 @@ struct TutorNib {
         thickness = min(mark ? 48 : 18, max(mark ? 3 : 0.6, width))
     }
 
-    func stroke(_ line: Line, date: Date) throws -> PKStroke {
+    func stroke(_ line: Line, date: Date, markerOpacity: CGFloat = 0.42) throws -> PKStroke {
         guard (2...768).contains(line.count), line.allSatisfy({ abs($0.x) < 1e8 && abs($0.y) < 1e8 }) else { throw TutorError() }
         var samples = [PKStrokePoint]()
         for (i, point) in line.enumerated() {
@@ -32,7 +32,7 @@ struct TutorNib {
             let size = CGSize(width: thickness * tip, height: thickness * tip)
             for _ in 0..<(line.count <= 16 ? 3 : 1) {
                 samples.append(PKStrokePoint(location: point, timeOffset: Double(samples.count) / 160,
-                    size: size, opacity: type == .marker ? 0.42 : 1, force: min(tip,1), azimuth: .pi / 5, altitude: .pi / 2))
+                    size: size, opacity: type == .marker ? markerOpacity : 1, force: min(tip,1), azimuth: .pi / 5, altitude: .pi / 2))
             }
         }
         return PKStroke(ink: PKInk(type, color: tint), path: PKStrokePath(controlPoints: samples, creationDate: date))
