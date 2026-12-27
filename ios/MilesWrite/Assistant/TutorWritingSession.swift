@@ -271,7 +271,7 @@ final class TutorWritingSession {
                 let edit: TutorWritingEdit
                 do {
                     var layout = TutorWritingLayout(leaf:leaf,paper:page,scene:board.scene,style:style)
-                    edit = try layout.prepare(item,brief:brief,hints:job.intent.hints,placement:job.intent.placement)
+                    edit = try layout.prepare(item,brief:brief,hints:job.intent.hints,placement:job.intent.placement,ink:job.intent.ink)
                 } catch {
                     let detail = job.intent.hints ? "" : [item.answer,item.reason].compactMap { $0 }.joined(separator:" · ")
                     issues.append(.init(label:"\(leaf.number) · \(question)",detail:[error.localizedDescription,detail].joined(separator:"\n"),

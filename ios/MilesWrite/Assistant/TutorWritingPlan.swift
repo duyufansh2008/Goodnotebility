@@ -6,6 +6,12 @@ import UIKit
 /// disambiguate a source, never set the permission to use it.
 struct TutorWritingIntent {
     enum Placement { case automatic, belowQuestion, belowNumber, belowWithRightNote }
+    struct Ink: Equatable {
+        var pencil = false
+        var circle = false
+        var highlight = false
+    }
+    let ink: Ink
     let placement: Placement
     let whole: Bool
     let currentPageOnly: Bool
@@ -29,9 +35,9 @@ struct TutorWritingIntent {
         func any(_ list: [String]) -> Bool { list.contains { s.contains($0) } }
         func matches(_ pattern: String) -> Bool { q.range(of: pattern, options: .regularExpression) != nil }
         guard !any(["不要写","不写","不画","不填","不圈","别写","別写","不要画","不要动","不要動","不用写","不必写","先不",
-                    "只解释","只解釋","只讲","只講","仅回答","只在聊天","怎么","怎麼","如何","不要批注","别批注"]),
+                    "只解释","只解釋","只讲","只講","仅回答","只在聊天","不要批注","别批注"]),
               s.range(of: #"(?:不(?:要|用|必|准|需|想|需要)|別|别|禁止|無需|无需|勿|避免)[^，。！？,!?]*(写|批注|标|圈|画|填|改动|贴|貼|添加|放在)"#, options: .regularExpression) == nil,
-              !matches(#"\b(do not|don't|never|how (?:to|do i|can i)|only explain|just explain|without)\b"#)
+              !matches(#"\b(do not|don't|never|only explain|just explain|without)\b"#)
         else { return nil }
         // The document, instruction and destination can be in different
         // clauses of dictated text. Require both an action and a location.
@@ -54,13 +60,31 @@ struct TutorWritingIntent {
         let exam = any(["题","选项","卷","pdf","试纸","答题卡"])
         let position = containsPattern(#"(?:[左右正]?(?:下方|下边|下角|下面)|右侧|左侧|题后|原处|对应位置|留白)"#)
         let directive = containsPattern(#"(?:写|填|标|放|圈|画|批注)(?:在|到|至|于|入|上|进|帶|带)|(?:把|将|將)[^，。！？,!?]*(?:答案|选项|解析|解答)[^，。！？,!?]*(?:写|填|放|标|圈)"#)
+        // A question about operating the pen is not an instruction. But
+        // "explain how to decide" can be the content of a separate note.
+        let how = #"(?:怎么|怎麼|如何|\bhow\s+(?:to|do i|can i)\b)"#
+        if matches(how) {
+            let clauses = q.components(separatedBy:CharacterSet(charactersIn:"，,。.!！?？;；\n"))
+            let instruction = clauses.contains { clause in
+                let prefix = clause.range(of:how,options:.regularExpression).map { String(clause[..<$0.lowerBound]) } ?? clause
+                return prefix.range(of:#"(?:写|填|标|圈|画|批注|放)(?:在|上|到|入|回|出|下|进)|(?:帮我|幫我|请|請|直接|给我|給我).*(?:写|填|圈|批注)|\b(?:write|annotate|mark|fill|draw|circle)\b"#,options:.regularExpression) != nil
+            }
+            guard instruction, !matches(how + #"\s*(?:操作|使用|设置|設置|用.{0,6}笔|用.{0,6}筆|写在|写到|画在|批注|把.{0,30}(?:写|填|圈|画)|write\b|draw\b|annotate\b)"#) else { return nil }
+        }
+        let pencil = any(["铅笔","鉛筆","pencil"])
+        let highlight = any(["荧光","螢光","萤光","高亮","highlight"])
+        let circle = any(["圈划","圈画","圈出","圈起","圈上","画圈","圈选","圈選","circle"])
+        ink = Ink(pencil:pencil,circle:circle,highlight:highlight)
         let positioned = exam && directive && position
         let located = action && (underNumber || underQuestion || beside || blank || positioned)
         let rightNote = any(["右下","lowerright","bottomright"]) &&
             any(["解析","分析","解释","解釋","思路","理由","说明","說明","简析","簡析","explanation","reason"])
+        let paperAnswers = exam && any(["答案","选项","解答","answers"]) &&
+            (directive || (pencil && action) || (action && any(["逐题","每题","整卷","每道题","整份","整张"])))
         if underNumber { placement = .belowNumber }
         else if rightNote && (underQuestion || positioned) { placement = .belowWithRightNote }
         else if underQuestion || (positioned && containsPattern(below)) { placement = .belowQuestion }
+        else if paperAnswers && pencil { placement = .belowNumber }
         else { placement = .automatic }
 
         let shortcut = any(["写到原题旁","writebesidethequestions"])
@@ -74,7 +98,7 @@ struct TutorWritingIntent {
             s.range(of: answers, options: .regularExpression) != nil ||
             matches(#"\b(?:put|write|draw|mark|circle|fill in)\b.{0,32}\b(?:answers?|solutions?)\b.{0,12}\b(?:on it|on there|in place)\b"#)
         guard manual || !reportsExistingWork else { return nil }
-        guard manual || located || onPaper || notes || shortcut || explicit || any(["写上去","现场书写","現場書写","直接写上去","写到上面","逐题批注","圈出答案","写在旁边","写到原题旁","现场板书","livewriting"]) else { return nil }
+        guard manual || located || paperAnswers || onPaper || notes || shortcut || explicit || any(["写上去","现场书写","現場書写","直接写上去","写到上面","逐题批注","圈出答案","写在旁边","写到原题旁","现场板书","livewriting"]) else { return nil }
         let refersBack = any(["刚才","剛才","上次","上一轮","上一輪","这些","這些","它们","它們","those","previous"])
         let shortRequest = !located && !manual && s.count <= 14 && !any(["全部","所有","整卷","解析","分析","解答","批改","整份","第","只给","只給","只写","提示"]) &&
             any(["画上去","圈上去","填上去","标上去","卷子上","卷上","写在","写到","写回","写上","写入","原题旁","putit","writethem","writeit"])

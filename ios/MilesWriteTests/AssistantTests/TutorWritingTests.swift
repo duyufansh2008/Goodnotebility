@@ -344,3 +344,54 @@ extension AssistantTests {
         XCTAssertFalse(answer.frame.intersects(reason.frame))
     }
 }
+
+extension AssistantTests {
+    func testHowToSolveIsPartOfAnAnnotationButHowToOperateIsNotAnInstruction() throws {
+        let command = try XCTUnwrap(TutorWritingIntent(TutorExamFixture.pencilRequest))
+        XCTAssertTrue(command.whole && command.ink.pencil && command.ink.highlight && command.ink.circle)
+        XCTAssertEqual(command.placement,.belowNumber)
+        for input in ["用铅笔把整张卷子的答案写在题号下，解释每道题如何判断",
+                      "帮我把答案写在题号下面并告诉我怎么选，怎么计算",
+                      "先讲一下如何判断，再把每题答案填到卷子上",
+                      "請把答案寫在題號下面，講解怎麼計算",
+                      "Write the answers below each question number and explain how to solve it"] {
+            XCTAssertNotNil(TutorWritingIntent(input),input)
+        }
+        for input in ["如何把每一道题的答案写在题号下方","怎么用铅笔写在 PDF 上并用荧光笔画圈",
+                      "把答案写在题号下面，怎么操作？","如何判断我写在题号下面的答案对不对",
+                      "只在聊天里告诉我怎么判断，不要用铅笔写在题号下面",
+                      "How do I write answers on a PDF?", "解释一下这道题怎么判断"] {
+            XCTAssertNil(TutorWritingIntent(input),input)
+        }
+    }
+
+    @MainActor func testOptionalInkCannotCoverNotesOrMarkNextQuestion() throws {
+        let area = CGRect(x:0,y:0,width:600,height:800)
+        let image = UIGraphicsImageRenderer(size:area.size).image { c in
+            UIColor.white.setFill()
+            c.fill(area)
+            UIColor.black.setFill()
+            c.fill(CGRect(x:105,y:110,width:410,height:90))
+            c.fill(CGRect(x:112,y:341,width:12,height:12))
+        }
+        let mask = try TutorPaperMask(XCTUnwrap(image.cgImage))
+        let page = TutorWritingPage(image:"",mask:mask,anchors:[:],
+            numbers:["14":CGRect(x:45,y:105,width:18,height:16),"15":CGRect(x:45,y:320,width:18,height:16)])
+        let leaf = TutorWritingLeaf(source:nil,page:0,number:1,area:area)
+        let item = TutorWritingAnswer(id:"14",target:[76,130,30,20],quote:"14",answer:"利润",reason:"简析",
+                                      choiceBox:[185,425,24,22],highlightBox:[220,140,120,21])
+        let student = BoardBlock(kind:.text,frame:CGRect(x:111,y:109,width:135,height:45),text:"原有笔记")
+        var layout = TutorWritingLayout(leaf:leaf,paper:page,scene:Board(blocks:[student]),style:TutorNotebookStyle())
+        let edit = try layout.prepare(item,brief:false,hints:false,placement:.belowNumber,
+                                      ink:.init(pencil:true,circle:true,highlight:true))
+        XCTAssertTrue(edit.ink.isEmpty)
+        XCTAssertTrue(edit.blocks.contains { $0.text.contains("利润") })
+        XCTAssertTrue(edit.blocks.allSatisfy { !$0.frame.intersects(student.frame) && $0.frame.maxY < 320 })
+        var unsafe = item
+        unsafe.answer = "B"
+        layout = TutorWritingLayout(leaf:leaf,paper:page,scene:Board(blocks:[student]),style:TutorNotebookStyle())
+        let letters = try layout.prepare(unsafe,brief:false,hints:false,placement:.belowNumber,
+                                         ink:.init(pencil:false,circle:true,highlight:true))
+        XCTAssertTrue(letters.ink.isEmpty)
+    }
+}
