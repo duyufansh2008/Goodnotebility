@@ -266,3 +266,77 @@ extension AssistantSessionTests {
         XCTAssertThrowsError(try selection.checkSource(in: editor, focus: focus))
     }
 }
+
+extension AssistantSessionTests {
+    @MainActor
+    func testWritingOnFullSheetPDFCommitsAndRetractsOnReviewedPage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let library = Library(root: directory)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.protocolClasses = [TutorSourceLoginStub.self]
+        let account = CloudAccount(configuration: configuration, stateDirectory: directory)
+        defer {
+            account.session.invalidateAndCancel()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        account.configureSync(id: library.current.id, title: "guest", library: library, save: { true }) { Data() }
+        try await account.admin("fixture", "mock")
+        let route = try TutorRoute(account: account)
+
+        var notebook = Board.notebook()
+        var pages = NotePages()
+        pages.sheets = (0..<4).map { _ in NotePages.Sheet() }
+        notebook.pages = pages
+        let bounds = pages.frame(0)
+        let bytes = UIGraphicsPDFRenderer(bounds: bounds).pdfData { c in
+            c.beginPage()
+            UIColor.white.setFill()
+            c.fill(bounds)
+            UIColor.black.setFill()
+            c.fill(CGRect(x: 75, y: 215, width: 20, height: 26))
+        }
+        notebook.blocks = (0..<4).map {
+            BoardBlock(kind: .pdf, title: "Exam · \($0 + 1)", frame: pages.frame($0), data: bytes, pdfSizes: [bounds.size])
+        }
+        let store = BoardStore(url: directory.appending(path: "exam.mwpk"))
+        try store.save(notebook)
+        let editor = CanvasController(store: store, openingOwnerGeneration: { account.generation })
+        editor.view.frame = CGRect(x: 0, y: 0, width: 768, height: 900)
+        editor.view.setNeedsLayout()
+        editor.view.layoutIfNeeded()
+        if !editor.ready { editor.restore() }
+        editor.go(to: CGPoint(x: bounds.midX, y: pages.frame(3).midY), animated: false)
+
+        let policy = sourcePlan(.managed, editor: editor)
+        func plan(_ text: String) throws -> TutorWritingPlan {
+            let input = TutorInput(text: text)
+            let intent = try XCTUnwrap(TutorWritingIntent.offer(for: input, policy: policy, retry: nil, source: nil))
+            return try TutorWritingPlan(input: input, intent: intent, policy: policy, route: route,
+                                        editor: editor, canvas: library.canvasID, previous: nil)
+        }
+        let job = try plan("全部答案画上去，包含解析")
+        XCTAssertTrue(job.allByDefault)
+        XCTAssertEqual(job.ordered(all: true).map(\.number), [4,1,2,3])
+        XCTAssertEqual(try plan("这页全部答案画上去，包含解析").pages.map(\.number), [4])
+        XCTAssertEqual(try plan("第 2 页全部答案画上去，包含解析").pages.map(\.number), [2])
+        let leaf = try XCTUnwrap(job.ordered(all: false).first)
+        let paper = try await TutorWritingPage.prepare(leaf, screenshot: nil, recognize: false)
+        let response = #"[{"id":14,"target":[100,200,20,20],"quote":"（a）","answer":"A","mark":"circle","reason":"简析"}]"#
+        let item = try XCTUnwrap(TutorWritingAnswer.decode(response).first)
+        XCTAssertEqual(item.id, "14")
+        var layout = TutorWritingLayout(leaf: leaf, paper: paper, scene: editor.scene, style: TutorNotebookStyle())
+        let edit = try layout.prepare(item, brief: job.intent.brief, hints: job.intent.hints)
+        XCTAssertFalse(edit.ink.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(edit.blocks.first).text.contains("简析"))
+        XCTAssertTrue(pages.frame(3).contains(edit.bounds))
+        let receipt = try editor.appendWriting(edit, question: item.id, leaf: leaf)
+        editor.save()
+        XCTAssertTrue(try receipt.intact(in: store.load()))
+        XCTAssertEqual(try editor.retractWriting([receipt]), [receipt])
+        editor.save()
+        let restored = try store.load()
+        XCTAssertEqual(restored.blocks, notebook.blocks)
+        XCTAssertTrue(restored.drawing.strokes.isEmpty)
+    }
+}

@@ -12,12 +12,75 @@ extension AssistantTests {
         XCTAssertTrue(try XCTUnwrap(TutorWritingIntent("Write beside the questions")).followUp)
         XCTAssertTrue(try XCTUnwrap(TutorWritingIntent("在卷子上写答案，只写答案")).brief)
         XCTAssertTrue(try XCTUnwrap(TutorWritingIntent("只给提示，在试卷上标上条件")).hints)
+        for request in ["把答案圈上去", "所有答案填上去", "帮我把正确选项圈出来", "把答案标在上面"] {
+            XCTAssertNotNil(TutorWritingIntent(request), request)
+        }
+        let page = try XCTUnwrap(TutorWritingIntent("這一頁全部答案畫上去，包含解析"))
+        XCTAssertTrue(page.currentPageOnly)
+        XCTAssertFalse(page.whole)
+        XCTAssertNil(TutorWritingIntent("先不要把答案画上去"))
+        XCTAssertNil(TutorWritingIntent("如何把答案画上去"))
+        XCTAssertNil(TutorWritingIntent("画一条抛物线"))
         XCTAssertNil(TutorWritingIntent("不要在卷子上写答案"))
         XCTAssertNil(TutorWritingIntent("Don't write on my paper"))
         XCTAssertNil(TutorWritingIntent("如何把答案写卷子上"))
         XCTAssertNil(TutorWritingIntent("只解释第 15 题"))
         XCTAssertNil(TutorWritingIntent("算一下结果"))
         XCTAssertNotNil(TutorWritingIntent("把这页讲义整理成笔记"))
+    }
+
+    @MainActor func testWritingExamRequestRetryAndContinuationRequireSamePlan() throws {
+        let input = TutorInput(text:"全部答案画上去，包含解析")
+        let identity = TutorSendPlan.Identity(workspace:"guest",book:UUID(),thread:UUID(),board:"board",
+            scope:"fixture",generation:7,revision:nil,permissionEpoch:nil,target:.managed)
+        func plan(_ textOnly:Bool) -> TutorSendPlan {
+            TutorSendPlan(identity:identity, access:.init(target:.managed),input:input,forced:false,canvas:false,
+                privateContext:true,pendingEdit:false,selection:nil,selectedObject:nil,hasAttachment:false,
+                pinned:false,textOnly:textOnly,includeBoard:true,inspect:true,includeHistory:true,
+                includeMemory:false,permitsPublicRoute:false)
+        }
+        let policy = plan(false)
+        let source = TutorInput.FirstQuestionSource(canvas:"exam",revision:7,viewport:.zero)
+        let intent = try XCTUnwrap(TutorWritingIntent.offer(for:input,policy:policy,retry:nil,source:source))
+        XCTAssertTrue(intent.whole)
+        XCTAssertFalse(intent.brief || intent.hints || intent.followUp)
+        var retry = input.withoutWebSearch().frozenForRetry(policy)
+        retry.firstQuestionSource = source
+        for attempt in [retry,retry.continuing("只给提示")] {
+            let result = try XCTUnwrap(TutorWritingIntent.offer(for:attempt,policy:policy,retry:retry,source:source))
+            XCTAssertTrue(result.whole)
+            XCTAssertFalse(result.hints)
+            XCTAssertThrowsError(try TutorWritingIntent.offer(for:attempt,policy:policy,retry:nil,source:source))
+            XCTAssertThrowsError(try TutorWritingIntent.offer(for:attempt,policy:policy,retry:retry,source:nil))
+            XCTAssertThrowsError(try TutorWritingIntent.offer(for:attempt,policy:plan(true),retry:retry,source:source))
+        }
+        XCTAssertThrowsError(try TutorWritingIntent.offer(for:input,policy:plan(true),retry:nil,source:source))
+        let ordinary = TutorInput(text:"看pdf啊").continuing(input.text)
+        XCTAssertNil(try TutorWritingIntent.offer(for:ordinary,policy:policy,retry:nil,source:source))
+    }
+
+    @MainActor func testWritingFindsSpaceBetweenPrintedColumns() throws {
+        let rect = CGRect(x:0,y:0,width:600,height:800)
+        let image = UIGraphicsImageRenderer(size:rect.size).image { c in
+            UIColor.white.setFill()
+            c.fill(rect)
+            UIColor.black.setFill()
+            for x in stride(from:0,to:600,by:8) where !(160...280).contains(x) {
+                c.fill(CGRect(x:x,y:0,width:2,height:800))
+            }
+        }
+        let mask = try TutorPaperMask(XCTUnwrap(image.cgImage))
+        let paper = TutorWritingPage(image:"",mask:mask,anchors:[:])
+        let leaf = TutorWritingLeaf(source:nil,page:0,number:1,area:rect)
+        let item = TutorWritingAnswer(id:"14",target:[100,300,20,24],mark:"none",answer:"A",reason:"简析")
+        var layout = TutorWritingLayout(leaf:leaf,paper:paper,scene:Board(),style:TutorNotebookStyle())
+        let edit = try layout.prepare(item,brief:false,hints:false)
+        let label = try XCTUnwrap(edit.blocks.first)
+        XCTAssertTrue(label.text.contains("简析"))
+        XCTAssertFalse(mask.occupied(label.frame,on:rect))
+        XCTAssertGreaterThanOrEqual(label.frame.minX,154)
+        XCTAssertLessThanOrEqual(label.frame.maxX,288)
+        XCTAssertTrue(edit.ink.isEmpty)
     }
 
     func testWritingLeavesRejectAmbiguousImportsAndMovingSources() throws {
@@ -43,6 +106,7 @@ extension AssistantTests {
         XCTAssertNil(item.rect([0,.nan,40,15],in:page))
         XCTAssertThrowsError(try TutorWritingAnswer.decode(#"{"tool":"erase","actions":[]}"#))
         XCTAssertThrowsError(try TutorWritingAnswer.decode(#"[{"id":15}]"#))
+        XCTAssertThrowsError(try TutorWritingAnswer.decode(#"[{"id":true,"target":[100,200,20,40]}]"#))
         let partial = try TutorWritingAnswer.decode(#"[{"id":"1","target":[1,1,3,3]},{"id":15}]"#)
         XCTAssertEqual(partial.count,2)
         XCTAssertEqual(partial.last?.uncertain,true)

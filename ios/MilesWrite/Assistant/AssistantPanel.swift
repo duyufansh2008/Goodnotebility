@@ -1527,7 +1527,8 @@ struct AssistantPanel: View {
         case .local:
             sendApple(outgoing, canvas: canvasRequest, fromComposer: fromComposer, proposal: nil, plan: sendPlan)
         case .ordinary:
-            if fromComposer && !canvasRequest && offerWriting(outgoing,policy:sendPlan) { return }
+            if !canvasRequest && (fromComposer || outgoing.frozenPlan != nil),
+               offerWriting(outgoing,policy:sendPlan) { return }
             sendCustom(outgoing, fromComposer: fromComposer, plan: sendPlan)
         }
     }
@@ -1823,12 +1824,15 @@ struct AssistantPanel: View {
     }
 
     private func offerWriting(_ input:TutorInput, policy:TutorSendPlan) -> Bool {
-        guard let intent = TutorWritingIntent(input.text), let board = controller, hasActiveBoard,
-              !request.isRunning, edit == nil, input.pages.isEmpty, attachments.item == nil,
-              input.previousAnswer.isEmpty, input.frozenPlan == nil, !policy.pinned, focus == nil,
-              policy.fields.contains(.picture), policy.selection == nil, activePDFQuestion == nil else { return false }
         do {
-            guard !board.tutorWriting.running, board.acceptsTutorWriting else { throw TutorError("请结束当前编辑后继续",table:"Assistant") }
+            guard let intent = try TutorWritingIntent.offer(for: input, policy: policy, retry: request.retry,
+                                                            source: questionSource(policy)) else { return false }
+            guard attachments.item == nil, attachments.pages.isEmpty, focus == nil else {
+                throw TutorError("请回到当前画面，关闭仅文字、固定画面或圈选，并移除附件后再书写。", table: "Assistant")
+            }
+            guard let board = controller, hasActiveBoard, collapse != nil, !request.isRunning,
+                  edit == nil, activePDFQuestion == nil, pdfReview == nil,
+                  !board.tutorWriting.running, board.acceptsTutorWriting else { throw TutorError("请结束当前编辑后继续",table:"Assistant") }
             let route = try TutorRoute(account:account)
             let target = route.personal.map { TutorSendPlan.Target.relay($0.id,$0.base) } ?? .managed
             guard policy.identity == sendIdentity(target) else { throw CloudFailure.identity }
@@ -1850,6 +1854,9 @@ struct AssistantPanel: View {
         guard job.id == writingOffer?.id, !minimized, hasActiveBoard, !request.isRunning,
               job.canvas == library.canvasID, editor?.contentRevision == job.revision,
               activePDFQuestion == nil, pdfReview == nil, edit == nil, focus == nil,
+              attachments.item == nil, attachments.pages.isEmpty,
+              job.input.frozenPlan == nil || request.retry?.id == job.input.id,
+              job.input.permitsRetry(job.policy, source: questionSource(job.policy)),
               makeSendPlan(job.input,canvas:false,access:readSendAccess()) == job.policy else {
             writingOffer = nil
             errorText = String(localized:"发送范围已变化。请查看当前范围后再发送。",table:"Assistant")
@@ -1865,7 +1872,7 @@ struct AssistantPanel: View {
                 conversations:conversations,style:course,recognize:imageOCR && !lowPower,resume:resume,local:local)
             clearPreview()
             receipt = nil
-            message = ""
+            if job.input.frozenPlan == nil { message = "" }
             request.reset()
             contextRequested = false
             withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration:0.24)) {
@@ -1881,8 +1888,9 @@ struct AssistantPanel: View {
     private func chatOnly(_ job:TutorWritingPlan) {
         guard currentWritingOffer(job) else { return }
         writingOffer = nil
-        if job.intent.followUp && !job.history.isEmpty { message = ""; return }
-        sendCustom(job.input,fromComposer:true,plan:job.policy,explainOnly:true)
+        let fromComposer = job.input.frozenPlan == nil
+        if fromComposer && job.intent.followUp && !job.history.isEmpty { message = ""; return }
+        sendCustom(job.input,fromComposer:fromComposer,plan:job.policy,explainOnly:true)
     }
 
     private func sendCustom(_ draft: TutorInput, fromComposer: Bool, plan sendPlan: TutorSendPlan, explainOnly:Bool = false) {

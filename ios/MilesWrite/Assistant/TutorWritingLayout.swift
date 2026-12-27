@@ -76,6 +76,25 @@ struct TutorWritingLayout {
                 return box
             }
         }
+        // A scan can have writing in both margins but whitespace between
+        // columns. Sweep the nearby band, still checking every candidate against
+        // the printed page, the live ink and the notebook sheet boundaries.
+        let span = right - left
+        if span > 0 {
+            for row in 0...24 {
+                let dy = CGFloat(row) * page.height * 0.24 / 24
+                for y in [target.midY - size.height/2 + dy, target.midY - size.height/2 - dy] {
+                    for column in 1..<24 {
+                        let x = right - span * CGFloat(column) / 24
+                        let box = CGRect(origin: CGPoint(x:x,y:y), size:size)
+                        if clear(box) {
+                            occupied.append(box)
+                            return box
+                        }
+                    }
+                }
+            }
+        }
         throw TutorError("题旁空间不足",table:"Assistant")
     }
 

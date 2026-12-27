@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "请回到当前画面，关闭仅文字、固定画面或圈选，并移除附件后再书写。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to the live canvas. Turn off text-only mode, unpin the screenshot, clear any selection and remove attachments to write on the page."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請回到目前畫面，關閉僅文字、固定畫面或圈選，並移除附件後再書寫。"
+          }
+        }
+      }
+    },
+    "整卷书写需要允许查阅画板资料。也可以指定只写当前页。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow access to board materials to annotate the whole paper, or ask to write on the current page only."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整卷書寫需要允許查閱畫板資料。也可以指定只寫目前頁面。"
+          }
+        }
+      }
+    },
     "已写入的题目": {
       "extractionState": "manual",
       "localizations": {

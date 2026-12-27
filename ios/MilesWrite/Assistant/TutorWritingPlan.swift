@@ -2,10 +2,11 @@ import PDFKit
 import PencilKit
 import UIKit
 
-/// Only an instruction in the current composer may open this sheet. Citations can
+/// Only an explicit user instruction or its validated retry can open this sheet. Citations can
 /// disambiguate a source, never set the permission to use it.
 struct TutorWritingIntent {
     let whole: Bool
+    let currentPageOnly: Bool
     let followUp: Bool
     let brief: Bool
     let hints: Bool
@@ -15,25 +16,58 @@ struct TutorWritingIntent {
             .replacingOccurrences(of: "寫", with: "写").replacingOccurrences(of: "試", with: "试")
             .replacingOccurrences(of: "紙", with: "纸").replacingOccurrences(of: "畫", with: "画")
             .replacingOccurrences(of: "註", with: "注").replacingOccurrences(of: "題", with: "题")
+            .replacingOccurrences(of: "標", with: "标").replacingOccurrences(of: "頁", with: "页")
+            .replacingOccurrences(of: "這", with: "这")
+            .replacingOccurrences(of: "’", with: "'")
         let s = q.filter { !$0.isWhitespace }
         func any(_ list: [String]) -> Bool { list.contains { s.contains($0) } }
         func matches(_ pattern: String) -> Bool { q.range(of: pattern, options: .regularExpression) != nil }
-        guard !any(["不要写","不写","别写","別写","不要画","不要动","不要動","不用写","不必写","先不",
+        guard !any(["不要写","不写","不画","不填","不圈","别写","別写","不要画","不要动","不要動","不用写","不必写","先不",
                     "只解释","只解釋","只讲","只講","仅回答","只在聊天","怎么","怎麼","如何","不要批注","别批注"]),
-              !matches(#"(?:不(?:要|用|必|准|需)|別|别|禁止|無需|无需).{0,12}(写|批注|标记|標記|圈|画|改动)|\b(do not|don't|never|how to|only explain|just explain|without)\b"#)
+              s.range(of: #"(?:不(?:要|用|必|准|需|想|需要)|別|别|禁止|無需|无需|勿|避免)[^，。！？,!?]{0,16}(写|批注|标|圈|画|填|改动)"#, options: .regularExpression) == nil,
+              !matches(#"\b(do not|don't|never|how (?:to|do i|can i)|only explain|just explain|without)\b"#)
         else { return nil }
         let shortcut = any(["写到原题旁","writebesidethequestions"])
         let explicit = matches(#"(写|填|标|標|抄|放|贴|貼|批注|画|圈).{0,12}(卷|纸|原题|题旁|画板|画布|笔记上|筆記上|讲义|講義|pdf|頁上|页上)|(?:卷子?|试题|原题|纸面|画布|画板|笔记|筆記|pdf|讲义|講義).{0,15}(写上|写出|填上|标上|標上|圈出|圈上|批注|做笔记|做筆記|画出|写答案|做批注)|\b(write|annotate|mark|fill|draw|put|circle)\b.{0,40}\b(paper|worksheet|pdf|canvas|exam|page|sheet)\b"#)
-        let notes = matches(#"(这页|這頁|讲义|講義|画板|画布|页边|頁邊).{0,10}(整理成笔记|整理成筆記|做笔记|做筆記|写一行|写下|写出|画个|画图|画圖|画表格|画立体图)"#)
-        guard notes || shortcut || explicit || any(["写上去","现场书写","現場書写","直接写上去","写到上面","逐题批注","圈出答案","写在旁边","写到原题旁","现场板书","livewriting"]) else { return nil }
+        let notes = matches(#"(这页|讲义|講義|画板|画布|页边|页邊).{0,10}(整理成笔记|整理成筆記|做笔记|做筆記|写一行|写下|写出|画个|画图|画圖|画表格|画立体图)"#)
+        // "上去" points to the paper even if the filename was mentioned in a
+        // different turn. Never infer an instruction from a model response.
+        let placement = #"(?:画|写|填|圈|标|批注|注释|注釋)(?:上去|进去|進去|上来|上來|到上面|在上面|到题旁|在旁边|在旁邊)"#
+        let answers = #"(?:答案|选项|選項).{0,8}(?:圈出来|圈出來|圈起来|圈起來|标出来|标出來|填写到|填寫到)|(?:画|填|圈|标|写)上(?:全部|所有|正确|正確)?答案"#
+        let onPaper = s.range(of: placement, options: .regularExpression) != nil ||
+            s.range(of: answers, options: .regularExpression) != nil ||
+            matches(#"\b(?:put|write|draw|mark|circle|fill in)\b.{0,32}\b(?:answers?|solutions?)\b.{0,12}\b(?:on it|on there|in place)\b"#)
+        guard onPaper || notes || shortcut || explicit || any(["写上去","现场书写","現場書写","直接写上去","写到上面","逐题批注","圈出答案","写在旁边","写到原题旁","现场板书","livewriting"]) else { return nil }
         let refersBack = any(["刚才","剛才","上次","上一轮","上一輪","这些","這些","它们","它們","those","previous"])
-        let shortRequest = s.count <= 14 && !any(["解析","分析","解答","批改","整份","第","只给","只給","只写","提示"]) &&
-            any(["卷子上","卷上","写在","写到","写回","写上","写入","原题旁","putit","writethem","writeit"])
+        let shortRequest = s.count <= 14 && !any(["全部","所有","整卷","解析","分析","解答","批改","整份","第","只给","只給","只写","提示"]) &&
+            any(["画上去","圈上去","填上去","标上去","卷子上","卷上","写在","写到","写回","写上","写入","原题旁","putit","writethem","writeit"])
         followUp = shortcut || refersBack || shortRequest
-        whole = any(["整张","整張","整份","整卷","整套","全卷","全部","所有","每题","每一","逐题","各题","全份","entire","whole","every","allpages"])
+        currentPageOnly = any(["这页","这一页","本页","当前页","當前页","thispage","currentpage"])
+        whole = !currentPageOnly && any(["整张","整張","整份","整卷","整套","全卷","全部","所有","每题","每一","逐题","各题","全份","entire","whole","every","allpages","allanswers","alltheanswers"])
         brief = any(["只圈","只写答案","只填","仅答案","只要答案","只标答案","answeronly","answersonly","circleonly"])
         hints = any(["只给提示","只給提示","仅提示","只提示","不给答案","不要答案","别给答案","別給答案","不要给答案","不要給答案","hints only","hintsonly","noanswers"]) ||
             TutorIntent(question, continuing: false).style == .hint
+    }
+
+    // A retry must still be the same failed turn, on the same permitted source.
+    // Only its original question can initiate a new consent. The interrupted
+    // model output is never interpreted as a writing command or sent as history.
+    static func offer(for input: TutorInput, policy: TutorSendPlan, retry: TutorInput?,
+                      source: TutorInput.FirstQuestionSource?) throws -> Self? {
+        guard case .ordinary = policy.mode, input.pdfQuestion == nil, input.publicLookup == nil,
+              let intent = Self(input.text) else { return nil }
+        if input.frozenPlan != nil {
+            guard let retry, retry.id == input.id, retry.text == input.text,
+                  retry.frozenPlan == input.frozenPlan, retry.permitsRetry(policy, source: source),
+                  input.permitsRetry(policy, source: source) else {
+                throw TutorError("发送范围已变化。请查看当前范围后再发送。", table: "Assistant")
+            }
+        } else if !input.previousAnswer.isEmpty { return nil }
+        guard input.pages.isEmpty, !policy.pinned, policy.selection == nil,
+              policy.fields.contains(.picture) else {
+            throw TutorError("请回到当前画面，关闭仅文字、固定画面或圈选，并移除附件后再书写。", table: "Assistant")
+        }
+        return intent
     }
 }
 
@@ -164,18 +198,26 @@ struct TutorWritingPlan: Identifiable {
             let chosen = leaves.filter { requested.isEmpty || requested.contains($0.number) }
             guard !chosen.isEmpty, chosen.allSatisfy({ $0.source?.rotation == 0 && !$0.area.isEmpty }) else { throw TutorError() }
             title = TutorWritingLeaf.split(file)?.0 ?? TutorSources.displayName(file)
-            pages = chosen
             screenshot = nil
             let nearest = chosen.max { a, b in
                 let l = a.area.intersection(current), r = b.area.intersection(current)
                 return l.width * l.height < r.width * r.height
             }
+            if intent.currentPageOnly && requested.isEmpty {
+                guard let nearest, nearest.area.intersects(current) else {
+                    throw TutorError("请先点选要书写的试卷，并核对页码。", table: "Assistant")
+                }
+                pages = [nearest]
+            } else { pages = chosen }
             if let nearest, nearest.area.intersects(current) { startPage = nearest.number }
             else { startPage = chosen[0].number }
             allByDefault = intent.whole || !requested.isEmpty ||
                 (intent.followUp && (cited.count > 1 || (previous?.references?.count ?? 0) > 1 ||
                     previous.map { $0.question.contains("整") || $0.question.contains("全卷") } == true))
         } else {
+            if candidate != nil && intent.whole && !policy.fields.contains(.board) {
+                throw TutorError("整卷书写需要允许查阅画板资料。也可以指定只写当前页。", table: "Assistant")
+            }
             guard requested.isEmpty, policy.fields.contains(.picture),
                   TutorSources.permitsCanvasCapture(all, in: current), let image = editor.tutorSnapshot()
             else { throw TutorError("请先点选要书写的试卷，并核对页码。", table: "Assistant") }
