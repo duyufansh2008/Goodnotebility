@@ -59,6 +59,7 @@ struct LiveLaunch: View {
 
 struct LiveSurface: View {
     @Bindable var session: LiveSession
+    let proof: String
     let approve: () -> Void
     let apply: (Bool) -> Void
     let erase: () -> Void
@@ -112,7 +113,7 @@ struct LiveSurface: View {
                     Button(action:microphone) {
                         LivePulse(session:session)
                             .frame(width:compact ? 38 : 54,height:compact ? 38 : 54).frame(minWidth:44,minHeight:44)
-                    }.buttonStyle(LivePressStyle()).accessibilityIdentifier("live-orb")
+                    }.buttonStyle(LivePressStyle()).accessibilityIdentifier("live-orb").accessibilityValue(Text(verbatim:proof))
                         .accessibilityLabel(Text(LocalizedStringKey(session.phase == .listening ? "发送" : "打断并说话"),tableName:"Assistant"))
                     if landed {
                         LiveCaptions(session:session).frame(width:sideTitle,alignment:.leading)

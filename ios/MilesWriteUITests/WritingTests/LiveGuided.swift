@@ -36,6 +36,12 @@ extension WritingTests {
         func listening() {
             XCTAssertTrue(app.buttons.matching(NSPredicate(format:"identifier == %@ AND label == %@", "live-orb","发送")).firstMatch.appears(within:38),app.debugDescription)
         }
+        func state(file:StaticString = #filePath,line:UInt = #line) -> String {
+            let value = button("live-orb").value as? String ?? ""
+            print("Live synthetic snapshot " + value)
+            XCTAssertFalse(value.isEmpty,file:file,line:line)
+            return value
+        }
         capture("PaperReview-first")
         tap("chat-live")
         XCTAssertTrue(button("live-approve").appears(within:14),app.debugDescription)
@@ -49,6 +55,10 @@ extension WritingTests {
         }
         listening()
         XCTAssertTrue(button("live-erase").exists,app.debugDescription)
+        let first = state()
+        XCTAssertTrue(first.contains("page=4,sheets=11"),first)
+        XCTAssertFalse(first.contains("ink=0"),first)
+        XCTAssertFalse(first.contains("graphs=0"),first)
         capture("PaperReview-finish")
         tap("live-orb")
         XCTAssertTrue(button("live-pause").appears(within:10),app.debugDescription)
@@ -56,14 +66,22 @@ extension WritingTests {
         listening()
         tap("live-orb")
         XCTAssertTrue(button("live-pin").appears(within:18),app.debugDescription)
+        XCTAssertTrue(state().contains("page=3,sheets=11"))
         capture("PaperReview-complete")
         listening()
         tap("live-orb")
         XCTAssertTrue(button("live-pause").appears(within:10),app.debugDescription)
         listening()
-        capture("PaperReview-restored")
+        let added = state()
+        XCTAssertTrue(added.contains("page=4,sheets=12"),added)
+        XCTAssertTrue(added.contains("onSheet=0"),added)
+        XCTAssertFalse(button("live-pin").exists)
+        capture("PaperReview-motion9")
         tap("live-erase")
         XCTAssertTrue(button("live-erase").waitForNonExistence(timeout:10),app.debugDescription)
+        let restored = state()
+        XCTAssertTrue(restored.contains("sheets=11,ink=0,onSheet=0,graphs=0,annotations=0"),restored)
+        capture("PaperReview-restored")
         tap("live-close")
         XCTAssertTrue(button("global-live").appears(within:10),app.debugDescription)
     }

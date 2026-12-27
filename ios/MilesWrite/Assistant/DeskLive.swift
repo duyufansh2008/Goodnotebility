@@ -2,11 +2,23 @@ import SwiftUI
 import PencilKit
 
 extension WritingDesk {
+    private func flowProof(_ session:LiveSession) -> String {
+        guard let pages = board.pages else { return "none" }
+        _ = session.receipts.count
+        let drawing = board.drawing
+        let onSheet = drawing.strokes.filter { pages.inkSheet($0) == board.currentPage }.count
+        let graphs = board.blocks.filter { $0.diagram != nil }.count
+        let proofs = ["page=\(board.currentPage+1)", "sheets=\(pages.sheets.count)",
+            "ink=\(drawing.strokes.count)", "onSheet=\(onSheet)", "graphs=\(graphs)",
+            "annotations=\(board.blocks.filter { $0.kind == .text }.count)"]
+        return proofs.joined(separator:",")
+    }
+
     @ViewBuilder var liveControls: some View {
         if let live, !account.workspaceLocked, !showingIntro {
             ZStack(alignment:.bottomTrailing) {
                 if live.active {
-                    LiveSurface(session:live, approve:{ approveLive(live) }, apply:{ liveApply(live,undo:$0) },
+                    LiveSurface(session:live, proof:flowProof(live), approve:{ approveLive(live) }, apply:{ liveApply(live,undo:$0) },
                                 erase:{ liveErase(live) }, pin:{ livePin($0,in:live) })
                         .transition(.opacity)
                 } else if (showLibrary || (!focusMode && (!tutorUI.visible || tutorUI.collapsed) && !board.tutorWriting.presented &&

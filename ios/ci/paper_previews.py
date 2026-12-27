@@ -28,7 +28,7 @@ def select(results):
             if not data.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError("Expected PNG screenshot")
             images[key] = data
-    if set(images) != {"consent", "first", "finish", "complete", "restored"} | {f"motion{i}" for i in range(9)}:
+    if set(images) != {"consent", "first", "finish", "complete", "restored"} | {f"motion{i}" for i in range(10)}:
         raise ValueError("Expected all synthetic exam screenshots")
     target = results / "paper"
     target.mkdir()

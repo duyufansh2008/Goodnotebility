@@ -231,8 +231,8 @@ enum ExamUIData {
         if page == 2 { return [["say":"换个条件试试。","text":"练习：将 y = x² 向左平移三格，新的顶点在哪里？","memo":true]] }
         if page == 3 { return [["say":"在下面新开一页。","text":"新练习   /   试着画出 y = x² − 4，标出它与横轴的两个交点。","equation":"y=x^2-4"]] }
         return [
-            ["say":"先看函数的平方项。系数是正数，图像向上开口。","mark":"highlight","target":[310,125,145,50],"text":"二次项系数为正，开口向上。"],
-            ["say":"让括号里的值等于零，找到顶点。","text":"顶点在原点。","mark":"circle","target":[248,332,88,44]],
+            ["say":"先看函数的平方项。系数是正数，图像向上开口。","mark":"highlight","target":[296,163,141,21],"text":"二次项系数为正，开口向上。"],
+            ["say":"让括号里的值等于零，找到顶点。","text":"顶点在原点。","mark":"circle","target":[284,222,22,19]],
             ["say":"取左右两组对称点，画出抛物线。","equation":"y=x^2"]
         ]
     }
