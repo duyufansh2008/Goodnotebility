@@ -110,7 +110,9 @@ struct TutorWritingConsent: View {
                     Text("只在聊天里",tableName:"Assistant").frame(maxWidth:.infinity,minHeight:44)
                 }.buttonStyle(.bordered)
             }.padding(22)
-        }.accessibilityAction(.escape) { cancel() }
+        }
+        .deskGlass(radius:26)
+        .accessibilityAction(.escape) { cancel() }
     }
 }
 
