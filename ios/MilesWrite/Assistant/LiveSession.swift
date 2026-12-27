@@ -85,6 +85,7 @@ final class LiveSession {
     var memoOpen = false
     @ObservationIgnored var managedCalls = [Date]()
     var receipts: [TutorWritingReceipt] = []
+    @ObservationIgnored var paperInk = [String:LivePaperInk]()
     var sheets: [UUID] = []
     var candidates: [UUID] = []
     var candidateIndex = 0
