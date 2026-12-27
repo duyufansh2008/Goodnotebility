@@ -41,6 +41,8 @@ extension WritingTests {
         XCTAssertTrue(button("live-approve").appears(within:14),app.debugDescription)
         capture("PaperReview-consent")
         tap("live-approve")
+        let grant = app.alerts.firstMatch.buttons["允许发送"]
+        if grant.appears(within:6) { grant.tap() }
         for index in 0..<9 {
             capture("PaperReview-motion\(index)")
             RunLoop.current.run(until:Date(timeIntervalSinceNow:0.26))
@@ -50,6 +52,7 @@ extension WritingTests {
         capture("PaperReview-finish")
         tap("live-orb")
         XCTAssertTrue(button("live-pause").appears(within:10),app.debugDescription)
+        if grant.appears(within:5) { grant.tap() }
         listening()
         tap("live-orb")
         XCTAssertTrue(button("live-pin").appears(within:18),app.debugDescription)
