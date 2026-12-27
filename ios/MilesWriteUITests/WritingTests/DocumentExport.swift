@@ -172,7 +172,12 @@ extension WritingTests {
         let page = app.buttons["note-page-count"].firstMatch
         let pen = app.buttons["tool-pencil"].firstMatch
         let tutor = app.buttons["tool-search"].firstMatch
-        let graphButtons = app.buttons.matching(identifier: "graph-tool")
+        // When the desk is accessibility-hidden, a toolbar container can
+        // inherit a child's identifier. Resolve the specific control afresh.
+        func mathButtons() -> XCUIElementQuery {
+            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "graph-tool", "数学"))
+        }
+        let graphButtons = mathButtons()
         let otherTool = graphButtons.firstMatch
         let progress = app.descendants(matching: .any).matching(identifier: "notebook-pdf-preparing")
         let cancels = app.buttons.matching(identifier: "notebook-pdf-cancel")
@@ -249,7 +254,12 @@ extension WritingTests {
         XCTAssertTrue(cancel.isEnabled)
         XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
         XCTAssertEqual(window.frame, windowFrame)
-        if otherTool.exists { XCTAssertEqual(otherTool.frame, graphFrame) }
+        let coveredButtons = mathButtons().allElementsBoundByIndex
+        XCTAssertLessThanOrEqual(coveredButtons.count, 1)
+        if let covered = coveredButtons.first {
+            XCTAssertEqual(covered.frame, graphFrame)
+            XCTAssertFalse(covered.isEnabled)
+        }
         XCTAssertTrue(windowFrame.contains(cancel.frame))
         let modalControls = progress.firstMatch.frame.union(cancel.frame).insetBy(dx: -24, dy: -24)
         XCTAssertFalse(modalControls.contains(graphPoint))
@@ -269,6 +279,10 @@ extension WritingTests {
         cancel.tap()
         XCTAssertTrue(progress.firstMatch.waitForNonExistence(timeout: 8))
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
+        let restored = mathButtons()
+        XCTAssertTrue(restored.firstMatch.becomesHittable(within: 6))
+        XCTAssertEqual(restored.count, 1)
+        XCTAssertEqual(restored.firstMatch.frame, graphFrame)
         checkEditor(2, pageLabel: "第 2 页，共 3 页")
         XCTAssertTrue(pen.isSelected)
         XCTAssertFalse(tutor.isSelected)
