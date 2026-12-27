@@ -114,6 +114,22 @@ extension AssistantTests {
         XCTAssertTrue(LiveMistakes.collect(source,today:false,book:UUID(),now:now).isEmpty)
     }
 
+    @MainActor func testLiveLessonKeepsSourceAndOutputPagesSeparate() throws {
+        let ask = "总结第4页"
+        XCTAssertNil(LiveIntent.requestedPages(ask))
+        XCTAssertEqual(LiveIntent.sourcePages(ask),[4])
+        let multi = "把第4到6页的内容总结成两页笔记"
+        XCTAssertEqual(LiveIntent.requestedPages(multi),2)
+        XCTAssertEqual(LiveIntent.sourcePages(multi),[4,5,6])
+        XCTAssertEqual(LiveIntent.sourcePages("总结第十一页"),[11])
+        let steps = [LiveStep(say:"",mark:"circle",target:[50,90,20,10],page:1),LiveStep(say:"讲义",page:2)]
+        let groups = try LivePages.compose(steps,count:2,startingAt:3)
+        XCTAssertEqual(groups.count,1)
+        let block = try XCTUnwrap(groups.first?.first)
+        XCTAssertTrue(NotePages().frame(3).contains(block.frame))
+        XCTAssertThrowsError(try LivePages.compose(Array(steps.prefix(1)),count:1,startingAt:0))
+    }
+
     func testLiveEndOfUtteranceWaitsForSpeechAndSilence() {
         var gate = LiveGate()
         XCTAssertFalse(gate.sample(18,at:0))

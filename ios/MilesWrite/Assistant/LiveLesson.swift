@@ -116,10 +116,12 @@ struct LiveStep: Equatable {
             pages[pages.count-1].append(block)
             y += height+18
         }
-        let steps = sections(steps,count:count)
+        let steps = Self.sections(steps,count:count)
         let numbered = Set(steps.compactMap(\.page)) == Set(1...count)
         let sections = numbered ? steps.sorted { ($0.page ?? 1) < ($1.page ?? 1) } : steps
         for (index, step) in sections.enumerated() {
+            let figure = step.figure()
+            guard !step.text.tutorTrim.isEmpty || !step.say.tutorTrim.isEmpty || figure != nil else { continue }
             let requested = numbered ? (step.page ?? 1) : (1+index*count/sections.count)
             if pages.isEmpty || (requested > pages.count && pages.count < count) { try begin() }
             let content = step.text.isEmpty ? step.say : step.text
@@ -145,9 +147,12 @@ struct LiveStep: Equatable {
                     try place(BoardBlock(kind:.text,title:"Live",text:text,color:"#182539",size:font),height:height)
                 }
             }
-            if let graph = step.figure() { try place(graph,height:graph.kind == .sheet ? min(800,max(100,CGFloat(graph.rows.count)*40)):390) }
+            if let graph = figure { try place(graph,height:graph.kind == .sheet ? min(800,max(100,CGFloat(graph.rows.count)*40)):390) }
         }
-        return pages.filter { !$0.isEmpty }
+        // Never compact after placement. Coordinates already include each
+        // page's absolute offset in the document.
+        guard !pages.isEmpty, pages.allSatisfy({ !$0.isEmpty }) else { throw TutorError() }
+        return pages
     }
 
     /// Insert one sheet when playback reaches it. Earlier receipts can move

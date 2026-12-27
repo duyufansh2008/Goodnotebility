@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "未找到指定的原文页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not find the requested source page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到指定的原文頁"
+          }
+        }
+      }
+    },
+    "原文第 %@ 页 · 对话 · 书写": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source pages %@ · Chat · Annotate"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原文第 %@ 頁 · 對話 · 書寫"
+          }
+        }
+      }
+    },
     "没有可写入的便签": {
       "extractionState": "manual",
       "localizations": {

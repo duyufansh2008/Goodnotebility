@@ -30,9 +30,10 @@ extension WritingDesk {
             return
         }
         let summary = ["总结","整理成笔记","概括","summarize"].contains(where:prompt.contains)
+        let sourcePages = LiveIntent.sourcePages(words)
         let source = !shelf && summary && !prompt.contains("这页") && !prompt.contains("当前页") && !prompt.contains("本页")
-            ? board.blocks.first(where:{ $0.kind == .pdf && $0.frame.intersects(board.visible) }) : nil
-        let leaves = try source.map { file -> [TutorWritingLeaf] in
+            ? liveDocument : nil
+        let allLeaves = try source.map { file -> [TutorWritingLeaf] in
             if TutorWritingLeaf.split(file) == nil && !file.continuousPDF {
                 return (0..<Documents.pageCount(file)).map {
                     TutorWritingLeaf(source:file,page:$0,number:$0+1,area:file.frame)
@@ -40,7 +41,11 @@ extension WritingDesk {
             }
             return try TutorWritingLeaf.pdf(file,all:board.blocks)
         } ?? []
-        let newPages = LiveIntent.requestedPages(words) ?? (summary && !leaves.isEmpty ? 3 : nil)
+        let leaves = sourcePages.isEmpty ? allLeaves : allLeaves.filter { sourcePages.contains($0.number) }
+        if summary && !sourcePages.isEmpty && !shelf && Set(leaves.map(\.number)) != sourcePages {
+            throw TutorError("未找到指定的原文页",table:"Assistant")
+        }
+        let newPages = LiveIntent.requestedPages(words) ?? (leaves.isEmpty ? nil : (sourcePages.isEmpty ? 3 : 1))
         let onMemo = prompt.contains("便签") || prompt.contains("便利贴") ||
             (newPages == nil && (prompt.contains("出一道") || prompt.contains("出题")))
         let policy = route.disclosureReceiver + "|" + route.providerID + "|" + library.canvasID + "|" + String(describing:epoch)
@@ -52,8 +57,13 @@ extension WritingDesk {
             session.pendingView = board.visible
             session.pendingRevision = board.contentRevision
             session.pendingPage = board.currentPage
-            let content = shelf ? String(localized:"文字对话",table:"Assistant") :
-                (leaves.isEmpty ? String(localized:"本笔记随问发送画面 · 对话 · 书写",table:"Assistant") : String(localized:"全部 \(leaves.count) 页 · 对话 · 书写",table:"Assistant"))
+            let content: String
+            if shelf { content = String(localized:"文字对话",table:"Assistant") }
+            else if leaves.isEmpty { content = String(localized:"本笔记随问发送画面 · 对话 · 书写",table:"Assistant") }
+            else if !sourcePages.isEmpty {
+                let numbers = leaves.map { String($0.number) }.joined(separator:", ")
+                content = String(localized:"原文第 \(numbers) 页 · 对话 · 书写",table:"Assistant")
+            } else { content = String(localized:"全部 \(leaves.count) 页 · 对话 · 书写",table:"Assistant") }
             session.permission = "\(title)  ·  \(content)"
             session.pendingKey = grant
             session.retry = LiveIntent.parse(words) == .page(-1,teach:true) || LiveIntent.parse(words) == .page(1,teach:true)
@@ -222,6 +232,7 @@ extension WritingDesk {
                 if board.pages == nil {
                     block.frame = block.frame.offsetBy(dx:area.minX,dy:area.minY-CGFloat(index)*NotePages.pitch)
                 }
+                guard area.contains(block.frame) else { throw TutorError() }
                 if block.kind == .text { session.narrate(block.text) }
                 let edit = TutorWritingEdit(target:block.frame,blocks:[block])
                 let work = board.view.bounds.inset(by:UIEdgeInsets(top:36,left:30,bottom:186,right:42))

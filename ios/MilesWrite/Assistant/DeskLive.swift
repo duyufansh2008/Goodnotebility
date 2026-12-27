@@ -215,15 +215,58 @@ extension WritingDesk {
         session.narrate(item.name)
     }
 
+    var liveDocument: BoardBlock? {
+        let view = board.visible
+        func overlap(_ file:BoardBlock) -> CGFloat {
+            let rect = file.frame.intersection(view)
+            return rect.width*rect.height
+        }
+        return board.blocks.filter { $0.kind == .pdf && $0.frame.intersects(view) }
+            .max { overlap($0) < overlap($1) }
+    }
+
     private func livePage(_ delta:Int) async throws -> Int {
         guard board.acceptsTutorWriting else { throw TutorError() }
+        if var file = liveDocument, !file.continuousPDF, Documents.pageCount(file) > 1 {
+            let leaves = try TutorWritingLeaf.pdf(file,all:board.blocks)
+            let index = leaves.first(where:{ $0.area.contains(board.boardCenter) })?.page ?? file.page
+            let next = index+delta
+            guard (0..<Documents.pageCount(file)).contains(next) else {
+                throw TutorError("已经到达页边界",table:"Assistant")
+            }
+            let from = board.boardCenter
+            if !leaves.contains(where:{ $0.page == next }) {
+                file.page = next
+                let tool = board.instrument
+                let selection = board.selected
+                if !reduceMotion {
+                    let transition = CATransition()
+                    transition.type = .push
+                    transition.subtype = delta < 0 ? .fromLeft : .fromRight
+                    transition.duration = 0.29
+                    board.view.layer.add(transition,forKey:"live-sheet")
+                }
+                board.apply(file,centerNew:false)
+                board.instrument = tool
+                board.selected = selection
+                guard let updated = board.blocks.first(where:{ $0.id == file.id }), updated.page == next else {
+                    throw TutorError()
+                }
+                board.go(to:from,animated:false)
+                file = updated
+            }
+            guard let target = try TutorWritingLeaf.pdf(file,all:board.blocks).first(where:{ $0.page == next }) else { throw TutorError() }
+            try await LivePan.move(board,to:CGPoint(x:target.area.midX,y:target.area.midY),
+                                   scale:board.canvas.zoomScale,clock:live?.playback)
+            return next
+        }
         if let pages = board.pages {
             let target = board.currentPage+delta
             guard pages.sheets.indices.contains(target) else { throw TutorError("已经到达页边界",table:"Assistant") }
             try await liveFocusPage(target,pages:pages)
             return target
         }
-        if let file = board.blocks.first(where:{ $0.kind == .pdf && $0.frame.intersects(board.visible) }),
+        if let file = liveDocument,
            let leaves = try? TutorWritingLeaf.pdf(file,all:board.blocks),
            let index = leaves.firstIndex(where:{ $0.area.contains(board.boardCenter) }), leaves.indices.contains(index+delta) {
             let next = leaves[index+delta]
