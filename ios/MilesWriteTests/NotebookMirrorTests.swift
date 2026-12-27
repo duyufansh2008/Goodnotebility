@@ -149,3 +149,133 @@ extension NotebookMirrorTests {
         XCTAssertEqual(scalarCut.passages, [String(repeating: "a", count: 23_999)])
     }
 }
+
+extension NotebookMirrorTests {
+    @MainActor
+    func testReferenceCopiesOnlyOnePermittedDisplayedPassage() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BoardStore(url: directory.appending(path: "reference.mwpk"))
+        let pages = NotePages(sheets: [.init(), .init()])
+        let rect = CGRect(x: 0, y: 0, width: 200, height: 100)
+        func pdf(_ title: String?, format: UIGraphicsPDFRendererFormat = .init()) -> Data {
+            UIGraphicsPDFRenderer(bounds: rect, format: format).pdfData { output in
+                output.beginPage()
+                if let title {
+                    (title as NSString).draw(at: CGPoint(x: 12, y: 22),
+                                             withAttributes: [.font: UIFont.systemFont(ofSize: 15)])
+                } else {
+                    output.cgContext.fill(CGRect(x: 25, y: 25, width: 60, height: 40))
+                }
+            }
+        }
+        let restrictive = UIGraphicsPDFRendererFormat()
+        restrictive.documentInfo = [kCGPDFContextOwnerPassword as String: "synthetic-fixture-owner",
+                                     kCGPDFContextAllowsCopying as String: false]
+        let denied = pdf("Protected passage", format: restrictive)
+        let scan = pdf(nil)
+        XCTAssertFalse(try Documents.document(denied).allowsCopying)
+        XCTAssertEqual(try Documents.document(scan).page(at: 0)?.numberOfCharacters, 0)
+        let top = pages.frame(1).minY
+        let type = BoardBlock(kind: .text, frame: rect.offsetBy(dx: 20, dy: top + 20),
+                              text: "Visible 離子 café")
+        let earlier = BoardBlock(kind: .text, frame: rect.offsetBy(dx: 20, dy: 20), text: "Other sheet")
+        let blocks: [BoardBlock] = [earlier, type, BoardBlock(kind: .pdf, frame: rect.offsetBy(dx: 20, dy: top + 135),
+                                              data: pdf("Allowed PDF"), pdfSizes: [rect.size]),
+                      BoardBlock(kind: .pdf, frame: rect.offsetBy(dx: 20, dy: top + 250),
+                                 data: denied, pdfSizes: [rect.size]),
+                      BoardBlock(kind: .pdf, frame: rect.offsetBy(dx: 20, dy: top + 365),
+                                 data: scan, pdfSizes: [rect.size])]
+        try store.save(Board(blocks: blocks, pages: pages), sharePDF: false)
+        let before = try Data(contentsOf: store.url)
+        let saved = try store.load()
+        let savedPages = try XCTUnwrap(saved.pages)
+        let renderer = NoteRenderer(saved, pages: savedPages)
+        let visible = try ReferencePageTranscript.load(renderer.referenceBlocks(on: 1), pages: savedPages, index: 1)
+        XCTAssertEqual(visible.passages, [type.text, "Allowed PDF"])
+        XCTAssertTrue(visible.partial)
+
+        let copy = ReferenceParagraphCopy()
+        let page = copy.begin(page: 1)
+        var writes: [String] = []
+        func write(_ value: String) { writes.append(value) }
+        XCTAssertTrue(copy.show(visible, for: page))
+        XCTAssertTrue(writes.isEmpty, "Displaying the page must not copy.")
+        XCTAssertTrue(copy.copy(0, displayed: type.text, for: page, currentPage: 1, windowActive: true, write: write))
+        XCTAssertEqual(writes, [type.text])
+        XCTAssertFalse(copy.copy(0, displayed: "Old same-page passage", for: page, currentPage: 1,
+                                 windowActive: true, write: write))
+        let equivalent = "Visible 離子 cafe\u{301}"
+        XCTAssertEqual(equivalent, type.text)
+        XCTAssertFalse(copy.copy(0, displayed: equivalent, for: page, currentPage: 1,
+                                 windowActive: true, write: write))
+        XCTAssertTrue(copy.copy(1, displayed: "Allowed PDF", for: page, currentPage: 1,
+                                windowActive: true, write: write))
+        XCTAssertFalse(copy.copy(2, displayed: "Protected passage", for: page, currentPage: 1,
+                                 windowActive: true, write: write))
+        XCTAssertFalse(copy.copy(-1, displayed: "Other sheet", for: page, currentPage: 1,
+                                 windowActive: true, write: write))
+        XCTAssertEqual(writes, [type.text, "Allowed PDF"])
+
+        let rejectedIDs = Set(blocks.suffix(2).map(\.id))
+        let rejected = try ReferencePageTranscript.load(renderer.referenceBlocks(on: 1).filter { rejectedIDs.contains($0.id) },
+                                                        pages: savedPages, index: 1)
+        XCTAssertTrue(rejected.passages.isEmpty)
+        let withoutText = copy.begin(page: 1)
+        XCTAssertTrue(copy.show(rejected, for: withoutText))
+        XCTAssertFalse(copy.copy(0, displayed: "Protected passage", for: withoutText, currentPage: 1,
+                                 windowActive: true, write: write))
+        XCTAssertEqual(writes, [type.text, "Allowed PDF"])
+
+        var long = type
+        long.text = String(repeating: "a", count: 24_000) + "🙂"
+        let limited = try ReferencePageTranscript.load([long], pages: savedPages, index: 1)
+        let excerpt = try XCTUnwrap(limited.passages.first)
+        XCTAssertTrue(limited.partial)
+        XCTAssertEqual(excerpt.utf8.count, 24_000)
+        let excerptTicket = copy.begin(page: 1)
+        XCTAssertTrue(copy.show(limited, for: excerptTicket))
+        XCTAssertFalse(copy.copy(0, displayed: long.text, for: excerptTicket, currentPage: 1,
+                                 windowActive: true, write: write))
+        XCTAssertTrue(copy.copy(0, displayed: excerpt, for: excerptTicket, currentPage: 1,
+                                windowActive: true, write: write))
+        XCTAssertEqual(writes, [type.text, "Allowed PDF", excerpt])
+        XCTAssertEqual(try Data(contentsOf: store.url), before)
+    }
+
+    @MainActor
+    func testReferenceCopyRejectsOldPageAndWindowTicketsUntilTheCurrentPassageIsShown() {
+        let left = ReferenceParagraphCopy()
+        let right = ReferenceParagraphCopy()
+        let first = left.begin(page: 1)
+        let other = right.begin(page: 1)
+        var writes: [String] = []
+        func write(_ value: String) { writes.append(value) }
+        let one = ReferencePageTranscript(passages: ["First reference"])
+        let two = ReferencePageTranscript(passages: ["Other window"])
+        XCTAssertFalse(left.copy(0, displayed: "First reference", for: first, currentPage: 1, windowActive: true, write: write))
+        XCTAssertTrue(left.show(one, for: first))
+        XCTAssertTrue(right.show(two, for: other))
+        XCTAssertFalse(right.copy(0, displayed: "First reference", for: first, currentPage: 1, windowActive: true, write: write))
+        XCTAssertFalse(left.copy(0, displayed: "First reference", for: first, currentPage: nil, windowActive: true, write: write))
+        XCTAssertFalse(left.copy(0, displayed: "First reference", for: first, currentPage: 0, windowActive: true, write: write))
+        XCTAssertFalse(left.copy(0, displayed: "First reference", for: first, currentPage: 1, windowActive: false, write: write))
+        left.revoke()
+        XCTAssertFalse(left.copy(0, displayed: "First reference", for: first, currentPage: 1, windowActive: true, write: write))
+        let reopened = left.begin(page: 1)
+        XCTAssertNotEqual(reopened, first)
+        XCTAssertFalse(left.show(one, for: first))
+        XCTAssertFalse(left.copy(0, displayed: "New saved excerpt", for: reopened, currentPage: 1, windowActive: true, write: write))
+        XCTAssertTrue(left.show(.init(passages: ["New saved excerpt"]), for: reopened))
+        left.revoke(first)
+        XCTAssertFalse(left.copy(0, displayed: "First reference", for: first, currentPage: 1, windowActive: true, write: write))
+        XCTAssertFalse(left.copy(0, displayed: "First reference", for: reopened, currentPage: 1,
+                                 windowActive: true, write: write))
+        XCTAssertFalse(left.copy(0, displayed: "New saved excerpt", for: first, currentPage: 1,
+                                 windowActive: true, write: write))
+        XCTAssertTrue(left.copy(0, displayed: "New saved excerpt", for: reopened, currentPage: 1, windowActive: true, write: write))
+        XCTAssertTrue(right.copy(0, displayed: "Other window", for: other, currentPage: 1, windowActive: true, write: write))
+        XCTAssertEqual(writes, ["New saved excerpt", "Other window"])
+    }
+}
