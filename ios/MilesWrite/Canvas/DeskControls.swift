@@ -7,6 +7,19 @@ extension CanvasController {
     var pageFooterShowsStatus: Bool { !showPageTools || status == .failed }
 }
 
+// Keep one snapshot per layout pass. WritingDesk contains several large value
+// types. Storing a copy in every child would grow the parent ZStack again.
+@MainActor
+final class DeskControlSource {
+    let desk: WritingDesk
+    let layout: DeskLayout
+
+    init(_ desk: WritingDesk, layout: DeskLayout) {
+        self.desk = desk
+        self.layout = layout
+    }
+}
+
 extension WritingDesk {
     var deskControls: some View {
         // Canvas coordinates span the whole window. Measure the unobscured area
@@ -20,15 +33,57 @@ extension WritingDesk {
                                         leading: region.minX - window.minX + edges.leading,
                                         bottom: window.maxY - region.maxY + edges.bottom,
                                         trailing: window.maxX - region.maxX + edges.trailing)
-                controls(size: canvas.size, layout: DeskLayout(size: canvas.size, insets: insets, edge: toolbarEdge,
-                                                              paged: board.pages != nil, focused: board.isFocused))
+                let layout = DeskLayout(size: canvas.size, insets: insets, edge: toolbarEdge,
+                                        paged: board.pages != nil, focused: board.isFocused)
+                ControlOverlay(source: DeskControlSource(self, layout: layout), size: canvas.size)
             }
             .ignoresSafeArea(.container)
         }
     }
 
-    private func controls(size: CGSize, layout: DeskLayout) -> some View {
-        ZStack(alignment: .topLeading) {
+    private var writingObscured: Bool {
+        phase != .active || showLibrary || showQuestions || reading || showSettings || filesOpen ||
+        account.workspaceLocked || panel != nil || sharing != nil || sheetInPlace != nil ||
+        board.isFocused || board.typingOnCanvas || board.palette || !tutorUI.collapsed
+    }
+
+    // Named children keep the concrete types of closed menus out of the
+    // GeometryReader hit-test path. A helper returning some View alone still
+    // embeds its entire result type and storage in the surrounding builder.
+    private struct ControlOverlay: View {
+        let source: DeskControlSource
+        let size: CGSize
+        var body: some View { source.desk.controls(size: size, source: source) }
+    }
+
+    private struct PageControls: View {
+        let source: DeskControlSource
+        var body: some View { source.desk.noteControls(source.layout) }
+    }
+
+    private struct NavigationControls: View {
+        let source: DeskControlSource
+        var body: some View { source.desk.navigationControls(source.layout) }
+    }
+
+    private struct ToolDock: View {
+        let source: DeskControlSource
+        var body: some View { source.desk.toolbar(source) }
+    }
+
+    private struct SelectionControls: View {
+        let source: DeskControlSource
+        var body: some View { source.desk.contextualControls(source.layout) }
+    }
+
+    private struct TutorPanel: View {
+        let source: DeskControlSource
+        var body: some View { source.desk.tutor(in: source.layout) }
+    }
+
+    private func controls(size: CGSize, source: DeskControlSource) -> some View {
+        let layout = source.layout
+        return ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
             if board.palette || filesOpen {
                 Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
@@ -37,10 +92,15 @@ extension WritingDesk {
             // Full-screen presentation can leave the covered editor in the
             // window's accessibility tree. Remove only the editor actions,
             // keeping the tutor and inline sheet mounted with their drafts.
-            if !reading {
-                noteControls(layout)
-                navigationControls(layout)
-                toolPanels(layout)
+            if !reading && !showLibrary {
+                PageControls(source: source)
+                NavigationControls(source: source)
+                ToolDock(source: source)
+                if board.palette { PenPanel(source: source) }
+                if filesOpen {
+                    DocumentPanel(source: source)
+                        .transition(reduceMotion || lowPower ? .identity : .scale(scale: 0.96).combined(with: .opacity))
+                }
             }
             if let staged { placement(staged, size: size) }
             if let point = board.pencilMenu {
@@ -49,7 +109,7 @@ extension WritingDesk {
             if board.instrument == .lasso, let ink = board.inkSelection {
                 LassoHandle(board: board, box: ink.bounds, viewport: board.visible, zoom: board.canvas.zoomScale)
             }
-            if !reading { contextualControls(layout) }
+            if !reading && !showLibrary { SelectionControls(source: source) }
             QuestionPlaybackChoices(voice: board.voice, pages: board.pages, visible: acceptsQuestionPlayback,
                                     work: layout.work, choose: chooseQuestionPlayback) {
                 if questionUI.collected == nil, let studyReturn, !editorBusy {
@@ -95,7 +155,11 @@ extension WritingDesk {
                     .position(x: layout.workCenter, y: layout.work.minY + (layout.workWidth < 780 ? 76 : 24))
                     .allowsHitTesting(false)
             }
-            if tutorUI.visible { tutor(in: layout) }
+            if tutorUI.visible { TutorPanel(source: source) }
+            if board.tutorWriting.presented {
+                TutorWritingControls(session:board.tutorWriting,layout:layout,lowPower:lowPower,
+                    blocked:writingObscured)
+            }
             if let block = sheetInPlace {
                 InlineSheet(block: block, owner: inlineSheetOwnerGeneration, viewport: board.visible,
                             zoom: board.canvas.zoomScale, close: { id in
@@ -153,27 +217,32 @@ extension WritingDesk {
             statusBar(width: layout.footerWidth)
                 .position(x: layout.footerCenter, y: layout.work.maxY - 24)
         }
-        toolbar(layout)
     }
 
-    @ViewBuilder private func toolPanels(_ layout: DeskLayout) -> some View {
-        if board.palette {
+    private struct PenPanel: View {
+        let source: DeskControlSource
+
+        var body: some View {
+            let layout = source.layout
             let width = min(228, layout.panelWidth)
-            let slot = brushSlot
-            let origin = layout.panelOrigin(width: width, slot: slot)
+            let origin = layout.panelOrigin(width: width, slot: source.desk.brushSlot)
             let bottom = layout.edge == .bottom
-            BrushPalette(board: board, finger: $fingerDrawing, width: width)
+            BrushPalette(board: source.desk.board, finger: source.desk.$fingerDrawing, width: width)
                 .frame(height: bottom ? layout.work.height : max(1, layout.work.maxY - origin.y),
                        alignment: bottom ? .bottom : .top)
                 .offset(x: origin.x, y: bottom ? layout.work.minY : origin.y)
         }
-        if filesOpen {
-            let slot = 8 + layout.quickInkCount
-            let origin = layout.panelOrigin(width: layout.panelWidth, slot: slot)
-            webFiles(width: layout.panelWidth)
+    }
+
+    private struct DocumentPanel: View {
+        let source: DeskControlSource
+
+        var body: some View {
+            let layout = source.layout
+            let origin = layout.panelOrigin(width: layout.panelWidth, slot: 8 + layout.quickInkCount)
+            source.desk.webFiles(source)
                 .frame(height: layout.work.height, alignment: layout.edge == .top ? .top : layout.edge == .bottom ? .bottom : .center)
                 .offset(x: origin.x, y: layout.work.minY)
-                .transition(reduceMotion || lowPower ? .identity : .scale(scale: 0.96).combined(with: .opacity))
         }
     }
 
