@@ -919,6 +919,57 @@
         }
       }
     },
+    "请明确说明要写在卷面上的内容。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Describe what to write on the paper."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請明確說明要寫在卷面上的內容。"
+          }
+        }
+      }
+    },
+    "先确认书写范围和接收方": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the pages and recipient before writing"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先確認書寫範圍和接收方"
+          }
+        }
+      }
+    },
+    "此页未收到可定位的逐题解析。请重试或跳过此页。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The reply did not include usable question locations for this page. Retry or skip this page."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此頁未收到可定位的逐題解析。請重試或略過此頁。"
+          }
+        }
+      }
+    },
     "无法核对题目位置": {
       "extractionState": "manual",
       "localizations": {

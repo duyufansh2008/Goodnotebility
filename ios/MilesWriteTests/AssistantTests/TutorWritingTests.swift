@@ -29,6 +29,74 @@ extension AssistantTests {
         XCTAssertNotNil(TutorWritingIntent("把这页讲义整理成笔记"))
     }
 
+    func testWritingRecognizesPlacementAcrossDictatedClausesWithoutTreatingQuestionsAsCommands() throws {
+        for request in ["在每个题的题号下面写答案", "答案写在题号下方", "每道題的題號底下，幫我填上答案",
+                        "Write answers below each question number"] {
+            let intent = try XCTUnwrap(TutorWritingIntent(request),request)
+            XCTAssertEqual(intent.placement,.belowNumber)
+            XCTAssertFalse(intent.followUp)
+        }
+        for request in ["每题下面的空白处写上解析","解答请写在每道题的下方","把答案写在每个题目下面",
+                        "Write explanations under each problem"] {
+            let intent = try XCTUnwrap(TutorWritingIntent(request),request)
+            XCTAssertEqual(intent.placement,.belowQuestion)
+            XCTAssertTrue(intent.whole)
+        }
+        let page = try XCTUnwrap(TutorWritingIntent("只在这页每题的空白处写解析"))
+        XCTAssertTrue(page.currentPageOnly && page.checkCoverage)
+        XCTAssertFalse(page.whole)
+        for request in ["我写在题号下面的答案对吗", "题号下面写着什么", "题号下方的公式是什么意思",
+                        "不要在每道题下方写答案", "如何把答案写在题号下面", "填空题的空白处是什么意思",
+                        "只在聊天里回答，答案不要写到卷面", "仔细研究整张卷子，告诉我每道题的答案"] {
+            XCTAssertNil(TutorWritingIntent(request),request)
+        }
+    }
+
+    @MainActor func testWritingUnderNumberUsesTwoClearSpacesAndStopsBeforeNextQuestion() throws {
+        let area = CGRect(x:0,y:0,width:600,height:800)
+        let image = UIGraphicsImageRenderer(size:area.size).image { c in
+            UIColor.white.setFill()
+            c.fill(area)
+            UIColor.black.setFill()
+            c.fill(CGRect(x:40,y:105,width:18,height:16))
+            c.fill(CGRect(x:82,y:105,width:480,height:90))
+        }
+        let mask = try TutorPaperMask(XCTUnwrap(image.cgImage))
+        let number = CGRect(x:40,y:105,width:18,height:16)
+        let leaf = TutorWritingLeaf(source:nil,page:0,number:1,area:area)
+        let item = TutorWritingAnswer(id:"14",target:[100,160,20,24],quote:"B",mark:"circle",
+                                      answer:"B",reason:"两项相加",space:[132,286,340,80])
+        let next = CGRect(x:40,y:320,width:18,height:16)
+        var paper = TutorWritingPage(image:"",mask:mask,anchors:[:],numbers:["14":number,"15":next])
+        var layout = TutorWritingLayout(leaf:leaf,paper:paper,scene:Board(),style:TutorNotebookStyle())
+        let edit = try layout.prepare(item,brief:false,hints:false,placement:.belowNumber)
+        XCTAssertTrue(edit.ink.isEmpty)
+        XCTAssertEqual(edit.blocks.count,2)
+        let answer = try XCTUnwrap(edit.blocks.first)
+        let reason = try XCTUnwrap(edit.blocks.last)
+        XCTAssertEqual(answer.text,"B")
+        XCTAssertEqual(answer.frame.midX,number.midX,accuracy:1)
+        XCTAssertGreaterThan(answer.frame.minY,number.maxY)
+        XCTAssertTrue(reason.text.contains("两项相加"))
+        XCTAssertGreaterThan(reason.frame.minY,195)
+        XCTAssertLessThan(reason.frame.maxY,next.minY)
+        XCTAssertFalse(answer.frame.intersects(reason.frame))
+        XCTAssertFalse(mask.occupied(reason.frame,on:area))
+
+        // A previous user note blocks the precise answer slot. Keep both parts
+        // together in the verified space instead of covering that note.
+        let occupied = BoardBlock(kind:.text,frame:CGRect(x:10,y:122,width:60,height:80),text:"mine")
+        var crowded = TutorWritingLayout(leaf:leaf,paper:paper,scene:Board(blocks:[occupied]),style:TutorNotebookStyle())
+        let combined = try crowded.prepare(item,brief:false,hints:false,placement:.belowNumber)
+        XCTAssertEqual(combined.blocks.count,1)
+        let label = try XCTUnwrap(combined.blocks.first)
+        XCTAssertTrue(label.text.contains("B") && label.text.contains("两项相加"))
+        XCTAssertFalse(occupied.frame.intersects(label.frame))
+        paper.numbers["15"] = CGRect(x:40,y:130,width:18,height:16)
+        var full = TutorWritingLayout(leaf:leaf,paper:paper,scene:Board(),style:TutorNotebookStyle())
+        XCTAssertThrowsError(try full.prepare(item,brief:false,hints:false,placement:.belowNumber))
+    }
+
     @MainActor func testWritingExamRequestRetryAndContinuationRequireSamePlan() throws {
         let input = TutorInput(text:"全部答案画上去，包含解析")
         let identity = TutorSendPlan.Identity(workspace:"guest",book:UUID(),thread:UUID(),board:"board",
@@ -55,6 +123,17 @@ extension AssistantTests {
             XCTAssertThrowsError(try TutorWritingIntent.offer(for:attempt,policy:plan(true),retry:retry,source:source))
         }
         XCTAssertThrowsError(try TutorWritingIntent.offer(for:input,policy:plan(true),retry:nil,source:source))
+        let empty = TutorInput(text:"")
+        let unfamiliar = TutorInput(text:"整份试卷请按顺序给出答案和理由")
+        XCTAssertNil(try TutorWritingIntent.offer(for:unfamiliar,policy:policy,retry:nil,source:source))
+        XCTAssertEqual(TutorWritingIntent.manualInput(draft:unfamiliar,retry:retry,policy:policy),unfamiliar)
+        XCTAssertEqual(TutorWritingIntent.manualInput(draft:empty,retry:retry,policy:policy),retry)
+        XCTAssertNil(TutorWritingIntent.manualInput(draft:empty,retry:nil,policy:policy))
+        XCTAssertNil(TutorWritingIntent.manualInput(draft:unfamiliar,retry:retry,policy:plan(true)))
+        XCTAssertNil(TutorWritingIntent.manualInput(draft:TutorInput(text:"附件",pages:["one"]),retry:nil,policy:policy))
+        XCTAssertTrue(try XCTUnwrap(TutorWritingIntent.offer(for:unfamiliar,policy:policy,retry:nil,source:source,manual:true)).whole)
+        XCTAssertThrowsError(try TutorWritingIntent.offer(for:retry,policy:policy,retry:retry,source:nil,manual:true))
+        XCTAssertNil(try TutorWritingIntent.offer(for:TutorInput(text:"不要写在题号下面"),policy:policy,retry:nil,source:source,manual:true))
         let ordinary = TutorInput(text:"看pdf啊").continuing(input.text)
         XCTAssertNil(try TutorWritingIntent.offer(for:ordinary,policy:policy,retry:nil,source:source))
     }
@@ -111,6 +190,8 @@ extension AssistantTests {
         XCTAssertEqual(partial.count,2)
         XCTAssertEqual(partial.last?.uncertain,true)
         XCTAssertThrowsError(try TutorWritingAnswer.decode("[] then an instruction"))
+        XCTAssertThrowsError(try TutorWritingAnswer.decode(#"{"answers":[],"tool":"erase"}"#))
+        XCTAssertThrowsError(try TutorWritingAnswer.decode(#"{"answers":[],"items":[]}"#))
     }
 
     @MainActor func testWritingLocalTableRequiresCitedPageAndUnambiguousChoice() throws {

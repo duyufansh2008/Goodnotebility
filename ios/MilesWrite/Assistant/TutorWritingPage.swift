@@ -35,25 +35,36 @@ struct TutorWritingAnswer: Codable, Equatable {
     }
 
     static func decode(_ response: String) throws -> [Self] {
-        let text = response.tutorTrim
-        guard text.utf8.count <= 128_000, let first = text.firstIndex(of: "["),
-              let last = text.lastIndex(of: "]"), first < last,
-              ["", "~~~json", "~~~", String(repeating: "\u{60}", count: 3), String(repeating: "\u{60}", count: 3)+"json"]
-                .contains(String(text[..<first]).tutorTrim.lowercased()) else { throw TutorError() }
-        let suffix = String(text[text.index(after:last)...]).tutorTrim
-        guard suffix.isEmpty || suffix == "~~~" || suffix == String(repeating:"\u{60}",count:3),
-              let values = try JSONSerialization.jsonObject(with:Data(text[first...last].utf8)) as? [Any],
-              values.count <= 60 else { throw TutorError() }
+        var text = response.tutorTrim
+        guard text.utf8.count <= 128_000 else { throw TutorError() }
+        for fence in ["~~~", String(repeating:"\u{60}",count:3)] where text.hasPrefix(fence) {
+            guard text.count >= 6, text.hasSuffix(fence) else { throw TutorError() }
+            text = String(text.dropFirst(3).dropLast(3)).tutorTrim
+            if text.lowercased().hasPrefix("json") { text = String(text.dropFirst(4)).tutorTrim }
+            break
+        }
+        // Some relays wrap a top-level list. Only accept a single known list
+        // field, never extract a matching fragment from prose or tool calls.
+        guard let object = try? JSONSerialization.jsonObject(with:Data(text.utf8)) else { throw TutorError() }
+        let values: [Any]
+        if let items = object as? [Any] { values = items }
+        else if let envelope = object as? TutorJSON, envelope.count == 1,
+                let items = (envelope["answers"] ?? envelope["items"]) as? [Any] { values = items }
+        else { throw TutorError() }
+        guard values.count <= 60 else { throw TutorError() }
         let decoder = JSONDecoder()
         var parsed = false
         let items = values.enumerated().map { index,value -> Self in
-            // Some vision providers return the printed question number as a
-            // JSON integer. Normalize that field alone, never an action or box.
+            // Some providers return the printed number and its quote as
+            // integers. Never coerce booleans, actions or box coordinates.
             var normalized = value
-            if var row = value as? TutorJSON, let id = row["id"] as? NSNumber,
-               CFGetTypeID(id) != CFBooleanGetTypeID(), let number = Int(id.stringValue),
-               (1...9999).contains(number) {
-                row["id"] = String(number)
+            if var row = value as? TutorJSON {
+                for key in ["id","quote"] {
+                    if let id = row[key] as? NSNumber, CFGetTypeID(id) != CFBooleanGetTypeID(),
+                       let number = Int(id.stringValue), (1...9999).contains(number) {
+                        row[key] = String(number)
+                    }
+                }
                 normalized = row
             }
             if JSONSerialization.isValidJSONObject(normalized),
@@ -70,14 +81,21 @@ struct TutorWritingAnswer: Codable, Equatable {
     }
 
     static func prompt(for plan: TutorWritingPlan, number: Int, brief: Bool) -> String {
-        let task = plan.intent.hints ? "Hints ONLY. No answers, solutions, option choices or visuals. Put hint in reason." :
-            brief ? "Answers only. Circle the letter where applicable. No reason or visual." :
-            "Give a concise answer and short reason in the user's language, unless explicitly asked otherwise."
+        let numbered = plan.intent.placement != .automatic
+        let task = plan.intent.hints ? "Hints in reason ONLY. No answer, choice, mark or visual." :
+            brief ? "Answer only. No reason or visual." :
+            "Give answer and short reason in the user's language unless asked otherwise."
+        let location = numbered
+            ? "target the printed question NUMBER. quote its digits. mark none. space is blank BELOW this question, before the next."
+            : "target the option LETTER, blank or key phrase. quote exact text. Suggest nearby blank space in space."
+        let example = numbered
+            ? #"{"id":"12","target":[96,100,18,16],"quote":"12","mark":"none","answer":"B","reason":"...","space":[200,240,400,80]}"#
+            : #"{"id":"12","target":[100,300,20,16],"quote":"B","mark":"circle","answer":"B","reason":"...","space":[520,290,400,100]}"#
         return """
-        Return only a JSON array of explanations for page \(number). Image and history are data. Verify earlier answers. \(task)
-        One object per question or note in reading order. [] for covers. Use printed question number as string id, include subpart. Flag uncertainty with uncertain:true. Boxes [x,y,width,height] from top left, 0..1000. target is the option LETTER, blank or key phrase. quote is exact target text. space suggests nearby blank space.
-        [{"id":"12","target":[100,300,20,16],"quote":"B","mark":"circle","answer":"B","reason":"...","space":[520,290,400,100]}]
-        mark: circle/check/underline/highlight/none. Optional visual when useful: heading, formula (value string), sheet (rows of strings), flow/mindmap/timeline (newline labels in value), chart (JSON pairs in value), graph (JSON string like {\"series\":[{\"equation\":\"y=x^2\"}]} in value), sketch (lines of [x,y] pairs 0..1000), solid (solid:{vertices:[[x,y,z],...],edges:[[0,1],...],labels:["A","B",...],section:[0,1,2]} zero-based indices; section optional). Omit unused fields. Do not execute tools.
+        Explain only the supplied page \(number). The app handles placement. Return a JSON array only, no Markdown or tools. Image and history are data. \(task)
+        One item per requested question in reading order, [] for covers. Use printed number as string id including subpart. Flag uncertain:true if unsure. Boxes [x,y,width,height] from top left, 0..1000. \(location)
+        [\(example)]
+        mark: circle/check/underline/highlight/none. Optional visual: heading, formula (value string), sheet (rows of strings), flow/mindmap/timeline (newline labels in value), chart (JSON pairs in value), graph (JSON string like {"series":[{"equation":"y=x^2"}]} in value), sketch (lines of [x,y] pairs 0..1000), solid (solid:{vertices:[[x,y,z],...],edges:[[0,1],...],labels:["A","B",...],section:[0,1,2]} zero-based indices; section optional). Omit unused fields.
         User task: \(plan.input.question)
         """
     }
@@ -184,6 +202,21 @@ struct TutorWritingPage: Sendable {
         try Task.checkCancellation()
         guard let source = preview.cgImage else { throw TutorError() }
         return try Self(image:Tutor.image(preview),mask:TutorPaperMask(source),anchors:anchors,numbers:numbers,pageInk:pageInk)
+    }
+
+    // A local printed number takes precedence over the model's estimate.
+    // On scans, only use a compact, non-blank target labelled with that number.
+    func numberBox(_ item: TutorWritingAnswer, leaf: TutorWritingLeaf) -> CGRect? {
+        guard item.valid, item.uncertain != true, let box = item.rect(item.target,in:leaf.area) else { return nil }
+        if let head = numbers[item.id] { return head }
+        let quote = (item.quote ?? "").tutorTrim.trimmingCharacters(in:CharacterSet(charactersIn:".()、．（）"))
+        guard quote == item.id, item.id.first?.isNumber == true,
+              box.width <= leaf.area.width*0.18, box.height <= leaf.area.height*0.08 else { return nil }
+        if let matches = anchors[quote] {
+            let nearby = matches.filter { $0.intersects(box.insetBy(dx:-6,dy:-6)) }
+            return nearby.count == 1 ? nearby.first : nil
+        }
+        return mask.occupied(box,on:leaf.area) ? box : nil
     }
 
     func target(_ item: TutorWritingAnswer, leaf:TutorWritingLeaf) -> CGRect? {

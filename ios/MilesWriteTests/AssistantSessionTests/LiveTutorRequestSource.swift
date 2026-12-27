@@ -308,9 +308,13 @@ extension AssistantSessionTests {
         if !editor.ready { editor.restore() }
         editor.go(to: CGPoint(x: bounds.midX, y: pages.frame(3).midY), animated: false)
 
-        let policy = sourcePlan(.managed, editor: editor)
+        let identity = sourcePlan(.managed, editor: editor).identity
         func plan(_ text: String) throws -> TutorWritingPlan {
             let input = TutorInput(text: text)
+            let policy = TutorSendPlan(identity: identity, access: .init(target: .managed), input: input,
+                forced: false, canvas: false, privateContext: true, pendingEdit: false, selection: nil,
+                selectedObject: editor.selected, hasAttachment: false, pinned: false, textOnly: false,
+                includeBoard: true, inspect: true, includeHistory: true, includeMemory: false, permitsPublicRoute: false)
             let intent = try XCTUnwrap(TutorWritingIntent.offer(for: input, policy: policy, retry: nil, source: nil))
             return try TutorWritingPlan(input: input, intent: intent, policy: policy, route: route,
                                         editor: editor, canvas: library.canvasID, previous: nil)
@@ -338,5 +342,60 @@ extension AssistantSessionTests {
         let restored = try store.load()
         XCTAssertEqual(restored.blocks, notebook.blocks)
         XCTAssertTrue(restored.drawing.strokes.isEmpty)
+
+        // Exercise the actual custom-provider message encoding and parsing.
+        // The isolated transport returns page analysis, never a canvas tool.
+        let dictated = "把整张卷子的所有题目都仔细研究一下，然后给我答案把答案写在每个题的题号下面。并且在每题下面的空白处写上呢这道题的解析详简略解析"
+        let numbered = try plan(dictated)
+        XCTAssertTrue(numbered.allByDefault)
+        XCTAssertEqual(numbered.intent.placement, .belowNumber)
+        XCTAssertFalse(numbered.intent.hints || numbered.intent.brief || numbered.intent.followUp)
+        XCTAssertEqual(numbered.ordered(all: true).map(\.number), [4,1,2,3])
+        let reviewed = try XCTUnwrap(numbered.ordered(all: false).first)
+        let body = try TutorWritingSession.pageRequest(numbered, leaf: reviewed, image: paper.image, brief: false)
+        XCTAssertEqual(body["pages"] as? [String], [paper.image])
+        XCTAssertEqual(body["canvasActions"] as? Bool, false)
+        XCTAssertNil(body["board"])
+        XCTAssertNil(body["image"])
+        XCTAssertEqual(body["history"] as? [[String:String]], [])
+        let profile = try TutorProfile(endpoint: "https://provider.invalid", key: UUID().uuidString,
+                                       assistant: "model", naming: "title")
+        var sent = 0
+        let reply = try await TutorProvider.respond(profile, naming: false, body: body, verify: {
+            try numbered.policy.checkSource(in: editor, focus: nil)
+        }, transport: { request in
+            sent += 1
+            let bytes = try XCTUnwrap(request.httpBody)
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? TutorJSON)
+            XCTAssertNil(payload["tools"])
+            let messages = try XCTUnwrap(payload["messages"] as? [TutorJSON])
+            XCTAssertEqual(messages.count, 2)
+            let content = try XCTUnwrap(messages.last?["content"] as? [TutorJSON])
+            XCTAssertEqual(content.count, 2)
+            let question = try XCTUnwrap(content.first?["text"] as? String)
+            XCTAssertTrue(question.contains(dictated))
+            XCTAssertTrue(question.contains("printed question NUMBER"))
+            XCTAssertEqual((content.last?["image_url"] as? TutorJSON)?["url"] as? String, paper.image)
+            let text = #"{"answers":[{"id":14,"target":[100,200,20,20],"quote":14,"mark":"none","answer":"A","reason":"核对收入","space":[240,320,320,80]}]}"#
+            return try JSONSerialization.data(withJSONObject: ["choices":[["message":["content":text]]]])
+        }, update: { _ in })
+        XCTAssertEqual(sent, 1)
+        XCTAssertNil(reply.proposal)
+        let row = try XCTUnwrap(TutorWritingAnswer.decode(reply.answer).first)
+        var numberedLayout = TutorWritingLayout(leaf: reviewed, paper: paper, scene: editor.scene, style: TutorNotebookStyle())
+        let pair = try numberedLayout.prepare(row, brief: false, hints: false, placement: numbered.intent.placement)
+        let short = try XCTUnwrap(pair.blocks.first)
+        let detail = try XCTUnwrap(pair.blocks.last)
+        XCTAssertEqual(short.text, "A")
+        XCTAssertGreaterThan(short.frame.minY, pair.target.maxY)
+        XCTAssertTrue(detail.text.contains("核对收入"))
+        XCTAssertGreaterThan(detail.frame.minY, short.frame.maxY)
+        XCTAssertTrue(pages.frame(3).contains(pair.bounds))
+        let grouped = try editor.appendWriting(pair, question: row.id, leaf: reviewed)
+        editor.save()
+        XCTAssertTrue(try grouped.intact(in: store.load()))
+        XCTAssertEqual(try editor.retractWriting([grouped]), [grouped])
+        editor.save()
+        XCTAssertEqual(try store.load().blocks, notebook.blocks)
     }
 }

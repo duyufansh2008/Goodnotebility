@@ -1263,6 +1263,19 @@ struct AssistantPanel: View {
         return items
     }
 
+    private func paperActions(_ draft: TutorInput, plan: TutorSendPlan) -> some View {
+        let input = TutorWritingIntent.manualInput(draft: draft, retry: request.retry, policy: plan)
+        return TutorPaperActions(
+            canRead: request.retry == nil && !textOnly,
+            canWrite: input != nil && collapse != nil && ready && pdfReview == nil && edit == nil,
+            read: openPDFQuestion,
+            write: {
+                guard let input else { return }
+                send(input: input, displayed: input.frozenPlan == nil ? plan : nil, manualWriting: true)
+            }
+        ).disabled(request.isRunning || dictation.active)
+    }
+
     private func composer(_ draft: TutorInput, plan: TutorSendPlan) -> some View {
         @Bindable var picker = attachments
         return VStack(alignment: .leading, spacing: 8) {
@@ -1306,9 +1319,7 @@ struct AssistantPanel: View {
                 }.foregroundStyle(.secondary).accessibilityIdentifier("chat-pdf-scope")
 
             } else if controller != nil && attachments.pages.isEmpty && attachments.item == nil && focus == nil {
-                Button(action: openPDFQuestion) {
-                    Label { Text("只问一页 PDF", tableName: "TutorSinglePDF") } icon: { Image(systemName: "doc.text.magnifyingglass") }
-                }.font(.caption).disabled(request.isRunning || request.retry != nil || dictation.active || textOnly)
+                paperActions(draft, plan: plan)
             }
             if !attachments.pages.isEmpty {
                 HStack {
@@ -1495,9 +1506,11 @@ struct AssistantPanel: View {
         try TutorPermissions.shared.checkWeb(permit)
     }
 
-    private func send(input: TutorInput? = nil, canvasRequest: Bool = false, displayed: TutorSendPlan? = nil) {
+    private func send(input: TutorInput? = nil, canvasRequest: Bool = false, displayed: TutorSendPlan? = nil,
+                      manualWriting: Bool = false) {
         guard !dictation.active, !account.workspaceLocked else { return }
         if let input, input.pdfQuestion != nil {
+            guard !manualWriting else { return }
             sendPDFQuestion(input, fromComposer: false)
             return
         }
@@ -1520,6 +1533,18 @@ struct AssistantPanel: View {
             return
         }
         let sendPlan = displayed ?? current
+        if manualWriting {
+            // A manual action must never fall through to chat, local, or public search.
+            guard let live = TutorWritingIntent.manualInput(draft: currentDraft, retry: request.retry, policy: sendPlan),
+                  live.text == outgoing.text, live.frozenPlan == outgoing.frozenPlan else {
+                errorText = String(localized: "发送范围已变化。请查看当前范围后再发送。", table: "Assistant")
+                return
+            }
+            if !offerWriting(outgoing, policy: sendPlan, manual: true) {
+                errorText = String(localized: "请明确说明要写在卷面上的内容。", table: "Assistant")
+            }
+            return
+        }
         switch sendPlan.mode {
         case .blocked(let reason): errorText = blockedSend(reason)
         case .publicLookup(let intent):
@@ -1823,10 +1848,10 @@ struct AssistantPanel: View {
         controller?.tutorWriting.close()
     }
 
-    private func offerWriting(_ input:TutorInput, policy:TutorSendPlan) -> Bool {
+    private func offerWriting(_ input:TutorInput, policy:TutorSendPlan, manual:Bool = false) -> Bool {
         do {
             guard let intent = try TutorWritingIntent.offer(for: input, policy: policy, retry: request.retry,
-                                                            source: questionSource(policy)) else { return false }
+                                                            source: questionSource(policy), manual: manual) else { return false }
             guard attachments.item == nil, attachments.pages.isEmpty, focus == nil else {
                 throw TutorError("请回到当前画面，关闭仅文字、固定画面或圈选，并移除附件后再书写。", table: "Assistant")
             }

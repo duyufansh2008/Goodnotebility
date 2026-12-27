@@ -21,6 +21,7 @@ struct TutorWritingLayout {
     let scene: Board
     let style: TutorNotebookStyle
     private var occupied: [CGRect]
+    private var below: CGRect?
     private let handwriting: [CGRect]
     private var serial = 0
     private let epoch = Date()
@@ -44,7 +45,7 @@ struct TutorWritingLayout {
 
     private func clear(_ rect: CGRect) -> Bool {
         let check = rect.insetBy(dx:-2,dy:-2)
-        guard page.contains(check), !paper.mask.occupied(check,on:page),
+        guard page.contains(check), below?.contains(check) != false, !paper.mask.occupied(check,on:page),
               !occupied.contains(where:{ $0.intersects(check) }) else { return false }
         if let pages = scene.pages, !pages.frame(pages.index(rect.midY)).contains(check) { return false }
         return true
@@ -61,6 +62,11 @@ struct TutorWritingLayout {
         let xs = [target.maxX+12,right,target.minX,target.minX-size.width-12,left,page.midX-size.width/2]
         var starts = [CGPoint]()
         if let s = suggested { starts += [s.origin, CGPoint(x:s.midX-size.width/2,y:s.midY-size.height/2)] }
+        if below != nil {
+            // Use the model's proposed blank if verified. Otherwise try below
+            // the stem before searching the rest of this question's band.
+            starts.append(CGPoint(x:target.minX,y:target.maxY+6))
+        }
         let reach = min(0.24*page.height,max(110,size.height+40))
         for step in 0...14 {
             let delta = CGFloat(step)*reach/14
@@ -80,7 +86,22 @@ struct TutorWritingLayout {
         // columns. Sweep the nearby band, still checking every candidate against
         // the printed page, the live ink and the notebook sheet boundaries.
         let span = right - left
-        if span > 0 {
+        if let below, span > 0 {
+            let available = below.height - size.height - 6
+            if available > 0 {
+                for row in 0...32 {
+                    let y = below.minY + 3 + available * CGFloat(row)/32
+                    for column in 0...24 {
+                        let x = left + span * CGFloat(column)/24
+                        let box = CGRect(origin:CGPoint(x:x,y:y),size:size)
+                        if clear(box) {
+                            occupied.append(box)
+                            return box
+                        }
+                    }
+                }
+            }
+        } else if span > 0 {
             for row in 0...24 {
                 let dy = CGFloat(row) * page.height * 0.24 / 24
                 for y in [target.midY - size.height/2 + dy, target.midY - size.height/2 - dy] {
@@ -151,7 +172,8 @@ struct TutorWritingLayout {
         edit.ink += made
     }
 
-    private mutating func note(_ text:String, heading:Bool, target:CGRect, hint:CGRect?) throws -> BoardBlock {
+    private mutating func note(_ text:String, heading:Bool, target:CGRect, hint:CGRect?,
+                               underNumber:Bool = false) throws -> BoardBlock {
         var block = try Tutor.textBlock(text)
         let size = min(20,max(12,page.width/55)) * (heading ? 1.34 : 1)
         block.size = size
@@ -162,6 +184,18 @@ struct TutorWritingLayout {
             let rect = (text as NSString).boundingRect(with:CGSize(width:w-16,height:32768),
                 options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:UIFont.systemFont(ofSize:size)],context:nil)
             let footprint = CGSize(width:min(w,ceil(rect.width)+18),height:ceil(rect.height*1.18)+16)
+            if underNumber {
+                let x = max(page.minX+6, target.midX-footprint.width/2)
+                for dy in [5, 9, 14, 20] {
+                    let box = CGRect(origin:CGPoint(x:x,y:target.maxY+CGFloat(dy)),size:footprint)
+                    if clear(box) {
+                        occupied.append(box)
+                        block.frame = box
+                        return block
+                    }
+                }
+                break
+            }
             if let box = try? place(footprint,near:target,suggested:hint) {
                 block.frame = box
                 return block
@@ -227,18 +261,32 @@ struct TutorWritingLayout {
         }
     }
 
-    mutating func prepare(_ item:TutorWritingAnswer, brief:Bool, hints:Bool) throws -> TutorWritingEdit {
-        guard let target = paper.target(item,leaf:leaf) else {
+    mutating func prepare(_ item:TutorWritingAnswer, brief:Bool, hints:Bool,
+                          placement:TutorWritingIntent.Placement = .automatic) throws -> TutorWritingEdit {
+        let numbered = placement != .automatic
+        let location = numbered ? paper.numberBox(item,leaf:leaf) : paper.target(item,leaf:leaf)
+        guard let target = location else {
             throw TutorError("无法核对题目位置",table:"Assistant")
         }
         var edit = TutorWritingEdit(target:target)
         let hint = item.rect(item.space,in:page)
-        if !hints { try mark(item.mark ?? "",target:target,edit:&edit) }
+        if numbered {
+            let end = paper.numbers.values.filter { $0.minY > target.maxY }.map(\.minY).min() ?? page.maxY
+            below = CGRect(x:page.minX,y:target.maxY,width:page.width,height:max(0,end-target.maxY))
+        } else if !hints { try mark(item.mark ?? "",target:target,edit:&edit) }
+        defer { below = nil }
         let answer = hints ? "" : (item.answer ?? "").tutorTrim
         let reason = brief && !hints ? "" : (item.reason ?? "").tutorTrim
         let circled = item.mark == "circle" && !edit.ink.isEmpty && answer.count <= 2
-        let text = [circled ? "" : answer,reason].filter { !$0.isEmpty }.joined(separator:" · ")
-        guard !text.isEmpty || circled || (!brief && !hints && item.visual != nil) else { throw TutorError() }
+        // A short answer has its own footprint under the printed number.
+        // If occupied, keep the answer with the explanation and its ID.
+        if placement == .belowNumber, !answer.isEmpty, answer.count <= 8, !answer.contains("\n"),
+           let block = try? note(answer,heading:false,target:target,hint:nil,underNumber:true) {
+            edit.blocks.append(block)
+        }
+        let answerPlaced = circled || !edit.blocks.isEmpty
+        let text = [answerPlaced ? "" : answer,reason].filter { !$0.isEmpty }.joined(separator:" · ")
+        guard !text.isEmpty || answerPlaced || (!brief && !hints && item.visual != nil) else { throw TutorError() }
         var missing = [String]()
         if !brief && !hints {
             var candidate = self
@@ -256,7 +304,7 @@ struct TutorWritingLayout {
             if let block = try? note(label,heading:item.visual == "heading",target:target,hint:hint) {
                 edit.blocks.append(block)
             } else {
-                if !circled && !answer.isEmpty && !reason.isEmpty,
+                if !answerPlaced && !answer.isEmpty && !reason.isEmpty,
                    let compact = try? note(item.id+"  "+answer,heading:false,target:target,hint:hint) {
                     edit.blocks.append(compact)
                 }

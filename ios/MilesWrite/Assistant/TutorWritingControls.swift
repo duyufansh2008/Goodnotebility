@@ -1,5 +1,34 @@
 import SwiftUI
 
+/// Keep the read-only and writing actions distinct. Both lead to review.
+struct TutorPaperActions: View {
+    let canRead: Bool
+    let canWrite: Bool
+    let read: () -> Void
+    let write: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 18))
+        layout {
+            Button(action: read) {
+                Label { Text("只问一页 PDF", tableName: "TutorSinglePDF") } icon: { Image(systemName: "doc.text.magnifyingglass") }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }.disabled(!canRead)
+            if canWrite {
+                Button(action: write) {
+                    Label { Text("现场书写", tableName: "Assistant") } icon: { Image(systemName: "pencil.and.sparkles") }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityHint(Text("先确认书写范围和接收方", tableName: "Assistant"))
+                .accessibilityIdentifier("chat-writing-review")
+            }
+        }.font(.caption)
+    }
+}
+
 struct TutorWritingConsent: View {
     let job: TutorWritingPlan
     let prior: TutorWritingProgress?

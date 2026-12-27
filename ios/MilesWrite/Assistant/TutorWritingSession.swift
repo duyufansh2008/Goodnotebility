@@ -146,6 +146,18 @@ final class TutorWritingSession {
         }
     }
 
+    static func pageRequest(_ job:TutorWritingPlan, leaf:TutorWritingLeaf, image:String, brief:Bool) throws -> TutorJSON {
+        let prompt = TutorWritingAnswer.prompt(for:job,number:leaf.number,brief:brief)
+        // Closed request body. Do not send surrounding board contents, memory,
+        // other conversations, a general catalog or any implicit web tools.
+        guard prompt.utf16.count <= 2000 else { throw TutorError("请将书写要求缩短至 620 字以内。",table:"Assistant") }
+        return ["nativeTutor":2,"intent":"explain","canvasActions":false,
+            "protocol":"chatkit","threadId":job.policy.identity.thread.uuidString.lowercased(),
+            "question":prompt,"language":Tutor.language,"omitCapture":true,
+            "tutorMode":job.intent.hints ? TutorIntent.Style.hint.rawValue : TutorIntent.Style.automatic.rawValue,
+            "pages":[image],"history":job.history]
+    }
+
     private func read(_ leaf:TutorWritingLeaf, job:TutorWritingPlan, token:UUID) async throws {
         guard let account, let board, leaf.matches(board.allBlocks) else { throw TutorError("资料已改变，请重新提问") }
         try verify(token)
@@ -158,15 +170,7 @@ final class TutorWritingSession {
             install(reused,evidence:evidence,leaf:leaf,checkCoverage:true)
             return
         }
-        let prompt = TutorWritingAnswer.prompt(for:job,number:leaf.number,brief:brief)
-        // Closed request body. Do not send surrounding board contents, memory,
-        // other conversations, a general catalog or any implicit web tools.
-        guard prompt.utf16.count <= 2000 else { throw TutorError("请将书写要求缩短至 620 字以内。",table:"Assistant") }
-        let body: TutorJSON = ["nativeTutor":2,"intent":"explain","canvasActions":false,
-            "protocol":"chatkit","threadId":job.policy.identity.thread.uuidString.lowercased(),
-            "question":prompt,"language":Tutor.language,"omitCapture":true,
-            "tutorMode":job.intent.hints ? TutorIntent.Style.hint.rawValue : TutorIntent.Style.automatic.rawValue,
-            "pages":[evidence.image],"history":job.history]
+        let body = try Self.pageRequest(job,leaf:leaf,image:evidence.image,brief:brief)
         if job.route.personal == nil {
             // Leave one slot for a direct question on the managed endpoint.
             while let oldest = managedCalls.first, managedCalls.count >= 5 {
@@ -188,9 +192,10 @@ final class TutorWritingSession {
             guard leaf.matches(board.allBlocks) else { throw TutorError("资料已改变，请重新提问") }
         }) { _ in }
         try verify(token)
-        guard result.proposal == nil else { throw TutorError() }
-        let items = try TutorWritingAnswer.decode(result.answer)
-        install(items,evidence:evidence,leaf:leaf,checkCoverage:job.intent.whole || job.intent.followUp)
+        guard result.proposal == nil, let items = try? TutorWritingAnswer.decode(result.answer) else {
+            throw TutorError("此页未收到可定位的逐题解析。请重试或跳过此页。",table:"Assistant")
+        }
+        install(items,evidence:evidence,leaf:leaf,checkCoverage:job.intent.checkCoverage)
     }
 
     private func install(_ items:[TutorWritingAnswer], evidence:TutorWritingPage,
@@ -212,13 +217,20 @@ final class TutorWritingSession {
                 let hint = item.reason ?? ""
                 let unsafe = hint.range(of:#"(?:答案|选项|選項|正确|正確|等于|等於|=|(?i:\b(answer|option|correct|[A-H])\b))"#,
                                         options:.regularExpression) != nil
-                item = TutorWritingAnswer(id:String(index+1),target:item.target,quote:item.quote,
+                item = TutorWritingAnswer(id:plan?.intent.placement == .automatic ? String(index+1) : item.id,target:item.target,quote:item.quote,
                                           reason:unsafe ? nil:hint,uncertain:unsafe || item.uncertain == true)
             }
             if duplicates[item.id] != nil { item.uncertain = true }
             return item
         }
-        page = evidence
+        var resolved = evidence
+        if plan?.intent.placement != .automatic {
+            // Include verified scan anchors in the per-question placement limits.
+            for answer in answers where resolved.numbers[answer.id] == nil {
+                resolved.numbers[answer.id] = evidence.numberBox(answer,leaf:leaf)
+            }
+        }
+        page = resolved
         cursor = 0
     }
 
@@ -244,7 +256,7 @@ final class TutorWritingSession {
                 let edit: TutorWritingEdit
                 do {
                     var layout = TutorWritingLayout(leaf:leaf,paper:page,scene:board.scene,style:style)
-                    edit = try layout.prepare(item,brief:brief,hints:job.intent.hints)
+                    edit = try layout.prepare(item,brief:brief,hints:job.intent.hints,placement:job.intent.placement)
                 } catch {
                     let detail = job.intent.hints ? "" : [item.answer,item.reason].compactMap { $0 }.joined(separator:" · ")
                     issues.append(.init(label:"\(leaf.number) · \(question)",detail:[error.localizedDescription,detail].joined(separator:"\n"),
