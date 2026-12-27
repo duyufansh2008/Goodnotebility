@@ -28,6 +28,7 @@ extension WritingDesk {
                     live.interrupt()
                     live.previous = []
                     live.history = []
+                    live.showingHistory = false
                     live.retry = nil
                     live.proposals = []
                     live.memoOpen = false
@@ -85,10 +86,11 @@ extension WritingDesk {
         session.interrupt()
         do {
             let edits = undo ? session.applied : session.proposals
-            try library.applyLiveCategories(edits,undo:undo)
+            let changed = try library.applyLiveCategories(edits,undo:undo)
             session.applied = undo ? [] : edits
             session.proposals = []
-            session.narrate(undo ? String(localized:"已撤回分类",table:"Assistant") : String(localized:"已整理笔记",table:"Assistant") + " · \(edits.count)")
+            let result = undo ? String(localized:"已撤回分类",table:"Assistant") : String(localized:"已整理笔记",table:"Assistant")
+            session.narrate(result + " · \(changed)")
             session.resumeSoon()
         } catch { session.caption = error.localizedDescription; session.proposals = [] }
     }
@@ -136,6 +138,7 @@ extension WritingDesk {
                 if s.contains("整理") && !s.contains("总结") { command = .organize }
                 else if s.contains("打开") || s.contains("找一下") { command = .find(turn.text) }
             }
+            if command != .remove { session.memoOpen = false }
             switch command {
             case .finish: session.end(); return
             case .shelf:
@@ -168,6 +171,10 @@ extension WritingDesk {
                 try library.create(notebook,title:title,id:id)
                 showLibrary = false
                 session.narrate(title + " · \(entries.count)")
+            case .pinMemo:
+                guard !showLibrary, let memo = session.memos.last else { throw TutorError("没有可写入的便签",table:"Assistant") }
+                livePin(memo,in:session)
+                return
             case .remove:
                 guard !showLibrary else { session.narrate(String(localized:"请先打开笔记",table:"Assistant")); break }
                 liveErase(session)

@@ -25,6 +25,11 @@ struct LiveWindow<Content: View>: View {
                     session.interrupt()
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for:TutorPermissions.revoked)) { notification in
+                if notification.object as? String == TutorVault.scope(subject:account.subject,personal:account.inAccountWorkspace) {
+                    session.end()
+                }
+            }
             .onDisappear { session.end() }
     }
 }
@@ -116,7 +121,10 @@ final class LiveSession {
                             plannedBook == next.book
             guard ownSwitch else { end(); return }
             plannedBook = nil
+            turn = nil
             clearPaper()
+            history = []
+            showingHistory = false
             previous = []
             retry = nil
             accessKey = nil; pendingKey = nil
@@ -155,6 +163,9 @@ final class LiveSession {
             guard let self, self.audioID == id, self.input.listening else { return }
             self.level = 0.62*self.level + 0.38*min(1,Double(level)/170)
             if self.gate.sample(level,at:time) { self.input.finish() }
+        }, preparation:{ [weak self] progress in
+            guard let self, self.audioID == id else { return }
+            self.caption = progress
         }, partial:{ [weak self] words in
             guard let self, self.audioID == id else { return }
             guard words != self.transcript else { return }
@@ -208,8 +219,6 @@ final class LiveSession {
     }
 
     func clearPaper() {
-        history = []
-        showingHistory = false
         memos = []
         memoOpen = false
         receipts = []
@@ -222,6 +231,8 @@ final class LiveSession {
         plannedBook = nil
         voice = nil
         active = false
+        history = []
+        showingHistory = false
         previous = []
         candidates = []
         proposals = []

@@ -1,6 +1,16 @@
 import SwiftUI
 import UIKit
 
+struct LivePressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(Rectangle())
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.93 : 1)
+            .opacity(configuration.isPressed ? 0.65 : 1)
+            .animation(reduceMotion ? nil : .smooth(duration:0.15),value:configuration.isPressed)
+    }
+}
+
 extension View {
     func liveQuestion() -> some View {
         self.padding(.horizontal,16).padding(.vertical,11)

@@ -20,6 +20,7 @@ extension WritingDesk {
         let epoch = TutorPermissions.shared.epoch(scope)
         let validate: TutorWeb.DispatchCheck = {
             try check()
+            try route.check(account)
             guard session.online, showLibrary == shelf, account.generation == generation,
                   TutorPermissions.shared.epoch(scope) == epoch else { throw CancellationError() }
         }
@@ -29,7 +30,7 @@ extension WritingDesk {
             return
         }
         let summary = ["总结","整理成笔记","概括","summarize"].contains(where:prompt.contains)
-        let source = !shelf && summary && !prompt.contains("这页") && !prompt.contains("当前页")
+        let source = !shelf && summary && !prompt.contains("这页") && !prompt.contains("当前页") && !prompt.contains("本页")
             ? board.blocks.first(where:{ $0.kind == .pdf && $0.frame.intersects(board.visible) }) : nil
         let leaves = try source.map { file -> [TutorWritingLeaf] in
             if TutorWritingLeaf.split(file) == nil && !file.continuousPDF {
@@ -73,7 +74,7 @@ extension WritingDesk {
         }
         try frozen()
         session.transcript = ""
-        session.caption = String(localized:"正在看这道题",table:"Assistant")
+        session.caption = shelf ? "" : String(localized:"正在看这道题",table:"Assistant")
         if !shelf && leaves.isEmpty {
             guard let image = board.tutorSnapshot() else { throw TutorError() }
             evidence = try await TutorWritingPage.prepare(leaf,screenshot:image,recognize:false)

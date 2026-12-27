@@ -435,19 +435,26 @@ final class Library: ObservableObject {
 
     /// One index commit for the whole proposal. Ignore neither an intervening
     /// rename nor a change made from another view, including during undo.
-    func applyLiveCategories(_ edits: [LiveCategory], undo: Bool = false) throws {
+    @discardableResult
+    func applyLiveCategories(_ edits: [LiveCategory], undo: Bool = false) throws -> Int {
         guard !locked, !edits.isEmpty else { throw CocoaError(.fileWriteNoPermission) }
         var next = books
         let indices = Dictionary(uniqueKeysWithValues: next.enumerated().map { ($1.id, $0) })
+        var changed = 0
         for edit in edits {
             var expected = edit.book
             if undo { expected.category = edit.label }
-            guard let i = indices[expected.id], next[i] == expected, next[i].directory == directory,
-                  !expected.archived, !edit.label.isEmpty, edit.label.count <= 32,
-                  !edit.label.contains(where: \.isNewline) else { throw CocoaError(.fileWriteUnknown) }
+            guard expected.directory == directory, !expected.archived, !edit.label.isEmpty,
+                  edit.label.count <= 32, !edit.label.contains(where: \.isNewline) else { throw CocoaError(.fileWriteUnknown) }
+            guard let i = indices[expected.id], next[i] == expected else {
+                if undo { continue }
+                throw CocoaError(.fileWriteUnknown)
+            }
             next[i].category = undo ? edit.book.category : edit.label
+            changed += 1
         }
-        try persist(next)
+        if changed > 0 { try persist(next) }
+        return changed
     }
 
     func categorize(_ book: Notebook, as label: String?) throws {

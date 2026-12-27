@@ -47,7 +47,7 @@ struct LiveLaunch: View {
                     .foregroundStyle(mic ? Color.primary : Color(uiColor:.systemBackground))
                     .background(mic ? Color.clear : Color.primary,in:Circle())
                     .shadow(color:.black.opacity(mic ? 0 : 0.14),radius:6,y:3)
-            }.buttonStyle(.plain).accessibilityLabel(Text(verbatim:"Live"))
+            }.buttonStyle(LivePressStyle()).accessibilityLabel(Text(verbatim:"Live"))
                 .accessibilityIdentifier(mic ? "chat-live" : "global-live")
                 .contextMenu {
                     Button { start(point,true) } label: { Label(String(localized:"键盘输入",table:"Assistant"),systemImage:"keyboard") }.accessibilityIdentifier("live-keyboard")
@@ -74,11 +74,13 @@ struct LiveSurface: View {
             let center = CGPoint(x:geo.size.width/2,y:geo.size.height/2)
             let point = session.origin.map { CGPoint(x:$0.x-frame.minX,y:$0.y-frame.minY) } ?? center
             let compact = raised || session.keyboard || geo.size.height < 400
+            let sideTitle = min(294,max(110,geo.size.width-155))
+            let x = compact || geo.size.width < 640 ? center.x : center.x+(sideTitle+10)/2
             let y = compact ? max(42,geo.size.height-(session.keyboard ? 198:139)) : center.y
             ZStack {
                 if session.memoOpen && !session.memos.isEmpty {
                     LiveMemoPad(session:session,pin:pin)
-                        .frame(width:min(362,geo.size.width-28),height:min(440,max(145,geo.size.height-230)))
+                        .frame(width:max(0,min(362,geo.size.width-28)),height:min(440,max(145,geo.size.height-230)))
                         .position(x:max(center.x,geo.size.width-204),y:max(90,(geo.size.height-185)/2))
                         .transition(.asymmetric(insertion:.scale(scale:0.45,anchor:.bottomTrailing).combined(with:.opacity),
                                                 removal:.scale(scale:0.82).combined(with:.opacity)))
@@ -110,17 +112,17 @@ struct LiveSurface: View {
                     Button(action:microphone) {
                         LivePulse(session:session)
                             .frame(width:compact ? 38 : 54,height:compact ? 38 : 54).frame(minWidth:44,minHeight:44)
-                    }.buttonStyle(.plain).accessibilityIdentifier("live-orb")
+                    }.buttonStyle(LivePressStyle()).accessibilityIdentifier("live-orb")
                         .accessibilityLabel(Text(LocalizedStringKey(session.phase == .listening ? "发送" : "打断并说话"),tableName:"Assistant"))
                     if landed {
-                        LiveCaptions(session:session).frame(maxWidth:min(294,max(110,geo.size.width-155)),alignment:.leading)
+                        LiveCaptions(session:session).frame(width:sideTitle,alignment:.leading)
                             .transition(.opacity.combined(with:.scale(scale:0.92,anchor:.leading)))
                     }
                 }.padding(landed ? 9:0)
                     .background { if landed { RoundedRectangle(cornerRadius:30).fill(.regularMaterial) } }
                     .opacity((session.keyboard && session.caption.isEmpty) || !session.proposals.isEmpty || session.permission != nil ? 0 : 1)
                     .allowsHitTesting(session.proposals.isEmpty && session.permission == nil)
-                    .position(landed ? CGPoint(x:center.x,y:y) : point)
+                    .position(landed ? CGPoint(x:x,y:y) : point)
             }
             .animation(reduced ? nil:.smooth(duration:0.25),value:session.permission)
             .animation(reduced ? nil:.smooth(duration:0.25),value:session.phase)
@@ -129,12 +131,17 @@ struct LiveSurface: View {
         }
         .animation(reduced ? nil:.smooth(duration:0.22),value:session.keyboard)
         .task {
+            if !reduced && !session.keyboard {
+                do { try await Task.sleep(for:.milliseconds(18)) } catch { return }
+            }
             withAnimation(reduced ? nil:.spring(duration:0.51,bounce:0.12)) { landed = true }
             typing = session.keyboard
             if !reduced { try? await Task.sleep(for:.milliseconds(1350)) }
             raised = true
         }
-        .sheet(isPresented:$session.showingHistory) {
+        .sheet(isPresented:$session.showingHistory,onDismiss:{
+            if session.phase == .paused && session.turn == nil && session.retry == nil { session.resumeSoon() }
+        }) {
             NavigationStack {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:18) {
@@ -191,7 +198,7 @@ struct LiveSurface: View {
                 if session.keyboard { microphone() }
                 else { session.interrupt(); session.proposals = []; session.keyboard = true; session.wantsVoice = false }
             }
-            if session.turn != nil {
+            if session.turn != nil || session.phase == .speaking {
                 action(session.paused ? "play.fill":"pause.fill",session.paused ? "继续":"暂停") {
                     session.paused.toggle()
                     session.speech.pauseLive(session.paused)
@@ -204,7 +211,12 @@ struct LiveSurface: View {
                     UserDefaults.standard.set(value,forKey:"live.online")
                     if !value { session.interrupt() }
                 }))
-                if !session.history.isEmpty { Button(String(localized:"查看字幕",table:"Assistant")) { session.showingHistory = true } }
+                if !session.history.isEmpty {
+                    Button(String(localized:"查看字幕",table:"Assistant")) {
+                        if session.input.active { session.interrupt() }
+                        session.showingHistory = true
+                    }
+                }
                 if !session.applied.isEmpty { Button(String(localized:"撤回分类",table:"Assistant")) { apply(true) } }
                 if let query = session.retry { Button(String(localized:"重试",table:"Assistant")) { session.submit(query) } }
                 Button(String(localized:"打断并说话",table:"Assistant"),action:microphone)
@@ -213,7 +225,9 @@ struct LiveSurface: View {
                 action("eraser","撤回本次书写",erase).accessibilityIdentifier("live-erase")
             }
             action("xmark","结束") { session.end() }.accessibilityIdentifier("live-close")
-        }.font(.system(size:17,weight:.medium)).buttonStyle(.plain)
+        }.font(.system(size:17,weight:.medium))
+            .animation(reduced ? nil:.smooth(duration:0.24),value:session.hasWriting)
+            .animation(reduced ? nil:.smooth(duration:0.24),value:session.memos.isEmpty).buttonStyle(LivePressStyle())
             .padding(3).background(.thickMaterial,in:Capsule()).shadow(color:.black.opacity(0.1),radius:10,y:3)
     }
 
