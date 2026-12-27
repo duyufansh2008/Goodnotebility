@@ -425,7 +425,10 @@ extension AssistantSessionTests {
         if !editor.ready { editor.restore() }
         editor.applyZoom(1.56,anchor:notebook.center,at:CGPoint(x:597,y:417))
         let input = TutorInput(text:TutorExamFixture.question)
-        let identity = sourcePlan(.managed,editor:editor).identity
+        let conversations = TutorConversations()
+        let identity = TutorSendPlan.Identity(workspace:library.workspace,book:library.current.id,
+            thread:conversations.current.id,board:UUID().uuidString,scope:"fixture",
+            generation:account.generation,revision:nil,permissionEpoch:nil,target:.managed)
         let policy = TutorSendPlan(identity:identity,access:.init(target:.managed),input:input,
             forced:false,canvas:false,privateContext:false,pendingEdit:false,selection:nil,selectedObject:nil,
             hasAttachment:false,pinned:false,textOnly:false,includeBoard:true,inspect:false,includeHistory:true,
@@ -438,6 +441,18 @@ extension AssistantSessionTests {
         XCTAssertFalse(intent.followUp || intent.hints || intent.brief)
         XCTAssertEqual(job.ordered(all:false).map(\.number),[4])
         XCTAssertEqual(editor.scene.blocks,notebook.blocks)
+        // No dispatch during the chat-to-paper transition. A later view
+        // appearance cannot override a pause, even on the same canvas.
+        let session = TutorWritingSession()
+        try session.begin(job,all:true,on:editor,account:account,library:library,conversations:conversations,
+                          style:TutorNotebookStyle(),recognize:false,resume:false,local:false)
+        XCTAssertEqual(session.state,.waitingForCanvas)
+        session.canvasReady()
+        XCTAssertTrue(session.running)
+        session.pause()
+        session.canvasReady()
+        XCTAssertEqual(session.state,.paused)
+        XCTAssertTrue(session.written.isEmpty)
         let relay = try TutorProfile(endpoint:"https://provider.invalid",key:UUID().uuidString,
                                      assistant:"model",naming:"title")
         var receipts = [TutorWritingReceipt]()
