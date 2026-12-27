@@ -8,6 +8,7 @@ struct WritingDesk: View {
     @ObservedObject var access = StudyAccess.shared
     @AppStorage("studyHandoff") var useHandoff = false
     @State var tutorUI = DeskTutorState()
+    @StateObject var tutorPlacementUIKit = TutorPlacementUIKitHost()
     @EnvironmentObject var savedScans: SavedQuestionScans
     @State var questionUI = DeskQuestionState()
     @State var imports = DeskImportState()
@@ -118,11 +119,28 @@ struct WritingDesk: View {
             openingOwnerGeneration: owner))
     }
     var editorBusy: Bool {
-        showQuestions || panel != nil || imports.selection != nil || reading || showSettings || tutorUI.visible || pickingPhoto || rename || busy ||
+        tutorPlacementUIKit.blocksDeskCommands || showQuestions || panel != nil || imports.selection != nil || reading || showSettings || tutorUI.visible || pickingPhoto || rename || busy ||
         graphLaunch != nil || staged != nil || imports.choice != nil || imports.pages != nil ||
         sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active || board.openingReadOnly
     }
+    // A future local preview must still belong to this real mounted editor.
+    // The visible, expanded Tutor already suppresses both desk shortcut sets.
+    var localTutorPlacementOwner: TutorPlacementUIKitHost.Owner? {
+        guard phase == .active, UIApplication.shared.isProtectedDataAvailable, let generation = openingOwner(),
+              tutorUI.visible, !tutorUI.collapsed, !showLibrary, !showQuestions, panel == nil,
+              imports.selection == nil, imports.choice == nil, imports.pages == nil,
+              !reading, !showSettings, !pickingPhoto, !rename, !busy, sharing == nil,
+              !filesOpen, graphLaunch == nil, sheetInPlace == nil, staged == nil,
+              destination == nil, access.request == nil, !board.voice.locked,
+              !board.voice.settings, !board.voice.expanded, board.voice.error.isEmpty,
+              exportUI.progress == nil, board.issue == nil, library.problem == nil
+        else { return nil }
+        return .init(visit: openingToken, generation: generation, workspace: library.workspace,
+                     book: book.id, directory: book.directory, canvas: openingCanvasID,
+                     editor: ObjectIdentifier(board))
+    }
+
     // Launch and browse the shelf without asking UIKit to load the current
     // notebook. Once used, retain the desk to preserve scroll/undo/search state.
     var wantsDesk: Bool { !account.workspaceLocked && (!showLibrary || showSettings) }
