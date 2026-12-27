@@ -15,6 +15,10 @@ extension AssistantTests {
         XCTAssertEqual(LiveIntent.parse("帮我整理一下今天的错题吧"),.mistakes(today:true))
         XCTAssertEqual(LiveIntent.parse("笔记太多了，帮我整理一下"),.organize)
         XCTAssertEqual(LiveIntent.parse("不要整理笔记"),.lesson)
+        XCTAssertEqual(LiveIntent.parse("帮我整理一下",onShelf:true),.organize)
+        for request in ["不用整理了","不要整理笔记","怎么整理笔记","别打开那本笔记","不要打开 2017 年的卷子"] {
+            XCTAssertEqual(LiveIntent.parse(request,onShelf:true),.lesson,request)
+        }
     }
 
     func testLiveShelfUsesYearAndPreservesFiledAndArchivedItems() {
@@ -25,6 +29,11 @@ extension AssistantTests {
         b.category = "原分类"
         d.archived = true
         let list = [a,b,c,d]
+        let request = "你帮我找一下啊，我记得上次有一道 BFS 2017年的卷子，帮我打开一下。"
+        XCTAssertEqual(LiveIntent.parse(request,onShelf:true),.find(request))
+        XCTAssertEqual(LiveIntent.matches(request,list),[a.id,b.id])
+        let named = Notebook(id:UUID(),name:"你的名字",filename:"E")
+        XCTAssertEqual(LiveIntent.matches("帮我打开你的名字",[named]),[named.id])
         XCTAssertEqual(LiveIntent.matches("我记得上次有一道 BFS 2017年的卷子，帮我打开一下",list),[a.id,b.id])
         XCTAssertEqual(LiveIntent.categories(list).map(\.id),[a.id,c.id])
         XCTAssertTrue(LiveIntent.matches("打开一下",list).isEmpty)
@@ -178,6 +187,19 @@ extension AssistantTests {
         XCTAssertFalse(gate.sample(140,at:4.6))
         XCTAssertFalse(gate.sample(12,at:5))
         XCTAssertTrue(gate.sample(10,at:5.8))
+    }
+
+    func testLiveDelayedTranscriptDoesNotCutOffSpeech() {
+        var gate = LiveGate()
+        XCTAssertFalse(gate.sample(160,at:0))
+        gate.transcribed()
+        for time in 1...5 { XCTAssertFalse(gate.sample(160,at:Double(time))) }
+        XCTAssertTrue(gate.sample(10,at:6.2))
+        var soft = LiveGate()
+        XCTAssertFalse(soft.sample(13,at:7))
+        soft.transcribed()
+        XCTAssertFalse(soft.sample(10,at:8))
+        XCTAssertTrue(soft.sample(10,at:9.1))
     }
 
     @MainActor func testLiveGraphNotesAndRecoveryWhenPaperIsFull() throws {

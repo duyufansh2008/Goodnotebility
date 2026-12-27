@@ -10,10 +10,10 @@ enum LiveIntent: Equatable {
     case find(String), another, organize, mistakes(today: Bool), shelf
     case page(Int, teach: Bool), pinMemo, remove, finish, lesson
 
-    static func parse(_ raw: String) -> Self {
+    static func parse(_ raw: String, onShelf: Bool = false) -> Self {
         let value = compact(raw)
         func has(_ words: String...) -> Bool { words.contains { value.contains($0) } }
-        if has("不用退出","不要翻","别翻","不要打开","不要删除","别擦","怎么打开","如何整理","不要整理","别整理") { return .lesson }
+        if has("不用退出","不要翻","别翻","不要打开","不用打开","别打开","不用找","别找","不要找","不要删除","别擦","怎么打开","如何整理","怎么整理","不要整理","别整理","不用整理","别分类","不用分类","不要分类") { return .lesson }
         if has("退出live","结束live","结束对话","退出语音","先到这里","停止对话","endlive") { return .finish }
         if value.wholeMatch(of: /(?:好|好的|可以|那|现在|请|帮我|给我|麻烦|请你|把|把你|你|把刚才的|把刚刚的|本次|刚才的|这些)*(?:全部擦掉|全部撤回|擦掉全部|擦掉刚才的批注|撤回本次(?:书写|批注)?|清除批注|撤回全部|清空本次(?:书写|批注)?|undoall)(?:吧|了|一下)?/) != nil,
            !raw.contains("?"), !raw.contains("？"), !raw.contains("“"), !raw.contains("\"") { return .remove }
@@ -34,6 +34,10 @@ enum LiveIntent: Equatable {
         let teach = has("讲","解释","类似","分析","解析","比较","做法","explain","相似","一样的题")
         if has("上一页","上页","前一页","前面一页","往前翻","previouspage") { return .page(-1,teach:teach) }
         if has("下一页","后面一页","往后翻","nextpage"), !has("新开","新建","插入","新加") { return .page(1,teach:teach) }
+        if onShelf {
+            if has("整理") && !has("总结") { return .organize }
+            if has("打开","找一下") { return .find(raw) }
+        }
         return .lesson
     }
 
@@ -45,6 +49,10 @@ enum LiveIntent: Equatable {
     static func matches(_ query: String, _ books: [Notebook]) -> [UUID] {
         let numerals: [Character:Character] = ["零":"0","〇":"0","一":"1","二":"2","三":"3","四":"4","五":"5","六":"6","七":"7","八":"8","九":"9"]
         var key = compact(query)
+        // Strip conversational lead-ins only at a search verb. Keep a title like “你的名字”.
+        if let lead = key.firstMatch(of: /^(?:嗯|好|啊|哦|那|我说|麻烦|请|能不能|可以|你|再)*(?:帮我|给我|替我)?(?:找一下啊|找一下|搜一下|打开一下|打开|查找|找|搜)/) {
+            key.removeSubrange(lead.range)
+        }
         if let year = key.firstMatch(of: /[一二][九零〇][零〇一二三四五六七八九]{2}/) {
             let digits = String(year.output.map { numerals[$0] ?? $0 })
             key.replaceSubrange(year.range,with:digits)

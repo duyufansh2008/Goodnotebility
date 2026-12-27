@@ -132,12 +132,7 @@ extension WritingDesk {
                 session.resumeSoon()
                 return
             }
-            var command = LiveIntent.parse(turn.text)
-            if showLibrary && command == .lesson {
-                let s = LiveIntent.compact(turn.text)
-                if s.contains("整理") && !s.contains("总结") { command = .organize }
-                else if s.contains("打开") || s.contains("找一下") { command = .find(turn.text) }
-            }
+            let command = LiveIntent.parse(turn.text,onShelf:showLibrary)
             if command != .remove { session.memoOpen = false }
             switch command {
             case .finish: session.end(); return

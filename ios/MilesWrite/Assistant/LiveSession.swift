@@ -42,14 +42,25 @@ struct LiveGate {
     private var noise = 18.0
     private var lastSpeech: Double?
     private var began: Double?
+    private var latestSample = 0.0
+    private var latestWords: Double?
+
+    mutating func transcribed() { latestWords = latestSample }
+
     mutating func sample(_ level: UInt8, at time: Double) -> Bool {
+        latestSample = time
         let value = Double(level)
         if value > min(130,max(42,noise*1.7)) {
             if began == nil { began = time }
             lastSpeech = time
         } else { noise = 0.93*noise + 0.07*value }
-        guard let lastSpeech, let began else { return false }
-        return lastSpeech-began > 0.12 && time-lastSpeech > 1.05
+        if let lastSpeech, let began, lastSpeech-began > 0.12 {
+            return time-lastSpeech > 1.05
+        }
+        // Soft speech may be below the meter threshold. A stalled partial
+        // transcript alone must never end a turn while the user is talking.
+        guard let latestWords else { return false }
+        return time-max(latestWords,lastSpeech ?? 0) > 2
     }
 }
 
@@ -101,7 +112,6 @@ final class LiveSession {
     var pendingView: CGRect?
     var pendingRevision: Int?
     var pendingPage: Int?
-    @ObservationIgnored private var quietTask: Task<Void,Never>?
     @ObservationIgnored var previous: [[String:String]] = []
     @ObservationIgnored var scope: TutorCanvasShortcutScope?
     @ObservationIgnored var plannedBook: UUID?
@@ -171,13 +181,7 @@ final class LiveSession {
             guard let self, self.audioID == id else { return }
             guard words != self.transcript else { return }
             self.transcript = words
-            self.quietTask?.cancel()
-            guard !words.tutorTrim.isEmpty else { return }
-            self.quietTask = Task { [weak self] in
-                do { try await Task.sleep(for:.seconds(2)) } catch { return }
-                guard let self, self.audioID == id, self.input.listening else { return }
-                self.input.finish()
-            }
+            if !words.tutorTrim.isEmpty { self.gate.transcribed() }
         }, completion:{ [weak self] words in
             guard let self, self.audioID == id else { return }
             self.submit(words)
@@ -193,7 +197,6 @@ final class LiveSession {
     func interrupt() {
         guard active else { return }
         continuation?.cancel()
-        quietTask?.cancel()
         transcript = ""
         audioID = UUID()
         input.cancel()
