@@ -62,6 +62,15 @@ struct TutorWritingAnswer: Codable, Equatable {
             // integers. Never coerce booleans, actions or box coordinates.
             var normalized = value
             if var row = value as? TutorJSON {
+                // A provider may use "none" or an object for an optional
+                // annotation. Never sacrifice an otherwise valid answer for it.
+                for key in ["choiceBox","highlightBox"] where row[key] != nil {
+                    guard let box = row[key] as? [NSNumber], box.count == 4,
+                          box.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() }) else {
+                        row.removeValue(forKey:key)
+                        continue
+                    }
+                }
                 for key in ["id","quote"] {
                     if let id = row[key] as? NSNumber, CFGetTypeID(id) != CFBooleanGetTypeID(),
                        let number = Int(id.stringValue), (1...9999).contains(number) {

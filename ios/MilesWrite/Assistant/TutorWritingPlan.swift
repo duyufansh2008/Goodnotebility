@@ -97,6 +97,7 @@ struct TutorWritingIntent {
         let onPaper = s.range(of: direction, options: .regularExpression) != nil ||
             s.range(of: answers, options: .regularExpression) != nil ||
             matches(#"\b(?:put|write|draw|mark|circle|fill in)\b.{0,32}\b(?:answers?|solutions?)\b.{0,12}\b(?:on it|on there|in place)\b"#)
+        guard !any(["写在聊天","写到聊天","写在对话","发在聊天","发到聊天","只发文字","inchatonly"]) else { return nil }
         guard manual || !reportsExistingWork else { return nil }
         guard manual || located || paperAnswers || onPaper || notes || shortcut || explicit || any(["写上去","现场书写","現場書写","直接写上去","写到上面","逐题批注","圈出答案","写在旁边","写到原题旁","现场板书","livewriting"]) else { return nil }
         let refersBack = any(["刚才","剛才","上次","上一轮","上一輪","这些","這些","它们","它們","those","previous"])
