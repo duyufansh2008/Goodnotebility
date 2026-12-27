@@ -360,6 +360,7 @@ extension AssistantTests {
         for input in ["如何把每一道题的答案写在题号下方","怎么用铅笔写在 PDF 上并用荧光笔画圈",
                       "把答案写在题号下面，怎么操作？","如何判断我写在题号下面的答案对不对",
                       "只在聊天里告诉我怎么判断，不要用铅笔写在题号下面",
+                      "整卷答案和解析都写在聊天里", "每道题答案都写在对话框里",
                       "How do I write answers on a PDF?", "解释一下这道题怎么判断"] {
             XCTAssertNil(TutorWritingIntent(input),input)
         }
@@ -393,5 +394,38 @@ extension AssistantTests {
         let letters = try layout.prepare(unsafe,brief:false,hints:false,placement:.belowNumber,
                                          ink:.init(pencil:false,circle:true,highlight:true))
         XCTAssertTrue(letters.ink.isEmpty)
+    }
+}
+
+extension AssistantTests {
+    @MainActor func testLineOCRAndMalformedOptionalMarksDoNotDiscardThePencilAnswer() throws {
+        let response = #"[{"id":14,"target":[90,100,25,20],"quote":14,"answer":"A","reason":"计入其他收入","choiceBox":[200,180,25,20],"highlightBox":"none"},{"id":15,"target":[90,320,25,20],"answer":"B","choiceBox":[true,2,3,4],"highlightBox":{"x":400}}]"#
+        let rows = try TutorWritingAnswer.decode(response)
+        XCTAssertEqual(rows.map(\.answer),["A","B"])
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertNil(row.highlightBox)
+        XCTAssertNil(rows.last?.choiceBox)
+        XCTAssertNil(rows.last?.highlightBox)
+        let area = CGRect(x:0,y:0,width:600,height:800)
+        let option = CGRect(x:120,y:144,width:15,height:16)
+        let image = UIGraphicsImageRenderer(size:area.size).image { c in
+            UIColor.white.setFill()
+            c.fill(area)
+            UIColor.black.setFill()
+            c.fill(option)
+        }
+        let mask = try TutorPaperMask(XCTUnwrap(image.cgImage))
+        let leaf = TutorWritingLeaf(source:nil,page:0,number:4,area:area)
+        for key in ["A. unchanged","A.","B"] {
+            let page = TutorWritingPage(image:"",mask:mask,anchors:[key:[option]],
+                numbers:["14":CGRect(x:54,y:80,width:15,height:16),"15":CGRect(x:54,y:256,width:15,height:16)])
+            var layout = TutorWritingLayout(leaf:leaf,paper:page,scene:Board(),style:TutorNotebookStyle())
+            let result = try layout.prepare(row,brief:false,hints:false,placement:.belowNumber,
+                                            ink:.init(pencil:true,circle:true,highlight:true))
+            XCTAssertTrue(result.ink.contains { $0.ink.inkType == .pencil })
+            XCTAssertEqual(result.ink.contains { $0.ink.inkType == .fountainPen },key != "B")
+            XCTAssertFalse(result.ink.contains { $0.ink.inkType == .marker })
+            XCTAssertTrue(result.blocks.contains { $0.text.contains("计入其他收入") })
+        }
     }
 }

@@ -217,10 +217,22 @@ struct TutorWritingLayout {
         if ink.circle, letter.count == 1, "ABCDEFGH".contains(letter),
            let box = item.rect(item.choiceBox,in:page), box.width <= page.width*0.065,
            box.minY >= head.maxY {
-            if paper.anchors[letter] != nil {
-                let choice = TutorWritingAnswer(id:item.id,target:item.choiceBox ?? [],quote:letter,mark:"circle",answer:letter)
-                if let actual = paper.target(choice,leaf:leaf) { add("circle",box:actual) }
-            } else if paper.anchors.isEmpty {
+            // OCR often returns entire lines (e.g. "A. unchanged").
+            // Only standalone options in this question can disambiguate
+            // the supplied box. A conflicting letter must never be circled.
+            var options = [(String,CGRect)]()
+            for c in "ABCDEFGH" {
+                let name = String(c)
+                for key in [name,name+".","("+name+")"] {
+                    for rect in paper.anchors[key] ?? [] where band.contains(rect) && rect.minY >= head.maxY {
+                        options.append((name,rect))
+                    }
+                }
+            }
+            let nearby = options.filter { $0.1.intersects(box.insetBy(dx:-4,dy:-4)) }
+            if nearby.count == 1, let match = nearby.first, match.0 == letter {
+                add("circle",box:match.1)
+            } else if options.isEmpty {
                 add("circle",box:box)
             }
         }

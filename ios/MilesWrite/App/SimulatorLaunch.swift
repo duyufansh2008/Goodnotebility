@@ -238,6 +238,7 @@ enum ExamUIData {
             // Questions 14/15 already have blue choices and 14 has a highlighted stem.
             if id <= 30 && id != 14 && id != 15 { row["choiceBox"] = [173,y+44,23,17] }
             if id != 14 { row["highlightBox"] = [352,y+1,153,15] }
+            else { row["highlightBox"] = "none"; row["choiceBox"] = "already marked" }
             return row
         }
     }

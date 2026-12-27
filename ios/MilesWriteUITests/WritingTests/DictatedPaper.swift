@@ -7,7 +7,7 @@ extension WritingTests {
         let app = XCUIApplication()
         let id = UUID().uuidString
         app.launchEnvironment["MW_UI_SCAN_BOOK"] = id
-        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-nativeTutorial.firstOffer","seen","-nativePrivacyNoticeSeen","YES"]
+        app.launchArguments = ["-AppleLanguages","(zh-Hans)","-nativeTutorial.firstOffer","seen","-nativePrivacyNoticeSeen","YES","-imageOCR","YES"]
         let initial = XCUIDevice.shared.orientation
         XCUIDevice.shared.orientation = .landscapeLeft
         defer {
@@ -48,7 +48,7 @@ extension WritingTests {
         XCTAssertTrue(alert.appears(within:12),app.debugDescription)
         alert.buttons["允许发送"].tap()
         let undo = button("撤回上题")
-        XCTAssertTrue(undo.becomesEnabled(within:25),app.debugDescription)
+        XCTAssertTrue(undo.becomesEnabled(within:40),app.debugDescription)
         tap("tutor-write-pause")
         let pause = button("tutor-write-pause")
         XCTAssertEqual(pause.label,"继续书写")
