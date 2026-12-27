@@ -236,7 +236,11 @@ struct TutorWritingControls: View {
             if old != new && !session.question.isEmpty { session.pause() }
             session.work = new
         }
-        .onChange(of:blocked,initial:true) { _,value in if value { session.pause() } }
+        .onChange(of:blocked) { _,value in if value { session.pause() } }
+        .task(id:blocked) {
+            guard !blocked, !Task.isCancelled else { return }
+            session.canvasReady()
+        }
         .sheet(isPresented:$details) { detailPanel }
     }
 
