@@ -836,6 +836,7 @@ enum TutorProvider {
             #if DEBUG && targetEnvironment(simulator)
             if PaperUIRelay.book != nil, address.host == "exam.invalid" {
                 guard body["tools"] == nil, let messages = body["messages"] as? [TutorJSON], messages.count == 2,
+                      let system = messages.first?["content"] as? String, system.contains(TutorWritingAnswer.instructions),
                       let parts = messages.last?["content"] as? [TutorJSON], parts.count == 2,
                       let text = parts.first?["text"] as? String, text.contains(ExamUIData.question),
                       let image = parts.last?["image_url"] as? TutorJSON, image["url"] is String,

@@ -8,8 +8,12 @@ extension WritingTests {
         let id = UUID().uuidString
         app.launchEnvironment["MW_UI_SCAN_BOOK"] = id
         app.launchArguments = ["-AppleLanguages","(zh-Hans)","-nativeTutorial.firstOffer","seen","-nativePrivacyNoticeSeen","YES"]
+        let initial = XCUIDevice.shared.orientation
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
+        defer {
+            app.terminate()
+            XCUIDevice.shared.orientation = initial.isPortrait || initial.isLandscape ? initial : .portrait
+        }
         app.launch()
         func capture(_ name:String) {
             let shot = XCTAttachment(screenshot:app.screenshot())
@@ -41,7 +45,8 @@ extension WritingTests {
         if !allow.isHittable { app.staticTexts["允许助教在这里书写吗？"].swipeUp() }
         tap("tutor-write-allow")
         let alert = app.alerts.firstMatch
-        if alert.appears(within:4) { alert.buttons["允许发送"].tap() }
+        XCTAssertTrue(alert.appears(within:12),app.debugDescription)
+        alert.buttons["允许发送"].tap()
         let undo = button("撤回上题")
         XCTAssertTrue(undo.becomesEnabled(within:25),app.debugDescription)
         tap("tutor-write-pause")
@@ -60,7 +65,8 @@ extension WritingTests {
         XCTAssertTrue(complete.label.contains("34"),complete.label)
         capture("Completed all 34 questions")
         tap("撤回上题")
-        XCTAssertTrue(progress.label.contains("33"),progress.label)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format:"identifier == %@ AND label CONTAINS %@",
+                    "tutor-write-progress","33")).firstMatch.appears(within:8),app.debugDescription)
         tap("tutor-write-progress")
         tap("撤回本次书写")
         XCTAssertTrue(undo.wait(for:\.isEnabled,toEqual:false,timeout:8),app.debugDescription)
