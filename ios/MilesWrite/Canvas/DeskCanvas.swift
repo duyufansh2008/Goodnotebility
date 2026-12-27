@@ -60,6 +60,7 @@ extension WritingDesk {
         .background { RecordingPanel(voice: board.voice, account: account) }
         .onChange(of: showLibrary) { _, showing in
             if showing {
+                board.tutorWriting.close()
                 board.voice.leave()
                 if !account.workspaceLocked, let failure = board.voice.pendingDraftFailure {
                     library.noteRecordingDraft(take: failure.take, failure: failure.message, book: book)
@@ -73,6 +74,7 @@ extension WritingDesk {
         }
         .onAppear { if !showLibrary && !account.workspaceLocked { board.voice.recover() } }
         .onDisappear {
+            board.tutorWriting.close()
             liveNavigation = nil
             recordingDraftDeparture = nil
             board.finishCanvasText()
