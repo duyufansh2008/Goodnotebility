@@ -63,12 +63,25 @@ extension WritingDesk {
         let ticket = ReferenceWindow.offer(item, book: book.id, workspace: library.workspace, generation: account.generation)
         openWindow(id: "pdf-reference", value: ticket)
     }
+    @ViewBuilder private var tutorPlacementAnchor: some View {
+        // A window witness is needed only for a local PDF preview. Do not add
+        // a full-window UIKit child to the shelf, pencil or keyboard paths.
+        // Keep an active witness mounted until the native dismissal finishes.
+        if tutorPlacementUIKit.blocksDeskCommands ||
+            (localTutorPlacementOwner != nil && board.blocks.contains(where: { $0.kind == .pdf })) {
+            TutorPlacementUIKitAnchor(host: tutorPlacementUIKit)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
     private var deskWithSheets: some View {
         let cover = questionUI.cover
         return deskWithOverlays
             .disabled(tutorPlacementUIKit.blocksDeskCommands)
             .accessibilityHidden(tutorPlacementUIKit.blocksDeskCommands)
-            .background { TutorPlacementUIKitAnchor(host: tutorPlacementUIKit) }
+            .background { tutorPlacementAnchor }
             .onChange(of: localTutorPlacementOwner) { _, _ in tutorPlacementUIKit.revoke() }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .task(id: imports.pages?.selection.id) {
