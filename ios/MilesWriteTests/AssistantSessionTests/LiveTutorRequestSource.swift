@@ -564,6 +564,7 @@ extension AssistantSessionTests {
                 let type = stroke.ink.inkType
                 return marker ? type == .marker : (type == .monoline || type == .pen)
             })
+            if marker { XCTAssertTrue(stroke.path.allSatisfy { $0.opacity == 1 }) }
             let bounds = stroke.renderBounds.insetBy(dx:-3,dy:-3)
             let image = try XCTUnwrap(PKDrawing(strokes:[stroke]).image(from:bounds,scale:2).cgImage)
             let w = image.width, h = image.height
