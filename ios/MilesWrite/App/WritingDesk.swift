@@ -29,7 +29,6 @@ struct WritingDesk: View {
     var activeRecordingScene: Bool { phase == .active && !account.workspaceLocked && UIApplication.shared.isProtectedDataAvailable }
 
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @Environment(\.dynamicTypeSize) var deskTypeSize
     @Namespace var lens
     @AppStorage("toolbarEdge") var toolbarEdge: ToolbarEdge = .right
     @GestureState var toolbarDrag: DragGesture.Value?
