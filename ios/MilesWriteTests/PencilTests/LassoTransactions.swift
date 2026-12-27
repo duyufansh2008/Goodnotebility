@@ -84,7 +84,19 @@ extension PencilTests {
 
             let afterDelete = PKDrawing(strokes: before.enumerated().compactMap { $0.offset == slot ? nil : $0.element })
             history.beginUndoGrouping()
+            #if DEBUG && targetEnvironment(simulator)
+            // Count only conversions of the pre-edit drawing. Downstream
+            // readers of the new drawing and undo have their own lifetimes.
+            var beforeReads = [Bool]()
+            c.pencilInput.observeCanonicalRead = { count, adapted in
+                if count == before.count { beforeReads.append(adapted) }
+            }
+            #endif
             c.transformSelection(by: nil)
+            #if DEBUG && targetEnvironment(simulator)
+            c.pencilInput.observeCanonicalRead = nil
+            XCTAssertEqual(beforeReads, [isDark], "Selection and undo must share the same pre-edit drawing.")
+            #endif
             history.endUndoGrouping()
             XCTAssertNil(c.inkSelection)
             XCTAssertTrue(history.canUndo)
