@@ -4,6 +4,7 @@ import UIKit
 /// Synthetic scanned paper. Page 1 is a cover, pages 2–7 contain 30
 /// multiple-choice questions and the remaining pages have written answers.
 enum TutorExamFixture {
+    static let pencilRequest = "帮我把这张 PDF 所有的呢卷子里面所有的答案都给我用铅笔写在题号下面，然后在每段题下面呢去给我来一段小小的讲解吧，要中文的讲解，然后呢就是大概讲一下这道题为什么选这个包括怎么判断 然后做一些笔记吧，题上面你也可以做一些荧光笔的圈划什么的。"
     static let question = "你看他整个 PDF，你把每道题都给我一个答案把选项写带题后正下方并且在题目的右下方写上每道题的呢解析简短的解析。"
 
     static func questions(on page: Int) -> [Int] {
@@ -17,9 +18,13 @@ enum TutorExamFixture {
         questions(on: page).enumerated().map { index, id in
             let y = 44 + 181 * index
             let answer = id > 30 ? "Net profit increases" : (id == 15 ? "D" : "A")
-            return ["id":id, "quote":id, "target":[110,y,35,22], "answer":answer,
+            var row: [String:Any] = ["id":id, "quote":id, "target":[110,y,35,22], "answer":answer,
                     "reason":"利息计入其他收入", "answerSpace":[188,y+125,100,49],
                     "space":[560,y+103,354,60]]
+            // Questions 14/15 already have blue choices and 14 has a highlighted stem.
+            if id <= 30 && id != 14 && id != 15 { row["choiceBox"] = [173,y+44,23,17] }
+            if id != 14 { row["highlightBox"] = [352,y+1,153,15] }
+            return row
         }
     }
 

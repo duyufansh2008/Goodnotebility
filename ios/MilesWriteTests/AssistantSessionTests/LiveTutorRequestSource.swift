@@ -1,4 +1,5 @@
 import UIKit
+import PencilKit
 import XCTest
 @testable import MilesWrite
 
@@ -403,6 +404,16 @@ extension AssistantSessionTests {
 extension AssistantSessionTests {
     @MainActor
     func testDirectSendDictatedExamFromFourthScanPersistsSeparateAnswersAndRetractsAll() async throws {
+        try await verifyDictatedExam(pencil:false)
+    }
+
+    @MainActor
+    func testPencilExamDirectSendHighlightsCirclesPersistsAndRetractsMixedInk() async throws {
+        try await verifyDictatedExam(pencil:true)
+    }
+
+    @MainActor
+    private func verifyDictatedExam(pencil:Bool) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
         let library = Library(root:directory)
         let configuration = URLSessionConfiguration.ephemeral
@@ -424,7 +435,7 @@ extension AssistantSessionTests {
         editor.view.layoutIfNeeded()
         if !editor.ready { editor.restore() }
         editor.applyZoom(1.56,anchor:notebook.center,at:CGPoint(x:597,y:417))
-        let input = TutorInput(text:TutorExamFixture.question)
+        let input = TutorInput(text:pencil ? TutorExamFixture.pencilRequest : TutorExamFixture.question)
         let conversations = TutorConversations()
         let identity = TutorSendPlan.Identity(workspace:library.workspace,book:library.current.id,
             thread:conversations.current.id,board:UUID().uuidString,scope:"fixture",
@@ -436,7 +447,7 @@ extension AssistantSessionTests {
         let intent = try XCTUnwrap(TutorWritingIntent.offer(for:input,policy:policy,retry:nil,source:nil))
         let job = try TutorWritingPlan(input:input,intent:intent,policy:policy,route:TutorRoute(account:account),
             editor:editor,canvas:library.canvasID,previous:nil)
-        XCTAssertEqual(intent.placement,.belowWithRightNote)
+        XCTAssertEqual(intent.placement,pencil ? .belowNumber : .belowWithRightNote)
         XCTAssertTrue(job.allByDefault && intent.checkCoverage)
         XCTAssertFalse(intent.followUp || intent.hints || intent.brief)
         XCTAssertEqual(job.ordered(all:false).map(\.number),[4])
@@ -474,7 +485,10 @@ extension AssistantSessionTests {
                 let parts = try XCTUnwrap(messages.last?["content"] as? [TutorJSON])
                 XCTAssertEqual(parts.count,2)
                 let text = try XCTUnwrap(parts.first?["text"] as? String)
-                XCTAssertTrue(text.contains(input.text) && text.contains("answerSpace"))
+                XCTAssertTrue(text.contains(input.text))
+                if pencil {
+                    XCTAssertTrue(text.contains("choiceBox") && text.contains("highlightBox"))
+                } else { XCTAssertTrue(text.contains("answerSpace")) }
                 XCTAssertEqual((parts.last?["image_url"] as? TutorJSON)?["url"] as? String,page.image)
                 let json = try JSONSerialization.data(withJSONObject:TutorExamFixture.rows(leaf.number))
                 return try JSONSerialization.data(withJSONObject:["choices":[["message":["content":String(decoding:json,as:UTF8.self)]]]])
@@ -483,17 +497,34 @@ extension AssistantSessionTests {
             for item in answers { page.numbers[item.id] = try XCTUnwrap(page.numberBox(item,leaf:leaf)) }
             for item in answers {
                 var layout = TutorWritingLayout(leaf:leaf,paper:page,scene:editor.scene,style:TutorNotebookStyle())
-                let edit = try layout.prepare(item,brief:false,hints:false,placement:intent.placement)
-                XCTAssertEqual(edit.blocks.count,2)
+                let edit = try layout.prepare(item,brief:false,hints:false,placement:intent.placement,ink:intent.ink)
+                XCTAssertEqual(edit.blocks.count,pencil ? 1 : 2)
                 XCTAssertNil(edit.review)
-                let choice = try XCTUnwrap(edit.blocks.first)
                 let explanation = try XCTUnwrap(edit.blocks.last)
-                XCTAssertEqual(choice.text,item.answer)
                 XCTAssertTrue(explanation.text.contains("利息计入其他收入"))
-                XCTAssertGreaterThan(choice.frame.minY,edit.target.minY+120)
-                XCTAssertGreaterThan(explanation.frame.minX,leaf.area.midX)
                 XCTAssertGreaterThan(explanation.frame.minY,edit.target.maxY)
-                XCTAssertFalse(choice.frame.intersects(explanation.frame))
+                if pencil {
+                    let letters = edit.ink.filter { $0.ink.inkType == .pencil }
+                    if leaf.number <= 7 {
+                        XCTAssertFalse(letters.isEmpty,item.id)
+                        for stroke in letters {
+                            XCTAssertGreaterThan(stroke.renderBounds.minY,edit.target.maxY)
+                            XCTAssertEqual(stroke.renderBounds.midX,edit.target.midX,accuracy:12)
+                            XCTAssertFalse(stroke.renderBounds.intersects(explanation.frame))
+                        }
+                    } else {
+                        XCTAssertTrue(explanation.text.contains("Net profit increases"))
+                    }
+                    XCTAssertEqual(edit.ink.contains { $0.ink.inkType == .marker },item.highlightBox != nil,item.id)
+                    XCTAssertEqual(edit.ink.contains { $0.ink.inkType == .monoline || $0.ink.inkType == .pen },item.choiceBox != nil,item.id)
+                } else {
+                    let choice = try XCTUnwrap(edit.blocks.first)
+                    XCTAssertTrue(edit.ink.isEmpty)
+                    XCTAssertEqual(choice.text,item.answer)
+                    XCTAssertGreaterThan(choice.frame.minY,edit.target.minY+120)
+                    XCTAssertGreaterThan(explanation.frame.minX,leaf.area.midX)
+                    XCTAssertFalse(choice.frame.intersects(explanation.frame))
+                }
                 XCTAssertTrue(leaf.area.contains(edit.bounds))
                 for block in edit.blocks { XCTAssertFalse(page.mask.occupied(block.frame,on:leaf.area)) }
                 receipts.append(try editor.appendWriting(edit,question:item.id,leaf:leaf))
@@ -504,13 +535,66 @@ extension AssistantSessionTests {
         XCTAssertEqual(Set(receipts.map(\.question)).count,34)
         editor.save()
         let saved = try store.load()
-        XCTAssertEqual(saved.blocks.count,11+68)
+        XCTAssertEqual(saved.blocks.count,11+(pencil ? 34 : 68))
+        if pencil {
+            XCTAssertEqual(saved.drawing.strokes.filter { $0.ink.inkType == .marker }.count,33)
+            XCTAssertEqual(saved.drawing.strokes.filter { $0.ink.inkType == .monoline || $0.ink.inkType == .pen }.count,28)
+            XCTAssertGreaterThanOrEqual(saved.drawing.strokes.filter { $0.ink.inkType == .pencil }.count,30)
+            let first = try XCTUnwrap(receipts.first)
+            let strokes = saved.drawing.strokes.filter { first.keys.contains($0.groupKey) }
+            try assertVisiblePaperInk(strokes)
+        }
         XCTAssertTrue(receipts.allSatisfy { $0.intact(in:saved) })
         let last = try XCTUnwrap(receipts.popLast())
         XCTAssertEqual(try editor.retractWriting([last]),[last])
-        XCTAssertEqual(editor.scene.blocks.count,11+66)
+        XCTAssertEqual(editor.scene.blocks.count,11+(pencil ? 33 : 66))
         XCTAssertEqual(try editor.retractWriting(receipts).count,33)
         editor.save()
-        XCTAssertEqual(try store.load().blocks,notebook.blocks)
+        let original = try store.load()
+        XCTAssertEqual(original.blocks,notebook.blocks)
+        XCTAssertEqual(original.drawing.strokes.count,notebook.drawing.strokes.count)
+    }
+}
+
+extension AssistantSessionTests {
+    // Stroke counts alone cannot detect a ring that fades away after playback.
+    @MainActor private func assertVisiblePaperInk(_ strokes:[PKStroke]) throws {
+        for marker in [false,true] {
+            let stroke = try XCTUnwrap(strokes.first { stroke in
+                let type = stroke.ink.inkType
+                return marker ? type == .marker : (type == .monoline || type == .pen)
+            })
+            if marker {
+                // PencilKit can normalize a marker sample when it archives it.
+                // Compare against an independently archived full-opacity path.
+                let controls = stroke.path.map {
+                    PKStrokePoint(location:$0.location,timeOffset:$0.timeOffset,size:$0.size,opacity:1,
+                                  force:$0.force,azimuth:$0.azimuth,altitude:$0.altitude)
+                }
+                let reference = PKStroke(ink:stroke.ink,path:PKStrokePath(controlPoints:controls,
+                                             creationDate:stroke.path.creationDate))
+                let archive = PKDrawing(strokes:[reference]).dataRepresentation()
+                let expected = try XCTUnwrap(try PKDrawing(data:archive).strokes.first)
+                XCTAssertEqual(stroke.path.map(\.opacity),expected.path.map(\.opacity))
+                print("Persisted marker opacity and reference",stroke.path.first?.opacity ?? -1,expected.path.first?.opacity ?? -1)
+            }
+            let bounds = stroke.renderBounds.insetBy(dx:-3,dy:-3)
+            let image = try XCTUnwrap(PKDrawing(strokes:[stroke]).image(from:bounds,scale:2).cgImage)
+            let w = image.width, h = image.height
+            var pixels = [UInt8](repeating:255,count:4*w*h)
+            try pixels.withUnsafeMutableBytes { raw in
+                let ctx = try XCTUnwrap(CGContext(data:raw.baseAddress,width:w,height:h,bitsPerComponent:8,
+                    bytesPerRow:w*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+                ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+            }
+            var quadrants = [0,0,0,0]
+            for i in 0..<(w*h) {
+                let r = Int(pixels[4*i]), g = Int(pixels[4*i+1]), b = Int(pixels[4*i+2])
+                if marker ? min(r,g)-b > 28 : r-max(g,b) > 55 {
+                    quadrants[(i%w < w/2 ? 0:1)+(i/w < h/2 ? 0:2)] += 1
+                }
+            }
+            XCTAssertTrue(quadrants.allSatisfy { $0 >= 24 },"marker=\(marker), visible pixels=\(quadrants)")
+        }
     }
 }

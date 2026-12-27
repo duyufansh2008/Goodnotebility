@@ -124,7 +124,9 @@ struct TutorWritingLayout {
         for line in lines {
             serial += 1
             guard serial <= 400 else { throw TutorError() }
-            let stroke = try nib.stroke(line,date:epoch.addingTimeInterval(Double(serial)/100000))
+            // Match StrokeAssist: the native marker supplies translucency.
+            // The preview layer's alpha must not also attenuate its samples.
+            let stroke = try nib.stroke(line,date:epoch.addingTimeInterval(Double(serial)/100000),markerOpacity:1)
             guard page.contains(stroke.renderBounds) else { throw TutorError() }
             result.append(stroke)
         }
@@ -152,8 +154,11 @@ struct TutorWritingLayout {
         case "highlight": type = .highlight
         default: type = .underline
         }
-        let step = TutorStep(action:type,target:"new",brush:type == .circle ? "fountain":"auto",
-                             width:type == .highlight ? 0 : Double(max(1,min(2.6,page.width/440))))
+        // A small option ring needs a uniform line in the saved drawing,
+        // not the pressure taper of a fountain pen.
+        let width = type == .circle ? max(2.1,min(3,page.width/325)) : max(1,min(2.6,page.width/440))
+        let step = TutorStep(action:type,target:"new",brush:type == .circle ? "monoline":"auto",
+                             width:type == .highlight ? 0 : Double(width))
         let nib = try TutorNib(step,height:target.height,accent:style.accent)
         let lines: [[CGPoint]]
         if type == .path {
@@ -162,6 +167,13 @@ struct TutorWritingLayout {
                 .first(where: { clear($0) }) else { return }
             lines = [[CGPoint(x:check.minX,y:check.midY),CGPoint(x:check.midX-2,y:check.maxY),
                       CGPoint(x:check.maxX,y:check.minY)]]
+        } else if type == .highlight {
+            // Keep intermediate samples along the sweep so PencilKit can
+            // rasterize a marker across the whole phrase after the preview.
+            let steps = max(16,min(160,Int(ceil(target.width/4))))
+            lines = [(0...steps).map { i in
+                CGPoint(x:target.minX+target.width*CGFloat(i)/CGFloat(steps),y:target.midY)
+            }]
         } else {
             let box = type == .circle ? target.insetBy(dx:-2,dy:-2) : target
             lines = try nib.lines(box,alphabet:style.alphabet)
@@ -170,6 +182,76 @@ struct TutorWritingLayout {
         if made.contains(where:{ stroke in occupied.contains { $0.intersects(stroke.renderBounds) } }) { return }
         occupied += made.map(\.renderBounds)
         edit.ink += made
+    }
+
+    /// Reserve actual pencil strokes, never the spoken instructions. The
+    /// ordinary text placement remains available for an unsupported glyph.
+    private mutating func pencilAnswer(_ answer:String, under target:CGRect) -> [PKStroke]? {
+        let height = min(28,max(21,page.width/32))
+        let width = height*CGFloat(answer.count)*2/3
+        let x = max(page.minX+6,target.midX-width/2)
+        guard let nib = try? TutorNib(TutorStep(action:.handwriting,target:"new",brush:"pencil"),
+                                      height:height,accent:style.accent) else { return nil }
+        for offset in [6,10,15,20] {
+            let box = CGRect(x:x,y:target.maxY+CGFloat(offset),width:width,height:height)
+            guard clear(box), let lines = try? TutorNib.write(answer,in:box,alphabet:style.alphabet) else { continue }
+            var candidate = self
+            guard let made = try? candidate.strokes(lines,using:nib),
+                  made.allSatisfy({ clear($0.renderBounds) }) else { continue }
+            candidate.occupied += made.map(\.renderBounds)
+            self = candidate
+            return made
+        }
+        return nil
+    }
+
+    /// Supplemental marks are optional and cannot suppress a placed answer.
+    /// A scan has no selectable text, so require a small, printed target in
+    /// this question. When PDF text is available verify the letter as well.
+    private mutating func annotate(_ item:TutorWritingAnswer, ink:TutorWritingIntent.Ink,
+                                   answer:String, brief:Bool, edit:inout TutorWritingEdit) {
+        guard let below else { return }
+        let head = edit.target
+        let band = CGRect(x:page.minX,y:head.minY-5,width:page.width,height:below.maxY-head.minY+5)
+        func add(_ action:String, box:CGRect) {
+            guard band.contains(box), page.contains(box), !box.intersects(head),
+                  box.height <= page.height*0.05, paper.mask.occupied(box,on:page) else { return }
+            var candidate = self
+            var draft = edit
+            do {
+                try candidate.mark(action,target:box,edit:&draft)
+                guard draft.ink.dropFirst(edit.ink.count).allSatisfy({ $0.renderBounds.maxY < below.maxY }) else { return }
+                self = candidate
+                edit = draft
+            } catch { return }
+        }
+        let letter = answer.uppercased().trimmingCharacters(in:CharacterSet(charactersIn:".()、．（）"))
+        if ink.circle, letter.count == 1, "ABCDEFGH".contains(letter),
+           let box = item.rect(item.choiceBox,in:page), box.width <= page.width*0.065,
+           box.minY >= head.maxY {
+            // OCR often returns entire lines (e.g. "A. unchanged").
+            // Only standalone options in this question can disambiguate
+            // the supplied box. A conflicting letter must never be circled.
+            var options = [(String,CGRect)]()
+            for c in "ABCDEFGH" {
+                let name = String(c)
+                for key in [name,name+".","("+name+")"] {
+                    for rect in paper.anchors[key] ?? [] where band.contains(rect) && rect.minY >= head.maxY {
+                        options.append((name,rect))
+                    }
+                }
+            }
+            let nearby = options.filter { $0.1.intersects(box.insetBy(dx:-4,dy:-4)) }
+            if nearby.count == 1, let match = nearby.first, match.0 == letter {
+                add("circle",box:match.1)
+            } else if options.isEmpty {
+                add("circle",box:box)
+            }
+        }
+        if ink.highlight, !brief, let box = item.rect(item.highlightBox,in:page),
+           box.width <= page.width*0.42 {
+            add("highlight",box:box)
+        }
     }
 
     private enum Position { case nearby, underNumber, afterOptions, lowerRight }
@@ -307,7 +389,8 @@ struct TutorWritingLayout {
     }
 
     mutating func prepare(_ item:TutorWritingAnswer, brief:Bool, hints:Bool,
-                          placement:TutorWritingIntent.Placement = .automatic) throws -> TutorWritingEdit {
+                          placement:TutorWritingIntent.Placement = .automatic,
+                          ink:TutorWritingIntent.Ink = .init()) throws -> TutorWritingEdit {
         let numbered = placement != .automatic
         let location = numbered ? paper.numberBox(item,leaf:leaf) : paper.target(item,leaf:leaf)
         guard let target = location else {
@@ -325,9 +408,12 @@ struct TutorWritingLayout {
         let circled = item.mark == "circle" && !edit.ink.isEmpty && answer.count <= 2
         // A short answer has its own footprint under the printed number.
         // If occupied, keep the answer with the explanation and its ID.
-        if placement == .belowNumber, !answer.isEmpty, answer.count <= 8, !answer.contains("\n"),
-           let block = try? note(answer,heading:false,target:target,hint:nil,position:.underNumber) {
-            edit.blocks.append(block)
+        if placement == .belowNumber, !answer.isEmpty, answer.count <= 8, !answer.contains("\n") {
+            if ink.pencil, let strokes = pencilAnswer(answer,under:target) {
+                edit.ink += strokes
+            } else if let block = try? note(answer,heading:false,target:target,hint:nil,position:.underNumber) {
+                edit.blocks.append(block)
+            }
         }
         let separate = placement == .belowWithRightNote
         if separate, !answer.isEmpty,
@@ -335,7 +421,7 @@ struct TutorWritingLayout {
                                  position:.afterOptions) {
             edit.blocks.append(block)
         }
-        let answerPlaced = circled || !edit.blocks.isEmpty
+        let answerPlaced = circled || !edit.blocks.isEmpty || (numbered && !edit.ink.isEmpty)
         let text = [answerPlaced ? "" : answer,reason].filter { !$0.isEmpty }.joined(separator:" · ")
         guard !text.isEmpty || answerPlaced || (!brief && !hints && item.visual != nil) else { throw TutorError() }
         var missing = [String]()
@@ -363,6 +449,9 @@ struct TutorWritingLayout {
                 if edit.ink.isEmpty && edit.blocks.isEmpty { throw TutorError("题旁空间不足",table:"Assistant") }
                 missing.append(String(localized:"题旁空间不足",table:"Assistant")+"\n"+text)
             }
+        }
+        if numbered && !hints && (answerPlaced || !edit.blocks.isEmpty) {
+            annotate(item,ink:ink,answer:answer,brief:brief,edit:&edit)
         }
         if !missing.isEmpty { edit.review = missing.joined(separator:"\n") }
         guard !edit.ink.isEmpty || !edit.blocks.isEmpty, !hints || !reason.isEmpty,

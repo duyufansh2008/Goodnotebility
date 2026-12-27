@@ -29,9 +29,13 @@ import SwiftUI
         let fit = min(safe.width/max(1,target.width),safe.height/max(1,target.height))
         let preferred = fast ? z : max(z,1.05)
         let scale = max(board.canvas.minimumZoomScale,min(preferred,fit))
-        guard !safe.contains(projected) || scale > z+0.1 else { return }
+        // At normal speed follow the next question even when it just fits
+        // at the bottom of the viewport. Keep the column stable if possible.
+        let follow = !fast && abs(projected.midY-safe.midY) > min(95,safe.height*0.15)
+        guard follow || !safe.contains(projected) || scale > z+0.1 else { return }
         let from = board.boardCenter
-        let to = CGPoint(x:target.midX+(board.view.bounds.midX-safe.midX)/scale,
+        let keepColumn = abs(z-scale) < 0.001 && projected.minX >= safe.minX && projected.maxX <= safe.maxX
+        let to = CGPoint(x:keepColumn ? from.x : target.midX+(board.view.bounds.midX-safe.midX)/scale,
                          y:target.midY+(board.view.bounds.midY-safe.midY)/scale)
         let travel = hypot(to.x-from.x,to.y-from.y)*scale
         let frames = fast || travel > available.height*1.8 ? 1 : min(24,max(10,Int(travel/22)))
@@ -78,6 +82,26 @@ import SwiftUI
         tip.zPosition = 10
         tip.isHidden = true
         view.layer.addSublayer(tip)
+        // Lift between marks. Animate the tip without drawing a line from
+        // a pencilled letter to its option or to the explanation.
+        func travel(to point:CGPoint) async throws {
+            guard !fast else { return }
+            let from = tip.position
+            let distance = hypot(point.x-from.x,point.y-from.y)
+            guard !tip.isHidden, distance > 24 else { return }
+            let move = CABasicAnimation(keyPath:"position")
+            move.fromValue = from
+            move.toValue = point
+            move.duration = min(0.32,0.09+Double(distance)/2100)/rate
+            move.timingFunction = CAMediaTimingFunction(name:.easeInEaseOut)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            tip.position = point
+            tip.add(move,forKey:"lift")
+            CATransaction.commit()
+            try await wait(move.duration)
+            try validity()
+        }
         for stroke in edit.ink {
             try validity()
             let path = UIBezierPath()
@@ -90,6 +114,9 @@ import SwiftUI
                     path.addLine(to:p)
                 } else { path.move(to:p) }
                 prior = p
+            }
+            if let start = stroke.path.first {
+                try await travel(to:start.location.applying(stroke.transform).applying(map))
             }
             let shape = CAShapeLayer()
             shape.path = path.cgPath
@@ -120,9 +147,10 @@ import SwiftUI
                 try await wait(seconds)
             }
         }
-        tip.isHidden = true
         for block in edit.blocks {
             try validity()
+            try await travel(to:CGPoint(x:block.frame.minX+8,y:block.frame.minY+12).applying(map))
+            tip.isHidden = true
             let host = UIHostingController(rootView:BlockLayer(item:block,selected:false))
             host.view.backgroundColor = .clear
             host.view.bounds = CGRect(origin:.zero,size:block.frame.size)
