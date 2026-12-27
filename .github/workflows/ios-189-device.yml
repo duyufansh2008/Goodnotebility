@@ -1,0 +1,94 @@
+name: Goodnotebility iOS 1.8.9 encrypted device build
+on:
+  push:
+    branches: [engineering/ios-189-device-only]
+    paths: [.github/workflows/ios-189-device.yml]
+permissions:
+  contents: read
+env:
+  SOURCE: a1b98ed8ec235283a9967134e48e331fcb55a448
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+  GIT_TERMINAL_PROMPT: '0'
+jobs:
+  build:
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/engineering/ios-189-device-only' && github.event_name == 'push'
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Check device build environment
+        run: bash tools/ci/mac-cache.sh device
+      - name: Package unsigned iOS 1.8.9 build 275 for local delivery
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(bash ios/ci/source-revision.sh)" = "$SOURCE"
+          echo "Device source $SOURCE" | tee -a "$GITHUB_STEP_SUMMARY"
+          GITHUB_RUN_NUMBER=275 ios/ci/package.sh unsigned
+          cd ios/build
+          shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
+          for item in MilesWrite.app MilesWrite.app/PlugIns/StudyWidget.appex; do
+            unzip -p MilesWrite-unsigned.ipa "Payload/$item/Info.plist" > "$RUNNER_TEMP/product.plist"
+            test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/product.plist")" = 1.8.9
+            test "$(plutil -extract CFBundleVersion raw "$RUNNER_TEMP/product.plist")" = 275
+            if [[ "$item" == MilesWrite.app ]]; then
+              test "$(plutil -extract GoodnotebilitySourceRevision raw "$RUNNER_TEMP/product.plist")" = "$SOURCE"
+            fi
+            echo "$item 1.8.9 (275)"
+          done
+          cat MilesWrite-unsigned.ipa.sha256
+      - name: Encrypt before upload using the temporary recipient certificate
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/recipient.pem" <<'PEM'
+          -----BEGIN CERTIFICATE-----
+          MIIEHzCCAoegAwIBAgIUaNeVwZrp2pcsWcuou/DA2YCCemkwDQYJKoZIhvcNAQEL
+          BQAwHzEdMBsGA1UEAwwUSW5TZXNzaW9uSVBBRGVsaXZlcnkwHhcNMjYxMjI3MTE0
+          NjI5WhcNMjYxMjMwMTE0NjI5WjAfMR0wGwYDVQQDDBRJblNlc3Npb25JUEFEZWxp
+          dmVyeTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALnuH+D2Ypx1Wbta
+          Yh+GvjXLH8PFG5nDC+X3W29YCcaJvDaemGpLfvvaWCi9xIpXvKx3G5tB7S69jNZW
+          +vdYTJBYlS/E7oUlZT1SohPbtBoRyCmVQQRzojlfXI23h2a+2Xh0PrOU+/FrITQ1
+          zbxKQPGCCi8HzmZ2zmTi/swUMtyW5m/nya9Ck+bbFsdfyM09H5hHKUz33YMeq9iN
+          UT//PDe3D/wXnqrZrW9OxMkNenyOa/4XZhe45hjze0TRNIoo66pwBQ7NQltWqoFF
+          qfBB4BZAlx80Vy367u3sObyJCVtsqnrpuQRX5naix6vkeGcL4ndh6YTCQMMe3XtD
+          pjTOfUL1S1ovANX8iwyFQDAhUFGU2Sazy3AAW+dI7ecsAe3d9T3/9LkeVvjhtoxJ
+          +ZKnR2PZF4fE0PX2PbqIep9auEFhAOQ+a2STQTdnCc3/9j6ueVeAC2VEq/TSbjPt
+          Y0D2nMiZ6buwC/nSQMZIIwJFlpymz8RyUbNLNxkoHdb+AhQ2OwIDAQABo1MwUTAd
+          BgNVHQ4EFgQU6KTuq47wJAecLTdM2ZQIak72pKowHwYDVR0jBBgwFoAU6KTuq47w
+          JAecLTdM2ZQIak72pKowDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+          AYEAC8WcYcumTPZUlzav5Gtb94VP5CSjqZrDtJ5t2ojbakRlrtPA4SUkpA3g2oCR
+          Ezx3ZcbrE2aKVIe70Pib1vTbOQwxZAZFOhO/nTmX/ycDotUIMK+kPRjYVJkFMGDN
+          GGglZHviwhO+VGEuflYS7uldOITuT5722nyBUsq4TGbYwYT2x55WqXoAOCXEKSnL
+          OLsTl9G+NdMDkupZlTbUJ4YtyhxxKK21qzI7lQIvxDWWcyACy2FOudtjyfD4pOJk
+          yJm75t9hVwcFZ05YfR9roekKgdpQErz8Z94C6MPX2O5Au/+XBbjrbPvg3sDkqRcz
+          Fm1gL8uV/VZAhsCH5Of06nnBWkjpShVG11twhGbEuS9AI2oZZ3gcHPioq/aF9kIO
+          awd9qSH8ghsoOyTa1nPb3b9HihJknIGtcU2YfvuBIsPQRk4Q9gJE9ECI4VbeTHJ9
+          1cDkx7Xvh07Z5qYuSUXzTtLza7YNH35b6ls1VWJE+AamzPUatwMdeQhDKTGxQehK
+          6DFp
+          -----END CERTIFICATE-----
+          PEM
+          openssl smime -encrypt -binary -aes256 -outform DER -in ios/build/MilesWrite-unsigned.ipa \
+            -out "$RUNNER_TEMP/MilesWrite.ipa.p7m" "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: device-189-encrypted
+          path: ${{ runner.temp }}/MilesWrite.ipa.p7m
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
