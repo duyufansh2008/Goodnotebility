@@ -172,8 +172,11 @@ extension WritingTests {
         let page = app.buttons["note-page-count"].firstMatch
         let pen = app.buttons["tool-pencil"].firstMatch
         let tutor = app.buttons["tool-search"].firstMatch
-        let graphButtons = app.buttons.matching(identifier: "graph-tool")
-        let otherTool = graphButtons.firstMatch
+        func mathButtons() -> XCUIElementQuery {
+            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "graph-tool", "数学"))
+        }
+        let graphButtons = mathButtons()
+        let otherTool = graphButtons.element(boundBy: 0)
         let progress = app.descendants(matching: .any).matching(identifier: "notebook-pdf-preparing")
         let cancels = app.buttons.matching(identifier: "notebook-pdf-cancel")
         let shares = app.descendants(matching: .any).matching(identifier: "activityCollectionView")
@@ -236,8 +239,22 @@ extension WritingTests {
         let windowFrame = window.frame
         let graphFrame = otherTool.frame
         XCTAssertTrue(windowFrame.contains(graphFrame))
-        XCTAssertGreaterThan(graphFrame.width, 0)
-        XCTAssertGreaterThan(graphFrame.height, 0)
+        XCTAssertGreaterThanOrEqual(graphFrame.width, 44)
+        XCTAssertGreaterThanOrEqual(graphFrame.height, 44)
+        XCTAssertLessThan(graphFrame.height, windowFrame.height / 4)
+        XCTAssertLessThan(graphFrame.width, windowFrame.width / 4)
+        // After the desk is hidden/restored, XCUI can expose the glass
+        // capsule as the button frame. Its chart image is the framed label
+        // with the rectangular contentShape in DeskToolbar. In that case
+        // require exactly that child at the original target, pixel for pixel.
+        func checkGraphFrame(_ button: XCUIElement) {
+            let frame = button.frame
+            if frame == graphFrame { return }
+            let labels = button.images.matching(identifier: "chart.xyaxis.line").allElementsBoundByIndex
+            XCTAssertEqual(labels.count, 1, button.debugDescription)
+            XCTAssertTrue(frame.contains(graphFrame))
+            XCTAssertEqual(labels.first?.frame, graphFrame)
+        }
         let graphPoint = CGPoint(x: graphFrame.midX, y: graphFrame.midY)
         exportFromFiles()
         let cancel = cancels.firstMatch
@@ -249,7 +266,12 @@ extension WritingTests {
         XCTAssertTrue(cancel.isEnabled)
         XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
         XCTAssertEqual(window.frame, windowFrame)
-        if otherTool.exists { XCTAssertEqual(otherTool.frame, graphFrame) }
+        let coveredButtons = mathButtons().allElementsBoundByIndex
+        XCTAssertLessThanOrEqual(coveredButtons.count, 1)
+        if let covered = coveredButtons.first {
+            checkGraphFrame(covered)
+            XCTAssertFalse(covered.isEnabled)
+        }
         XCTAssertTrue(windowFrame.contains(cancel.frame))
         let modalControls = progress.firstMatch.frame.union(cancel.frame).insetBy(dx: -24, dy: -24)
         XCTAssertFalse(modalControls.contains(graphPoint))
@@ -270,6 +292,12 @@ extension WritingTests {
         XCTAssertTrue(progress.firstMatch.waitForNonExistence(timeout: 8))
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
         checkEditor(2, pageLabel: "第 2 页，共 3 页")
+        let restored = mathButtons().allElementsBoundByIndex
+        XCTAssertEqual(restored.count, 1)
+        if let button = restored.first {
+            XCTAssertTrue(button.becomesHittable(within: 6))
+            checkGraphFrame(button)
+        }
         XCTAssertTrue(pen.isSelected)
         XCTAssertFalse(tutor.isSelected)
         XCTAssertFalse(shares.firstMatch.exists)

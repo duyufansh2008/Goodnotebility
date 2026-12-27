@@ -88,6 +88,15 @@ final class LocalWorkScheduler: ObservableObject {
     private var fallback: Task<Void, Never>?
     private var signalGeneration: UInt = 0
     private var neighbourInFlight = false
+    #if DEBUG
+    // Only a private test instance can use fixed device conditions. Keep
+    // contention, cancellation, wake-up and permit ownership on the real path.
+    private var neighbourWaitProbe: (() -> Void)?
+    convenience init(neighbourWaitProbe: @escaping () -> Void) {
+        self.init()
+        self.neighbourWaitProbe = neighbourWaitProbe
+    }
+    #endif
     @Published private(set) var systemRestricted: Bool
 
     // Read thermalState *before* registration as required by Foundation. Take another
@@ -172,6 +181,9 @@ final class LocalWorkScheduler: ObservableObject {
             try Task.checkCancellation()
             if load.shouldWait(.prefetch) { continue }
             if !neighbourInFlight { neighbourInFlight = true; return }
+            #if DEBUG
+            neighbourWaitProbe?()
+            #endif
             try await waitForChange(since: signalGeneration)
         }
     }
@@ -273,6 +285,9 @@ final class LocalWorkScheduler: ObservableObject {
     }
 
     private var load: Load {
+        #if DEBUG
+        if neighbourWaitProbe != nil { return Load() }
+        #endif
         let nativeWriting = nativeWriters.allObjects.contains { canvas in
             let state = canvas.drawingGestureRecognizer.state
             return canvas.window != nil && (state == .began || state == .changed)
