@@ -232,37 +232,20 @@ extension WritingDesk {
     }
 
     private func boardPicker(width: CGFloat) -> some View {
-        Menu {
-            ForEach(library.books.filter { !$0.archived }) { other in
-                Button {
-                    let leavesNotebook = other.id != book.id || other.directory != book.directory
-                    if leavesNotebook {
-                        if saveCurrentBeforeNotebookDeparture(to: other) { completeNotebookDeparture(to: other) }
-                    } else if !board.voice.capturing && saveCurrent() {
-                        perform { try library.open(other) }
-                    }
-                } label: {
-                    if other.id == book.id { Label(other.name, systemImage: "checkmark") }
-                    else { Text(verbatim: other.name) }
-                }
+        NotebookSwitchMenu(books: library.books, current: book, width: width, open: { other in
+            let leavesNotebook = other.id != book.id || other.directory != book.directory
+            if leavesNotebook {
+                if saveCurrentBeforeNotebookDeparture(to: other) { completeNotebookDeparture(to: other) }
+            } else if !board.voice.capturing && saveCurrent() {
+                perform { try library.open(other) }
             }
-            Divider()
+        }) {
             if board.pages != nil {
                 Button("居中到第一笔", systemImage: "scope") { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) }
             }
             Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
             fileExtras
-        } label: {
-            HStack(spacing: 5) {
-                if width >= 82 {
-                    Text(verbatim: book.name).lineLimit(1).truncationMode(.middle).font(.subheadline)
-                    Spacer(minLength: 0)
-                }
-                if width < 82 { Image(systemName: "books.vertical").font(.subheadline) }
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-            }.padding(.horizontal, width >= 100 ? 14 : 4).frame(width: width, height: 48).deskMaterial()
-        }.accessibilityLabel("切换笔记本")
-         .accessibilityValue(Text(verbatim: book.name)).accessibilityIdentifier("board-picker")
+        }
     }
     @ViewBuilder private var contextualBar: some View {
         if board.requiresReadRetry {
