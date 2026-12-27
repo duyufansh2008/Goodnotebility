@@ -161,13 +161,30 @@ struct LiveStep: Equatable {
     static func insert(at index:Int,board:CanvasController,session:LiveSession) throws {
         guard board.acceptsTutorWriting, let original = board.pages,
               index >= 0, index <= original.sheets.count else { throw TutorError() }
+        board.captureNativeChanges()
+        guard original == board.pages, board.acceptsTutorWriting, original.sheets.count < NotePages.limit else { throw TutorError() }
         let before = board.scene
         let added = NotePages.Sheet()
         var sheets = original.sheets
         sheets.insert(added,at:index)
-        let origin = board.boardCenter
-        guard board.editPages(sheets,focus:board.currentPage) else { throw TutorError() }
-        board.go(to:origin,animated:false)
+        guard var next = original.reordered(before,into:sheets),
+              next.drawing.strokes.count == before.drawing.strokes.count else { throw TutorError() }
+        // Recreate moved Live strokes with fresh PencilKit identities. A
+        // transform-only change can leave the previous marker tile visible
+        // over an inserted page. Never replace a student's own stroke.
+        let generated = Set(session.receipts.filter { !$0.keys.isEmpty && $0.intact(in:before) }.flatMap(\.keys))
+        if !generated.isEmpty {
+            let moved = zip(before.drawing.strokes,next.drawing.strokes).map { old,stroke -> PKStroke in
+                guard old.transform != stroke.transform, generated.contains(old.groupKey) else { return stroke }
+                return PKStroke(ink:stroke.ink,path:stroke.path,transform:stroke.transform,
+                                mask:stroke.mask,randomSeed:stroke.randomSeed)
+            }
+            next.drawing = PKDrawing(strokes:moved)
+        }
+        guard let pages = next.pages, !next.drawing.strokes.contains(where:{ pages.inkSheet($0) == index }) else {
+            throw TutorError()
+        }
+        board.installPages(next,replacing:before)
         session.sheets.append(added.id)
         session.receipts = shifted(session.receipts,from:before,to:board.scene)
     }
