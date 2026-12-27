@@ -16,6 +16,9 @@ extension WritingTests {
         }
         app.launch()
         func capture(_ name:String) {
+            // Capture the settled native drawing, not a frame still in
+            // the presentation pipeline from the preview.
+            if !name.contains("motion") { RunLoop.current.run(until:Date(timeIntervalSinceNow:0.85)) }
             let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
             shot.lifetime = .keepAlways
             shot.name = name

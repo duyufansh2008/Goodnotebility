@@ -292,7 +292,7 @@ final class TutorWritingSession {
                 if PaperUIRelay.book != nil {
                     guard rate == 1, edit.review == nil, edit.blocks.contains(where: { $0.text.contains("利息计入其他收入") }),
                           leaf.number > 7 || edit.ink.contains(where:{ $0.ink.inkType == .pencil }),
-                          (item.choiceBox == nil) == !edit.ink.contains(where:{ $0.ink.inkType == .fountainPen }),
+                          (item.choiceBox == nil) == !edit.ink.contains(where:{ $0.ink.inkType == .monoline || $0.ink.inkType == .pen }),
                           (item.highlightBox == nil) == !edit.ink.contains(where:{ $0.ink.inkType == .marker })
                     else { throw TutorError() }
                 }

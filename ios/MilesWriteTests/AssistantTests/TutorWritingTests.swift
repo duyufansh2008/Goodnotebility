@@ -423,7 +423,7 @@ extension AssistantTests {
             let result = try layout.prepare(row,brief:false,hints:false,placement:.belowNumber,
                                             ink:.init(pencil:true,circle:true,highlight:true))
             XCTAssertTrue(result.ink.contains { $0.ink.inkType == .pencil })
-            XCTAssertEqual(result.ink.contains { $0.ink.inkType == .fountainPen },key != "B")
+            XCTAssertEqual(result.ink.contains { $0.ink.inkType == .monoline || $0.ink.inkType == .pen },key != "B")
             XCTAssertFalse(result.ink.contains { $0.ink.inkType == .marker })
             XCTAssertTrue(result.blocks.contains { $0.text.contains("计入其他收入") })
         }
