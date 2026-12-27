@@ -1,5 +1,45 @@
 import SwiftUI
 
+// The dock and palette share the actual stored colors. Paper appearance
+// affects only the preview, never the selected or serialized ink.
+enum BrushSwatch: String, CaseIterable {
+    case black, blue, red, green, yellow, purple
+
+    var label: LocalizedStringKey {
+        switch self {
+        case .black: "黑"
+        case .blue: "蓝"
+        case .red: "红"
+        case .green: "绿"
+        case .yellow: "黄"
+        case .purple: "紫"
+        }
+    }
+
+    func hex(for tool: Instrument) -> String {
+        switch self {
+        case .black: tool == .pen ? "#000000" : "#282828"
+        case .blue: "#265ebb"
+        case .red: "#c84549"
+        case .green: "#39805b"
+        case .yellow: "#f1d53c"
+        case .purple: "#885abc"
+        }
+    }
+
+    func sample(for tool: Instrument, on paper: Paper, selected: Bool) -> some View {
+        let hex = hex(for: tool)
+        return Circle().fill(Color(UIColor { traits in
+            Paper.displayInk(UIColor(inkHex: hex), dark: paper.isDark(in: traits))
+        }))
+        .frame(width: 20, height: 20)
+        .overlay(Circle().strokeBorder(Color.primary.opacity(0.24), lineWidth: 1))
+        .padding(4)
+        .overlay(Circle().stroke(selected ? Color.primary : .clear, lineWidth: 2))
+        .accessibilityHidden(true)
+    }
+}
+
 struct BrushPalette: View {
     @ObservedObject var board: CanvasController
     @Binding var finger: Bool
@@ -45,10 +85,6 @@ struct InkPalette: View {
         default: return $settings.penColor
         }
     }
-    private var swatches: [String] {
-        [tool == .pen ? "#000000" : "#282828", "#265ebb", "#c84549", "#39805b", "#f1d53c", "#885abc"]
-    }
-
     var body: some View {
         ViewThatFits(in: .vertical) {
             controls.fixedSize(horizontal: false, vertical: true)
@@ -94,18 +130,16 @@ struct InkPalette: View {
             }.padding(.bottom, 4)
             if tool != .eraser {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: width >= 196 ? 4 : 3), spacing: 0) {
-                    ForEach(Array(swatches.enumerated()), id: \.element) { i, color in
+                    ForEach(BrushSwatch.allCases, id: \.self) { swatch in
+                        let color = swatch.hex(for: tool)
                         let selected = ink.wrappedValue.lowercased() == color
                         Button {
-                            ink.wrappedValue = color
+                            if !selected { ink.wrappedValue = color }
                             dismiss()
                         } label: {
-                            Circle().fill(Color(UIColor { traits in
-                                Paper.displayInk(UIColor(inkHex: color), dark: paper.isDark(in: traits))
-                            })).frame(width: 20, height: 20)
-                                .padding(4).overlay(Circle().stroke(selected ? Color.primary : .clear, lineWidth: 2))
+                            swatch.sample(for: tool, on: paper, selected: selected)
                                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                        }.accessibilityLabel(Text(LocalizedStringKey(["黑", "蓝", "红", "绿", "黄", "紫"][i])))
+                        }.accessibilityLabel(Text(swatch.label))
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     Button { chooseColor = true } label: {
