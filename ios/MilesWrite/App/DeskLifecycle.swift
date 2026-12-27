@@ -72,6 +72,9 @@ extension WritingDesk {
                 }
             }
             .overlay { if showLibrary { webHome } }
+            .onChange(of: showLibrary, initial: true) { _, showing in
+                board.setPDFCoveredByShelf(showing)
+            }
             #if DEBUG && targetEnvironment(simulator)
             .modifier(OpeningFixtureOverlay(book: book, opening: board.openingReadOnly,
                                             shelf: showLibrary, returned: openingFixtureReturned))
