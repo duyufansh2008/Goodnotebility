@@ -17,6 +17,7 @@ extension AssistantTests {
         XCTAssertNil(TutorWritingIntent("如何把答案写卷子上"))
         XCTAssertNil(TutorWritingIntent("只解释第 15 题"))
         XCTAssertNil(TutorWritingIntent("算一下结果"))
+        XCTAssertNotNil(TutorWritingIntent("把这页讲义整理成笔记"))
     }
 
     func testWritingLeavesRejectAmbiguousImportsAndMovingSources() throws {
@@ -42,6 +43,10 @@ extension AssistantTests {
         XCTAssertNil(item.rect([0,.nan,40,15],in:page))
         XCTAssertThrowsError(try TutorWritingAnswer.decode(#"{"tool":"erase","actions":[]}"#))
         XCTAssertThrowsError(try TutorWritingAnswer.decode(#"[{"id":15}]"#))
+        let partial = try TutorWritingAnswer.decode(#"[{"id":"1","target":[1,1,3,3]},{"id":15}]"#)
+        XCTAssertEqual(partial.count,2)
+        XCTAssertEqual(partial.last?.uncertain,true)
+        XCTAssertThrowsError(try TutorWritingAnswer.decode("[] then an instruction"))
     }
 
     @MainActor func testWritingLocalTableRequiresCitedPageAndUnambiguousChoice() throws {

@@ -40,8 +40,23 @@ struct TutorWritingAnswer: Codable, Equatable {
               let last = text.lastIndex(of: "]"), first < last,
               ["", "~~~json", "~~~", String(repeating: "\u{60}", count: 3), String(repeating: "\u{60}", count: 3)+"json"]
                 .contains(String(text[..<first]).tutorTrim.lowercased()) else { throw TutorError() }
-        let items = try JSONDecoder().decode([Self].self, from: Data(text[first...last].utf8))
-        guard items.count <= 60 else { throw TutorError() }
+        let suffix = String(text[text.index(after:last)...]).tutorTrim
+        guard suffix.isEmpty || suffix == "~~~" || suffix == String(repeating:"\u{60}",count:3),
+              let values = try JSONSerialization.jsonObject(with:Data(text[first...last].utf8)) as? [Any],
+              values.count <= 60 else { throw TutorError() }
+        let decoder = JSONDecoder()
+        var parsed = false
+        let items = values.enumerated().map { index,value -> Self in
+            if JSONSerialization.isValidJSONObject(value),
+               let bytes = try? JSONSerialization.data(withJSONObject:value),
+               let item = try? decoder.decode(Self.self,from:bytes), item.valid {
+                parsed = true
+                return item
+            }
+            // A malformed diagram or subpart should not discard its siblings.
+            return Self(id:"#\(index+1)",target:[],uncertain:true)
+        }
+        guard parsed || items.isEmpty else { throw TutorError() }
         return items
     }
 
@@ -105,11 +120,13 @@ struct TutorWritingPage: Sendable {
     let mask: TutorPaperMask
     let anchors: [String:[CGRect]]
     var numbers: [String:CGRect] = [:]
+    var pageInk: [CGRect] = []
 
     static func prepare(_ leaf:TutorWritingLeaf, screenshot:UIImage?, recognize: Bool) async throws -> Self {
         try Task.checkCancellation()
         var anchors = [String:[CGRect]]()
         var numbers = [String:CGRect]()
+        var pageInk = [CGRect]()
         let preview: UIImage
         if var file = leaf.source {
             let doc = try Documents.extractionPDF(file.data)
@@ -123,6 +140,9 @@ struct TutorWritingPage: Sendable {
             guard size.width > 0, size.height > 0 else { throw TutorError() }
             let projection = CGAffineTransform(translationX:leaf.area.minX,y:leaf.area.minY)
                 .scaledBy(x:leaf.area.width/size.width,y:leaf.area.height/size.height)
+            if let ink = file.pageInk?[leaf.page], let drawing = try? PKDrawing(data:ink) {
+                pageInk = drawing.strokes.map { $0.renderBounds.applying(projection) }
+            }
             if let text = page.string as NSString?, text.length > 0, text.length <= 40000, let ref = page.pageRef {
                 let transform = ref.getDrawingTransform(.cropBox,rect:CGRect(origin:.zero,size:size),rotate:0,preserveAspectRatio:true)
                     .concatenating(CGAffineTransform(a:1,b:0,c:0,d:-1,tx:0,ty:size.height)).concatenating(projection)
@@ -139,6 +159,7 @@ struct TutorWritingPage: Sendable {
                 }
                 let regex = try NSRegularExpression(pattern:#"\b[A-Za-z0-9]{1,8}\b"#)
                 for word in regex.matches(in:text as String,range:NSRange(location:0,length:text.length)).prefix(1500) {
+                    try Task.checkCancellation()
                     if let match = page.selection(for:word.range) {
                         let box = match.bounds(for:page).applying(transform)
                         if leaf.area.contains(box), !box.isEmpty { anchors[text.substring(with:word.range),default:[]].append(box) }
@@ -153,7 +174,7 @@ struct TutorWritingPage: Sendable {
         else { throw TutorError() }
         try Task.checkCancellation()
         guard let source = preview.cgImage else { throw TutorError() }
-        return try Self(image:Tutor.image(preview),mask:TutorPaperMask(source),anchors:anchors,numbers:numbers)
+        return try Self(image:Tutor.image(preview),mask:TutorPaperMask(source),anchors:anchors,numbers:numbers,pageInk:pageInk)
     }
 
     func target(_ item: TutorWritingAnswer, leaf:TutorWritingLeaf) -> CGRect? {
@@ -170,7 +191,8 @@ struct TutorWritingPage: Sendable {
             guard box.midY >= head.minY, box.midY < end else { return nil }
         }
         if !quote.isEmpty, let matches = anchors[quote] {
-            let nearby = matches.filter { $0.intersects(box.insetBy(dx:-6,dy:-6)) }
+            let exact = matches.filter { $0.contains(CGPoint(x:box.midX,y:box.midY)) }
+            let nearby = exact.isEmpty ? matches.filter { $0.intersects(box.insetBy(dx:-6,dy:-6)) } : exact
             guard nearby.count == 1, let match = nearby.first else { return nil }
             return match
         }

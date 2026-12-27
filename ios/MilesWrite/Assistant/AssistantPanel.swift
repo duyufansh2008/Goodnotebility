@@ -231,6 +231,7 @@ struct AssistantPanel: View {
                         approve:{ all,resume,local in startWriting(job,all:all,resume:resume,local:local) },
                         chat:{ chatOnly(job) },cancel:{ writingOffer = nil })
                     .id(job.id)
+                    .transition(.scale(scale:0.24,anchor:.trailing).combined(with:.opacity))
                 } else { panel }
             }
         }
@@ -1056,12 +1057,17 @@ struct AssistantPanel: View {
             if turn.toolName == "live_writing", thread.writingProgress?.reportID == turn.id,
                thread.writingProgress?.written.isEmpty == false {
                 Menu {
+                    Menu {
+                        ForEach(thread.writingProgress?.written ?? []) { record in
+                            Button { revealWriting(record,report:turn.id) } label: { Text(verbatim:record.label) }
+                        }
+                    } label: { Text("已写入的题目",tableName:"Assistant") }
                     Button { retractWriting(turn.id,all:false) } label: { Text("撤回上题",tableName:"Assistant") }
                     Button(role:.destructive) { retractWriting(turn.id,all:true) } label: {
                         Text("撤回本次书写",tableName:"Assistant")
                     }
                 } label: { Image(systemName:"arrow.uturn.backward.circle").frame(width:44,height:44) }
-                    .accessibilityLabel(Text("撤回本次书写",tableName:"Assistant"))
+                    .accessibilityLabel(Text("查看或撤回批注",tableName:"Assistant"))
                     .disabled(request.isRunning)
             }
             if turn.id == thread.turns.last?.id, turn.toolName != "live_writing",
@@ -1784,6 +1790,17 @@ struct AssistantPanel: View {
         }
     }
 
+    private func revealWriting(_ record:TutorWritingReceipt, report:UUID) {
+        guard hasActiveBoard, let board = controller, !request.isRunning,
+              let progress = conversations.current.writingProgress, progress.reportID == report,
+              progress.written.contains(record) else { return }
+        do {
+            board.tutorWriting.pause()
+            try board.revealWriting(record)
+            collapse?()
+        } catch { errorText = error.localizedDescription }
+    }
+
     private func retractWriting(_ report:UUID, all:Bool) {
         guard hasActiveBoard, let board = controller, !request.isRunning, !account.workspaceLocked,
               board.editorOwnerGeneration == account.generation, board.acceptsTutorWriting,
@@ -1843,7 +1860,6 @@ struct AssistantPanel: View {
 
     private func startWriting(_ job:TutorWritingPlan, all:Bool, resume:Bool, local:Bool) {
         guard currentWritingOffer(job), let board = controller, let collapse else { return }
-        writingOffer = nil
         do {
             try board.tutorWriting.begin(job,all:all,on:board,account:account,library:library,
                 conversations:conversations,style:course,recognize:imageOCR && !lowPower,resume:resume,local:local)
@@ -1852,8 +1868,14 @@ struct AssistantPanel: View {
             message = ""
             request.reset()
             contextRequested = false
-            collapse()
-        } catch { errorText = error.localizedDescription }
+            withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration:0.24)) {
+                collapse()
+                writingOffer = nil
+            }
+        } catch {
+            writingOffer = nil
+            errorText = error.localizedDescription
+        }
     }
 
     private func chatOnly(_ job:TutorWritingPlan) {

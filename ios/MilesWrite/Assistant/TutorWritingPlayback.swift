@@ -26,8 +26,10 @@ import SwiftUI
         let current = board.visible
         let projected = CGRect(x:(target.minX-current.minX)*z,y:(target.minY-current.minY)*z,
                                width:target.width*z,height:target.height*z)
-        guard !safe.contains(projected) else { return }
-        let scale = max(board.canvas.minimumZoomScale,min(z,safe.width/max(1,target.width),safe.height/max(1,target.height)))
+        let fit = min(safe.width/max(1,target.width),safe.height/max(1,target.height))
+        let preferred = fast ? z : max(z,1.05)
+        let scale = max(board.canvas.minimumZoomScale,min(preferred,fit))
+        guard !safe.contains(projected) || scale > z+0.1 else { return }
         let from = board.boardCenter
         let to = CGPoint(x:target.midX+(board.view.bounds.midX-safe.midX)/scale,
                          y:target.midY+(board.view.bounds.midY-safe.midY)/scale)

@@ -1,10 +1,14 @@
 import Foundation
 import PencilKit
+import UIKit
 import CryptoKit
 
 /// The private conversation keeps only IDs, generated ink and object digests.
 /// No original document, provider credentials, permission or executable plan.
-struct TutorWritingReceipt: Codable, Equatable {
+struct TutorWritingReceipt: Codable, Equatable, Identifiable {
+    var id: String { TutorWritingProgress.key(page,question) }
+    var label: String { number.map { "\($0) · \(question)" } ?? question }
+    let number: Int?
     let question: String
     let page: String
     let location: CGRect
@@ -19,7 +23,8 @@ struct TutorWritingReceipt: Codable, Equatable {
         return Data(SHA256.hash(data:try encoder.encode(blocks)))
     }
 
-    init(question:String, page:String, location:CGRect, blocks:[BoardBlock], strokes:[PKStroke]) throws {
+    init(question:String, page:String, location:CGRect, blocks:[BoardBlock], strokes:[PKStroke], number:Int? = nil) throws {
+        self.number = number
         self.question = question
         self.page = page
         self.location = location
@@ -90,13 +95,24 @@ extension CanvasController {
         inkSelection == nil && status != .failed && editorOwnerGeneration != nil
     }
 
-    func appendWriting(_ edit:TutorWritingEdit, question:String, page:String) throws -> TutorWritingReceipt {
+    func appendWriting(_ edit:TutorWritingEdit, question:String, leaf:TutorWritingLeaf) throws -> TutorWritingReceipt {
         guard acceptsTutorWriting else { throw TutorError() }
         try applyNotebookEdit(adding:edit.blocks,appending:edit.ink)
         // Fitting to paged paper and conversion from the active ink origin
         // may change coordinates. Fingerprint the actual committed tail.
-        return try TutorWritingReceipt(question:question,page:page,location:edit.target,
-            blocks:Array(blocks.suffix(edit.blocks.count)),strokes:Array(drawing.strokes.suffix(edit.ink.count)))
+        return try TutorWritingReceipt(question:question,page:leaf.id,location:edit.bounds,
+            blocks:Array(blocks.suffix(edit.blocks.count)),strokes:Array(drawing.strokes.suffix(edit.ink.count)),
+            number:leaf.source == nil ? nil:leaf.number)
+    }
+
+    func revealWriting(_ receipt:TutorWritingReceipt) throws {
+        guard acceptsTutorWriting, receipt.intact(in:scene) else {
+            throw TutorError("批注已更改，请核对",table:"Assistant")
+        }
+        let rect = receipt.location
+        let zoom = min(canvas.zoomScale,max(canvas.minimumZoomScale,
+            min(view.bounds.width*0.82/max(1,rect.width),view.bounds.height*0.68/max(1,rect.height))))
+        applyZoom(zoom,anchor:CGPoint(x:rect.midX,y:rect.midY),at:CGPoint(x:view.bounds.midX,y:view.bounds.midY))
     }
 
     func retractWriting(_ records:[TutorWritingReceipt]) throws -> [TutorWritingReceipt] {

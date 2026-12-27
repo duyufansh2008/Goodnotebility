@@ -24,10 +24,11 @@ struct TutorWritingIntent {
         else { return nil }
         let shortcut = any(["写到原题旁","writebesidethequestions"])
         let explicit = matches(#"(写|填|标|標|抄|放|贴|貼|批注|画|圈).{0,12}(卷|纸|原题|题旁|画板|画布|笔记上|筆記上|讲义|講義|pdf|頁上|页上)|(?:卷子?|试题|原题|纸面|画布|画板|笔记|筆記|pdf|讲义|講義).{0,15}(写上|写出|填上|标上|標上|圈出|圈上|批注|做笔记|做筆記|画出|写答案|做批注)|\b(write|annotate|mark|fill|draw|put|circle)\b.{0,40}\b(paper|worksheet|pdf|canvas|exam|page|sheet)\b"#)
-        guard shortcut || explicit || any(["现场书写","現場書写","直接写上去","写到上面","逐题批注","圈出答案","写在旁边","写到原题旁","现场板书","livewriting"]) else { return nil }
+        let notes = matches(#"(这页|這頁|讲义|講義|画板|画布|页边|頁邊).{0,10}(整理成笔记|整理成筆記|做笔记|做筆記|写一行|写下|写出|画个|画图|画圖|画表格|画立体图)"#)
+        guard notes || shortcut || explicit || any(["写上去","现场书写","現場書写","直接写上去","写到上面","逐题批注","圈出答案","写在旁边","写到原题旁","现场板书","livewriting"]) else { return nil }
         let refersBack = any(["刚才","剛才","上次","上一轮","上一輪","这些","這些","它们","它們","those","previous"])
         let shortRequest = s.count <= 14 && !any(["解析","分析","解答","批改","整份","第","只给","只給","只写","提示"]) &&
-            any(["卷子上","写在","写到","写回","写上","写入","原题旁","putit","writethem","writeit"])
+            any(["卷子上","卷上","写在","写到","写回","写上","写入","原题旁","putit","writethem","writeit"])
         followUp = shortcut || refersBack || shortRequest
         whole = any(["整张","整張","整份","整卷","整套","全卷","全部","所有","每题","每一","逐题","各题","全份","entire","whole","every","allpages"])
         brief = any(["只圈","只写答案","只填","仅答案","只要答案","只标答案","answeronly","answersonly","circleonly"])
@@ -147,7 +148,13 @@ struct TutorWritingPlan: Identifiable {
             guard file.rotation == 0, file.mode != "flip" else {
                 throw TutorError("请先切换到未旋转的连续卷面。", table: "Assistant")
             }
-            let leaves = try TutorWritingLeaf.pdf(file, all: all)
+            let leaves: [TutorWritingLeaf]
+            do { leaves = try TutorWritingLeaf.pdf(file, all:all) }
+            catch {
+                guard selected?.id == file.id, !intent.whole, let (_,number) = TutorWritingLeaf.split(file),
+                      requested.isEmpty || requested == [number] else { throw error }
+                leaves = [.init(source:file,page:0,number:number,area:file.frame)]
+            }
             let ids = Set(leaves.compactMap { $0.source?.id })
             guard (selected != nil || (cited.allSatisfy { ids.contains($0.id) } &&
                     (cited.isEmpty ? visible.allSatisfy { ids.contains($0.id) } || named.count == 1 : true))),

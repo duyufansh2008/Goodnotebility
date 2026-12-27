@@ -43,7 +43,13 @@ struct TutorWritingConsent: View {
                 Text("允许助教在这里书写吗？",tableName:"Assistant").font(.title2.bold())
                 Text("助教将移动纸面并添加批注。保留原稿，落笔即暂停，可随时撤回。",tableName:"Assistant")
                 Divider()
-                Text(verbatim:job.title).font(.headline)
+                HStack(spacing:12) {
+                    if let image = job.screenshot {
+                        Image(uiImage:image).resizable().scaledToFit().frame(width:72,height:72)
+                            .clipShape(RoundedRectangle(cornerRadius:8)).accessibilityHidden(true)
+                    }
+                    Text(verbatim:job.title).font(.headline)
+                }
                 if job.pages.count > 1 {
                     Picker(selection:$all) {
                         Text("当前页",tableName:"Assistant").tag(false)
@@ -62,10 +68,10 @@ struct TutorWritingConsent: View {
                 }
                 if !local {
                     VStack(alignment:.leading,spacing:6) {
-                    Text(verbatim:recipient+" · ≤ "+String(pages.count)+" ×")
-                        .font(.subheadline.weight(.medium))
-                    Text("需要补充时逐页发送提问与页面图像，每页一次。重试会再次请求，可能产生费用。",tableName:"Assistant")
-                    if !job.history.isEmpty { Text("同时发送上一轮问题与回答。",tableName:"Assistant") }
+                        Text(verbatim:recipient+" · ≤ "+String(pages.count)+" ×")
+                            .font(.subheadline.weight(.medium))
+                        Text("需要补充时逐页发送提问与页面图像，每页一次。重试会再次请求，可能产生费用。",tableName:"Assistant")
+                        if !job.history.isEmpty { Text("同时发送上一轮问题与回答。",tableName:"Assistant") }
                     }.foregroundStyle(.secondary).font(.footnote)
                 }
                 Button { approve(all,resumable && resume,local) } label: {
@@ -150,7 +156,11 @@ struct TutorWritingControls: View {
                                     Text(verbatim:session.caption).font(.subheadline.weight(.medium)).lineLimit(1)
                                     HStack(spacing:5) {
                                         if !ended && session.pageCount > 1 {
-                                            Text(verbatim:"\(session.pageIndex+1)/\(session.pageCount)")
+                                            Text(verbatim:"\(min(session.pageCount,session.pageIndex+1))/\(session.pageCount)")
+                                            if session.pageNumber > 0 && !narrow {
+                                                Image(systemName:"doc")
+                                                Text(verbatim:String(session.pageNumber))
+                                            }
                                         }
                                         Image(systemName:"checkmark").font(.caption2)
                                         Text(verbatim:String(session.count))
@@ -227,6 +237,15 @@ struct TutorWritingControls: View {
                     details = false
                     session.retract(all:true)
                 } label: { Text("撤回本次书写",tableName:"Assistant") }.disabled(session.count == 0)
+                if !session.written.isEmpty {
+                    Section {
+                        ForEach(session.written) { record in
+                            Button { details = false; session.reveal(record) } label: {
+                                Label { Text(verbatim:record.label) } icon: { Image(systemName:"scope") }
+                            }
+                        }
+                    } header: { Text("已写入的题目",tableName:"Assistant") }
+                }
                 if !session.issues.isEmpty {
                     Section {
                         ForEach(session.issues) { issue in

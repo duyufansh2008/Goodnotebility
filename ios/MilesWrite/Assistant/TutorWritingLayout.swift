@@ -32,7 +32,7 @@ struct TutorWritingLayout {
         self.scene = scene
         self.style = style
         let bounds = leaf.area
-        let ink = scene.drawing.strokes.map(\.renderBounds).filter { $0.intersects(bounds) }
+        let ink = scene.drawing.strokes.map(\.renderBounds).filter { $0.intersects(bounds) } + paper.pageInk
         handwriting = ink
         occupied = scene.blocks.filter {
             if leaf.source == nil && ($0.kind == .pdf || ($0.kind == .image && $0.diagram == nil && $0.mathArchive == nil)) {
@@ -96,6 +96,15 @@ struct TutorWritingLayout {
               target.height < page.height*0.15, target.width < page.width*0.9 else { return }
         let alreadyMarked = handwriting.contains { $0.intersects(target.insetBy(dx:-2,dy:-2)) }
         if alreadyMarked && action != "circle" && action != "check" { return }
+        if action == "circle" && alreadyMarked {
+            // Only add a check beside a compact surrounding mark. A long
+            // underline or a stroke across an answer isn't a confirmed choice.
+            guard handwriting.contains(where: { box in
+                box.contains(CGPoint(x:target.midX,y:target.midY)) &&
+                box.width >= target.width && box.height >= target.height &&
+                box.width <= target.width*5 && box.height <= target.height*3
+            }) else { return }
+        }
         let type: TutorStep.Action
         switch action {
         case "check": type = .path
@@ -171,7 +180,9 @@ struct TutorWritingLayout {
             guard let action = TutorStep.Action(rawValue:visual) else { throw TutorError() }
             let step = TutorStep(action:action,target:"new",value:value)
             let diagram = try TutorDiagramLayout(step)
-            let box = try place(diagram.size,near:target,suggested:hint)
+            let preferred = try? place(diagram.size,near:target,suggested:hint)
+            let compact = CGSize(width:330,height:CGFloat(diagram.labels.count)*55)
+            let box = try preferred ?? place(compact,near:target,suggested:hint)
             let result = try diagram.render(in:box)
             edit.blocks += result.blocks
             edit.ink += try strokes(result.lines,using:TutorNib(step,height:3,accent:style.accent))

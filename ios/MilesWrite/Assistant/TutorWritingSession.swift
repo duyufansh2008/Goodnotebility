@@ -15,7 +15,8 @@ final class TutorWritingSession {
     private(set) var caption = ""
     private(set) var error = ""
     private(set) var issues = [Issue]()
-    private(set) var count = 0
+    var written: [TutorWritingReceipt] { progress?.written ?? [] }
+    var count: Int { progress?.written.count ?? 0 }
     private(set) var pageNumber = 0
     private(set) var pageCount = 0
     private(set) var pageIndex = 0
@@ -38,12 +39,13 @@ final class TutorWritingSession {
     @ObservationIgnored private var canvas = ""
     @ObservationIgnored private var startView: (CGPoint,CGFloat)?
     @ObservationIgnored private var pages = [TutorWritingLeaf]()
-    @ObservationIgnored private var progress: TutorWritingProgress?
+    private var progress: TutorWritingProgress?
     @ObservationIgnored private var page: TutorWritingPage?
     @ObservationIgnored private var answers = [TutorWritingAnswer]()
     @ObservationIgnored private var cursor = 0
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var pendingSave: Int?
+    @ObservationIgnored private var pendingReceipt: String?
     @ObservationIgnored private var managedCalls = [Date]()
     @ObservationIgnored private var localOnly = false
     @ObservationIgnored private var recognize = false
@@ -82,13 +84,15 @@ final class TutorWritingSession {
            prior.signature == checkpoint.signature {
             checkpoint = prior
             // A missing/modified contribution is never silently regenerated.
-            for old in prior.written where !old.intact(in:board.scene) {
-                issues.append(.init(label:old.question,detail:String(localized:"批注已更改，请核对",table:"Assistant"),target:old.location))
+            let scene = board.scene
+            let changed = prior.written.filter { !$0.intact(in:scene) }
+            for old in changed {
+                issues.append(.init(label:old.label,detail:String(localized:"批注已更改，请核对",table:"Assistant"),target:old.location))
             }
+            checkpoint.forget(changed)
         }
         checkpoint.reportID = nil
         progress = checkpoint
-        count = checkpoint.written.count
         run()
     }
 
@@ -257,7 +261,7 @@ final class TutorWritingSession {
                 try verify(token)
                 try job.route.check(account)
                 guard leaf.matches(board.allBlocks) else { throw TutorError("资料已改变，请重新提问") }
-                let receipt = try board.appendWriting(edit,question:item.id,page:leaf.id)
+                let receipt = try board.appendWriting(edit,question:item.id,leaf:leaf)
                 playback.clear()
                 revision = board.contentRevision
                 pendingSave = revision
@@ -265,7 +269,7 @@ final class TutorWritingSession {
                     issues.append(.init(label:"\(leaf.number) · \(question)",detail:review,target:edit.target))
                 }
                 progress?.written.append(receipt)
-                count = progress?.written.count ?? 0
+                pendingReceipt = receipt.id
                 cursor += 1
                 question = ""
                 // Reserve the completed question even if Stop arrives during
@@ -294,6 +298,7 @@ final class TutorWritingSession {
         try verify(token)
         try saveProgress()
         pendingSave = nil
+        pendingReceipt = nil
     }
 
     private func saveProgress() throws {
@@ -342,7 +347,8 @@ final class TutorWritingSession {
         caption = stopped ? String(localized:"已停止书写",table:"Assistant") : String(localized:"书写结束",table:"Assistant")
         if let plan, ownsEditor, let conversations {
             let pending = pendingSave != nil && (board?.savedContentRevision ?? -1) < (pendingSave ?? 0)
-            let saved = max(0,count-(pending ? 1:0))
+            let submitted = pending && written.contains { $0.id == pendingReceipt }
+            let saved = max(0,count-(submitted ? 1:0))
             let report = caption + " · " + String(localized:"已保存题数",table:"Assistant") + " \(saved)" +
                 (pending ? "\n"+String(localized:"批注未保存，请重试",table:"Assistant") : "") +
                 (issues.isEmpty ? "" : "\n"+issues.map { $0.label+"  "+$0.detail }.joined(separator:"\n").tutorLimit(5000))
@@ -370,11 +376,17 @@ final class TutorWritingSession {
             let requested = all ? records : Array(records.suffix(1))
             let removed = try board.retractWriting(requested)
             progress?.forget(removed)
-            count = progress?.written.count ?? 0
             error = removed.count == requested.count ? "" : String(localized:"已保留你修改过的批注",table:"Assistant")
             if !removed.isEmpty { pendingSave = board.contentRevision }
             try saveProgress()
         } catch { self.error = error.localizedDescription }
+    }
+
+    func reveal(_ record:TutorWritingReceipt) {
+        pause()
+        guard ownsEditor, let board, written.contains(record) else { return }
+        do { try board.revealWriting(record) }
+        catch { self.error = error.localizedDescription }
     }
 
     func locate(_ target:CGRect? = nil) {
@@ -388,6 +400,9 @@ final class TutorWritingSession {
 
     func close() {
         pause()
+        // Leaving the desk is an interruption. Keep the last report reachable
+        // from this conversation, but never write to a replacement owner.
+        if state == .paused && ownsEditor { finish(stopped:true) }
         state = .idle
         progress = nil
         pendingSave = nil
@@ -407,7 +422,7 @@ final class TutorWritingSession {
         pageCount = 0
         pageNumber = 0
         question = ""
-        count = 0
+        pendingReceipt = nil
         error = ""
     }
 }
