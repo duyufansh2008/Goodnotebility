@@ -9,7 +9,7 @@ extension WritingDesk {
                     LiveSurface(session:live, approve:{ approveLive(live) }, apply:{ liveApply(live,undo:$0) },
                                 erase:{ liveErase(live) }, pin:{ livePin($0,in:live) })
                         .transition(.opacity)
-                } else if (showLibrary || (!focusMode && !tutorUI.visible && !board.tutorWriting.presented &&
+                } else if (showLibrary || (!focusMode && (!tutorUI.visible || tutorUI.collapsed) && !board.tutorWriting.presented &&
                                            !board.palette && !board.typingOnCanvas && !board.voice.expanded)) &&
                             !showSettings && !showQuestions && !reading {
                     LiveLaunch(start:{ point, typing in startLive(at:point,typing:typing) })
