@@ -41,7 +41,7 @@ extension WritingTests {
         XCTAssertTrue(app.staticTexts["允许助教在这里书写吗？"].exists)
         XCTAssertTrue(app.staticTexts["1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11"].exists)
         XCTAssertFalse(button("chat-stop").exists)
-        capture("Consent before any network request")
+        capture("PaperReview-consent")
         if !allow.isHittable { app.staticTexts["允许助教在这里书写吗？"].swipeUp() }
         tap("tutor-write-allow")
         let alert = app.alerts.firstMatch
@@ -54,7 +54,7 @@ extension WritingTests {
         XCTAssertEqual(pause.label,"继续书写")
         let progress = button("tutor-write-progress")
         XCTAssertTrue(progress.label.contains("1/11"),progress.label)
-        capture("First annotations on page four")
+        capture("PaperReview-first")
         tap("tutor-write-progress")
         XCTAssertTrue(button("4 · 11").appears(within:8),app.debugDescription)
         tap("快速")
@@ -63,7 +63,7 @@ extension WritingTests {
                                                         "tutor-write-progress","书写结束")).firstMatch
         XCTAssertTrue(complete.appears(within:150),app.debugDescription)
         XCTAssertTrue(complete.label.contains("34"),complete.label)
-        capture("Completed all 34 questions")
+        capture("PaperReview-complete")
         tap("撤回上题")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"identifier == %@ AND label CONTAINS %@",
                     "tutor-write-progress","33")).firstMatch.appears(within:8),app.debugDescription)
@@ -71,6 +71,6 @@ extension WritingTests {
         tap("撤回本次书写")
         XCTAssertTrue(undo.wait(for:\.isEnabled,toEqual:false,timeout:8),app.debugDescription)
         XCTAssertTrue(progress.label.contains("0"),progress.label)
-        capture("Restored paper")
+        capture("PaperReview-restored")
     }
 }
