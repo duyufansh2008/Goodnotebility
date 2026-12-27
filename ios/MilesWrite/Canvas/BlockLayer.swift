@@ -75,7 +75,7 @@ struct BoardGraphImage: UIViewRepresentable {
 
 // Keep labels and paths in a common coordinate system at every scale.
 // The backing PNG is only needed for export and older clients.
-private struct DiagramLayer: View {
+struct DiagramLayer: View {
     let diagram: TutorDiagram
 
     var body: some View {

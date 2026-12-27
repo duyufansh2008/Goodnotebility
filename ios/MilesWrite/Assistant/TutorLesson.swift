@@ -139,9 +139,10 @@ struct TutorDiagram: Codable, Equatable {
     var lines: [Line] = []
     var labels: [Label] = []
     var plot: TutorPlot? = nil
+    var solid: TutorSolid? = nil
 
     var valid: Bool {
-        (plot?.valid ?? true) && (1...100).contains(lines.count) && labels.count <= 80 && lines.allSatisfy { line in
+        (plot?.valid ?? true) && (solid?.valid ?? true) && (1...100).contains(lines.count) && labels.count <= 80 && lines.allSatisfy { line in
             line.color.tutorColor != nil && (2...160).contains(line.points.count) && line.points.allSatisfy {
                 $0.count == 2 && (0...640).contains($0[0]) && (0...400).contains($0[1])
             }

@@ -313,6 +313,7 @@ extension CanvasController {
     }
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        tutorWriting.pause()
         captureNativeChanges()
         pencilInput.usingTool = true
         pencilInput.settlingTool = false
@@ -432,6 +433,7 @@ extension CanvasController {
     }
 
     func beginInkContact() {
+        tutorWriting.pause()
         shapeProposal = nil
         pencilInput.contactCount = canvas.drawing.strokes.count
     }
