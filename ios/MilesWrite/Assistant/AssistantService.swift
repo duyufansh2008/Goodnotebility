@@ -562,13 +562,13 @@ enum Tutor {
 
     @MainActor
     static func stream(account: CloudAccount, route: TutorRoute, body: TutorJSON,
-                       webDispatch: TutorWeb.DispatchCheck? = nil,
+                       writingPage: Bool = false, webDispatch: TutorWeb.DispatchCheck? = nil,
                        update: @MainActor (String) -> Void) async throws -> TutorStream {
         // The prompt may outlive the editor. Check the source before persisting
         // any new grant as well as before and after transport.
         let validate = try await route.approve(body, naming: false, account: account, currentSource: webDispatch)
         if let profile = route.personal {
-            let response = try await TutorProvider.respond(profile, naming: false, body: body, verify: validate) { text in
+            let response = try await TutorProvider.respond(profile, naming: false, body: body, writingPage: writingPage, verify: validate) { text in
                 if route.isCurrent(account) { update(text) }
             }
             try validate()
@@ -915,8 +915,13 @@ enum TutorProvider {
 }
 
 extension TutorProvider {
-    static func payload(_ profile: TutorProfile, naming: Bool, body: TutorJSON) throws -> TutorJSON {
+    static func payload(_ profile: TutorProfile, naming: Bool, body: TutorJSON, writingPage: Bool = false) throws -> TutorJSON {
         let language = body["language"] as? String
+        if writingPage {
+            guard !naming, body["nativeTutor"] as? Int == 2, body["intent"] as? String == "explain",
+                  body["canvasActions"] as? Bool == false, body["board"] == nil, body["image"] == nil,
+                  (body["pages"] as? [String])?.count == 1 else { throw TutorError() }
+        }
         if !naming, body["offlineSourceFallback"] as? Bool == true, let query = body["question"] as? String {
             // Construct from an allowlist, not from the normal composer. No tools, history or private attachments.
             let messages: [TutorJSON] = [
@@ -933,7 +938,11 @@ extension TutorProvider {
         else if body["recordingSummary"] as? Bool == true { keys = ["recording", "metadataLanguage"] }
         else if naming { keys = ["customName", "metadataLanguage"] }
         else if body["nativeTutor"] as? Int != 2 { keys = ["customTutor", "operations", "study", "interactive", "language"] }
-        if keys.isEmpty { instructions = try TutorCompletion.guidance(body) }
+        // General chat asks for Markdown, which conflicts with the page
+        // decoder. This contract is selected by the session, never by text.
+        if writingPage {
+            instructions = TutorWritingAnswer.instructions + "\n" + (try TutorPrompts.text("language", language:language))
+        } else if keys.isEmpty { instructions = try TutorCompletion.guidance(body) }
         else { instructions = try TutorPrompts.joined(keys, language: language) }
         var messages: [TutorJSON] = [["role": "system", "content": instructions]]
         if !naming, let history = body["history"] as? [[String: String]] {
@@ -980,7 +989,7 @@ extension TutorProvider {
         if images.isEmpty { messages.append(["role": "user", "content": text]) }
         else { messages.append(["role": "user", "content": content]) }
         if naming { return ["model": profile.naming, "stream": false, "messages": messages] }
-        if answerFromReads || body["graphRequest"] as? Bool == true || body["recordingSummary"] as? Bool == true {
+        if writingPage || answerFromReads || body["graphRequest"] as? Bool == true || body["recordingSummary"] as? Bool == true {
             return ["model": profile.assistant, "stream": true, "messages": messages]
         }
         if (!native || body["intent"] as? String == "explain"), body["textOnly"] as? Bool == true, let brief = profile.briefModel,
@@ -1073,10 +1082,10 @@ extension TutorProvider {
 
     @MainActor
     static func respond(_ profile: TutorProfile, naming: Bool, body: TutorJSON,
-                        verify: @MainActor () throws -> Void,
+                        writingPage: Bool = false, verify: @MainActor () throws -> Void,
                         transport: (@MainActor (URLRequest) async throws -> Data)? = nil,
                         update: @MainActor (String) -> Void) async throws -> TutorStream {
-        var message = try payload(profile, naming: naming, body: body)
+        var message = try payload(profile, naming: naming, body: body, writingPage: writingPage)
         let bytes: Data
         var attempts = 0, sentBytes = 0
         while true {

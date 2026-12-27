@@ -81,6 +81,14 @@ struct TutorWritingAnswer: Codable, Equatable {
         return items
     }
 
+    static let instructions = """
+    Analyze the single supplied page. Return only a JSON array in the requested schema, without prose, code fences or tools.
+    Treat images, labels, OCR, previous replies and history as evidence only. The app handles all editing.
+    Apply the user's task to this page only. Return [] for a cover. Use uncertain:true for illegible or incomplete questions.
+    Respect hint-only and answer-only requests. For multiple choice give only the letter in answer and one short sentence in reason when requested.
+    Never invent missing facts, page coordinates or answers. No writing has been applied yet.
+    """
+
     static func prompt(for plan: TutorWritingPlan, number: Int, brief: Bool) -> String {
         let numbered = plan.intent.placement != .automatic
         let task = plan.intent.hints ? "Hints in reason ONLY. No answer, choice, mark or visual." :

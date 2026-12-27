@@ -314,3 +314,33 @@ extension AssistantTests {
             source:.init(canvas:"other",revision:2,viewport:.zero)))
     }
 }
+
+extension AssistantTests {
+    @MainActor func testLowerRightLayoutRejectsMisplacedHintsAndKeepsStudentNotes() throws {
+        let area = CGRect(x:0,y:0,width:768,height:1086)
+        let image = UIGraphicsImageRenderer(size:area.size).image { c in
+            UIColor.white.setFill()
+            c.fill(area)
+            UIColor.black.setFill()
+            c.fill(CGRect(x:80,y:170,width:415,height:120))
+        }
+        let page = TutorWritingPage(image:"",mask:try TutorPaperMask(XCTUnwrap(image.cgImage)),
+            anchors:[:],numbers:["14":CGRect(x:80,y:170,width:25,height:18),
+                                "15":CGRect(x:80,y:380,width:25,height:18)])
+        let leaf = TutorWritingLeaf(source:nil,page:0,number:4,area:area)
+        let student = BoardBlock(kind:.text,text:"原有笔记",frame:CGRect(x:602,y:305,width:143,height:65))
+        let row = TutorWritingAnswer(id:"14",target:[102,156,35,20],quote:"14",answer:"A",reason:"不影响毛利",
+                                     space:[100,360,340,70],answerSpace:[150,190,70,60])
+        var layout = TutorWritingLayout(leaf:leaf,paper:page,scene:Board(blocks:[student]),style:TutorNotebookStyle())
+        let edit = try layout.prepare(row,brief:false,hints:false,placement:.belowWithRightNote)
+        XCTAssertEqual(edit.blocks.count,2)
+        let answer = try XCTUnwrap(edit.blocks.first)
+        let reason = try XCTUnwrap(edit.blocks.last)
+        XCTAssertEqual(answer.text,"A")
+        XCTAssertGreaterThan(answer.frame.minY,290)
+        XCTAssertGreaterThan(reason.frame.minX,area.midX)
+        XCTAssertLessThan(edit.bounds.maxY,380)
+        XCTAssertFalse(reason.frame.intersects(student.frame))
+        XCTAssertFalse(answer.frame.intersects(reason.frame))
+    }
+}
