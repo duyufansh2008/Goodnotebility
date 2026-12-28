@@ -64,6 +64,7 @@ struct WritingDesk: View {
     #endif
     @State var openingFile: URL?
     @State var incomingPDF: IncomingNotebookPDF?
+    @State var pdfOfferID: UUID?
     @State var buildingPDF: IncomingNotebookPDF?
     @Environment(ShelfNavigation.self) var pdfNavigation
     @StateObject var board: CanvasController

@@ -15,6 +15,7 @@ struct PersonalShelf: View {
     let settings: (Bool) -> Void
     let search: () -> Void
     let questions: () -> Void
+    @ObservedObject private var routing = StudyAccess.shared
     @Environment(ShelfNavigation.self) private var navigation
     private var navigationScope: ShelfNavigation.Scope? {
         account.workspaceLocked ? nil : .init(workspace: library.workspace, generation: account.generation)
@@ -132,7 +133,7 @@ struct PersonalShelf: View {
     private func canCreatePDF(_ request: PDFRequest) -> Bool {
         pdfSelection?.id == request.id && request.context == removalContext &&
             library.current.id == request.current && request.category == creationCategory &&
-            !account.working
+            routing.ready && !account.working
     }
 
     private func cancelPDFCreation() {
@@ -411,7 +412,7 @@ struct PersonalShelf: View {
                             pdfReady = false
                             pdfPicker = PDFRequest(context: context, current: library.current.id, category: creationCategory)
                         }
-                        .disabled(removalContext == nil || account.working)
+                        .disabled(!routing.ready || removalContext == nil || account.working)
                         .accessibilityIdentifier("library-create-pdf")
                         Button("新建无限白板", systemImage: "rectangle.on.easel") {
                             do { try createWhiteboard(creationCategory) } catch { failure = error.localizedDescription }

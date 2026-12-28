@@ -30,16 +30,21 @@ extension WritingDesk {
     }
 
     func receiveNotebookPDF(_ url: URL) {
-        guard url.isFileURL, url.pathExtension.lowercased() == "pdf",
-              incomingPDF == nil, buildingPDF == nil, !busy, !account.workspaceLocked,
+        guard url.isFileURL, url.pathExtension.lowercased() == "pdf", !account.workspaceLocked else { return }
+        guard access.ready else {
+            if pdfNavigation.startupPDF == nil { pdfNavigation.startupPDF = url }
+            return
+        }
+        guard incomingPDF == nil, buildingPDF == nil, !busy, pdfNavigation.startupPDF == nil,
               library.workspaceIsReadable, library.workspace == account.intendedWorkspaceKey,
               library.current.id == book.id, library.current.directory == book.directory else { return }
         incomingPDF = IncomingNotebookPDF(url: url, context: backupContext,
                                            onShelf: showLibrary, category: deliveryCategory)
+        pdfOfferID = incomingPDF?.id
     }
 
     private func accepts(_ file: IncomingNotebookPDF) -> Bool {
-        file.matches(backupContext, onShelf: showLibrary, category: deliveryCategory) &&
+        access.ready && file.matches(backupContext, onShelf: showLibrary, category: deliveryCategory) &&
             !account.working && !editorBusy && live?.active != true && !board.inkBusy &&
             !board.committingNotebookEdit && !board.voice.locked &&
             UIApplication.shared.isProtectedDataAvailable && ownsDeskWork(file.context.generation)
@@ -61,20 +66,29 @@ extension WritingDesk {
                                      set: { if !$0 { incomingPDF = nil } }),
                 titleVisibility: .visible, presenting: incomingPDF) { file in
                     Button(String(localized: "从 PDF 建笔记", table: "Library")) {
-                        guard accepts(file) else { return }
+                        guard file.id == pdfOfferID, accepts(file) else { return }
+                        pdfOfferID = nil
                         buildingPDF = file
                     }
                     if !file.onShelf && board.ready {
                         Button(String(localized: "导入当前笔记", table: "Library")) {
-                            guard accepts(file), board.ready else { return }
+                            guard file.id == pdfOfferID, accepts(file), board.ready else { return }
+                            pdfOfferID = nil
                             load(file.url)
                         }
                     }
-                    Button("取消", role: .cancel) {}
+                    Button("取消", role: .cancel) { if file.id == pdfOfferID { pdfOfferID = nil } }
                 } message: { file in
-                    Text(verbatim: [file.url.lastPathComponent, file.onShelf ? file.category : book.name]
+                    let workspace = account.inAccountWorkspace ? HomeCopy.active.cloud : HomeCopy.active.local
+                    Text(verbatim: [file.url.lastPathComponent, workspace, file.onShelf ? file.category : book.name]
                         .compactMap { $0 }.joined(separator: "\n"))
                 }
+            .task(id: access.ready && phase == .active && !account.workspaceLocked) {
+                guard access.ready, phase == .active, !Task.isCancelled, !account.workspaceLocked,
+                      let url = pdfNavigation.startupPDF, ownsDeskWork(account.generation) else { return }
+                pdfNavigation.startupPDF = nil
+                receiveNotebookPDF(url)
+            }
             .onChange(of: backupContext) { _, _ in discardDelivery() }
             .onChange(of: showLibrary) { _, _ in discardDelivery() }
             .onChange(of: deliveryCategory) { _, _ in discardDelivery() }
@@ -97,6 +111,7 @@ extension WritingDesk {
 
     private func discardDelivery() {
         incomingPDF = nil
+        pdfOfferID = nil
         buildingPDF = nil
     }
 }
