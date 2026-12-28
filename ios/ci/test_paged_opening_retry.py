@@ -72,7 +72,11 @@ class OpeningRetrySourceContract(unittest.TestCase):
         self.assertIn("!requiresReadRetry, !canvas.bounds.isEmpty", CANVAS)
         self.assertIn("error is BoardStore.SaveConflict ? .openingChanged : .unreadable", CANVAS)
         self.assertIn("if board.status == .unreadable, book.store.hasPrevious", CONTROLS)
-        self.assertRegex(APP, r"SingleEditor\s*\{\s*mainDesk\b")
+        self.assertRegex(
+            APP,
+            r"SingleEditor\s*\{\s*LiveWindow\(\s*account:\s*account,\s*library:\s*library\s*\)"
+            r"\s*\{\s*mainDesk\s*\}",
+        )
         self.assertIn("if board.canHandleQueuedOpen { load(url) }", PRESENTATION)
         self.assertIn("ready || (!openingReadOnly && status == .unreadable)", CANVAS)
 
