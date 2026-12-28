@@ -1187,7 +1187,7 @@ struct QuestionDeleteButton: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text(verbatim: card.prompt.tutorLimit(100) + "\n" +
-                 String(localized: "题目和复习记录将被移除，白板上的笔迹会保留。"))
+                 String(localized: "题目和复习记录将被移除，且不可恢复；白板上的笔迹会保留。"))
         }
     }
 }
