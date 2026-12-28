@@ -135,6 +135,38 @@
           }
         }
       }
+    },
+    "查看分类「%@」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View category “%@”"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看分類「%@」"
+          }
+        }
+      }
+    },
+    "选择分类…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Category…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇分類…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

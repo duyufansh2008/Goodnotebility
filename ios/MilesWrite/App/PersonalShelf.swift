@@ -6,8 +6,8 @@ struct PersonalShelf: View {
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     let open: (Notebook) throws -> Void
-    let create: () throws -> Void
-    let createWhiteboard: () throws -> Void
+    let create: (String?) throws -> Void
+    let createWhiteboard: (String?) throws -> Void
     let remove: (Notebook) throws -> Void
     let intro: () -> Void
     let settings: (Bool) -> Void
@@ -21,6 +21,8 @@ struct PersonalShelf: View {
         get { navigation.filter(in: navigationScope) }
         nonmutating set { navigation.select(newValue, in: navigationScope) }
     }
+    private var creationCategory: String? { filter == "" ? nil : filter }
+
     private struct RemovalContext: Equatable {
         let scope: ShelfNavigation.Scope
         let directory: URL
@@ -40,6 +42,8 @@ struct PersonalShelf: View {
     @State private var renaming: Notebook?
     @State private var proposedName = ""
     @State private var categorizing: Notebook?
+    @State private var choosingCategory: Notebook?
+    @State private var moved: Notebook?
     @State private var categoryName = ""
     @State private var failure: String?
     @State private var localNotesAvailable = false
@@ -76,6 +80,16 @@ struct PersonalShelf: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                 clearRemovalPresentation()
+            }
+            .sheet(item: $choosingCategory) { book in
+                if let context = removalContext, currentRemovalItem(book, in: context, archived: false) == book {
+                    ShelfCategoryPicker(categories: library.categories, item: book) { target in
+                        choosingCategory = nil
+                        guard currentRemovalItem(book, in: context, archived: false) == book,
+                              library.categories.contains(target) else { return }
+                        assign(book, target)
+                    }
+                }
             }
             .sheet(item: $removedShelf, onDismiss: { restoreFailure = nil }) { route in
                 removedNotebooks(route)
@@ -157,6 +171,24 @@ struct PersonalShelf: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let moved, let context = removalContext,
+               currentRemovalItem(moved, in: context, archived: false) == moved,
+               let target = moved.category, target != filter {
+                HStack {
+                    Button {
+                        guard currentRemovalItem(moved, in: context, archived: false) == moved else { return }
+                        filter = target
+                        self.moved = nil
+                    } label: {
+                        Text("查看分类「\(target)」", tableName: "Library")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    Button { self.moved = nil } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("关闭")
+                }.padding(.horizontal).foregroundStyle(accent).background(.regularMaterial)
+            }
             if let receipt = navigation.recentRemoval, let context = removalContext,
                let archived = navigation.archivedItem(for: receipt, in: context.scope,
                                                        directory: context.directory, books: library.books) {
@@ -200,6 +232,9 @@ struct PersonalShelf: View {
     }
 
     private func clearRemovalPresentation() {
+        choosingCategory = nil
+        categorizing = nil
+        moved = nil
         removing = nil
         removedShelf = nil
         restoreFailure = nil
@@ -303,7 +338,7 @@ struct PersonalShelf: View {
                 }.layoutPriority(1).accessibilityIdentifier("library-create")
                     Menu {
                         Button("新建无限白板", systemImage: "rectangle.on.easel") {
-                            do { try createWhiteboard() } catch { failure = error.localizedDescription }
+                            do { try createWhiteboard(creationCategory) } catch { failure = error.localizedDescription }
                         }.accessibilityIdentifier("library-create-whiteboard")
                     } label: {
                         Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).deskMaterial()
@@ -381,7 +416,7 @@ struct PersonalShelf: View {
     }
 
     private func sidebarRow(_ value: String?, title: ShelfCategoryLabels.Caption, count: Int) -> some View {
-        Button { filter = value } label: {
+        Button { moved = nil; filter = value } label: {
             HStack(spacing: 8) {
                 Image(systemName: value == nil ? "square.grid.2x2" : "folder")
                     .foregroundStyle(accent).accessibilityHidden(true)
@@ -413,7 +448,7 @@ struct PersonalShelf: View {
     }
 
     private func filterButton(_ value: String?, _ title: ShelfCategoryLabels.Caption, _ count: Int) -> some View {
-        Button { filter = value } label: {
+        Button { moved = nil; filter = value } label: {
             HStack(spacing: 6) {
                 categoryCaption(title, lines: 1).font(.subheadline.weight(.medium))
                 Text(count, format: .number).font(.footnote.monospacedDigit())
@@ -430,9 +465,19 @@ struct PersonalShelf: View {
 
     private func assign(_ item: Notebook, _ label: String?) {
         do {
+            guard let context = removalContext, currentRemovalItem(item, in: context, archived: false) == item else { return }
             try library.categorize(item, as: label)
-            if filter != nil { filter = label?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            moved = library.books.first { $0.id == item.id && $0.category != item.category }
         } catch { failure = error.localizedDescription }
+    }
+
+    private var recentCategories: [String] {
+        var result: [String] = []
+        for book in library.books where !book.archived {
+            if let label = book.category, !result.contains(label) { result.append(label) }
+            if result.count == 3 { break }
+        }
+        return result
     }
 
     private func categoryMenu(_ item: Notebook, categories: [String]) -> some View {
@@ -447,7 +492,12 @@ struct PersonalShelf: View {
             }
             Button("重命名", systemImage: "pencil") { proposedName = item.name; renaming = item }
             Divider()
-            ForEach(categories, id: \.self) { label in
+            if categories.count > 6 {
+                Button { choosingCategory = item } label: {
+                    Label { Text("选择分类…", tableName: "Library") } icon: { Image(systemName: "folder") }
+                }
+            }
+            ForEach(categories.count > 6 ? recentCategories : categories, id: \.self) { label in
                 Button { assign(item, label) } label: {
                     if item.category == label { Label(label, systemImage: "checkmark") }
                     else { Text(verbatim: label) }
@@ -475,7 +525,7 @@ struct PersonalShelf: View {
     }
 
     private func newBook() {
-        do { try create() } catch { failure = error.localizedDescription }
+        do { try create(creationCategory) } catch { failure = error.localizedDescription }
     }
 
     private var workspaceLabel: String {
@@ -608,5 +658,30 @@ struct PersonalShelf: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .clipShape(shape)
         .overlay { shape.strokeBorder(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5).allowsHitTesting(false) }
+    }
+}
+
+private struct ShelfCategoryPicker: View {
+    let categories: [String]
+    let item: Notebook
+    let choose: (String) -> Void
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(categories.filter { query.isEmpty || $0.localizedStandardContains(query) }, id: \.self) { name in
+                Button { choose(name) } label: {
+                    HStack {
+                        Text(verbatim: name)
+                        if name == item.category { Image(systemName: "checkmark") }
+                    }
+                }
+                .accessibilityAddTraits(name == item.category ? .isSelected : [])
+            }
+            .searchable(text: $query)
+            .navigationTitle(Text(verbatim: item.name))
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }
     }
 }

@@ -6,6 +6,32 @@ import UIKit
 
 extension BoardTests {
     @MainActor
+    func testCreationInCourseCommitsCategoryAndRejectsVanishedTarget() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        try library.categorize(library.current, as: "Math")
+        try library.create(.notebook(), title: "Week 1", category: "Math")
+        let paper = library.current.id
+        try library.create(Board(), title: "Week 1", category: "Math")
+        let whiteboard = library.current.id
+        try library.create(Board(), title: "Week 1")
+        let loose = library.current.id
+        XCTAssertThrowsError(try library.create(Board(), title: "Week 1", category: "Gone"))
+        let reopened = Library(root: root)
+        XCTAssertEqual(reopened.current.id, loose)
+        XCTAssertNil(reopened.current.category)
+        let math = ShelfInventory(reopened.books, selected: "Math")
+        XCTAssertEqual(math.visible.count, 3)
+        XCTAssertTrue(math.visibleIDs.isSuperset(of: [paper, whiteboard]))
+        try reopened.categorize(reopened.current, as: "all")
+        let labels = ShelfCategoryLabels(ShelfInventory(reopened.books, selected: nil), copy: .english,
+                                         locale: Locale(identifier: "en"), all: "All")
+        XCTAssertEqual(labels.caption(for: nil, defaultName: "All").source, HomeCopy.english.shelfCategorySystem)
+        XCTAssertEqual(labels.caption(for: "all", defaultName: "").source, HomeCopy.english.shelfCategoryCustom)
+        XCTAssertNil(labels.caption(for: "Math", defaultName: "").source)
+    }
+
+    @MainActor
     func testAutomaticLocalTitleRespectsManualTitlesAndWorkspace() throws {
         let library = Library(root: store.url.deletingLastPathComponent())
         try library.create(Board(), title: "")

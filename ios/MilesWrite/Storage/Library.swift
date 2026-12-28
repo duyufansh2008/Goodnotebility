@@ -258,8 +258,12 @@ final class Library: ObservableObject {
         }
     }
 
-    func create(_ board: Board, title: String, id: UUID = UUID()) throws {
-        _ = try add(board, title: title, activate: true, id: id)
+    func create(_ board: Board, title: String, id: UUID = UUID(), category: String? = nil) throws {
+        guard !locked else { throw CocoaError(.fileWriteNoPermission) }
+        if let category, category.isEmpty || !books.contains(where: { !$0.archived && $0.category == category }) {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        _ = try add(board, title: title, activate: true, id: id, category: category)
     }
 
     func importNote(_ board: Board, title: String, source: String) throws {
@@ -267,10 +271,12 @@ final class Library: ObservableObject {
         _ = try add(board, title: title, activate: false, source: source)
     }
 
-    private func add(_ board: Board, title: String, activate: Bool, source: String? = nil, id: UUID = UUID()) throws -> Notebook {
+    private func add(_ board: Board, title: String, activate: Bool, source: String? = nil,
+                     id: UUID = UUID(), category: String? = nil) throws -> Notebook {
         var book = Notebook(id: id, name: title.isEmpty ? String(localized: "画板") + " \(books.count + 1)" : String(title.prefix(100)),
                             filename: id.uuidString + ".mwpk", directory: directory)
         book.notabilitySource = source
+        book.category = category
         book.waitingForName = activate && title.isEmpty && board.blocks.isEmpty && board.drawing.strokes.isEmpty
         try book.store.save(board)
         do { try persist(activate ? [book] + books : books + [book]) }

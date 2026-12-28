@@ -58,7 +58,12 @@ struct ShelfCategoryLabels {
     private let locale: Locale
     private let hasCollision: Bool
 
-    init(_ inventory: ShelfInventory, copy: HomeCopy, locale: Locale) {
+    private let all: String
+    private let hasAllCollision: Bool
+
+    init(_ inventory: ShelfInventory, copy: HomeCopy, locale: Locale, all: String = String(localized: "全部")) {
+        self.all = all
+        hasAllCollision = inventory.categories.contains { Self.matches($0, all, locale: locale) }
         uncategorized = copy.shelfUncategorized
         self.copy = copy
         self.locale = locale
@@ -67,11 +72,14 @@ struct ShelfCategoryLabels {
     }
 
     func caption(for filter: String?, defaultName: String) -> Caption {
-        guard let filter else { return Caption(name: defaultName, source: nil) }
+        guard let filter else {
+            return Caption(name: defaultName, source: hasAllCollision && defaultName == all ? copy.shelfCategorySystem : nil)
+        }
         if filter.isEmpty {
             return Caption(name: uncategorized, source: hasCollision ? copy.shelfCategorySystem : nil)
         }
-        let isCollision = hasCollision && Self.matches(filter, uncategorized, locale: locale)
+        let isCollision = (hasCollision && Self.matches(filter, uncategorized, locale: locale))
+            || (hasAllCollision && Self.matches(filter, all, locale: locale))
         return Caption(name: filter, source: isCollision ? copy.shelfCategoryCustom : nil)
     }
 
