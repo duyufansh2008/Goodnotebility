@@ -94,11 +94,24 @@ struct LiveSurface: View {
                     VStack(spacing:9) {
                         if !session.proposals.isEmpty { categories }
                         else if let name = session.permission {
-                            HStack {
-                                Text(verbatim:name).font(.footnote).lineLimit(3)
-                                Button(String(localized:"允许本轮 Live",table:"Assistant"),action:approve).buttonStyle(.borderedProminent)
-                                    .accessibilityIdentifier("live-approve")
-                            }.padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
+                            ScrollView {
+                                VStack(alignment:.leading,spacing:8) {
+                                    Text(verbatim:name).font(.footnote).fixedSize(horizontal:false,vertical:true)
+                                    Button(String(localized:"允许本轮 Live",table:"Assistant"),action:approve)
+                                        .buttonStyle(.borderedProminent).accessibilityIdentifier("live-approve")
+                                    if session.pendingExpansion {
+                                        Button(String(localized:"仅当前画面",table:"Assistant")) {
+                                            guard let retry = session.retry else { return }
+                                            session.screenOnly = true
+                                            session.pendingKey = nil
+                                            session.accessKey = nil
+                                            session.submit(retry)
+                                        }
+                                    }
+                                    Button("取消",role:.cancel) { session.interrupt(); session.pendingKey = nil; session.retry = nil }
+                                }.padding(12)
+                            }.frame(maxHeight:min(220,geo.size.height * 0.52)).scrollBounceBehavior(.basedOnSize)
+                                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
                         } else if session.keyboard {
                             HStack {
                                 TextField(String(localized:"输入问题",table:"Assistant"),text:$session.draft,axis:.vertical).lineLimit(1...3)
@@ -212,6 +225,12 @@ struct LiveSurface: View {
                     UserDefaults.standard.set(value,forKey:"live.online")
                     if !value { session.interrupt() }
                 }))
+                if session.screenOnly {
+                    Button(String(localized:"自动查看整页",table:"Assistant")) {
+                        session.screenOnly = false
+                        session.accessKey = nil
+                    }.disabled(session.turn != nil || session.permission != nil)
+                }
                 if !session.history.isEmpty {
                     Button(String(localized:"查看字幕",table:"Assistant")) {
                         let listening = session.phase == .listening && session.input.listening
@@ -253,6 +272,9 @@ private struct LiveCaptions: View {
     var body: some View {
         VStack(alignment:.leading,spacing:2) {
             Text(verbatim:session.displayedPhase.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if let label = session.readingLabel {
+                Text(verbatim:label).font(.caption2).lineLimit(2).foregroundStyle(.secondary)
+            }
             let words = session.transcript.isEmpty ? session.caption : session.transcript
             if !words.isEmpty {
                 ScrollView {

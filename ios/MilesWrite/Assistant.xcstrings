@@ -5695,6 +5695,150 @@
           }
         }
       }
+    },
+    "仅当前画面": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current view only"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅目前畫面"
+          }
+        }
+      }
+    },
+    "整张笔记纸 · 第 %lld 页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full notebook page %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整張筆記紙 · 第 %lld 頁"
+          }
+        }
+      }
+    },
+    "PDF 第 %lld 页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF page %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 第 %lld 頁"
+          }
+        }
+      }
+    },
+    "画面及四周各 22% 的白板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View plus 22% on each side of the whiteboard"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫面及四周各 22% 的白板"
+          }
+        }
+      }
+    },
+    "不能读取这片区域，请改用当前画面或选择其他资料。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This area cannot be read. Use the current view or select another source."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取這片區域，請改用目前畫面或選擇其他資料。"
+          }
+        }
+      }
+    },
+    "对话及纸面书写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation and writing on paper"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對話及紙面書寫"
+          }
+        }
+      }
+    },
+    "本机模式 · 只读问题文字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On device · Question text only"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機模式 · 只讀問題文字"
+          }
+        }
+      }
+    },
+    "自动查看整页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read the full page automatically"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動查看整頁"
+          }
+        }
+      }
+    },
+    "这里有多份讲义，请选中要读的那一份。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Several handouts are visible. Select the one to read."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這裡有多份講義，請選取要讀的那一份。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

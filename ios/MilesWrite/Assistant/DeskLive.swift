@@ -33,6 +33,7 @@ extension WritingDesk {
                     live.proposals = []
                     live.memoOpen = false
                     live.accessKey = nil
+                    live.readingLabel = nil
                     live.transcript = ""
                     live.caption = ""
                     live.resumeSoon()

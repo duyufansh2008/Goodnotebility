@@ -136,6 +136,9 @@ final class LiveSession {
     }
     var retry: String?
     var permission: String?
+    var readingLabel: String?
+    var pendingExpansion = false
+    var screenOnly = false
     var accessKey: String?
     var pendingKey: String?
     var paused = false {
@@ -196,6 +199,9 @@ final class LiveSession {
             previous = []
             retry = nil
             accessKey = nil; pendingKey = nil
+            readingLabel = nil
+            screenOnly = false
+            pendingExpansion = false
             self.scope = next
             self.voice = voice
             resumeSoon()
@@ -303,6 +309,9 @@ final class LiveSession {
         showingHistory = false
         previous = []
         resetChoices()
+        readingLabel = nil
+        screenOnly = false
+        pendingExpansion = false
         lastOpened = nil
         pendingAttachment = nil
         proposals = []

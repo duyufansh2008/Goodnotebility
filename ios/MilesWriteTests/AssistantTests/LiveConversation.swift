@@ -95,6 +95,29 @@ extension AssistantTests {
         XCTAssertEqual(LiveIntent.parse("请帮我全部擦掉吧。"),.remove)
     }
 
+    @MainActor func testLiveReadingIncludesOffscreenQuestionButNotRecordingsOrOtherPages() throws {
+        var scene = Board.notebook()
+        let pages = NotePages(sheets:[.init(),.init()])
+        scene.pages = pages
+        let view = CGRect(x:100,y:80,width:300,height:180)
+        let offscreen = BoardBlock(kind:.text,frame:CGRect(x:90,y:800,width:360,height:90),text:"x is negative")
+        let other = BoardBlock(kind:.text,frame:pages.frame(1),text:"different topic")
+        let privateCard = BoardBlock(kind:.recording,title:"must not be sent",frame:view)
+        scene.blocks = [other,privateCard,offscreen]
+        let plan = LiveReading.plan(view:view,pages:pages,current:0,blocks:scene.blocks,selected:nil,screenOnly:false)
+        XCTAssertTrue(plan.expanded)
+        XCTAssertEqual(plan.area,pages.frame(0))
+        let safe = try plan.sanitized(scene)
+        XCTAssertEqual(safe.blocks,[offscreen])
+        let image = try NoteRenderer(safe,pages:pages).liveImage(in:plan.area,sheet:0)
+        XCTAssertNotNil(image.cgImage)
+        let screen = LiveReading.plan(view:view,pages:pages,current:0,blocks:scene.blocks,selected:nil,screenOnly:true)
+        XCTAssertNotEqual(screen.key,plan.key)
+        XCTAssertEqual(screen.area,view)
+        scene.blocks.append(BoardBlock(kind:.pdf,frame:offscreen.frame,data:Data([0,1])))
+        XCTAssertThrowsError(try plan.sanitized(scene))
+    }
+
     @MainActor func testFoldedLiveMemoSurvivesClosingReopeningReorderingAndTransfer() throws {
         let url = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:url) }
