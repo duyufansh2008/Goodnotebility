@@ -133,7 +133,13 @@ extension WritingDesk {
     }
 
     func saveCurrent() -> Bool {
-        saveCurrent(beforeFinishingRecording: { true })
+        // Backup imports and creating a whiteboard can also replace the desk.
+        // Only an explicitly confirmed departure may stop a live microphone.
+        guard !board.voice.capturing else {
+            board.issue = String(localized: "请先在工具栏结束录音，再切换笔记。", table: "Recording")
+            return false
+        }
+        return saveCurrent(beforeFinishingRecording: { !board.voice.capturing })
     }
 
     private func saveCurrent(beforeFinishingRecording: () -> Bool, checkDraftOnDeparture: Bool = false) -> Bool {

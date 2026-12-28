@@ -890,6 +890,22 @@
           }
         }
       }
+    },
+    "请先在工具栏结束录音，再切换笔记。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End recording in the toolbar before switching notebooks."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先在工具列結束錄音，再切換筆記。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
