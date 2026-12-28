@@ -3,6 +3,40 @@ import PencilKit
 @testable import MilesWrite
 
 extension AssistantTests {
+    @MainActor func testLiveCaptureWaitsForTheMicrophoneAndTheFinalTranscript() {
+        let session = LiveSession()
+        session.active = true
+        session.phase = .preparing
+        session.microphone()
+        XCTAssertEqual(session.phase, .preparing)
+        session.phase = .finalizing
+        session.transcript = "上次的试卷"
+        session.microphone()
+        XCTAssertEqual(session.transcript, "上次的试卷")
+        XCTAssertEqual(session.phase, .finalizing)
+        session.spoken = false
+        session.narrate("第二题")
+        XCTAssertEqual(session.displayedPhase, .answering)
+        session.paused = true
+        XCTAssertEqual(session.displayedPhase, .paused)
+        session.end()
+        XCTAssertFalse(session.active)
+    }
+
+    func testLiveWaitsForLateWordsAndAnUnfinishedSentence() {
+        var gate = LiveGate()
+        XCTAssertFalse(gate.sample(160, at: 0))
+        XCTAssertFalse(gate.sample(160, at: 0.5))
+        XCTAssertFalse(gate.sample(8, at: 1.4))
+        gate.transcribed("因为")
+        XCTAssertFalse(gate.sample(8, at: 1.7))
+        XCTAssertFalse(gate.sample(160, at: 1.9))
+        XCTAssertFalse(gate.sample(8, at: 2.8))
+        gate.transcribed("因为是负号")
+        XCTAssertFalse(gate.sample(8, at: 3.1))
+        XCTAssertTrue(gate.sample(8, at: 3.6))
+    }
+
     func testLiveRecognizesPageReferenceWithoutLosingFollowup() {
         XCTAssertEqual(LiveIntent.parse("好，那你帮我看下上一页吧，我记得上一页有个类似的题目。"),.page(-1,teach:true))
         XCTAssertEqual(LiveIntent.parse("你给我讲一下这道题该怎么做吧。"),.lesson)
@@ -40,11 +74,110 @@ extension AssistantTests {
         XCTAssertEqual(LiveIntent.matches("帮我找一下啊，我记得上次有一道 BFS 二零一七年的卷子，帮我打开一下",list),[a.id,b.id])
     }
 
+    func testLiveExamChoicesKeepVolumeSeparateFromYearAndQuantity() {
+        let a = Notebook(id:UUID(),name:"BAFS 2017 卷一",filename:"A")
+        let b = Notebook(id:UUID(),name:"2017 BAFS 第 2 卷",filename:"B")
+        let c = Notebook(id:UUID(),name:"英语词典",filename:"C")
+        XCTAssertEqual(LiveIntent.matches("帮我打开一个卷子",[c,b,a]),[b.id,a.id])
+        XCTAssertEqual(LiveIntent.matches("打开二零一七年卷二",[a,b,c]),[b.id])
+        XCTAssertEqual(LiveIntent.choice("第二份"),1)
+        XCTAssertNil(LiveIntent.choice("不要打开第二份"))
+        XCTAssertNil(LiveIntent.choice("第2页"))
+        var renamed = a
+        renamed.name = "数学"
+        XCTAssertFalse(LiveBookChoice(book:a).current(in:[renamed]))
+    }
+
+    func testLiveExamFollowUpNarrowsWithinTheOfferedPapers() {
+        let ordinary = Notebook(id:UUID(),name:"数学",filename:"0")
+        let a = Notebook(id:UUID(),name:"数学卷一",filename:"A")
+        let b = Notebook(id:UUID(),name:"数学卷二",filename:"B")
+        let c = Notebook(id:UUID(),name:"英语卷一",filename:"C")
+        let books = [ordinary,a,b,c]
+        let ids = LiveIntent.matches("打开一个卷子",books)
+        let choices = books.filter { ids.contains($0.id) }.map { LiveBookChoice(book:$0) }
+        let narrowed = LiveBookChoice.narrowed(choices,by:"数学的")
+        XCTAssertEqual(narrowed.map(\.book.id),[a.id,b.id])
+        XCTAssertEqual(LiveBookChoice.narrowed(narrowed,by:"卷二").map(\.book.id),[b.id])
+    }
+
+    @MainActor func testLivePermissionChangesKeepOnlySameSourceHistory() {
+        let session = LiveSession()
+        session.accessKey = session.prepareReading(source:"model|paper1",revision:1)
+        session.previous = [["role":"assistant","content":"x = -1"]]
+        let changed = session.prepareReading(source:"model|paper1",revision:2)
+        XCTAssertNotEqual(session.accessKey, changed)
+        XCTAssertEqual(session.previous.first?["content"],"x = -1")
+        _ = session.prepareReading(source:"model|screen1",revision:nil)
+        XCTAssertTrue(session.previous.isEmpty)
+        XCTAssertNil(session.accessKey)
+    }
+
     func testLiveEraseDoesNotFollowNegationOrQuotation() {
         for input in ["不要全部擦掉","先别全部擦掉","我没说要清除批注","全部擦掉？","“撤回本次”是什么意思", "怎么清除批注"] {
             XCTAssertNotEqual(LiveIntent.parse(input),.remove,input)
         }
         XCTAssertEqual(LiveIntent.parse("请帮我全部擦掉吧。"),.remove)
+    }
+
+    @MainActor func testLiveReadingIncludesOffscreenQuestionButNotRecordingsOrOtherPages() throws {
+        var scene = Board.notebook()
+        let pages = NotePages(sheets:[.init(),.init()])
+        scene.pages = pages
+        let view = CGRect(x:100,y:80,width:300,height:180)
+        let offscreen = BoardBlock(kind:.text,frame:CGRect(x:90,y:800,width:360,height:90),text:"x is negative")
+        let other = BoardBlock(kind:.text,frame:pages.frame(1),text:"different topic")
+        let privateCard = BoardBlock(kind:.recording,title:"must not be sent",frame:view)
+        scene.blocks = [other,privateCard,offscreen]
+        let plan = LiveReading.plan(view:view,pages:pages,current:0,blocks:scene.blocks,selected:nil,screenOnly:false)
+        XCTAssertTrue(plan.expanded)
+        XCTAssertEqual(plan.area,pages.frame(0))
+        let safe = try plan.sanitized(scene)
+        XCTAssertEqual(safe.blocks,[offscreen])
+        let image = try NoteRenderer(safe,pages:pages).liveImage(in:plan.area,sheet:0)
+        XCTAssertNotNil(image.cgImage)
+        let screen = LiveReading.plan(view:view,pages:pages,current:0,blocks:scene.blocks,selected:nil,screenOnly:true)
+        XCTAssertNotEqual(screen.key,plan.key)
+        XCTAssertEqual(screen.area,view)
+        scene.blocks.append(BoardBlock(kind:.pdf,frame:offscreen.frame,data:Data([0,1])))
+        XCTAssertThrowsError(try plan.sanitized(scene))
+    }
+
+    @MainActor func testFoldedLiveMemoSurvivesClosingReopeningReorderingAndTransfer() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:url) }
+        let store = BoardStore(url:url)
+        var scene = Board.notebook()
+        let pages = try XCTUnwrap(scene.pages)
+        let area = pages.frame(0)
+        let image = UIGraphicsPDFRenderer(bounds:area).pdfData { $0.beginPage() }
+        let paper = try XCTUnwrap(UIImage(systemName:"doc")?.withTintColor(.black))
+        let preview = UIGraphicsImageRenderer(size:CGSize(width:128,height:192)).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x:0,y:0,width:128,height:192))
+            paper.draw(in:CGRect(x:0,y:0,width:8,height:8))
+        }
+        scene.blocks = [BoardBlock(kind:.pdf,frame:area,data:image)]
+        let source = TutorWritingLeaf(source:nil,page:0,number:1,area:area)
+        let evidence = TutorWritingPage(image:"",mask:try TutorPaperMask(XCTUnwrap(preview.cgImage)),anchors:[:])
+        var layout = TutorWritingLayout(leaf:source,paper:evidence,scene:scene,style:TutorNotebookStyle())
+        let memo = LiveSession.Memo(text:"Isolate x",plot:nil,equation:"y=x+1")
+        let block = try XCTUnwrap(layout.memoBlock(memo,near:CGRect(x:300,y:400,width:12,height:12)))
+        XCTAssertEqual(block.liveMemo?.document,scene.blocks.first?.id)
+        XCTAssertTrue(area.contains(block.frame))
+        scene.blocks.append(block)
+        try store.save(scene)
+        let reopened = try store.load()
+        XCTAssertEqual(reopened.blocks.last,block)
+        let shifted = try XCTUnwrap(pages.reordered(reopened,into:[.init(),pages.sheets[0]]))
+        XCTAssertEqual(shifted.blocks.last?.id,block.id)
+        XCTAssertEqual(shifted.blocks.last?.frame.minY ?? 0,block.frame.minY+NotePages.pitch,accuracy:0.001)
+        var portable = Board()
+        portable.blocks = [block]
+        let archive = try WebBoard.encode(portable,visible:area) { _ in nil }
+        let restored = try WebBoard.read(archive,viewport:area.size)
+        XCTAssertEqual(restored.blocks.first?.liveMemo,block.liveMemo)
+        XCTAssertEqual(restored.blocks.first?.text,block.text)
     }
 
     @MainActor func testLiveInsertBeforeEarlierWritingLeavesManualEditsIntact() throws {

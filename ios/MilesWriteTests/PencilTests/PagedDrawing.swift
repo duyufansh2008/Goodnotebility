@@ -221,6 +221,34 @@ extension PencilTests {
     }
 
     @MainActor
+    func testExactPageInputAndStablePageMovesWithUndo() throws {
+        XCTAssertEqual(PageNumberInput.index(" 80 ", count: 80), 79)
+        for invalid in ["0", "-1", "1.2", "81", "", "999999999999999999999"] {
+            XCTAssertNil(PageNumberInput.index(invalid, count: 80))
+        }
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var board = Board.notebook()
+        let a = NotePages.Sheet(), b = NotePages.Sheet(pattern: .dots), c = NotePages.Sheet(pattern: .grid)
+        board.pages = NotePages(sheets: [a, b, c])
+        try BoardStore(url: url).save(board)
+        let editor = makeBoard(url)
+        XCTAssertFalse(editor.applyPageListAction(.moveTo(a.id, position: 1, replacing: c.id)))
+        XCTAssertFalse(editor.applyPageListAction(.moveTo(a.id, position: 3, replacing: c.id)))
+        XCTAssertTrue(editor.applyPageListAction(.moveTo(a.id, position: 2, replacing: c.id)))
+        XCTAssertEqual(editor.pages?.sheets, [b, c, a])
+        editor.undo()
+        XCTAssertEqual(editor.pages?.sheets, [a, b, c])
+        XCTAssertTrue(editor.applyPageListAction(.insertBefore(b.id)))
+        let inserted = try XCTUnwrap(editor.pages)
+        XCTAssertEqual(inserted.sheets.count, 4)
+        XCTAssertEqual(inserted.sheets[1].pattern, b.pattern)
+        XCTAssertEqual(inserted.sheets[2], b)
+        editor.undo()
+        XCTAssertEqual(editor.pages?.sheets, [a, b, c])
+    }
+
+    @MainActor
     func testPageMenuRefusesMissingMovedOrBusyTargetsWithoutUndoOrQueuedMutation() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

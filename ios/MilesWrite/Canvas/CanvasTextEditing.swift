@@ -387,6 +387,8 @@ extension CanvasController {
         if value != base.text {
             next.text = value
             next.exerciseCode = nil
+            next.liveMemo?.equation = nil
+            next.liveMemo?.table = nil
             if next.title == "文字" || next.title == String(base.text.prefix(32)) {
                 next.title = String(value.prefix(32))
             }
@@ -414,7 +416,7 @@ extension CanvasController {
             let page = pages.map { $0.frame($0.index(base.frame.midY)) }
             var fits = false
             for _ in 0..<5 {
-                let height = measure(next)
+                let height = next.liveMemo == nil ? measure(next) : base.frame.height
                 guard height.isFinite, height <= 32_768 else { break }
                 let oldCenter = CGPoint(x: next.frame.midX, y: next.frame.midY)
                 let dy = (height - next.frame.height) / 2

@@ -161,6 +161,8 @@ extension CanvasController {
 
     enum PageListAction {
         case insertAfter(UUID?) // nil means the current page, including the trailing writing surface
+        case insertBefore(UUID)
+        case moveTo(UUID, position: Int, replacing: UUID)
         case move(UUID, by: Int, across: UUID)
         case delete(UUID)
 
@@ -177,6 +179,13 @@ extension CanvasController {
                     source = min(max(0, current), sheets.count - 1)
                 }
                 return (source, source + 1)
+            case let .insertBefore(id):
+                guard sheets.count < NotePages.limit, let i = sheets.firstIndex(where: { $0.id == id }) else { return nil }
+                return (i, i)
+            case let .moveTo(id, target, expected):
+                guard sheets.indices.contains(target), sheets[target].id == expected, id != expected,
+                      let i = sheets.firstIndex(where: { $0.id == id }) else { return nil }
+                return (i, target)
             case let .move(id, delta, adjacent):
                 guard delta == -1 || delta == 1, let i = sheets.firstIndex(where: { $0.id == id }),
                       sheets.indices.contains(i + delta), sheets[i + delta].id == adjacent else { return nil }
@@ -192,7 +201,12 @@ extension CanvasController {
     /// index. A refused menu action must not commit a draft or its IME composition.
     func applyPageListAction(_ action: PageListAction) -> Bool {
         guard canEditPages, !committingNotebookEdit, let before = pages else { return false }
-        if case .insertAfter = action, before.sheets.count >= NotePages.limit {
+        let inserting: Bool
+        switch action {
+        case .insertAfter, .insertBefore: inserting = true
+        default: inserting = false
+        }
+        if inserting, before.sheets.count >= NotePages.limit {
             issue = PageEditLimit().localizedDescription
             return false
         }
@@ -206,7 +220,10 @@ extension CanvasController {
               let (source, target) = action.indices(in: pages.sheets, current: currentPage) else { return false }
         var sheets = pages.sheets
         switch action {
-        case .insertAfter: sheets.insert(.init(pattern: sheets[source].pattern), at: target)
+        case .moveTo:
+            let moved = sheets.remove(at: source)
+            sheets.insert(moved, at: target)
+        case .insertAfter, .insertBefore: sheets.insert(.init(pattern: sheets[source].pattern), at: target)
         case .move: sheets.swapAt(source, target)
         case .delete: sheets.remove(at: source)
         }

@@ -46,7 +46,10 @@ struct ReferenceWindow: View {
                 Slider(value: selection, in: 0...Double(count - 1), step: 1)
                     .accessibilityLabel(Text("页码", tableName: "Documents"))
             }
-            Text("\(page + 1) / \(count)").monospacedDigit()
+            PageNumberInput(count: count, current: page, label: "\(page + 1) / \(count)", pdf: true) { next in
+                guard valid, self.pdf?.pageCount == count else { return }
+                page = next
+            }
         }.padding().background(.regularMaterial)
     }
 
@@ -75,6 +78,47 @@ struct ReferenceWindow: View {
         }
         .onChange(of: valid) { _, allowed in
             if !allowed { snapshot = nil; pdf = nil; dismiss() }
+        }
+    }
+}
+
+/// Displayed numbers are one-based. Reader locations and sheet offsets are zero-based.
+struct PageNumberInput: View {
+    let count: Int
+    let current: Int
+    let label: String
+    let pdf: Bool
+    let turn: (Int) -> Void
+    @State private var editing = false
+    @State private var value = ""
+
+    nonisolated static func index(_ input: String, count: Int) -> Int? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.allSatisfy({ $0.isNumber }),
+              let number = Int(text), number > 0, number <= count else { return nil }
+        return number - 1
+    }
+
+    var body: some View {
+        Button {
+            value = ""
+            editing = true
+        } label: {
+            Text(verbatim: label).monospacedDigit()
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .disabled(count < 2)
+        .accessibilityLabel(pdf ? Text("跳到 PDF 文件页", tableName: "Documents") : Text("跳到指定页", tableName: "Documents"))
+        .accessibilityValue(Text("第 \(current + 1) 页，共 \(count) 页"))
+        .alert(pdf ? String(localized: "跳到 PDF 文件页", table: "Documents") : String(localized: "跳到指定页", table: "Documents"),
+               isPresented: $editing) {
+            TextField(String(localized: "页码", table: "Documents"), text: $value).keyboardType(.numberPad)
+            Button(String(localized: "前往", table: "Documents")) {
+                if let target = Self.index(value, count: count) { turn(target) }
+            }.disabled(Self.index(value, count: count) == nil)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("输入 1 到 \(count) 之间的页码", tableName: "Documents")
         }
     }
 }

@@ -29,7 +29,7 @@ final class TutorRevealDraftTests: XCTestCase {
 
         let paper = app.scrollViews["writing-surface"].firstMatch
         let page = button("note-page-count")
-        let pageValue = "第 1 页，共 2 页"
+        let pageValue = "第 1 页，共 1 页"
         XCTAssertTrue(page.hasValue(pageValue, within: 6))
         // An empty native canvas can still be loading its notebook.
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'ready=true'"), object: paper)

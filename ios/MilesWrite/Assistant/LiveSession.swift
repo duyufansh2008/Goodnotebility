@@ -17,7 +17,7 @@ struct LiveWindow<Content: View>: View {
             .onChange(of:library.workspace) { _,_ in session.end() }
             .onChange(of:phase) { _, next in
                 if next == .background { session.end() }
-                else if next == .inactive && (session.input.listening || session.turn != nil || session.speech.current != nil) { session.interrupt() }
+                else if next == .inactive && (session.input.listening || session.phase == .finalizing || session.turn != nil || session.speech.current != nil) { session.interrupt() }
             }
             .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in session.end() }
             .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification)) { notice in
@@ -34,7 +34,18 @@ struct LiveWindow<Content: View>: View {
     }
 }
 
-enum LivePhase: Equatable { case idle, listening, working, speaking, paused }
+enum LivePhase: Equatable {
+    case idle, preparing, listening, finalizing, working, answering, speaking, writing, paused
+
+    enum Press { case wait, finish, speak }
+    var press: Press {
+        switch self {
+        case .preparing, .finalizing: .wait
+        case .listening: .finish
+        default: .speak
+        }
+    }
+}
 
 /// End a turn only after both speech and a trailing quiet interval. A
 /// room-noise sample or a speech asset download is not a message.
@@ -45,7 +56,14 @@ struct LiveGate {
     private var latestSample = 0.0
     private var latestWords: Double?
 
-    mutating func transcribed() { latestWords = latestSample }
+    private var unfinished = false
+
+    mutating func transcribed(_ text: String = "") {
+        latestWords = latestSample
+        let words = text.tutorTrim
+        unfinished = ["因为", "所以", "然后", "还有", "如果", "但是", "以及", "比如", "等一下", "，", ","]
+            .contains(where: words.hasSuffix)
+    }
 
     mutating func sample(_ level: UInt8, at time: Double) -> Bool {
         latestSample = time
@@ -55,12 +73,14 @@ struct LiveGate {
             lastSpeech = time
         } else { noise = 0.93*noise + 0.07*value }
         if let lastSpeech, let began, lastSpeech-began > 0.12 {
-            return time-lastSpeech > 1.05
+            // A new partial may arrive after a pause in the meter. Let the
+            // recognizer settle before closing the stream on a short breath.
+            return time-lastSpeech > (unfinished ? 2.3 : 1.05) && time-(latestWords ?? 0) > 0.65
         }
         // Soft speech may be below the meter threshold. A stalled partial
         // transcript alone must never end a turn while the user is talking.
         guard let latestWords else { return false }
-        return time-max(latestWords,lastSpeech ?? 0) > 2
+        return time-max(latestWords,lastSpeech ?? 0) > (unfinished ? 2.3 : 2)
     }
 }
 
@@ -77,6 +97,7 @@ final class LiveSession {
         let plot: BoardBlock?
         var equation = ""
         var table: [[String]]?
+        var saved = false
     }
 
     var active = false
@@ -100,15 +121,67 @@ final class LiveSession {
     var sheets: [UUID] = []
     var candidates: [UUID] = []
     var candidateIndex = 0
+    var choices: [LiveBookChoice] = []
+    var choosingBook = false
+    var awaitingExam = false
+    var lastOpened: UUID?
+    var pendingAttachment: LiveBookChoice?
+
+    func resetChoices() {
+        choices = []
+        candidates = []
+        candidateIndex = 0
+        choosingBook = false
+        awaitingExam = false
+    }
     var retry: String?
     var permission: String?
+    var readingLabel: String?
+    var pendingExpansion = false
+    var screenOnly = false
+    private var conversationSource: String?
     var accessKey: String?
+
+    // A new revision needs fresh permission, but a follow-up about the same
+    // page should still refer to the explanation we just wrote there.
+    func prepareReading(source: String, revision: Int?) -> String {
+        if conversationSource != source {
+            previous = []
+            accessKey = nil
+            conversationSource = source
+        }
+        return source + (revision.map { "|\($0)" } ?? "")
+    }
+
     var pendingKey: String?
     var paused = false {
         didSet { playback.setPaused(paused) }
     }
     var history: [String] = []
     var showingHistory = false
+    var resumeAfterHistory = false
+
+    var displayedPhase: LivePhase { paused ? .paused : phase }
+
+    func microphone() {
+        guard active, permission == nil, proposals.isEmpty else { return }
+        switch phase.press {
+        case .wait: return
+        case .finish: finishListening()
+        case .speak:
+            interrupt()
+            wantsVoice = true
+            keyboard = false
+            listen()
+        }
+    }
+
+    private func finishListening() {
+        guard phase == .listening, input.listening else { return }
+        phase = .finalizing
+        level = 0
+        input.finish()
+    }
     var pendingView: CGRect?
     var pendingRevision: Int?
     var pendingPage: Int?
@@ -139,6 +212,9 @@ final class LiveSession {
             previous = []
             retry = nil
             accessKey = nil; pendingKey = nil
+            readingLabel = nil
+            screenOnly = false
+            pendingExpansion = false
             self.scope = next
             self.voice = voice
             resumeSoon()
@@ -160,7 +236,8 @@ final class LiveSession {
     }
 
     func listen() {
-        guard active, let voice, !keyboard, turn == nil, !paused else { return }
+        guard active, let voice, !keyboard, turn == nil, !paused, !showingHistory,
+              permission == nil, proposals.isEmpty, !input.active else { return }
         continuation?.cancel()
         speech.stop()
         input.cancel()
@@ -169,11 +246,15 @@ final class LiveSession {
         level = 0
         gate = LiveGate()
         transcript = ""
-        phase = .listening
-        input.begin(voice, liveMeter:{ [weak self] time,level in
+        phase = .preparing
+        if history.isEmpty { caption = "" }
+        input.begin(voice, started: { [weak self] in
+            guard let self, self.audioID == id, self.active, self.phase == .preparing else { return }
+            self.phase = .listening
+        }, liveMeter:{ [weak self] time,level in
             guard let self, self.audioID == id, self.input.listening else { return }
             self.level = 0.62*self.level + 0.38*min(1,Double(level)/170)
-            if self.gate.sample(level,at:time) { self.input.finish() }
+            if self.gate.sample(level,at:time) || time >= 60 { self.finishListening() }
         }, preparation:{ [weak self] progress in
             guard let self, self.audioID == id else { return }
             self.caption = progress
@@ -181,7 +262,7 @@ final class LiveSession {
             guard let self, self.audioID == id else { return }
             guard words != self.transcript else { return }
             self.transcript = words
-            if !words.tutorTrim.isEmpty { self.gate.transcribed() }
+            if !words.tutorTrim.isEmpty { self.gate.transcribed(words) }
         }, completion:{ [weak self] words in
             guard let self, self.audioID == id else { return }
             self.submit(words)
@@ -197,6 +278,7 @@ final class LiveSession {
     func interrupt() {
         guard active else { return }
         continuation?.cancel()
+        resumeAfterHistory = false
         transcript = ""
         audioID = UUID()
         input.cancel()
@@ -239,7 +321,12 @@ final class LiveSession {
         history = []
         showingHistory = false
         previous = []
-        candidates = []
+        resetChoices()
+        readingLabel = nil
+        screenOnly = false
+        pendingExpansion = false
+        lastOpened = nil
+        pendingAttachment = nil
         proposals = []
         applied = []
         accessKey = nil; pendingKey = nil
@@ -251,7 +338,7 @@ final class LiveSession {
     }
 
     func narrate(_ value: String) {
-        phase = .speaking
+        phase = spoken && !value.isEmpty ? .speaking : .answering
         if !value.isEmpty && value != history.last { history.append(value) }
         caption = value
         transcript = ""
@@ -269,6 +356,7 @@ final class LiveSession {
             do {
                 try await self?.waitForVoice()
                 guard let self, self.active, self.turn == nil, !self.keyboard, !self.paused else { return }
+                guard !self.showingHistory, self.permission == nil, self.proposals.isEmpty else { return }
                 if self.wantsVoice { self.listen() }
                 else { self.phase = .idle; self.keyboard = true }
             } catch {}

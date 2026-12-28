@@ -60,18 +60,24 @@ extension CanvasController {
 
     // The object hosts sit below PencilKit and intentionally ignore touches.
     // Put just the disclosure control above the canvas in screen coordinates.
-    private func positionQuestionButton(_ id: String, layer: UIView, depth: Int) {
+    private func positionQuestionButton(_ id: String, layer: UIView, depth: Int, memo: Bool = false) {
         let button: UIButton
         if let existing = rendering.questionButtons[id] { button = existing }
         else {
             button = UIButton(type: .system)
             button.setImage(UIImage(systemName: "arrow.up.left.and.arrow.down.right"), for: .normal)
-            button.accessibilityLabel = String(localized: "展开题目", table: "Questions")
+            button.accessibilityLabel = memo ? String(localized:"展开便签",table:"Assistant") : String(localized: "展开题目", table: "Questions")
             button.accessibilityIdentifier = "expand-" + id
             button.backgroundColor = UIColor.secondarySystemGroupedBackground.withAlphaComponent(0.94)
             button.layer.cornerRadius = 15
             button.addAction(UIAction { [weak self] _ in
-                guard let self, !self.inkBusy, self.rendering.questionCards[id] != nil,
+                guard let self, !self.inkBusy else { return }
+                if memo {
+                    guard self.ready, self.blocks.contains(where: { $0.id == id && $0.liveMemo != nil }) else { return }
+                    self.expandedMemoID = id
+                    return
+                }
+                guard self.rendering.questionCards[id] != nil,
                       self.rendering.questionMatches?.contains(id) != false else { return }
                 self.selected = id
                 self.openSelected = true
@@ -82,9 +88,11 @@ extension CanvasController {
         let z = max(0.01, canvas.zoomScale)
         let inset = max(24 / z, 25)
         button.bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
-        button.center = layer.convert(CGPoint(x: layer.bounds.maxX - inset, y: layer.bounds.maxY - inset), to: view)
+        let center = memo ? CGPoint(x:max(layer.bounds.midX,layer.bounds.maxX-inset),y:layer.bounds.midY)
+            : CGPoint(x: layer.bounds.maxX - inset, y: layer.bounds.maxY - inset)
+        button.center = layer.convert(center, to:view)
         button.layer.zPosition = 20 + CGFloat(depth)
-        button.isHidden = layer.isHidden || layer.bounds.width * z < 90 || layer.bounds.height * z < 60
+        button.isHidden = layer.isHidden || (!memo && (layer.bounds.width * z < 90 || layer.bounds.height * z < 60))
     }
     /// Both PencilKit's render bounds and image(from:scale:) use the live
     /// drawing's coordinates. Neither the viewport's zoom nor its offset
@@ -137,6 +145,11 @@ extension CanvasController {
         if let matches = rendering.questionMatches {
             indices.removeAll { rendering.questionCards[blocks[$0].id] != nil && !matches.contains(blocks[$0].id) }
         }
+        indices.removeAll { i in
+            guard let tag = blocks[i].liveMemo, let source = tag.document, let page = tag.page,
+                  let pdf = blocks.first(where:{ $0.id == source && $0.kind == .pdf && !$0.continuousPDF }) else { return false }
+            return !Documents.spreadRange(pdf.page,count:Documents.pageCount(pdf),mode:pdf.mode).contains(page)
+        }
         var result = indices.map { ($0, blocks[$0]) }
         if let recordingDraft { result.append((blocks.count, recordingDraft)) }
         return result
@@ -186,7 +199,9 @@ extension CanvasController {
             layer.center = CGPoint(x: rect.midX * z - worldOffset.x, y: rect.midY * z - worldOffset.y)
             layer.transform = CGAffineTransform(rotationAngle: current.rotation)
                 .scaledBy(x: z * rect.width / item.frame.width, y: z * rect.height / item.frame.height)
-            if rendering.questionCards[item.id] != nil { positionQuestionButton(item.id, layer: layer, depth: depth) }
+            if rendering.questionCards[item.id] != nil || item.liveMemo != nil {
+                positionQuestionButton(item.id,layer:layer,depth:depth,memo:item.liveMemo != nil)
+            }
             if item.id != inlineText?.seed.id && (item.kind == .video || item.exerciseCode != nil) && item.id == selected && instrument == .move {
                 if rendering.activeSurface == nil {
                     let host: UIViewController

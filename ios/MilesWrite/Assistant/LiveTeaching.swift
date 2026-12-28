@@ -11,6 +11,9 @@ extension WritingDesk {
         let generation = account.generation
         let scope = TutorVault.scope(subject:account.subject,personal:account.inAccountWorkspace)
         if !session.online || TutorModelChoice.read(scope) == .apple {
+            session.readingLabel = String(localized:"本机模式 · 只读问题文字",table:"Assistant")
+            session.previous = []
+            session.accessKey = nil
             let reply = try await OnDeviceTutor.askScoped(words,validate:check)
             try check()
             session.narrate(reply)
@@ -31,8 +34,14 @@ extension WritingDesk {
         }
         let summary = ["总结","整理成笔记","概括","summarize"].contains(where:prompt.contains)
         let sourcePages = LiveIntent.sourcePages(words)
-        let source = !shelf && summary && !prompt.contains("这页") && !prompt.contains("当前页") && !prompt.contains("本页")
-            ? liveDocument : nil
+        let needsFile = !session.screenOnly && !shelf && (summary || !sourcePages.isEmpty) &&
+            !prompt.contains("这页") && !prompt.contains("当前页") && !prompt.contains("本页")
+        let visibleFiles = needsFile ? board.blocks.filter { $0.kind == .pdf && $0.canvasBounds.intersects(board.visible) } : []
+        let selectedFile = visibleFiles.first { $0.id == board.selected }
+        guard selectedFile != nil || visibleFiles.count <= 1 else {
+            throw TutorError("这里有多份讲义，请选中要读的那一份。",table:"Assistant")
+        }
+        let source = selectedFile ?? visibleFiles.first
         let allLeaves = try source.map { file -> [TutorWritingLeaf] in
             if TutorWritingLeaf.split(file) == nil && !file.continuousPDF {
                 return (0..<Documents.pageCount(file)).map {
@@ -42,29 +51,47 @@ extension WritingDesk {
             return try TutorWritingLeaf.pdf(file,all:board.blocks)
         } ?? []
         let leaves = sourcePages.isEmpty ? allLeaves : allLeaves.filter { sourcePages.contains($0.number) }
-        if summary && !sourcePages.isEmpty && !shelf && Set(leaves.map(\.number)) != sourcePages {
+        if !session.screenOnly && !sourcePages.isEmpty && !shelf && Set(leaves.map(\.number)) != sourcePages &&
+            !(source == nil && board.pages != nil && sourcePages == [board.currentPage+1]) {
             throw TutorError("未找到指定的原文页",table:"Assistant")
         }
-        let newPages = LiveIntent.requestedPages(words) ?? (leaves.isEmpty ? nil : (sourcePages.isEmpty ? 3 : 1))
+        let newPages = LiveIntent.requestedPages(words) ?? (!summary || leaves.isEmpty ? nil : (sourcePages.isEmpty ? 3 : 1))
         let onMemo = prompt.contains("便签") || prompt.contains("便利贴") ||
             (newPages == nil && (prompt.contains("出一道") || prompt.contains("出题")))
-        let policy = route.disclosureReceiver + "|" + route.providerID + "|" + library.canvasID + "|" + String(describing:epoch)
+        let reading = LiveReading.plan(view:board.visible,pages:board.pages,current:board.currentPage,
+                                       blocks:board.blocks,selected:board.selected,
+                                       screenOnly:shelf || !leaves.isEmpty || session.screenOnly)
+        let policy = [route.disclosureReceiver,route.providerID,route.personal?.assistant ?? "managed",
+                      library.canvasID,String(describing:epoch),String(generation)].joined(separator:"|")
         let title = route.personal?.base.host ?? TutorRoute.managedRecipient
-        let grant = policy + (shelf ? "|text" : "|view") +
-            (leaves.isEmpty ? "" : "|pdf|" + leaves.map(\.id).joined(separator:","))
+        let expanded = !shelf && (reading.expanded || !leaves.isEmpty)
+        let scopeID: String
+        if shelf { scopeID = "text" }
+        else if !leaves.isEmpty { scopeID = "pdf|" + leaves.map(\.id).joined(separator:",") }
+        else if reading.expanded { scopeID = reading.key }
+        else if let pages = board.pages, pages.sheets.indices.contains(board.currentPage) {
+            scopeID = "screen|\(pages.sheets[board.currentPage].id)"
+        } else { scopeID = "screen|\(board.currentPage)|\(reading.area)" }
+        let grant = session.prepareReading(source: policy + "|" + scopeID,
+                                           revision: expanded ? board.contentRevision : nil)
         if session.accessKey != grant {
-            session.previous = []
+            session.pendingExpansion = expanded
             session.pendingView = board.visible
             session.pendingRevision = board.contentRevision
             session.pendingPage = board.currentPage
             let content: String
             if shelf { content = String(localized:"文字对话",table:"Assistant") }
-            else if leaves.isEmpty { content = String(localized:"本笔记随问发送画面 · 对话 · 书写",table:"Assistant") }
+            else if leaves.isEmpty {
+                let area = reading.expanded ? reading.label : String(localized:"每次提问时的当前画面",table:"Assistant")
+                content = area + " · " + String(localized:"对话及纸面书写",table:"Assistant")
+            }
             else if !sourcePages.isEmpty {
                 let numbers = leaves.map { String($0.number) }.joined(separator:", ")
                 content = String(localized:"原文第 \(numbers) 页 · 对话 · 书写",table:"Assistant")
             } else { content = String(localized:"全部 \(leaves.count) 页 · 对话 · 书写",table:"Assistant") }
-            session.permission = "\(title)  ·  \(content)"
+            let name = source.map { TutorSources.displayName($0) + " · " } ?? ""
+            session.permission = "\(title)  ·  \(name)\(content)"
+            session.readingLabel = nil
             session.pendingKey = grant
             session.retry = LiveIntent.parse(words) == .page(-1,teach:true) || LiveIntent.parse(words) == .page(1,teach:true)
                 ? String(localized:"讲解当前画面里的类似题",table:"Assistant") : words
@@ -74,11 +101,12 @@ extension WritingDesk {
         var evidence: TutorWritingPage?
         let viewport = board.visible
         let revision = board.contentRevision
-        let leaf = TutorWritingLeaf(source:nil,page:board.currentPage,number:board.currentPage+1,area:viewport)
+        let leaf = TutorWritingLeaf(source:nil,page:board.currentPage,number:board.currentPage+1,area:reading.area)
+        session.readingLabel = shelf ? nil : (source.map { TutorSources.displayName($0) } ?? reading.label)
         let frozen: TutorWeb.DispatchCheck = {
             try validate()
             guard session.accessKey == grant, shelf || (board.acceptsTutorWriting && board.contentRevision == revision &&
-                board.visible == viewport && TutorSources.permitsCanvasCapture(board.allBlocks,in:viewport)) else {
+                board.visible == viewport && TutorSources.permitsCanvasCapture(board.allBlocks,in:reading.area)) else {
                 throw TutorError("资料已改变，请重新提问",table:"Assistant")
             }
         }
@@ -86,7 +114,7 @@ extension WritingDesk {
         session.transcript = ""
         session.caption = shelf ? "" : String(localized:"正在看这道题",table:"Assistant")
         if !shelf && leaves.isEmpty {
-            guard let image = board.tutorSnapshot() else { throw TutorError() }
+            let image = try reading.image(on:board)
             evidence = try await TutorWritingPage.prepare(leaf,screenshot:image,recognize:false)
         }
         try frozen()
@@ -105,7 +133,8 @@ extension WritingDesk {
             }
             try frozen()
             let instruction = LiveStep.format + "\n" + plan +
-                (leaves.isEmpty ? "" : " Summarize this slide \(index+1)/\(count) concisely, without repeating other slides.") +
+                (leaves.isEmpty ? "" : summary ? " Summarize this slide \(index+1)/\(count) concisely, without repeating other slides."
+                    : " Answer from original page \(leaves[index].number). Do not invent missing information.") +
                 "\nStudent: " + words
             var body: TutorJSON = ["nativeTutor":2,"intent":"explain","canvasActions":false,
                 "threadId":turn.id.uuidString.lowercased(),"protocol":"chatkit","question":instruction,
@@ -150,7 +179,7 @@ extension WritingDesk {
         let spoken = steps.map(\.say).joined(separator:"\n")
         session.previous = Array((session.previous + [["role":"user","content":words],
             ["role":"assistant","content":spoken.tutorLimit(6000)]]).suffix(6))
-        if shelf { session.narrate(spoken); return }
+        if shelf || (!leaves.isEmpty && newPages == nil) { session.narrate(spoken); return }
         try await session.waitForVoice()
         try frozen()
         if let newPages {
@@ -170,11 +199,15 @@ extension WritingDesk {
             if step.text.isEmpty && step.equation.isEmpty && step.mark.isEmpty && !step.say.isEmpty &&
                 (summary || prompt.contains("写下") || prompt.contains("讲一下")) { step.text = step.say }
             var layout = TutorWritingLayout(leaf:leaf,paper:evidence,scene:board.scene,style:TutorNotebookStyle())
-            let (edit,memo) = layout.live(step)
+            let result = layout.live(step)
+            var edit = result.0
+            let memo = result.1
+            if let memo, let block = layout.memoBlock(memo,near:edit.target) { edit.blocks.append(block) }
             session.narrate(step.say)
             if let memo { session.memos.append(memo); session.memoOpen = true }
             if !edit.blocks.isEmpty || !edit.ink.isEmpty {
                 let work = board.view.bounds.inset(by:UIEdgeInsets(top:40,left:40,bottom:166,right:64))
+                if !session.spoken { session.phase = .writing }
                 try await player.play(edit,on:board,work:work,rate:1) {
                     try validate()
                     guard board.contentRevision == expected && board.acceptsTutorWriting else { throw CancellationError() }
@@ -185,6 +218,12 @@ extension WritingDesk {
                 guard board.contentRevision == expected else { throw CancellationError() }
                 let item = try board.appendWriting(edit,question:UUID().uuidString,leaf:leaf)
                 session.remember(item,in:board.scene)
+                if let memo, item.ids.contains(memo.id.uuidString) {
+                    board.save()
+                    if board.status == .saved, let i = session.memos.firstIndex(where:{ $0.id == memo.id }) {
+                        session.memos[i].saved = true
+                    }
+                }
                 player.clear()
                 expected = board.contentRevision
                 if board.status == .failed { throw CocoaError(.fileWriteUnknown) }
@@ -236,6 +275,7 @@ extension WritingDesk {
                 if block.kind == .text { session.narrate(block.text) }
                 let edit = TutorWritingEdit(target:block.frame,blocks:[block])
                 let work = board.view.bounds.inset(by:UIEdgeInsets(top:36,left:30,bottom:186,right:42))
+                if !session.spoken { session.phase = .writing }
                 try await player.play(edit,on:board,work:work,rate:1,validity:ready)
                 while session.paused { try await Task.sleep(for:.milliseconds(60)) }
                 try ready()

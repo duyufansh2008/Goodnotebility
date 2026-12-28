@@ -12,6 +12,22 @@ struct DocumentPreviewPage: Codable, Equatable {
     var png: Bool
 }
 
+/// The text block owns the complete readable fallback. Folding is window-local.
+struct LiveMemoTag: Codable, Equatable {
+    var document: String?
+    var page: Int?
+    var equation: String?
+    var table: [[String]]?
+
+    var valid: Bool {
+        guard (document == nil) == (page == nil), (document?.utf8.count ?? 0) <= 96,
+              (0..<100000).contains(page ?? 0), (equation?.utf8.count ?? 0) <= 2048 else { return false }
+        guard let table else { return true }
+        return table.count <= 60 && table.allSatisfy { $0.count <= 24 && $0.allSatisfy { $0.utf8.count <= 1024 } }
+            && table.joined().reduce(0, { $0 + $1.utf8.count }) <= 12000
+    }
+}
+
 struct BoardBlock: Identifiable, Codable, Equatable {
     var id: String = UUID().uuidString
     var kind: BlockKind
@@ -49,6 +65,7 @@ struct BoardBlock: Identifiable, Codable, Equatable {
     // Keep the portable raster in data. Only PaperKit interprets the optional editable layer.
     var milesPaper: Data?
     var mathArchive: GraphArchive? = nil
+    var liveMemo: LiveMemoTag? = nil
     var mathGraph: MathGraph? { mathArchive?.graph }
 }
 
@@ -79,6 +96,7 @@ extension BoardBlock {
             milesPaper.isEmpty || milesPaper.count > 16 * 1024 * 1024 { return false }
         if mathArchive != nil && (kind != .image || diagram != nil || data?.isEmpty != false) { return false }
         if let diagram, kind != .image || data?.isEmpty != false || !diagram.valid { return false }
+        if let liveMemo, kind != .text || !liveMemo.valid || exerciseCode != nil || text.utf16.count > 16000 { return false }
         if let code = exerciseCode, kind != .text || code.utf8.count >= 16_000 { return false }
         if let sizes = pdfSizes {
             guard kind == .pdf, ["single", "double", "flip"].contains(mode),
