@@ -5728,18 +5728,18 @@
         }
       }
     },
-    "PDF 第 %lld 页": {
+    "PDF 第 %lld 页及页上批注": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "PDF page %lld"
+            "value": "PDF page %lld and annotations"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "PDF 第 %lld 頁"
+            "value": "PDF 第 %lld 頁及頁上批註"
           }
         }
       }
@@ -5749,7 +5749,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "View plus 22% on each side of the whiteboard"
+            "value": "Whiteboard extended on each side by 22%"
           }
         },
         "zh-Hant": {

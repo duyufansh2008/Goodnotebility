@@ -27,6 +27,9 @@ extension WritingDesk {
         }
         // Search attachment titles only in an already available local index.
         // Bound a conversational search; never start OCR or read a recording.
+        let exam = LiveIntent.wantsExam(query)
+        let weak = exam ? results.filter { !LiveIntent.wantsExam($0.book.name) } : []
+        if exam { results.removeAll { !LiveIntent.wantsExam($0.book.name) } }
         if results.isEmpty {
             let token = BoardSearchIndex.fold(key.isEmpty ? "卷" : key)
             if !token.isEmpty {
@@ -35,7 +38,7 @@ extension WritingDesk {
                     let hits = try? await BoardSearchIndex.shared.search(item,query:token,recognize:false,
                         limit:12,includeRecordings:false,cachedOnly:true,source:.body)
                     try check()
-                    for hit in hits ?? [] where hit.isBlockTitle {
+                    for hit in hits ?? [] where hit.isBlockTitle && (!exam || LiveIntent.wantsExam(hit.snippet)) {
                         guard let block = hit.block, !results.contains(where:{ $0.book.id == item.id && $0.attachment == block }) else { continue }
                         results.append(LiveBookChoice(book:item,attachment:block,title:hit.snippet))
                     }
@@ -44,6 +47,7 @@ extension WritingDesk {
             }
         }
         try check()
+        if results.isEmpty { results = weak }
         results = results.filter { $0.current(in:library.books) }
         session.choices = results
         session.candidates = results.map(\.book.id)
@@ -55,7 +59,7 @@ extension WritingDesk {
         let first = results[0]
         let name = LiveIntent.compact(first.book.name)
         let precise = !key.isEmpty && (name.contains(key) || LiveIntent.searchKey(name).key == key)
-        if first.attachment == nil && ((results.count == 1 && (precise || key.isEmpty)) ||
+        if first.attachment == nil && (!exam || LiveIntent.wantsExam(name)) && ((results.count == 1 && (precise || key.isEmpty)) ||
             (!key.isEmpty && name == key && !results.dropFirst().contains(where: { LiveIntent.compact($0.book.name) == key }))) {
             try openLiveBook(0,in:session)
         } else {

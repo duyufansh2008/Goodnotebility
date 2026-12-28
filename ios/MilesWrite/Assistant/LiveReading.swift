@@ -26,9 +26,11 @@ struct LiveReading {
             let center = CGPoint(x:view.midX,y:view.midY)
             let visible = leaves.filter { $0.area.intersects(view) }
             if let target = visible.first(where:{ $0.area.contains(center) }) ?? (visible.count == 1 ? visible.first : nil),
-               CanvasController.canCapture(target.area) {
+               CanvasController.canCapture(target.area),
+               !blocks.contains(where: { $0.id != file.id && ($0.kind == .pdf || $0.kind == .image) &&
+                   $0.canvasBounds.intersects(target.area) }) {
                 return Self(area:target.area,key:"pdf-\(target.id)",
-                            label:TutorSources.displayName(file) + " · " + String(localized:"PDF 第 \(target.number) 页",table:"Assistant"))
+                            label:TutorSources.displayName(file) + " · " + String(localized:"PDF 第 \(target.number) 页及页上批注",table:"Assistant"))
             }
         }
         guard files.isEmpty else { return screen }
