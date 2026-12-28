@@ -220,6 +220,16 @@ final class UpdateNotice: ObservableObject {
         }
     }
 
+    var mainProblemText: String? {
+        switch mainProblem {
+        case .rateLimit: return "GitHub 暂时限制请求，请稍后刷新。"
+        case .untrusted: return "无法核实此安装包的来源，不显示差异数量。"
+        case .partial: return "没有取得完整的比较记录，不显示新的数量。"
+        case .unavailable: return "暂时无法核实主分支差异，不显示估算值。"
+        case nil: return nil
+        }
+    }
+
     var hasSource: Bool { !source.isEmpty }
     var canCheckReleases: Bool { channel.canCheckReleases }
     var canCompareRepository: Bool { channel.canReadRepository && hasSource }
@@ -286,6 +296,8 @@ struct VersionSettings: View {
             if model.canCompareRepository {
                 Divider()
                 repositoryControls
+            } else if model.canCheckReleases && !model.hasSource {
+                Text(settingText(model.explanation)).font(.footnote).foregroundStyle(.secondary)
             }
             if model.canCheckReleases {
                 Divider()
@@ -306,13 +318,18 @@ struct VersionSettings: View {
         Button { showingPRs = true } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(settingText("此版本缺少的 PR")).font(.headline)
-                    Text(settingText("与 main 主分支比较")).font(.subheadline).foregroundStyle(.secondary)
+                    if let count = model.currentCount {
+                        Text("落后 \(count) 个 PR", tableName: "Settings")
+                            .font(.headline).monospacedDigit()
+                        Text(settingText("与 main 主分支比较")).font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        Text(settingText("此版本缺少的 PR")).font(.headline)
+                        Text(settingText(model.checkingMain ? "正在核实主分支差异" : (model.mainProblemText ?? "尚未核实当前差异")))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
-                if let count = model.currentCount {
-                    Text(verbatim: count.formatted()).monospacedDigit()
-                }
+                if model.checkingMain { ProgressView().accessibilityHidden(true) }
                 Image(systemName: "chevron.forward").font(.footnote).accessibilityHidden(true)
             }
             .frame(minHeight: 44).contentShape(Rectangle())
@@ -442,14 +459,8 @@ private struct MainPRBrowser: View {
 
     private var notice: String? {
         guard model.hasSource else { return "此安装包没有可核实的源提交，因此不推算 PR 数量。" }
-        switch model.mainProblem {
-        case .rateLimit: return "GitHub 暂时限制请求，请稍后刷新。"
-        case .untrusted: return "无法核实此安装包的来源，不显示差异数量。"
-        case .partial: return "没有取得完整的比较记录，不显示新的数量。"
-        case .unavailable: return "暂时无法核实主分支差异，不显示估算值。"
-        case nil:
-            return model.mainGap == nil && !model.checkingMain ? "尚未核实" : nil
-        }
+        if let problem = model.mainProblemText { return problem }
+        return model.mainGap == nil && !model.checkingMain ? "尚未核实" : nil
     }
 }
 

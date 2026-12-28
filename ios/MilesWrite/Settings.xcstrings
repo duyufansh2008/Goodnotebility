@@ -6438,6 +6438,22 @@
           }
         }
       }
+    },
+    "落后 %lld 个 PR": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld PRs behind"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "落後 %lld 個 PR"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

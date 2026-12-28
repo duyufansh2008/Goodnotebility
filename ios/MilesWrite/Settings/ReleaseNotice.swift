@@ -12,12 +12,12 @@ struct ReleaseNoticeFeed: Sendable {
     init(get: @escaping Fetch) { self.get = get }
     static let json = "application/vnd.github+json"
 
-    /// Access is a property of the distribution channel, not of its installed SHA
-    /// or a version previously cached on the device. The current repository is private.
+    /// Public builds can read anonymous GitHub metadata. Restricted distribution
+    /// channels still opt out independently of the installed revision or cache.
     enum Channel: Equatable, Sendable {
         case unavailable, publicReleases, publicRepository
 
-        static let installed: Self = .unavailable
+        static let installed: Self = .publicRepository
         var canCheckReleases: Bool { self != .unavailable }
         var canReadRepository: Bool { self == .publicRepository }
     }
