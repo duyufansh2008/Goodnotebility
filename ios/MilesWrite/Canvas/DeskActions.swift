@@ -131,9 +131,9 @@ extension WritingDesk {
         return true
     }
 
-    func create(_ scene: Board, _ name: String = "") throws {
+    func create(_ scene: Board, _ name: String = "", category: String? = nil) throws {
         guard library.current.id == book.id, !account.workspaceLocked, saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
-        try library.create(scene, title: name)
+        try library.create(scene, title: name, category: category)
     }
     func editNew(_ kind: BlockKind) {
         var block = BoardBlock(kind: kind, title: kind == .text ? "文字" : "表格")

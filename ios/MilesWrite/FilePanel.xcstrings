@@ -697,6 +697,22 @@
           }
         }
       }
+    },
+    "扫描为 PDF": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan to PDF"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "掃描為 PDF"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PersonalShelf: View {
     @Environment(\.openWindow) private var openWindow
@@ -6,13 +7,15 @@ struct PersonalShelf: View {
     @ObservedObject var library: Library
     @ObservedObject var account: CloudAccount
     let open: (Notebook) throws -> Void
-    let create: () throws -> Void
-    let createWhiteboard: () throws -> Void
+    let create: (String?) throws -> Void
+    let createPDF: (Board, String, String?, UInt64) throws -> Void
+    let createWhiteboard: (String?) throws -> Void
     let remove: (Notebook) throws -> Void
     let intro: () -> Void
     let settings: (Bool) -> Void
     let search: () -> Void
     let questions: () -> Void
+    @ObservedObject var routing = StudyAccess.shared
     @Environment(ShelfNavigation.self) private var navigation
     private var navigationScope: ShelfNavigation.Scope? {
         account.workspaceLocked ? nil : .init(workspace: library.workspace, generation: account.generation)
@@ -21,6 +24,8 @@ struct PersonalShelf: View {
         get { navigation.filter(in: navigationScope) }
         nonmutating set { navigation.select(newValue, in: navigationScope) }
     }
+    private var creationCategory: String? { filter == "" ? nil : filter }
+
     private struct RemovalContext: Equatable {
         let scope: ShelfNavigation.Scope
         let directory: URL
@@ -34,12 +39,31 @@ struct PersonalShelf: View {
         let id = UUID()
     }
 
+    private struct PDFRequest: Identifiable {
+        let id = UUID()
+        let context: RemovalContext
+        let current: UUID
+        let category: String?
+        var source: URL?
+    }
+    @State private var pdfPicker: PDFRequest?
+    @State private var pdfSelection: PDFRequest?
+    @State private var pdfReady = false
     @State private var removing: RemovalRequest?
     @State private var removedShelf: RemovedShelfRoute?
     @State private var restoreFailure: String?
     @State private var renaming: Notebook?
     @State private var proposedName = ""
     @State private var categorizing: Notebook?
+    @State private var choosingCategory: Notebook?
+    private struct Grouping: Identifiable {
+        let id = UUID()
+        let context: RemovalContext
+        let first: Notebook
+        let items: [Notebook]
+    }
+    @State private var grouping: Grouping?
+    @State private var moved: Notebook?
     @State private var categoryName = ""
     @State private var failure: String?
     @State private var localNotesAvailable = false
@@ -56,7 +80,7 @@ struct PersonalShelf: View {
     }
 
     var body: some View {
-        editableShelf
+        pdfCreation
             .alert("画板分类", isPresented: Binding(get: { categorizing != nil }, set: { if !$0 { categorizing = nil } }),
                    presenting: categorizing) { item in
                 TextField("输入学科或用途", text: $categoryName)
@@ -69,6 +93,62 @@ struct PersonalShelf: View {
             } message: { Text(failure ?? "") }
     }
 
+    private var pdfCreation: some View {
+        editableShelf
+            .disabled(pdfSelection != nil)
+            .overlay {
+                if pdfSelection != nil {
+                    VStack(spacing: 14) {
+                        ProgressView { Text("正在从 PDF 建笔记…", tableName: "Library") }
+                        Button("取消", role: .cancel) { cancelPDFCreation() }
+                            .frame(minHeight: 44)
+                    }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                }
+            }
+            .sheet(item: $pdfPicker, onDismiss: { pdfReady = pdfSelection != nil }) { request in
+                BoardFilePicker(types: [.pdf], asCopy: false) { url in
+                    guard pdfPicker?.id == request.id else { return }
+                    pdfPicker = nil
+                    guard let url else { return }
+                    var selection = request
+                    selection.source = url
+                    pdfSelection = selection
+                }
+            }
+            .onChange(of: navigationScope) { _, _ in cancelPDFCreation() }
+            .onChange(of: shelfPhase) { _, phase in if phase == .background { cancelPDFCreation() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                cancelPDFCreation()
+            }
+            .task(id: pdfReady && shelfPhase == .active ? pdfSelection?.id : nil) {
+                guard pdfReady, shelfPhase == .active, let request = pdfSelection, let url = request.source else { return }
+                defer {
+                    if !Task.isCancelled && pdfSelection?.id == request.id { cancelPDFCreation() }
+                }
+                do {
+                    guard canCreatePDF(request) else { throw CloudFailure.identity }
+                    let (scene, name) = try await IncomingNotebookPDF.prepare(url)
+                    guard canCreatePDF(request) else { throw CloudFailure.identity }
+                    try createPDF(scene, name, request.category, request.context.scope.generation)
+                } catch is CancellationError {}
+                catch {
+                    if !Task.isCancelled && pdfSelection?.id == request.id { failure = error.localizedDescription }
+                }
+            }
+    }
+
+    private func canCreatePDF(_ request: PDFRequest) -> Bool {
+        pdfSelection?.id == request.id && request.context == removalContext &&
+            library.current.id == request.current && request.category == creationCategory &&
+            routing.ready && !account.working
+    }
+
+    private func cancelPDFCreation() {
+        pdfReady = false
+        pdfPicker = nil
+        pdfSelection = nil
+    }
+
     private var editableShelf: some View {
         shelfLayout
             .onChange(of: removalContext) { _, _ in
@@ -76,6 +156,28 @@ struct PersonalShelf: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                 clearRemovalPresentation()
+            }
+            .sheet(item: $grouping) { request in
+                if request.context == removalContext {
+                    ShelfGroupSelection(books: request.items, first: request.first, categories: library.categories) { items, name in
+                        guard grouping?.id == request.id, request.context == removalContext, !account.working else {
+                            throw CloudFailure.identity
+                        }
+                        try library.categorizeTogether(items, as: name)
+                        moved = library.books.first { $0.id == items.first?.id }
+                        grouping = nil
+                    }
+                }
+            }
+            .sheet(item: $choosingCategory) { book in
+                if let context = removalContext, currentRemovalItem(book, in: context, archived: false) == book {
+                    ShelfCategoryPicker(categories: library.categories, item: book) { target in
+                        choosingCategory = nil
+                        guard currentRemovalItem(book, in: context, archived: false) == book,
+                              library.categories.contains(target) else { return }
+                        assign(book, target)
+                    }
+                }
             }
             .sheet(item: $removedShelf, onDismiss: { restoreFailure = nil }) { route in
                 removedNotebooks(route)
@@ -157,6 +259,24 @@ struct PersonalShelf: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let moved, let context = removalContext,
+               currentRemovalItem(moved, in: context, archived: false) == moved,
+               let target = moved.category, target != filter {
+                HStack {
+                    Button {
+                        guard currentRemovalItem(moved, in: context, archived: false) == moved else { return }
+                        filter = target
+                        self.moved = nil
+                    } label: {
+                        Text("查看分类「\(target)」", tableName: "Library")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    Button { self.moved = nil } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("关闭")
+                }.padding(.horizontal).foregroundStyle(accent).background(.regularMaterial)
+            }
             if let receipt = navigation.recentRemoval, let context = removalContext,
                let archived = navigation.archivedItem(for: receipt, in: context.scope,
                                                        directory: context.directory, books: library.books) {
@@ -187,6 +307,7 @@ struct PersonalShelf: View {
             navigation.invalidateRemoval(ifMissingFrom: books)
         }
         .onChange(of: library.books, initial: true) { _, books in
+            if let choosingCategory, !books.contains(choosingCategory) { self.choosingCategory = nil }
             if let filter, !ShelfInventory.canSelect(filter, in: books) {
                 self.filter = nil
             }
@@ -200,6 +321,10 @@ struct PersonalShelf: View {
     }
 
     private func clearRemovalPresentation() {
+        grouping = nil
+        choosingCategory = nil
+        categorizing = nil
+        moved = nil
         removing = nil
         removedShelf = nil
         restoreFailure = nil
@@ -302,8 +427,15 @@ struct PersonalShelf: View {
                     .frame(minHeight: 44).foregroundStyle(.white).background(buttonBlue, in: Capsule())
                 }.layoutPriority(1).accessibilityIdentifier("library-create")
                     Menu {
+                        Button(String(localized: "从 PDF 建笔记", table: "Library"), systemImage: "doc.badge.plus") {
+                            guard let context = removalContext, pdfPicker == nil, pdfSelection == nil else { return }
+                            pdfReady = false
+                            pdfPicker = PDFRequest(context: context, current: library.current.id, category: creationCategory)
+                        }
+                        .disabled(!routing.ready || removalContext == nil || account.working)
+                        .accessibilityIdentifier("library-create-pdf")
                         Button("新建无限白板", systemImage: "rectangle.on.easel") {
-                            do { try createWhiteboard() } catch { failure = error.localizedDescription }
+                            do { try createWhiteboard(creationCategory) } catch { failure = error.localizedDescription }
                         }.accessibilityIdentifier("library-create-whiteboard")
                     } label: {
                         Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).deskMaterial()
@@ -381,7 +513,7 @@ struct PersonalShelf: View {
     }
 
     private func sidebarRow(_ value: String?, title: ShelfCategoryLabels.Caption, count: Int) -> some View {
-        Button { filter = value } label: {
+        Button { moved = nil; filter = value } label: {
             HStack(spacing: 8) {
                 Image(systemName: value == nil ? "square.grid.2x2" : "folder")
                     .foregroundStyle(accent).accessibilityHidden(true)
@@ -413,7 +545,7 @@ struct PersonalShelf: View {
     }
 
     private func filterButton(_ value: String?, _ title: ShelfCategoryLabels.Caption, _ count: Int) -> some View {
-        Button { filter = value } label: {
+        Button { moved = nil; filter = value } label: {
             HStack(spacing: 6) {
                 categoryCaption(title, lines: 1).font(.subheadline.weight(.medium))
                 Text(count, format: .number).font(.footnote.monospacedDigit())
@@ -430,9 +562,19 @@ struct PersonalShelf: View {
 
     private func assign(_ item: Notebook, _ label: String?) {
         do {
+            guard let context = removalContext, currentRemovalItem(item, in: context, archived: false) == item else { return }
             try library.categorize(item, as: label)
-            if filter != nil { filter = label?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            moved = library.books.first { $0.id == item.id && $0.category != item.category }
         } catch { failure = error.localizedDescription }
+    }
+
+    private var recentCategories: [String] {
+        var result: [String] = []
+        for book in library.books where !book.archived {
+            if let label = book.category, !result.contains(label) { result.append(label) }
+            if result.count == 3 { break }
+        }
+        return result
     }
 
     private func categoryMenu(_ item: Notebook, categories: [String]) -> some View {
@@ -447,11 +589,24 @@ struct PersonalShelf: View {
             }
             Button("重命名", systemImage: "pencil") { proposedName = item.name; renaming = item }
             Divider()
-            ForEach(categories, id: \.self) { label in
+            if categories.count > 6 {
+                Button { choosingCategory = item } label: {
+                    Label { Text("选择分类…", tableName: "Library") } icon: { Image(systemName: "folder") }
+                }
+            }
+            ForEach(categories.count > 6 ? recentCategories : categories, id: \.self) { label in
                 Button { assign(item, label) } label: {
                     if item.category == label { Label(label, systemImage: "checkmark") }
                     else { Text(verbatim: label) }
                 }
+            }
+            if library.books.count > 1 {
+                Button(String(localized: "批量归类", table: "Library"), systemImage: "checklist") {
+                    guard let context = removalContext,
+                          currentRemovalItem(item, in: context, archived: false) == item else { return }
+                    let items = ShelfInventory(library.books, selected: filter).visible
+                    grouping = Grouping(context: context, first: item, items: items)
+                }.accessibilityIdentifier("library-group-selection")
             }
             Button("新建分类", systemImage: "folder.badge.plus") { categoryName = ""; categorizing = item }
             if item.category != nil {
@@ -475,7 +630,7 @@ struct PersonalShelf: View {
     }
 
     private func newBook() {
-        do { try create() } catch { failure = error.localizedDescription }
+        do { try create(creationCategory) } catch { failure = error.localizedDescription }
     }
 
     private var workspaceLabel: String {
@@ -608,5 +763,95 @@ struct PersonalShelf: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground))
         .clipShape(shape)
         .overlay { shape.strokeBorder(Color(uiColor: .separator).opacity(0.35), lineWidth: 0.5).allowsHitTesting(false) }
+    }
+}
+
+private struct ShelfCategoryPicker: View {
+    let categories: [String]
+    let item: Notebook
+    let choose: (String) -> Void
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(categories.filter { query.isEmpty || $0.localizedStandardContains(query) }, id: \.self) { name in
+                Button { choose(name) } label: {
+                    HStack {
+                        Text(verbatim: name)
+                        if name == item.category { Image(systemName: "checkmark") }
+                    }
+                }
+                .accessibilityAddTraits(name == item.category ? .isSelected : [])
+            }
+            .searchable(text: $query)
+            .navigationTitle(Text(verbatim: item.name))
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }
+    }
+}
+
+private struct ShelfGroupSelection: View {
+    let books: [Notebook]
+    let categories: [String]
+    let apply: ([Notebook], String) throws -> Void
+    @State private var selected: Set<UUID>
+    @State private var name = ""
+    @State private var issue: String?
+    @Environment(\.dismiss) private var dismiss
+
+    init(books: [Notebook], first: Notebook, categories: [String],
+         apply: @escaping ([Notebook], String) throws -> Void) {
+        self.books = books
+        self.categories = categories
+        self.apply = apply
+        _selected = State(initialValue: [first.id])
+    }
+
+    var body: some View {
+        let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let changed = books.filter { selected.contains($0.id) && $0.category != target }
+        NavigationStack {
+            List {
+                Section {
+                    TextField("输入学科或用途", text: $name)
+                    if !categories.isEmpty {
+                        Menu {
+                            ForEach(categories, id: \.self) { category in
+                                Button { name = category } label: { Text(verbatim: category) }
+                            }
+                        } label: { Text("选择分类…", tableName: "Library") }
+                    }
+                    if let issue { Text(verbatim: issue).foregroundStyle(.red).font(.footnote) }
+                }
+                Section {
+                    ForEach(books) { book in
+                        let marked = selected.contains(book.id)
+                        Button {
+                            if marked { selected.remove(book.id) } else { selected.insert(book.id) }
+                        } label: {
+                            HStack {
+                                Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+                                VStack(alignment: .leading) {
+                                    Text(verbatim: book.name).foregroundStyle(.primary)
+                                    if let label = book.category { Text(verbatim: label).font(.caption).foregroundStyle(.secondary) }
+                                }
+                            }.frame(minHeight: 44)
+                        }.accessibilityAddTraits(marked ? .isSelected : [])
+                    }
+                } header: { Text("已选 \(selected.count) 本", tableName: "Library") }
+            }
+            .navigationTitle(Text("批量归类", tableName: "Library"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        do { try apply(changed, target) } catch { issue = error.localizedDescription }
+                    } label: { Text("移动 \(changed.count) 本", tableName: "Library") }
+                    .disabled(changed.isEmpty || target.isEmpty || target.count > 32)
+                }
+            }
+        }
     }
 }

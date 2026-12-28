@@ -216,6 +216,18 @@ extension WritingDesk {
                 if url.scheme == "mileswrite", url.host == "recent", recentTitles,
                    let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
                 if url.isFileURL && !account.workspaceLocked {
+                    if url.pathExtension.lowercased() == "pdf" {
+                        receiveNotebookPDF(url)
+                        return
+                    }
+                    if buildingPDF != nil || incomingPDF != nil || liveShelfNavigation.startupPDF != nil {
+                        if ExternalEditableBackupAdmission.evaluate(url, ownsDestination: ownsDeskWork(account.generation),
+                                                                    busy: true) == .notifyBusy {
+                            let notice = String(localized: "这次没有打开备份。请等当前操作结束，再从「文件」重试。", table: "Backup")
+                            board.issue = ExternalEditableBackupAdmission.appendingNotice(notice, to: board.issue)
+                        }
+                        return
+                    }
                     showLibrary = false
                     if board.canHandleQueuedOpen { load(url) }
                     else { openingFile = url }

@@ -186,6 +186,12 @@ extension WritingDesk {
                 pickingPhoto = true
             }
             .accessibilityIdentifier("photo-import")
+            if VNDocumentCameraViewController.isSupported {
+                fileAction("扫描为 PDF", "doc.viewfinder") {
+                    filesOpen = false
+                    panel = .scanner
+                }.accessibilityIdentifier("file-scan-pdf")
+            }
             fileAction("题目本", "book.pages") {
                 filesOpen = false
                 openFullQuestions { showQuestions = true }
@@ -273,7 +279,7 @@ extension WritingDesk {
                 paste()
             }
             if VNDocumentCameraViewController.isSupported {
-                Button(fileLabel("扫描文档"), systemImage: "doc.viewfinder") {
+                Button(fileLabel("扫描为 PDF"), systemImage: "doc.viewfinder") {
                     filesOpen = false
                     panel = .scanner
                 }

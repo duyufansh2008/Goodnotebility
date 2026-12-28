@@ -91,6 +91,28 @@ extension DocsTests {
 
         let allowed = try Documents.pdfForPlacement(named: "Open.pdf", data: render(UIGraphicsPDFRendererFormat()))
         XCTAssertTrue(allowed.allowsPDFPageInsertion)
+        XCTAssertThrowsError(try restricted.notebookFromPDF()) { error in
+            XCTAssertEqual(error as? DocumentError, .pdfPageInsertion)
+        }
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+        let ticket = NotebookBackupTicket(book: UUID(), workspace: "math", generation: 1)
+        let offer = IncomingNotebookPDF(url: url, context: ticket, onShelf: true, category: "数学")
+        XCTAssertTrue(offer.matches(ticket, onShelf: true, category: "数学"))
+        XCTAssertFalse(offer.matches(ticket, onShelf: false, category: "数学"))
+        XCTAssertFalse(offer.matches(ticket, onShelf: true, category: nil))
+        XCTAssertFalse(offer.matches(.init(book: ticket.book, workspace: "math", generation: 2),
+                                     onShelf: true, category: "数学"))
+        let notebook = try allowed.notebookFromPDF()
+        let sheets = try XCTUnwrap(notebook.pages)
+        XCTAssertEqual(sheets.sheets.count, 2)
+        XCTAssertEqual(notebook.blocks.count, 2)
+        XCTAssertNotEqual(sheets.sheets.first?.id, sheets.sheets.last?.id)
+        for (index, block) in notebook.blocks.enumerated() {
+            XCTAssertEqual(block.frame.midY, sheets.frame(index).midY, accuracy: 0.001)
+            XCTAssertEqual(try Documents.document(block.data).pageCount, 1)
+        }
+        let single = try Documents.pdfForPlacement(named: "Page.pdf", data: XCTUnwrap(notebook.blocks.first?.data))
+        XCTAssertEqual(try single.notebookFromPDF().blocks.first?.data, single.block.data)
         let pages = try NotePages.splitPDF(allowed.block)
         XCTAssertEqual(pages.count, 2)
         for (index, page) in pages.enumerated() {

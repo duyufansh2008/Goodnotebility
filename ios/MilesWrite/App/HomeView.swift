@@ -9,11 +9,18 @@ extension WritingDesk {
                     guard saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
                     if item.id != book.id { try library.open(item) }
                     showLibrary = false
-                }, create: {
-                    try create(.notebook(), Board.noteTitle())
+                }, create: { category in
+                    try create(.notebook(), Board.noteTitle(), category: category)
                     showLibrary = false
-                }, createWhiteboard: {
-                    try create(Board())
+                }, createPDF: { scene, title, category, generation in
+                    guard showLibrary, !showSettings, !showingIntro, panel == nil, live?.active != true,
+                          buildingPDF == nil, incomingPDF == nil, ownsDeskWork(generation) else {
+                        throw CocoaError(.userCancelled)
+                    }
+                    try create(scene, title, category: category)
+                    showLibrary = false
+                }, createWhiteboard: { category in
+                    try create(Board(), category: category)
                     showLibrary = false
                 }, remove: { item in
                     guard !account.workspaceLocked, !item.archived else { throw CloudFailure.identity }

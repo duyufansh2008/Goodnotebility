@@ -5,6 +5,10 @@ import Observation
 // The desk observes neither the selected category nor scrolling in its body.
 @MainActor @Observable
 final class ShelfNavigation {
+    // Before the initial account refresh there is no destination yet. Keep
+    // only the URL in this scene, outside the replaceable notebook editor.
+    var startupPDF: URL?
+
     struct Scope: Equatable {
         let workspace: String
         let generation: UInt64
@@ -109,9 +113,13 @@ struct ShelfNavigationHost: ViewModifier {
         let scope = locked ? nil : ShelfNavigation.Scope(workspace: workspace, generation: generation)
         content.environment(navigation)
             .onChange(of: showsShelf) { _, shown in if !shown { navigation.discardRemoval() } }
-            .onChange(of: phase) { _, next in if next != .active { navigation.discardRemoval() } }
+            .onChange(of: phase) { _, next in
+                if next != .active { navigation.discardRemoval() }
+                if next == .background { navigation.startupPDF = nil }
+            }
             .onChange(of: scope, initial: true) { _, next in navigation.transition(to: next) }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                navigation.startupPDF = nil
                 navigation.transition(to: nil)
             }
     }

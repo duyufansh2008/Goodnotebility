@@ -64,6 +64,9 @@ struct WritingDesk: View {
     @State var openingFixtureReturned = false
     #endif
     @State var openingFile: URL?
+    @State var incomingPDF: IncomingNotebookPDF?
+    @State var pdfOfferID: UUID?
+    @State var buildingPDF: IncomingNotebookPDF?
     @StateObject var board: CanvasController
 
     @State var panel: DeskPanel?
@@ -156,7 +159,7 @@ struct WritingDesk: View {
         return openingOwner()
     }
     var body: some View {
-        deskWithDialogs
+        deskWithPDFDelivery
             .onChange(of: phase) { _, next in
                 if next == .active {
                     OfflineMaintenance.cancel(); board.synchronizeAppearance()
