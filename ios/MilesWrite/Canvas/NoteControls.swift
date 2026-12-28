@@ -12,6 +12,8 @@ extension WritingDesk {
         if let pages = board.pages, !board.isFocused, !filesOpen, !board.palette,
            staged == nil, board.pencilMenu == nil, board.activeBlock == nil, board.inkSelection == nil {
             let work = layout.work
+            let total = pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks, blockIndex: board.blockIndex)
+            let reserve = board.currentPage == total && total < pages.count
             PagePosition(board: board, name: book.name, work: work, count: pages.count) {
                 title = book.name
                 rename = true
@@ -22,13 +24,19 @@ extension WritingDesk {
                 }.disabled(board.currentPage == 0).accessibilityLabel("上一页")
                 Button(action: openPageThumbnails) {
                     VStack(spacing: 4) {
-                        Text(verbatim: String(board.currentPage + 1))
-                        Divider().frame(width: 12)
-                        Text(verbatim: String(pages.count)).foregroundStyle(.secondary)
+                        if reserve {
+                            Image(systemName: "doc.badge.plus")
+                        } else {
+                            Text(verbatim: String(board.currentPage + 1))
+                            Divider().frame(width: 12)
+                            Text(verbatim: String(total)).foregroundStyle(.secondary)
+                        }
                     }.frame(width: 44, height: 50).contentShape(Rectangle())
                 }.accessibilityLabel(Text("页码", tableName: "Documents"))
                     .accessibilityHint(Text("打开页面缩略图", tableName: "Canvas"))
-                    .accessibilityValue(Text("第 \(board.currentPage + 1) 页，共 \(pages.count) 页"))
+                    .accessibilityValue(reserve
+                        ? Text("下一张空白纸，写后加入", tableName: "Canvas")
+                        : Text("第 \(board.currentPage + 1) 页，共 \(total) 页"))
                     .accessibilityIdentifier("note-page-count")
                 Button { board.showPage(board.currentPage + 1, explicit: true) } label: {
                     Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
@@ -46,6 +54,15 @@ extension WritingDesk {
                     ScrollView(.horizontal, showsIndicators: false) { pageTools }
                 }
                 .frame(width: width, height: 48)
+                .overlay(alignment: .top) {
+                    if reserve {
+                        Text("下一张空白纸，写后加入", tableName: "Canvas")
+                            .font(.footnote).padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(.regularMaterial, in: Capsule())
+                            .alignmentGuide(.top) { $0[.bottom] + 4 }
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
                 .position(x: min(work.maxX - width / 2, max(work.minX + 52 + width / 2, layout.safe.midX)),
                           y: work.maxY - 53)
             }
@@ -140,6 +157,13 @@ struct NotePageList: View {
     @State private var initialFocus: Destination?
     @State private var positioned = false
     @State private var actionRefused = false
+    private struct Move {
+        let source: UUID
+        let ids: [UUID]
+    }
+    @State private var moving: Move?
+    @State private var position = ""
+    @State private var recenter: UUID?
     @State private var deleting: UUID?
     @State private var renderer: NoteRenderer?
 
@@ -152,7 +176,10 @@ struct NotePageList: View {
                             pageRow(index, sheet: sheet, in: pages)
                         }
                         if pages.count > pages.sheets.count {
-                            Button("前往末尾空白页", systemImage: "doc") {
+                            let empty = listTotal(pages) == pages.sheets.count
+                            let name = empty ? String(localized: "下一张空白纸，写后加入", table: "Canvas")
+                                : String(localized: "第 \(pages.count) 页，共 \(pages.count) 页")
+                            Button(name, systemImage: empty ? "doc.badge.plus" : "doc") {
                                 guard let live = board.pages, live.count > live.sheets.count,
                                       live.sheets.last?.id == pages.sheets.last?.id else {
                                     complete(false)
@@ -166,6 +193,12 @@ struct NotePageList: View {
                             .id(Destination.reserve)
                         }
                     }
+                }
+                .onChange(of: recenter) { _, id in
+                    guard let id else { return }
+                    recenter = nil
+                    if voiceOver { initialFocus = .sheet(id) }
+                    proxy.scrollTo(id, anchor: .center)
                 }
                 .onAppear {
                     guard !positioned, let pages = board.pages else { return }
@@ -201,13 +234,29 @@ struct NotePageList: View {
                 }
             }
             .onAppear { if let pages = board.pages { renderer = NoteRenderer(board.scene, pages: pages) } }
+            .alert(String(localized: "移动到第几页？", table: "Canvas"), isPresented: Binding(
+                get: { moving != nil }, set: { if !$0 { moving = nil } }
+            ), presenting: moving) { move in
+                let target = PageNumberInput.index(position, count: move.ids.count)
+                TextField(String(localized: "页码", table: "Documents"), text: $position).keyboardType(.numberPad)
+                Button(String(localized: "移动此页", table: "Canvas")) {
+                    guard let target else { return }
+                    organize(.moveTo(move.source, position: target, replacing: move.ids[target]))
+                }.disabled(target.map { move.ids[$0] == move.source } ?? true)
+                Button("取消", role: .cancel) {}
+            } message: { move in Text("输入 1 到 \(move.ids.count) 之间的页码", tableName: "Documents") }
             .confirmationDialog("删除此页及页内内容？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible, presenting: deleting) { id in
                 Button("删除此页", role: .destructive) {
-                    complete(board.applyPageListAction(.delete(id)))
+                    organize(.delete(id))
                 }
             }
         }
+    }
+
+    private func listTotal(_ pages: NotePages) -> Int {
+        if let renderer, renderer.pages.sheets.count == pages.sheets.count { return renderer.pdfPageCount }
+        return pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks, blockIndex: board.blockIndex)
     }
 
     private func pageRow(_ index: Int, sheet: NotePages.Sheet, in pages: NotePages) -> some View {
@@ -235,20 +284,27 @@ struct NotePageList: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("第 \(index + 1) 页，共 \(pages.count) 页"))
+            .accessibilityLabel(Text("第 \(index + 1) 页，共 \(listTotal(pages)) 页"))
             .accessibilityAddTraits(current ? .isSelected : [])
             .accessibilityFocused($focusedPage, equals: .sheet(sheet.id))
             .task(id: initialFocus) { takeInitialFocus(.sheet(sheet.id)) }
             Menu {
-                Button("加一页同样的纸", systemImage: "plus") { complete(board.applyPageListAction(.insertAfter(sheet.id))) }
+                Button(String(localized: "在此页前插入", table: "Canvas"), systemImage: "plus") { organize(.insertBefore(sheet.id)) }
+                Button(String(localized: "在此页后插入", table: "Canvas"), systemImage: "plus") { organize(.insertAfter(sheet.id)) }
+                if pages.sheets.count > 1 {
+                    Button(String(localized: "移动到指定位置…", table: "Canvas"), systemImage: "arrow.up.arrow.down") {
+                        position = ""
+                        moving = Move(source: sheet.id, ids: pages.sheets.map(\.id))
+                    }
+                }
                 if index > 0 {
                     Button("上移", systemImage: "arrow.up") {
-                        complete(board.applyPageListAction(.move(sheet.id, by: -1, across: pages.sheets[index - 1].id)))
+                        organize(.move(sheet.id, by: -1, across: pages.sheets[index - 1].id))
                     }
                 }
                 if index + 1 < pages.sheets.count {
                     Button("下移", systemImage: "arrow.down") {
-                        complete(board.applyPageListAction(.move(sheet.id, by: 1, across: pages.sheets[index + 1].id)))
+                        organize(.move(sheet.id, by: 1, across: pages.sheets[index + 1].id))
                     }
                 }
                 if pages.sheets.count > 1 {
@@ -267,6 +323,13 @@ struct NotePageList: View {
         guard !Task.isCancelled, initialFocus == destination else { return }
         initialFocus = nil
         if voiceOver { focusedPage = destination }
+    }
+
+    private func organize(_ action: CanvasController.PageListAction) {
+        guard board.applyPageListAction(action), let pages = board.pages else { complete(false); return }
+        actionRefused = false
+        renderer = NoteRenderer(board.scene, pages: pages)
+        if pages.sheets.indices.contains(board.currentPage) { recenter = pages.sheets[board.currentPage].id }
     }
 
     private func complete(_ accepted: Bool) {
@@ -293,7 +356,7 @@ private struct PagePreview: View {
         }
         .frame(width: 76, height: 108)
         .overlay(Rectangle().stroke(.secondary.opacity(0.25)))
-        .task(id: renderer != nil) {
+        .task(id: renderer == nil ? nil : index) {
             guard let renderer, !Task.isCancelled else { return }
             image = renderer.preview(index)
         }.onDisappear { image = nil }

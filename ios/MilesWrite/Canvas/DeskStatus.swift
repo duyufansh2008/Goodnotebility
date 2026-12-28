@@ -44,7 +44,11 @@ extension WritingDesk {
                     Text(verbatim: saveLabel).lineLimit(2).multilineTextAlignment(.center)
                 }
                 Menu {
-                    Button("适合页面", systemImage: "arrow.up.left.and.arrow.down.right") { board.fitPages() }
+                    if board.pages == nil {
+                        Button(String(localized: "恢复到 100%", table: "Canvas"), systemImage: "1.magnifyingglass") { board.fitPages() }
+                    } else {
+                        Button("适合页面", systemImage: "arrow.up.left.and.arrow.down.right") { board.fitPages() }
+                    }
                 } label: {
                     Text("\(board.zoomPercent)%").monospacedDigit().fontWeight(.semibold)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())

@@ -207,7 +207,7 @@ extension HomeTests {
         let home = app.buttons["go-home"].firstMatch
         XCTAssertTrue(home.becomesHittable(within: 6))
         let opened = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
-        XCTAssertTrue(app.buttons["note-page-count"].firstMatch.hasValue("第 2 页，共 3 页", within: 6))
+        XCTAssertTrue(app.buttons["note-page-count"].firstMatch.hasValue("第 2 页，共 2 页", within: 6))
         home.tap()
         XCTAssertTrue(create.becomesHittable(within: 10))
         let added = shelfIDs().subtracting(originalIDs)

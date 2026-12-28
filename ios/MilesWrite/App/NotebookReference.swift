@@ -266,7 +266,7 @@ private struct NotebookReferenceReader: View {
                             Button { turn(page - 1) } label: { Label("上一页", systemImage: "chevron.backward") }
                                 .disabled(page == 0)
                             Spacer()
-                            Text(verbatim: "\(page + 1) / \(count)").monospacedDigit()
+                            PageNumberInput(count: count, current: page, label: "\(page + 1) / \(count)", pdf: false, turn: turn)
                             Spacer()
                             Button { turn(page + 1) } label: { Label("下一页", systemImage: "chevron.forward") }
                                 .disabled(page + 1 >= count)

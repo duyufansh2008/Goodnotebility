@@ -17,7 +17,7 @@ extension WritingTests {
         tap("页面操作")
         tap("加一页同样的纸")
         let page = app.buttons["note-page-count"].firstMatch
-        XCTAssertTrue(page.hasValue("第 2 页，共 3 页", within: 8))
+        XCTAssertTrue(page.hasValue("第 2 页，共 2 页", within: 8))
         tap("tool-file")
         let pdf = app.buttons["file-export-notebook-pdf"].firstMatch
         let backup = app.buttons["file-export-board"].firstMatch
@@ -95,7 +95,7 @@ extension WritingTests {
         func checkNotebook(_ strokes: Int) {
             XCTAssertTrue(home.becomesHittable(within: 8))
             XCTAssertEqual(home.value as? String, notebookID.uuidString)
-            XCTAssertTrue(page.hasValue("第 1 页，共 2 页", within: 6))
+            XCTAssertTrue(page.hasValue("第 1 页，共 1 页", within: 6))
             XCTAssertTrue(paper.hasValue(String(strokes), within: 6))
         }
 
@@ -206,7 +206,7 @@ extension WritingTests {
         }
 
         tap(app.buttons["library-board-" + b].firstMatch)
-        checkEditor(0, pageLabel: "第 1 页，共 2 页")
+        checkEditor(0, pageLabel: "第 1 页，共 1 页")
         if !pen.isSelected { tap(pen) }
         XCTAssertTrue(pen.isSelected)
         tap(pen)
@@ -219,13 +219,13 @@ extension WritingTests {
         }
         XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
         draw(0.42)
-        checkEditor(1, pageLabel: "第 1 页，共 2 页")
+        checkEditor(1, pageLabel: "第 1 页，共 1 页")
         tap(app.buttons["tool-file"].firstMatch)
         tap(app.buttons["页面操作"].firstMatch)
         tap(app.buttons["加一页同样的纸"].firstMatch)
-        checkEditor(1, pageLabel: "第 2 页，共 3 页")
+        checkEditor(1, pageLabel: "第 2 页，共 2 页")
         draw(0.42)
-        checkEditor(2, pageLabel: "第 2 页，共 3 页")
+        checkEditor(2, pageLabel: "第 2 页，共 2 页")
 
         tap(tutor)
         XCTAssertTrue(tutor.isSelected)
@@ -291,7 +291,7 @@ extension WritingTests {
         cancel.tap()
         XCTAssertTrue(progress.firstMatch.waitForNonExistence(timeout: 8))
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
-        checkEditor(2, pageLabel: "第 2 页，共 3 页")
+        checkEditor(2, pageLabel: "第 2 页，共 2 页")
         let restored = mathButtons().allElementsBoundByIndex
         XCTAssertEqual(restored.count, 1)
         if let button = restored.first {
@@ -303,7 +303,7 @@ extension WritingTests {
         XCTAssertFalse(shares.firstMatch.exists)
 
         draw(0.56)
-        checkEditor(3, pageLabel: "第 2 页，共 3 页")
+        checkEditor(3, pageLabel: "第 2 页，共 2 页")
         exportFromFiles()
         let share = shares.firstMatch
         XCTAssertTrue(share.appears(within: 10), "The ordinary retry must reach the system activity sheet.")
@@ -327,7 +327,7 @@ extension WritingTests {
             top.press(forDuration: 0.08, thenDragTo: bottom)
         }
         XCTAssertTrue(share.waitForNonExistence(timeout: 8))
-        checkEditor(3, pageLabel: "第 2 页，共 3 页")
+        checkEditor(3, pageLabel: "第 2 页，共 2 页")
         XCTAssertFalse(tutor.isSelected)
         XCTAssertFalse(shares.firstMatch.exists)
     }
