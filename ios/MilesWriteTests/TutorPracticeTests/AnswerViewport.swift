@@ -60,9 +60,11 @@ extension TutorPracticeTests {
         pad.setNeedsLayout()
         pad.layoutIfNeeded()
         XCTAssertEqual(pad.drawing.strokes.count, 2)
+        XCTAssertTrue(try XCTUnwrap(pad.previewRect).contains(added.renderBounds))
         XCTAssertEqual(pad.draftInk, edited, "Reusing the form row must not replace a later edit")
 
         pad.answer = PKDrawing()
+        XCTAssertNil(pad.previewRect)
         viewport.fit(pad)
         pad.restoreAfterLayout(PKDrawing(strokes: [stroke]))
         viewport.fit(pad)
@@ -76,6 +78,11 @@ extension TutorPracticeTests {
         wait(for: [restored], timeout: 3)
         XCTAssertEqual(pad.drawing.strokes.map(\.renderBounds), [stroke.renderBounds])
         XCTAssertTrue(pad.bounds.contains(stroke.renderBounds))
+
+        pad.layoutIfNeeded()
+        XCTAssertTrue(try XCTUnwrap(pad.previewRect).contains(stroke.renderBounds))
+        pad.removeFromSuperview()
+        XCTAssertNil(pad.previewRect)
 
         // Revocation before the row mounts must discard the queued bytes.
         let locked = QuestionAnswerCanvas(frame: CGRect(origin: .zero, size: size))
