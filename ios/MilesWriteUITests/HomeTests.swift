@@ -87,6 +87,9 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(create.becomesHittable(within: 8))
         create.tap()
         XCTAssertTrue(app.scrollViews["writing-surface"].firstMatch.hasValue("0", within: 8))
+        if ProcessInfo.processInfo.environment["MILESWRITE_BENCHMARKS"] == "1" {
+            benchmarkHome(app)
+        }
     }
 }
 
