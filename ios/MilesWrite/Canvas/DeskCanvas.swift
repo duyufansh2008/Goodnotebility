@@ -58,11 +58,20 @@ extension WritingDesk {
             } else { deskControls }
         }
         .background { RecordingPanel(voice: board.voice, account: account) }
-        .sheet(isPresented:Binding(get:{ board.expandedMemoID != nil && !account.workspaceLocked && !showLibrary },
-                                   set:{ if !$0 { board.expandedMemoID = nil } })) { expandedLiveMemo }
+        .overlay { expandedLiveMemo }
+        .onChange(of: board.expandedMemoID) { _, id in
+            if id != nil { live?.memoOpen = false }
+        }
+        .onChange(of: live?.memoOpen) { _, open in
+            if open == true { board.expandedMemoID = nil }
+        }
+        .onChange(of: board.currentPage) { _,_ in board.expandedMemoID = nil }
+        .onChange(of: library.canvasID) { _,_ in board.expandedMemoID = nil }
+        .onChange(of: account.workspaceLocked) { _, locked in if locked { board.expandedMemoID = nil } }
         .onChange(of: account.generation) { _,_ in board.expandedMemoID = nil }
         .onChange(of: showLibrary) { _, showing in
             if showing {
+                board.expandedMemoID = nil
                 board.tutorWriting.close()
                 board.voice.leave()
                 if !account.workspaceLocked, let failure = board.voice.pendingDraftFailure {

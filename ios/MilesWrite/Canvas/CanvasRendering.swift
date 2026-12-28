@@ -74,7 +74,7 @@ extension CanvasController {
                 guard let self, !self.inkBusy else { return }
                 if memo {
                     guard self.ready, self.blocks.contains(where: { $0.id == id && $0.liveMemo != nil }) else { return }
-                    self.expandedMemoID = id
+                    self.expandedMemoID = self.expandedMemoID == id ? nil : id
                     return
                 }
                 guard self.rendering.questionCards[id] != nil,

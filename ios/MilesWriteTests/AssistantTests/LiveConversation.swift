@@ -3,6 +3,53 @@ import PencilKit
 @testable import MilesWrite
 
 extension AssistantTests {
+    @MainActor func testLiveKeepsLedgerColumnsClearAndRestoresStructuredRows() throws {
+        let area = CGRect(x:0,y:0,width:1000,height:1000)
+        let preview = UIGraphicsImageRenderer(size:area.size).image { context in
+            UIColor.white.setFill()
+            context.fill(area)
+            UIColor.black.setFill()
+            context.fill(CGRect(x:220,y:200,width:130,height:18))
+            context.fill(CGRect(x:800,y:231,width:80,height:20))
+        }
+        let leaf = TutorWritingLeaf(source:nil,page:0,number:1,area:area)
+        let evidence = TutorWritingPage(image:"",mask:try TutorPaperMask(XCTUnwrap(preview.cgImage)),anchors:[:])
+        var layout = TutorWritingLayout(leaf:leaf,paper:evidence,scene:Board(),style:TutorNotebookStyle())
+        let step = LiveStep(say:"Net sales",text:"790,000 − 4,000",target:[220,200,130,18],quote:"Sales",role:"working")
+        let (edit,memo) = layout.live(step)
+        XCTAssertTrue(edit.blocks.isEmpty)
+        XCTAssertNotNil(memo)
+        XCTAssertEqual(edit.ink.first?.ink.inkType,.marker)
+        let rows = [["Item","$"],["Sales","790,000"],["Net sales","786,000"]]
+        let table = LiveSession.Memo(text:"**Income statement**",plot:nil,table:rows)
+        let block = try XCTUnwrap(layout.memoBlock(table,near:edit.target))
+        let rich = LiveMemoDocument(block)
+        XCTAssertEqual(rich.rows,rows)
+        XCTAssertEqual(rich.body,table.text)
+        XCTAssertTrue(block.text.contains("Sales · 790,000"))
+        var changed = block
+        changed.text = "My own text"
+        XCTAssertTrue(LiveMemoDocument(changed).rows.isEmpty)
+        XCTAssertEqual(LiveMemoDocument(changed).body,changed.text)
+    }
+
+    func testLiveGroupsUnplacedNotesAndRejectsAnUnrelatedQuote() {
+        let a = LiveStep(say:"One",text:"(a) Work",role:"working")
+        let b = LiveStep(say:"Two",text:"(b) Result",role:"answer")
+        XCTAssertNotEqual(a.inkColor,b.inkColor)
+        let joined = LiveAlignment.groupNotes([a,b])
+        XCTAssertEqual(joined.count,1)
+        XCTAssertEqual(joined.first?.text,"(a) Work\n\n(b) Result")
+        var targeted = b
+        targeted.target = [310,100,120,20]
+        XCTAssertNil(LiveAlignment.align(targeted,with:[]).target)
+        targeted.quote = "Sales"
+        let wrong = LiveAlignment.Line(text:"Sales",rect:CGRect(x:320,y:670,width:110,height:20))
+        XCTAssertNil(LiveAlignment.align(targeted,with:[wrong]).target)
+        let right = LiveAlignment.Line(text:"Sales",rect:CGRect(x:315,y:102,width:110,height:18))
+        XCTAssertEqual(LiveAlignment.align(targeted,with:[wrong,right]).target,[315,102,110,18])
+    }
+
     @MainActor func testLiveCaptureWaitsForTheMicrophoneAndTheFinalTranscript() {
         let session = LiveSession()
         session.active = true

@@ -133,7 +133,7 @@ struct TutorWritingLayout {
         return result
     }
 
-    private mutating func mark(_ action:String, target:CGRect, edit:inout TutorWritingEdit) throws {
+    private mutating func mark(_ action:String, target:CGRect, edit:inout TutorWritingEdit, accent:String? = nil) throws {
         guard ["circle","check","highlight","underline"].contains(action),
               target.height < page.height*0.15, target.width < page.width*0.9 else { return }
         let alreadyMarked = handwriting.contains { $0.intersects(target.insetBy(dx:-2,dy:-2)) }
@@ -159,7 +159,7 @@ struct TutorWritingLayout {
         let width = type == .circle ? max(2.1,min(3,page.width/325)) : max(1,min(2.6,page.width/440))
         let step = TutorStep(action:type,target:"new",brush:type == .circle ? "monoline":"auto",
                              width:type == .highlight ? 0 : Double(width))
-        let nib = try TutorNib(step,height:target.height,accent:style.accent)
+        let nib = try TutorNib(step,height:target.height,accent:accent ?? style.accent)
         let lines: [[CGPoint]]
         if type == .path {
             let candidates = [target.maxX+8,target.minX-23,target.maxX+17,target.minX-31]
@@ -470,51 +470,79 @@ struct TutorWritingLayout {
         let area = scene.pages.map { $0.frame($0.index(target.midY)).intersection(page) } ?? page
         guard area.width >= 44, area.height >= 44 else { return nil }
         var frame: CGRect?
+        // Keep folded notes in a tidy margin rail. Never cover a printed
+        // amount just because the space between two columns happens to fit.
         for size in [CGSize(width:208,height:64), CGSize(width:132,height:52), CGSize(width:44,height:44)] {
-            if let box = try? place(size,near:target,suggested:nil), area.contains(box) {
-                frame = box
-                break
+            let top = area.minY + 8, bottom = area.maxY - size.height - 8
+            guard bottom >= top else { continue }
+            let y = min(bottom,max(top,target.midY-size.height/2))
+            for offset in [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 9, -9, 10, -10] {
+                for x in [area.maxX-size.width-8, area.minX+8] {
+                    let box = CGRect(x:x,y:y+CGFloat(offset)*(size.height+8),width:size.width,height:size.height)
+                    if area.contains(box), clear(box) { frame = box; break }
+                }
+                if frame != nil { break }
             }
-        }
-        // A dense worksheet may have no blank band. Keep only a small edge tab.
-        if frame == nil {
-            for row in 0..<16 {
-                let box = CGRect(x:area.maxX-44, y:area.minY+(area.height-44)*CGFloat(row)/15, width:44, height:44)
-                if !occupied.contains(where:{ $0.intersects(box) }) { frame = box; break }
-            }
+            if frame != nil { break }
         }
         guard let frame else { return nil }
         return BoardBlock(id:memo.id.uuidString,kind:.text,title:"文字",frame:frame,text:content,size:15,liveMemo:tag)
     }
 
-    mutating func live(_ step:LiveStep) -> (TutorWritingEdit, LiveSession.Memo?) {
-        let item = TutorWritingAnswer(id:"Live",target:step.target ?? [],mark:step.mark)
+    /// A free rectangle elsewhere in the exercise is not an answer slot.
+    /// Check the entire strip between the quoted line and its note, including
+    /// the gaps on either side. Never hunt between columns or below another row.
+    private mutating func liveNote(_ step: LiveStep, at target: CGRect, limit: CGFloat) throws -> BoardBlock {
+        let font = min(19,max(12,page.width/58))
+        let width = min(390, page.width*0.44)
+        guard width >= 92, step.text.count <= 155 else { throw TutorError() }
+        let text = step.text as NSString
+        let measured = text.boundingRect(with:CGSize(width:width-20,height:2048),
+            options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:UIFont.systemFont(ofSize:font)],context:nil)
+        let size = CGSize(width:min(width,ceil(measured.width)+20),height:ceil(measured.height*1.18)+16)
+        guard size.height <= font*4.4 else { throw TutorError() }
+        let gutter = max(8,page.width*0.025)
+        let x = max(page.minX+gutter,min(page.maxX-size.width-gutter,target.minX))
+        let y = target.maxY+max(6,font*0.55)
+        let candidate = CGRect(origin:CGPoint(x:x,y:y),size:size)
+        guard candidate.maxY+4 < limit, clear(candidate) else { throw TutorError() }
+        let strip = CGRect(x:page.minX+gutter,y:y-1,width:page.width-2*gutter,height:size.height+2)
+        // Ledger rows with a wide empty central column are not blank lines.
+        guard !paper.mask.occupied(strip,on:page) else { throw TutorError() }
+        var block = try Tutor.textBlock(step.text)
+        block.color = step.inkColor
+        block.size = font
+        block.frame = candidate
+        guard block.valid else { throw TutorError() }
+        occupied.append(candidate)
+        return block
+    }
+
+    mutating func live(_ step:LiveStep, limit: CGFloat? = nil, allowEmphasis: Bool = true) -> (TutorWritingEdit, LiveSession.Memo?) {
+        let item = TutorWritingAnswer(id:"Live",target:step.target ?? [])
         let hint = item.rect(step.target,in:page)
-        let anchor = hint ?? CGRect(x:page.midX,y:page.midY,width:1,height:1)
+        let anchor = hint ?? CGRect(x:page.minX+page.width*0.08,y:page.minY+page.height*0.06,width:1,height:1)
         var edit = TutorWritingEdit(target:anchor)
-        if let hint, paper.mask.occupied(hint,on:page),
-           !scene.blocks.contains(where: { $0.kind == .recording && $0.canvasBounds.intersects(hint) }),
-           scene.pages.map({ $0.frame($0.index(hint.midY)).contains(hint.insetBy(dx:-5,dy:-5)) }) ?? true {
-            try? mark(step.mark,target:hint,edit:&edit)
+        let printed = hint != nil && page.contains(anchor) && anchor.width < page.width*0.7 &&
+            anchor.height < page.height*0.065 && paper.mask.occupied(anchor,on:page) &&
+            !scene.blocks.contains { $0.kind == .recording && $0.canvasBounds.intersects(anchor) }
+        if printed, allowEmphasis, scene.pages.map({ $0.frame($0.index(anchor.midY)).contains(anchor.insetBy(dx:-5,dy:-5)) }) ?? true {
+            let automatic = step.mark.isEmpty && !step.quote.isEmpty && step.role != "correction"
+            let action = automatic ? "highlight" : step.mark
+            if action != "highlight" || (anchor.height < page.height*0.04 && anchor.width < page.width*0.48) {
+                try? mark(action,target:anchor,edit:&edit,accent:step.inkColor)
+            }
         }
         let plot = step.figure()
-        var planned = self
-        do {
-            if step.memo { throw TutorError() }
-            var additions = [BoardBlock]()
-            if !step.text.isEmpty {
-                additions.append(try planned.note(step.text,heading:false,target:anchor,hint:nil))
-            }
-            if var block = plot {
-                let height: CGFloat = block.kind == .sheet ? max(90,CGFloat(block.rows.count)*38) : 186
-                block.frame = try planned.place(CGSize(width:304,height:height),near:anchor,suggested:nil)
-                additions.append(block)
-            }
-            edit.blocks = additions
-            self = planned
+        guard step.memo || !step.text.isEmpty || !step.equation.isEmpty || step.table?.isEmpty == false else {
             return (edit,nil)
-        } catch {
-            return (edit,.init(text:step.text.isEmpty ? step.say : step.text,plot:plot,equation:step.equation,table:step.table))
         }
+        let blank = hint == nil && !paper.mask.occupied(page,on:page) && occupied.isEmpty
+        if !step.memo, printed || blank, step.equation.isEmpty, step.table?.isEmpty != false,
+           !step.text.isEmpty, let block = try? liveNote(step,at:anchor,limit:limit ?? page.maxY) {
+            edit.blocks = [block]
+            return (edit,nil)
+        }
+        return (edit,.init(text:step.text.isEmpty ? step.say : step.text,plot:plot,equation:step.equation,table:step.table))
     }
 }

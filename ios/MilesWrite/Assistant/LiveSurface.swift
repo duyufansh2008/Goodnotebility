@@ -336,15 +336,10 @@ private struct LiveMemoPad: View {
                     : String(localized:"尚未保存，可写入新页",table:"Assistant"))
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView {
-                    VStack(alignment:.leading,spacing:12) {
-                        TutorRichText(source:current.text,size:18,live:true)
-                        if let plot = current.plot { BlockLayer(item:plot,selected:false).frame(height:190) }
-                    }.frame(maxWidth:.infinity,alignment:.leading)
+                    LiveMemoContent(content:.init(current),plot:current.plot).id(current.id)
                 }
             }
-        }.foregroundStyle(.primary).padding(16)
-            .background { RoundedRectangle(cornerRadius:19).fill(Color(uiColor:.systemBackground)).overlay(RoundedRectangle(cornerRadius:19).fill(Color.yellow.opacity(0.12))) }
-            .shadow(color:.black.opacity(0.15),radius:18,y:8).onChange(of:session.memos.last?.id) { _,id in selected = id }
+        }.modifier(LiveMemoPaper()).onChange(of:session.memos.last?.id) { _,id in selected = id }
     }
 }
 
