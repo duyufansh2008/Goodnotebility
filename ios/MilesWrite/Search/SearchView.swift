@@ -319,7 +319,7 @@ struct BoardSearch: View {
                         Text(visibleHits.count >= BoardSearchIndex.resultLimit ? searchText("仅显示前 100 条结果") : searchText("找到 %d 条", visibleHits.count))
                     }
                 } else if !hasQuery {
-                    ContentUnavailableView("搜索所有未归档画板", systemImage: "doc.text.magnifyingglass",
+                    ContentUnavailableView("输入关键词", systemImage: "doc.text.magnifyingglass",
                                            description: Text("试试搜课程名称或「机会成本」，查找笔记或讲义。"))
                 } else if showsCurrent && presentation.didFinish(key) && !hasReadError {
                     if presentation.canReportNoMatches(for: key, limitedCoverage: coverage != nil) {

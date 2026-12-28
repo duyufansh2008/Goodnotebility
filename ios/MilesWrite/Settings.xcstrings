@@ -6358,6 +6358,86 @@
           }
         }
       }
+    },
+    "助教与隐私": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tutor & Privacy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助教與隱私"
+          }
+        }
+      }
+    },
+    "设置分类": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings categories"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定分類"
+          }
+        }
+      }
+    },
+    "本笔记的本机版本历史": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local history for this notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這本筆記的本機版本記錄"
+          }
+        }
+      }
+    },
+    "答复详情": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Response details"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回覆詳情"
+          }
+        }
+      }
+    },
+    "在模型设置中核对接收方。提问前可点助教顶部的资料范围，查看将使用的画面或切换为仅文字。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the recipient in model settings. Before asking, tap the scope at the top of Tutor to review the image or switch to text only."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在模型設定中核對接收方。提問前可點助教頂部的資料範圍，查看將使用的畫面或切換為僅文字。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
