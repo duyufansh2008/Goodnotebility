@@ -335,11 +335,13 @@ struct DocumentReader: View {
                 .frame(minWidth: 100)
                 .accessibilityLabel(Text("页码", tableName: "Documents"))
                 .accessibilityValue(Text("第 \(block.page + 1) 页，共 \(count) 页"))
-            Group {
-                if visiblePages.count == 2 { Text("\(visiblePages.lowerBound + 1)–\(visiblePages.upperBound) / \(count)") }
-                else { Text("\(block.page + 1) / \(count)") }
-            }.monospacedDigit().font(.footnote)
-                .accessibilityHidden(visiblePages.count == 1)
+            let label = visiblePages.count == 2
+                ? "\(visiblePages.lowerBound + 1)–\(visiblePages.upperBound) / \(count)"
+                : "\(block.page + 1) / \(count)"
+            PageNumberInput(count: count, current: block.page, label: label, pdf: block.kind == .pdf) { target in
+                guard (0..<count).contains(target) else { return }
+                block.page = target
+            }.font(.footnote)
         }
     }
 

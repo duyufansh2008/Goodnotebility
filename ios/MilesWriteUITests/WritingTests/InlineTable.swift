@@ -56,7 +56,7 @@ extension WritingTests {
         let notebookID = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
         XCTAssertNotEqual(notebookID, seedA)
         XCTAssertNotEqual(notebookID, seedB)
-        XCTAssertTrue(page.hasValue("第 1 页，共 2 页", within: 6))
+        XCTAssertTrue(page.hasValue("第 1 页，共 1 页", within: 6))
         XCTAssertTrue(paper.hasValue("0", within: 6))
         if !pen.isSelected { tap(pen) }
         XCTAssertTrue(pen.isSelected)
@@ -136,7 +136,7 @@ extension WritingTests {
         XCTAssertTrue(cell.hasValue("43", within: 6))
         tap(cancel)
         tap(pen)
-        XCTAssertTrue(page.hasValue("第 1 页，共 2 页", within: 6))
+        XCTAssertTrue(page.hasValue("第 1 页，共 1 页", within: 6))
         XCTAssertTrue(paper.hasValue("1", within: 6))
         tap(home)
         let saved = app.buttons["library-board-\(notebookID)"].firstMatch
@@ -147,7 +147,7 @@ extension WritingTests {
         app.launch()
         tap(saved)
         XCTAssertTrue(home.hasValue(notebookID.uuidString, within: 8))
-        XCTAssertTrue(page.hasValue("第 1 页，共 2 页", within: 6))
+        XCTAssertTrue(page.hasValue("第 1 页，共 1 页", within: 6))
         XCTAssertTrue(paper.hasValue("1", within: 6))
         openExistingTable()
         XCTAssertEqual(done.value as? String, tableID.uuidString)
