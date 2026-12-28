@@ -126,6 +126,11 @@ extension BoardTests {
         let document = try Notability.board(pdf, name: "Lecture.pdf")
         XCTAssertEqual(document.blocks.first?.data, pdf)
         XCTAssertEqual(document.blocks.first?.pdfSizes?.count, 1)
+        var summary = NotabilityImportSummary()
+        summary.include(board)
+        summary.include(document)
+        XCTAssertEqual(summary.pdfPages, 1)
+        XCTAssertEqual(summary.strokes, 1)
     }
 
     @MainActor

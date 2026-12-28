@@ -357,6 +357,86 @@
           }
         }
       }
+    },
+    "上次检查未获确认的笔记": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notes without confirmation at the last check"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次檢查未獲確認的筆記"
+          }
+        }
+      }
+    },
+    "超过 128 MB，请从笔记菜单手动导出。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Over 128 MB. Export manually from the notebook menu."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超過 128 MB，請從筆記選單手動匯出。"
+          }
+        }
+      }
+    },
+    "本机文件未能验证，请打开笔记核对后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not verify the local file. Open the notebook to check it, then try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機檔案未能驗證，請打開筆記核對後重試。"
+          }
+        }
+      }
+    },
+    "上传已返回，本机未能保存确认记录，请重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload completed, but the receipt could not be saved locally. Try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上傳已回覆，本機未能儲存確認記錄，請重試。"
+          }
+        }
+      }
+    },
+    "打开恢复副本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open restored copy"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開還原副本"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

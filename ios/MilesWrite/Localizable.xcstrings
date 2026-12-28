@@ -23214,6 +23214,22 @@
           }
         }
       }
+    },
+    "暂时无法打开副本，请返回笔记列表查看。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to open the copy. Check the notebook list."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法打開副本，請返回筆記列表查看。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

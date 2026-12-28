@@ -34,6 +34,13 @@ struct ICloudBackupPreferences {
 
 @MainActor
 enum ICloudBackupPass {
+    struct Problem: Identifiable, Equatable {
+        enum Stage: Equatable { case tooLarge, localRead, upload(ICloudBackupFailure), receipt }
+        let id: UUID
+        let date: Date
+        let stage: Stage
+    }
+
     struct Result {
         var lastConfirmed: Date?
         var wait: TimeInterval?
@@ -48,7 +55,8 @@ enum ICloudBackupPass {
     static func run(library: Library, owner: ICloudBackupOwner, scope: String,
                     backend: any ICloudBackupBackend, preferences: ICloudBackupPreferences,
                     now: Date = .now, minimumInterval: TimeInterval = 300,
-                    verify: () throws -> Void, progress: (Date) -> Void = { _ in }) async throws -> Result {
+                    verify: () throws -> Void, progress: (Date) -> Void = { _ in },
+                    report: (Problem) -> Void = { _ in }) async throws -> Result {
         var outcome = Result()
         // Snapshot the iteration order, not eligibility. A notebook can be archived,
         // renamed or removed while the snapshot worker or CloudKit is suspended.
@@ -66,10 +74,18 @@ enum ICloudBackupPass {
             guard let book = activeBook() else { continue }
             let stamp: ICloudBackupSnapshot.Stamp
             do {
-                guard let saved = try ICloudBackupSnapshot.stamp(book) else { continue }
+                guard let saved = try ICloudBackupSnapshot.stamp(book) else {
+                    // Only a never-written default notebook may lack its file.
+                    if book.store.requiresCheckpointOnOpen ||
+                        preferences.receipt(owner, scope: scope, book: book.id) != nil {
+                        throw ICloudBackupFailure.invalid
+                    }
+                    continue
+                }
                 stamp = saved
             } catch {
                 outcome.unreadable += 1
+                report(Problem(id: book.id, date: now, stage: .localRead))
                 continue
             }
             if let previous = preferences.receipt(owner, scope: scope, book: book.id) {
@@ -83,17 +99,37 @@ enum ICloudBackupPass {
                 snapshot = try await NotebookBackup.background { try ICloudBackupSnapshot.fromDisk(book, stamp: stamp) }
             } catch is CancellationError { throw CancellationError() }
             catch ICloudBackupFailure.localChanged { outcome.retry(in: 15); continue }
-            catch ICloudBackupFailure.tooLarge { outcome.oversized += 1; continue }
-            catch { outcome.unreadable += 1; continue }
+            catch {
+                try verify()
+                guard activeBook() != nil else { continue }
+                let tooLarge = (error as? ICloudBackupFailure) == .tooLarge
+                if tooLarge { outcome.oversized += 1 } else { outcome.unreadable += 1 }
+                report(Problem(id: book.id, date: now, stage: tooLarge ? .tooLarge : .localRead))
+                continue
+            }
             try verify()
             guard let beforeSend = activeBook() else { continue }
             guard String(beforeSend.name.prefix(100)) == stamp.title else { outcome.retry(in: 15); continue }
-            let date = try await backend.upload(snapshot, owner: owner, scope: scope)
+            let date: Date
+            do { date = try await backend.upload(snapshot, owner: owner, scope: scope) }
+            catch {
+                try Task.checkCancellation()
+                try verify()
+                if activeBook() != nil {
+                    let reason = (error as? ICloudBackupFailure) ?? .temporarilyUnavailable
+                    report(Problem(id: book.id, date: now, stage: .upload(reason)))
+                }
+                throw error
+            }
             try Task.checkCancellation()
             try verify()
             guard let afterReply = activeBook() else { continue }
             guard String(afterReply.name.prefix(100)) == stamp.title else { outcome.retry(in: 15); continue }
-            try preferences.confirm(stamp, date: date, owner: owner, scope: scope, book: book.id)
+            do { try preferences.confirm(stamp, date: date, owner: owner, scope: scope, book: book.id) }
+            catch {
+                report(Problem(id: book.id, date: now, stage: .receipt))
+                throw error
+            }
             outcome.confirm(date)
             progress(date)
         }
@@ -117,6 +153,25 @@ final class ICloudAutoBackup: ObservableObject {
     @Published private(set) var working = false
     @Published private(set) var oversized = 0
     @Published private(set) var unreadable = 0
+    @Published private var problems = [ICloudBackupPass.Problem]()
+
+    // The issue list only resolves names in the authorized workspace. It
+    // adds no titles, paths or error descriptions to the existing receipts.
+    var issues: [ICloudBackupPass.Problem] {
+        guard enabled, let context, current == context, let owner,
+              preferences.consent(context.scope) == owner.fingerprint, let library else { return [] }
+        let currentIDs = Set(library.books.lazy.filter { !$0.archived }.map(\.id))
+        return problems.filter { currentIDs.contains($0.id) }
+    }
+    func title(for problem: ICloudBackupPass.Problem) -> String? {
+        guard let context, current == context else { return nil }
+        return library?.books.first { $0.id == problem.id && !$0.archived }?.name
+    }
+    private func resetProblems() {
+        problems = []
+        oversized = 0
+        unreadable = 0
+    }
     @Published private(set) var identityVersion = UUID()
 
     private let backend: (any ICloudBackupBackend)?
@@ -307,7 +362,8 @@ final class ICloudAutoBackup: ObservableObject {
         return entries
     }
 
-    func restore(_ entry: ICloudBackupEntry) async throws {
+    @discardableResult
+    func restore(_ entry: ICloudBackupEntry) async throws -> Notebook {
         guard let backend, let context, current == context, let owner else { throw ICloudBackupFailure.accountChanged }
         let tag = identityVersion
         let restored = try await backend.load(entry, owner: owner, scope: context.scope)
@@ -316,7 +372,7 @@ final class ICloudAutoBackup: ObservableObject {
         guard self.owner == owner, let library else { throw ICloudBackupFailure.accountChanged }
         // The original note is never opened for writing by a cloud restore.
         let suffix = String(localized: "（iCloud 副本）", table: "Backup")
-        try library.appendRemote(restored, title: String(entry.title.prefix(max(0, 100 - suffix.count))) + suffix)
+        return try library.appendRemote(restored, title: String(entry.title.prefix(max(0, 100 - suffix.count))) + suffix)
     }
 
     private func schedule(_ due: Date) {
@@ -362,6 +418,7 @@ final class ICloudAutoBackup: ObservableObject {
                 accept(found, context)
                 guard enabled else { return }
                 uploadFailure = nil
+                resetProblems()
                 let result = try await ICloudBackupPass.run(library: library, owner: found, scope: context.scope,
                        backend: backend, preferences: preferences, verify: {
                     try self.check(context, tag)
@@ -369,7 +426,8 @@ final class ICloudAutoBackup: ObservableObject {
                           self.preferences.consent(context.scope) == found.fingerprint else {
                         throw ICloudBackupFailure.accountChanged
                     }
-                }, progress: { date in self.lastConfirmed = max(self.lastConfirmed ?? date, date) })
+                }, progress: { date in self.lastConfirmed = max(self.lastConfirmed ?? date, date) },
+                   report: { problem in self.problems.append(problem) })
                 try check(context, tag)
                 lastConfirmed = result.lastConfirmed
                 oversized = result.oversized
@@ -401,6 +459,7 @@ final class ICloudAutoBackup: ObservableObject {
 
     private func accept(_ found: ICloudBackupOwner, _ context: Context) {
         if let consent = preferences.consent(context.scope), consent != found.fingerprint {
+            resetProblems()
             preferences.authorize(nil, scope: context.scope)
             enabled = false
             queued = false
@@ -415,6 +474,7 @@ final class ICloudAutoBackup: ObservableObject {
         owner = nil
         accountFailure = failure
         if failure == .noAccount || failure == .restricted || failure == .accountChanged {
+            resetProblems()
             preferences.authorize(nil, scope: context.scope)
             enabled = false
             queued = false
@@ -434,8 +494,7 @@ final class ICloudAutoBackup: ObservableObject {
         uploadFailure = nil
         lastConfirmed = nil
         queued = false
-        oversized = 0
-        unreadable = 0
+        resetProblems()
         endLease()
     }
 

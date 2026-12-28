@@ -3,6 +3,7 @@ import SwiftUI
 struct ICloudBackupPanel: View {
     @ObservedObject var backup: ICloudAutoBackup
     let book: Notebook
+    let openCopy: (Notebook) throws -> Void
     @Environment(\.scenePhase) private var phase
     @State private var requested: ICloudBackupOwner?
     @State private var history: HistoryScope?
@@ -46,11 +47,24 @@ struct ICloudBackupPanel: View {
                         Text("整个空间最近获确认的时间", tableName: "Settings")
                     }.font(.footnote)
                 }
-                if backup.oversized > 0 {
-                    Text("部分笔记超过 128 MB，未自动备份。可在画板菜单手动导出。", tableName: "Backup").font(.footnote)
-                }
-                if backup.unreadable > 0 {
-                    Text("部分本机笔记暂无法验证，未备份。", tableName: "Backup").font(.footnote)
+                let issues = backup.issues
+                if !issues.isEmpty {
+                    DisclosureGroup(String(localized: "上次检查未获确认的笔记", table: "Backup")) {
+                        ForEach(issues) { issue in
+                            if let name = backup.title(for: issue) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(verbatim: name).font(.subheadline.weight(.medium))
+                                    Text(issue.date, format: .dateTime.month().day().hour().minute())
+                                    switch issue.stage {
+                                    case .tooLarge: Text("超过 128 MB，请从笔记菜单手动导出。", tableName: "Backup")
+                                    case .localRead: Text("本机文件未能验证，请打开笔记核对后重试。", tableName: "Backup")
+                                    case .upload(let failure): Text(failure.iCloudMessage)
+                                    case .receipt: Text("上传已返回，本机未能保存确认记录，请重试。", tableName: "Backup")
+                                    }
+                                }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
                 }
             }
             if backup.accountFailure != .unconfigured {
@@ -76,7 +90,7 @@ struct ICloudBackupPanel: View {
             Text("会把当前空间的笔迹、文字和附件备份到这台设备当前的 iCloud，占用你的 iCloud 存储。关闭后不会删除已有备份。", tableName: "Backup")
         }
         .sheet(item: $history) { scope in
-            ICloudBackupHistory(backup: backup, identity: scope.id, owner: scope.owner)
+            ICloudBackupHistory(backup: backup, identity: scope.id, owner: scope.owner, openCopy: openCopy)
         }
     }
 }
@@ -146,12 +160,19 @@ private struct ICloudBackupHistory: View {
     @ObservedObject var backup: ICloudAutoBackup
     let identity: UUID
     let owner: ICloudBackupOwner
+    let openCopy: (Notebook) throws -> Void
+    @State private var restored: Notebook?
     @Environment(\.dismiss) private var dismiss
     @State private var read = ICloudHistoryRead()
     @State private var selection: ICloudBackupEntry?
     @State private var restoring: Task<Void, Never>?
     @State private var message: LocalizedStringKey?
     @State private var error: LocalizedStringKey?
+
+    private var verifiedSelection: ICloudBackupEntry? {
+        guard identity == backup.identityVersion, owner == backup.owner else { return nil }
+        return selection
+    }
 
     var body: some View {
         NavigationStack {
@@ -185,6 +206,23 @@ private struct ICloudBackupHistory: View {
                             }.font(.footnote).foregroundStyle(.secondary)
 
                             if let message { Text(message).foregroundStyle(.secondary) }
+                            if let restored, backup.owner == owner, identity == backup.identityVersion {
+                                Button {
+                                    do {
+                                        guard identity == backup.identityVersion, owner == backup.owner,
+                                              self.restored == restored, restoring == nil else { return }
+                                        try openCopy(restored)
+                                        dismiss()
+                                    } catch {
+                                        self.error = "暂时无法打开副本，请返回笔记列表查看。"
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text("打开恢复副本", tableName: "Backup")
+                                        Text(verbatim: restored.name).font(.footnote)
+                                    }
+                                }.disabled(restoring != nil)
+                            }
                             if let error { Text(error).foregroundStyle(.secondary) }
                             if entries.isEmpty { Text("当前空间还没有 iCloud 备份。", tableName: "Backup") }
                             ForEach(entries) { entry in
@@ -209,11 +247,14 @@ private struct ICloudBackupHistory: View {
                 }
             }
             .confirmationDialog("将这份备份恢复为副本？", isPresented: Binding(
-                get: { selection != nil }, set: { if !$0 { selection = nil } }
-            ), titleVisibility: .visible, presenting: selection) { entry in
+                get: { verifiedSelection != nil }, set: { if !$0 { selection = nil } }
+            ), titleVisibility: .visible, presenting: verifiedSelection) { entry in
                 Button("恢复为副本") { restore(entry) }
                 Button("取消", role: .cancel) {}
-            } message: { _ in Text("新副本会添加到当前空间，原画板保持不变。", tableName: "Backup") }
+            } message: { entry in
+                Text(verbatim: entry.title + "\n" + entry.date.formatted(date: .abbreviated, time: .standard) + "\n" +
+                     String(localized: "新副本会添加到当前空间，原画板保持不变。", table: "Backup"))
+            }
         }
         .task(id: read.request) { [ticket = read.request] in
             guard identity == backup.identityVersion, backup.owner == nil || backup.owner == owner else { return }
@@ -229,14 +270,20 @@ private struct ICloudBackupHistory: View {
         .onDisappear { restoring?.cancel() }
         .onChange(of: backup.identityVersion) { _, _ in dismiss() }
         .onChange(of: backup.owner) { _, found in
-            if let found, found != owner { dismiss() }
+            if found != owner {
+                selection = nil
+                restored = nil
+                restoring?.cancel()
+                message = nil
+                if found != nil { dismiss() }
+            }
         }
     }
 
     private var reloadButton: some View {
         Button {
             guard identity == backup.identityVersion, restoring == nil else { return }
-            selection = nil; message = nil; error = nil
+            selection = nil; message = nil; error = nil; restored = nil
             read.retry()
         } label: {
             Text("重新读取备份", tableName: "Settings")
@@ -248,12 +295,13 @@ private struct ICloudBackupHistory: View {
     private func restore(_ entry: ICloudBackupEntry) {
         guard restoring == nil, identity == backup.identityVersion, owner == backup.owner,
               case .ready(let entries, _) = read.phase, entries.contains(entry) else { return }
-        message = nil; error = nil
+        message = nil; error = nil; restored = nil
         restoring = Task {
             defer { restoring = nil }
             do {
-                try await backup.restore(entry)
-                guard !Task.isCancelled else { return }
+                let copy = try await backup.restore(entry)
+                guard !Task.isCancelled, identity == backup.identityVersion, backup.owner == owner else { return }
+                restored = copy
                 message = "已恢复为新副本，可在画板列表中打开。"
             } catch {
                 guard !Task.isCancelled else { return }

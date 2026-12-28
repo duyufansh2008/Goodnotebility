@@ -665,6 +665,54 @@
           }
         }
       }
+    },
+    "从 Notability 备份导入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import from a Notability backup"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 Notability 備份匯入"
+          }
+        }
+      }
+    },
+    "从 Google Drive 单次导入。PDF 保留原貌，.note 尝试读取可编辑笔迹。请保留原备份。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One-time import from Google Drive. PDFs keep their appearance. Editable ink is read from .note files when possible. Keep your original backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 Google Drive 單次匯入。PDF 保留原貌，.note 嘗試讀取可編輯筆跡。請保留原備份。"
+          }
+        }
+      }
+    },
+    "本次读到 PDF %lld 页、可编辑笔迹 %lld 笔。录音、文字和其他附件是否完整，请对照原件核实。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Found %lld PDF pages and %lld editable strokes. Compare recordings, text and other attachments with the original."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次讀到 PDF %lld 頁、可編輯筆跡 %lld 筆。錄音、文字和其他附件是否完整，請對照原件核實。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

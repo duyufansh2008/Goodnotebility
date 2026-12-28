@@ -88,7 +88,13 @@ extension CloudTests {
         account.didSave()
         try await eventually { account.conflictingItems == 1 }
         XCTAssertEqual(try original.store.load().blocks.first?.text, "offline")
-        account.resolve(preferRemote: true)
+        let impact = try XCTUnwrap(account.conflictImpact)
+        XCTAssertEqual(impact.counts[.text], 1)
+        XCTAssertFalse(impact.description.contains("offline"))
+        account.resolve(preferRemote: true, expected: UUID())
+        XCTAssertEqual(account.conflictImpact?.id, impact.id)
+        account.resolve(preferRemote: true, expected: impact.id)
+        XCTAssertNil(account.conflictImpact)
         try await eventually { (try? stored().cursor) == "incremental" }
         XCTAssertEqual(try original.store.load().blocks.first?.text, "web")
         XCTAssertEqual(Set(try library.revisions().map(\.reason)), ["cloud", "conflict"])
