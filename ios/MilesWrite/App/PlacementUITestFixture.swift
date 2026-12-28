@@ -18,6 +18,7 @@ extension WritingDesk {
               fixture.matches(board.store, book: fixture.b), openingOwner() != nil,
               board.ready, board.pages != nil, board.blocks.isEmpty, !showLibrary, !editorBusy else { return }
         PlacementUITestFixture.offered = true
+        let destination = captureImportDestination()
 
         let bounds = CGRect(x: 0, y: 0, width: 188, height: 118)
         let pdf = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
@@ -33,7 +34,7 @@ extension WritingDesk {
         }
         perform {
             let handout = try Documents.pdfForPlacement(named: "力学公式.pdf", data: pdf)
-            try stageDocument(handout)
+            try stageDocument(handout, destination: destination)
             PlacementUITestFixture.paletteTarget = handout.block.id
         }
     }
