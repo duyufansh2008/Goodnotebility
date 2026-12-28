@@ -12,6 +12,8 @@ extension WritingDesk {
         if let pages = board.pages, !board.isFocused, !filesOpen, !board.palette,
            staged == nil, board.pencilMenu == nil, board.activeBlock == nil, board.inkSelection == nil {
             let work = layout.work
+            let total = pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks, blockIndex: board.blockIndex)
+            let reserve = board.currentPage == total && total < pages.count
             PagePosition(board: board, name: book.name, work: work, count: pages.count) {
                 title = book.name
                 rename = true
@@ -22,19 +24,19 @@ extension WritingDesk {
                 }.disabled(board.currentPage == 0).accessibilityLabel("上一页")
                 Button(action: openPageThumbnails) {
                     VStack(spacing: 4) {
-                        if board.currentPage == pages.sheets.count {
+                        if reserve {
                             Image(systemName: "doc.badge.plus")
                         } else {
                             Text(verbatim: String(board.currentPage + 1))
                             Divider().frame(width: 12)
-                            Text(verbatim: String(pages.sheets.count)).foregroundStyle(.secondary)
+                            Text(verbatim: String(total)).foregroundStyle(.secondary)
                         }
                     }.frame(width: 44, height: 50).contentShape(Rectangle())
                 }.accessibilityLabel(Text("页码", tableName: "Documents"))
                     .accessibilityHint(Text("打开页面缩略图", tableName: "Canvas"))
-                    .accessibilityValue(board.currentPage == pages.sheets.count
+                    .accessibilityValue(reserve
                         ? Text("下一张空白纸，写后加入", tableName: "Canvas")
-                        : Text("第 \(board.currentPage + 1) 页，共 \(pages.sheets.count) 页"))
+                        : Text("第 \(board.currentPage + 1) 页，共 \(total) 页"))
                     .accessibilityIdentifier("note-page-count")
                 Button { board.showPage(board.currentPage + 1, explicit: true) } label: {
                     Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
@@ -53,7 +55,7 @@ extension WritingDesk {
                 }
                 .frame(width: width, height: 48)
                 .overlay(alignment: .top) {
-                    if board.currentPage == pages.sheets.count {
+                    if reserve {
                         Text("下一张空白纸，写后加入", tableName: "Canvas")
                             .font(.footnote).padding(.horizontal, 10).padding(.vertical, 4)
                             .background(.regularMaterial, in: Capsule())
@@ -174,7 +176,10 @@ struct NotePageList: View {
                             pageRow(index, sheet: sheet, in: pages)
                         }
                         if pages.count > pages.sheets.count {
-                            Button(String(localized: "下一张空白纸，写后加入", table: "Canvas"), systemImage: "doc.badge.plus") {
+                            let empty = listTotal(pages) == pages.sheets.count
+                            let name = empty ? String(localized: "下一张空白纸，写后加入", table: "Canvas")
+                                : String(localized: "第 \(pages.count) 页，共 \(pages.count) 页")
+                            Button(name, systemImage: empty ? "doc.badge.plus" : "doc") {
                                 guard let live = board.pages, live.count > live.sheets.count,
                                       live.sheets.last?.id == pages.sheets.last?.id else {
                                     complete(false)
@@ -249,6 +254,11 @@ struct NotePageList: View {
         }
     }
 
+    private func listTotal(_ pages: NotePages) -> Int {
+        if let renderer, renderer.pages.sheets.count == pages.sheets.count { return renderer.pdfPageCount }
+        return pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks, blockIndex: board.blockIndex)
+    }
+
     private func pageRow(_ index: Int, sheet: NotePages.Sheet, in pages: NotePages) -> some View {
         let current = index == board.currentPage
         let layout = typeSize.isAccessibilitySize
@@ -274,7 +284,7 @@ struct NotePageList: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("第 \(index + 1) 页，共 \(pages.sheets.count) 页"))
+            .accessibilityLabel(Text("第 \(index + 1) 页，共 \(listTotal(pages)) 页"))
             .accessibilityAddTraits(current ? .isSelected : [])
             .accessibilityFocused($focusedPage, equals: .sheet(sheet.id))
             .task(id: initialFocus) { takeInitialFocus(.sheet(sheet.id)) }

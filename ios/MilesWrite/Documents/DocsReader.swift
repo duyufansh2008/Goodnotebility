@@ -339,7 +339,9 @@ struct DocumentReader: View {
                 ? "\(visiblePages.lowerBound + 1)–\(visiblePages.upperBound) / \(count)"
                 : "\(block.page + 1) / \(count)"
             PageNumberInput(count: count, current: block.page, label: label, pdf: block.kind == .pdf) { target in
-                guard (0..<count).contains(target) else { return }
+                guard (0..<count).contains(target), target != block.page else { return }
+                previousPage = block.page
+                pdfPosition.capture()
                 block.page = target
             }.font(.footnote)
         }
