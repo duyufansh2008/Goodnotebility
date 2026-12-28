@@ -74,6 +74,20 @@ extension AssistantTests {
         XCTAssertEqual(LiveIntent.matches("帮我找一下啊，我记得上次有一道 BFS 二零一七年的卷子，帮我打开一下",list),[a.id,b.id])
     }
 
+    func testLiveExamChoicesKeepVolumeSeparateFromYearAndQuantity() {
+        let a = Notebook(id:UUID(),name:"BAFS 2017 卷一",filename:"A")
+        let b = Notebook(id:UUID(),name:"2017 BAFS 第 2 卷",filename:"B")
+        let c = Notebook(id:UUID(),name:"英语词典",filename:"C")
+        XCTAssertEqual(LiveIntent.matches("帮我打开一个卷子",[c,b,a]),[b.id,a.id])
+        XCTAssertEqual(LiveIntent.matches("打开二零一七年卷二",[a,b,c]),[b.id])
+        XCTAssertEqual(LiveIntent.choice("第二份"),1)
+        XCTAssertNil(LiveIntent.choice("不要打开第二份"))
+        XCTAssertNil(LiveIntent.choice("第2页"))
+        var renamed = a
+        renamed.name = "数学"
+        XCTAssertFalse(LiveBookChoice(book:a).current(in:[renamed]))
+    }
+
     func testLiveEraseDoesNotFollowNegationOrQuotation() {
         for input in ["不要全部擦掉","先别全部擦掉","我没说要清除批注","全部擦掉？","“撤回本次”是什么意思", "怎么清除批注"] {
             XCTAssertNotEqual(LiveIntent.parse(input),.remove,input)

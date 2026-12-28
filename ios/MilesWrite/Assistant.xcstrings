@@ -5519,6 +5519,86 @@
           }
         }
       }
+    },
+    "要打开哪一份？可以说序号或点选。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which one? Say the number or tap a result."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要打開哪一份？可以說序號或點選。"
+          }
+        }
+      }
+    },
+    "没找到匹配的笔记。请说出科目、年份或文件名。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No match found. Say a subject, year or file name."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有找到符合的筆記。請說出科目、年份或檔案名稱。"
+          }
+        }
+      }
+    },
+    "下一组": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next group"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一組"
+          }
+        }
+      }
+    },
+    "已取消查找": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search cancelled"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消尋找"
+          }
+        }
+      }
+    },
+    "已打开笔记，附件有变化，请重新查找。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notebook opened. The attachment changed. Please search again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已打開筆記，附件有變化，請重新尋找。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

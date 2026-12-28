@@ -78,7 +78,12 @@ struct LiveSurface: View {
             let x = compact || geo.size.width < 640 ? center.x : center.x+(sideTitle+10)/2
             let y = compact ? max(42,geo.size.height-(session.keyboard ? 198:139)) : center.y
             ZStack {
-                if session.memoOpen && !session.memos.isEmpty {
+                if session.choosingBook {
+                    LiveBookPicker(session:session)
+                        .frame(maxWidth:440, maxHeight:min(240,geo.size.height * 0.42))
+                        .padding(.horizontal,12).frame(maxHeight:.infinity, alignment:.top).padding(.top,8)
+                }
+                if session.memoOpen && !session.memos.isEmpty && !session.choosingBook {
                     LiveMemoPad(session:session,pin:pin)
                         .frame(width:max(0,min(362,geo.size.width-28)),height:min(440,max(145,geo.size.height-230)))
                         .position(x:max(center.x,geo.size.width-204),y:max(90,(geo.size.height-185)/2))
@@ -314,5 +319,33 @@ private struct LiveMemoPad: View {
         }.foregroundStyle(.primary).padding(16)
             .background { RoundedRectangle(cornerRadius:19).fill(Color(uiColor:.systemBackground)).overlay(RoundedRectangle(cornerRadius:19).fill(Color.yellow.opacity(0.12))) }
             .shadow(color:.black.opacity(0.15),radius:18,y:8).onChange(of:session.memos.last?.id) { _,id in selected = id }
+    }
+}
+
+private struct LiveBookPicker: View {
+    let session: LiveSession
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:2) {
+                ForEach(Array(session.choices.prefix(3).enumerated()), id:\.element.id) { index, choice in
+                    Button { session.submit(String(index+1)) } label: {
+                        HStack {
+                            Image(systemName:"\(index+1).circle")
+                            Text(verbatim:choice.label).multilineTextAlignment(.leading)
+                        }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                    }.accessibilityIdentifier("live-choice-\(index+1)")
+                }
+                HStack {
+                    Button("取消") { session.submit("取消") }.frame(minHeight:44)
+                    Spacer()
+                    if session.choices.count > 3 {
+                        Button(String(localized:"下一组",table:"Assistant")) { session.submit("下一组") }.frame(minHeight:44)
+                    }
+                }
+            }.padding(.horizontal,14)
+        }.scrollBounceBehavior(.basedOnSize)
+            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
+            .disabled(session.turn != nil || session.phase == .finalizing)
     }
 }

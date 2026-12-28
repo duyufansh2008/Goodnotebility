@@ -120,6 +120,19 @@ final class LiveSession {
     var sheets: [UUID] = []
     var candidates: [UUID] = []
     var candidateIndex = 0
+    var choices: [LiveBookChoice] = []
+    var choosingBook = false
+    var awaitingExam = false
+    var lastOpened: UUID?
+    var pendingAttachment: LiveBookChoice?
+
+    func resetChoices() {
+        choices = []
+        candidates = []
+        candidateIndex = 0
+        choosingBook = false
+        awaitingExam = false
+    }
     var retry: String?
     var permission: String?
     var accessKey: String?
@@ -214,7 +227,7 @@ final class LiveSession {
         gate = LiveGate()
         transcript = ""
         phase = .preparing
-        caption = ""
+        if history.isEmpty { caption = "" }
         input.begin(voice, started: { [weak self] in
             guard let self, self.audioID == id, self.active, self.phase == .preparing else { return }
             self.phase = .listening
@@ -288,7 +301,9 @@ final class LiveSession {
         history = []
         showingHistory = false
         previous = []
-        candidates = []
+        resetChoices()
+        lastOpened = nil
+        pendingAttachment = nil
         proposals = []
         applied = []
         accessKey = nil; pendingKey = nil
