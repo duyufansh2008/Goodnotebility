@@ -5407,6 +5407,454 @@
           }
         }
       }
+    },
+    "正在准备麦克风": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing microphone"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在準備麥克風"
+          }
+        }
+      }
+    },
+    "正在整理这句话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing transcription"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在整理這句話"
+          }
+        }
+      }
+    },
+    "正在回答": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answering"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在回答"
+          }
+        }
+      }
+    },
+    "正在写入笔记": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing in notebook"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在寫入筆記"
+          }
+        }
+      }
+    },
+    "正在听 · 说完可点按发送": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening · Tap when done"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在聽 · 說完可點按傳送"
+          }
+        }
+      }
+    },
+    "说完了": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done speaking"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "說完了"
+          }
+        }
+      }
+    },
+    "开始说话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start speaking"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始說話"
+          }
+        }
+      }
+    },
+    "要打开哪一份？可以说序号或点选。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which one? Say the number or tap a result."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要打開哪一份？可以說序號或點選。"
+          }
+        }
+      }
+    },
+    "没找到匹配的笔记。请说出科目、年份或文件名。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No match found. Say a subject, year or file name."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有找到符合的筆記。請說出科目、年份或檔案名稱。"
+          }
+        }
+      }
+    },
+    "下一组": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next group"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一組"
+          }
+        }
+      }
+    },
+    "已取消查找": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search cancelled"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消尋找"
+          }
+        }
+      }
+    },
+    "已打开笔记，附件有变化，请重新查找。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notebook opened. The attachment changed. Please search again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已打開筆記，附件有變化，請重新尋找。"
+          }
+        }
+      }
+    },
+    "复制到新页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy to New Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製到新頁"
+          }
+        }
+      }
+    },
+    "已留在纸上，点便签可展开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved on paper. Tap the note to expand it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已留在紙上，點便箋可展開"
+          }
+        }
+      }
+    },
+    "尚未保存，可写入新页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not saved yet. You can write it on a new page."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未儲存，可寫入新頁"
+          }
+        }
+      }
+    },
+    "展开便签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand Note"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開便箋"
+          }
+        }
+      }
+    },
+    "收起便签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse Note"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起便箋"
+          }
+        }
+      }
+    },
+    "导出纸页时只显示收起的便签。要分享全文，请复制文字。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page exports show the folded note. Copy the text to share the entire note."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出紙頁時只顯示收起的便箋。如要分享全文，請複製文字。"
+          }
+        }
+      }
+    },
+    "仅当前画面": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current view only"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅目前畫面"
+          }
+        }
+      }
+    },
+    "整张笔记纸 · 第 %lld 页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full notebook page %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整張筆記紙 · 第 %lld 頁"
+          }
+        }
+      }
+    },
+    "PDF 第 %lld 页及页上批注": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF page %lld and annotations"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 第 %lld 頁及頁上批註"
+          }
+        }
+      }
+    },
+    "画面及四周各 22% 的白板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Whiteboard extended on each side by 22%"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "畫面及四周各 22% 的白板"
+          }
+        }
+      }
+    },
+    "不能读取这片区域，请改用当前画面或选择其他资料。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This area cannot be read. Use the current view or select another source."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取這片區域，請改用目前畫面或選擇其他資料。"
+          }
+        }
+      }
+    },
+    "对话及纸面书写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation and writing on paper"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對話及紙面書寫"
+          }
+        }
+      }
+    },
+    "本机模式 · 只读问题文字": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On device · Question text only"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本機模式 · 只讀問題文字"
+          }
+        }
+      }
+    },
+    "自动查看整页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read the full page automatically"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動查看整頁"
+          }
+        }
+      }
+    },
+    "这里有多份讲义，请选中要读的那一份。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Several handouts are visible. Select the one to read."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這裡有多份講義，請選取要讀的那一份。"
+          }
+        }
+      }
+    },
+    "每次提问时的当前画面": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visible area at the time of each question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每次提問時的目前畫面"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

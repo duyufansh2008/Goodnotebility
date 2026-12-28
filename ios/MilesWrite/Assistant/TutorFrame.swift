@@ -28,12 +28,12 @@ struct TutorFrame<Content: View>: View {
             .frame(width:box.width,height:box.height)
             .clipShape(RoundedRectangle(cornerRadius:26,style:.continuous))
             .shadow(color:.black.opacity(0.12),radius:14,y:4)
-            .scaleEffect(collapsed && !reduced ? 0.085 : 1,anchor:.bottomTrailing)
+            // Keep restored controls under the first tap while the panel fades in.
             .opacity(collapsed ? 0 : 1)
             .allowsHitTesting(!collapsed)
             .accessibilityHidden(collapsed)
             .position(x:box.midX,y:box.midY)
             .animation(reduced ? nil : .easeOut(duration:0.16),value:wide)
-            .animation(reduced ? nil : .smooth(duration:0.32),value:collapsed)
+            .animation(reduced ? nil : .easeOut(duration:0.14),value:collapsed)
     }
 }
