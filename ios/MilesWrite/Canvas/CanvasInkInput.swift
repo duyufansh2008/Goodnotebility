@@ -313,6 +313,7 @@ extension CanvasController {
     }
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        if palette { palette = false }
         tutorWriting.pause()
         captureNativeChanges()
         pencilInput.usingTool = true

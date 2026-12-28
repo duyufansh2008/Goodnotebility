@@ -124,7 +124,9 @@ extension WritingDesk {
         let layout = source.layout
         return ZStack(alignment: .topLeading) {
             Color.clear.allowsHitTesting(false)
-            if board.palette || (filesOpen && staged == nil) {
+            // A dismissal surface over the brush panel consumes the first
+            // stroke. Real canvas contact dismisses it without stealing input.
+            if (filesOpen && staged == nil) || (board.palette && staged != nil) {
                 Button(action: closePopups) { Color.clear.contentShape(Rectangle()) }.accessibilityHidden(true)
             }
             // Keep the same input owner while a Pencil menu covers placement.

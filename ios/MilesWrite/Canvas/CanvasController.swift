@@ -143,6 +143,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let viewport = CanvasViewportState()
 
     let drag = UIPanGestureRecognizer()
+    weak var paletteStroke: UITouch?
     let pick = UITapGestureRecognizer()
     let typeTap = UITapGestureRecognizer()
     let double = UITapGestureRecognizer()
@@ -422,8 +423,8 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             self.cursor.inContact = active
             self.inkControls.updateBusy(self.inkBusy)
             if active {
+                if self.palette { self.palette = false }
                 self.beginInkContact()
-
             }
         }
         inkAssist.attach(to: inkSurface)
@@ -456,7 +457,9 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
             switch chosen {
             case .eraser: self.instrument = self.instrument == .eraser ? self.previous : .eraser
             case .previous: self.instrument = self.previous
-            case .palette: self.palette = true
+            case .palette:
+                guard self.instrument != .move && self.instrument != .lasso else { return }
+                self.palette.toggle()
             case .quick: self.pencilMenu = point ?? CGPoint(x: self.canvas.bounds.midX, y: self.canvas.bounds.midY)
             case .undo: self.undo()
             case .system, .off: return

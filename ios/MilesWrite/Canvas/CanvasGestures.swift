@@ -31,10 +31,9 @@ extension CanvasController {
     }
 
     private func requiresTransformSelection(_ block: BoardBlock) -> Bool {
-        // Pictures already require selection. Ordinary text, tables and PDFs
-        // now follow that rule; question cards and live media keep their
-        // existing, separate gesture lifecycles until those flows are verified.
-        if block.kind == .image { return true }
+        // A pinch on a recording (including a draft) should navigate the
+        // paper. Keep one-finger playback and placement gestures independent.
+        if block.kind == .image || block.kind == .recording { return true }
         guard questionCard(block.id) == nil else { return false }
         return block.kind == .text || block.kind == .sheet || block.kind == .pdf
     }
@@ -179,10 +178,15 @@ extension CanvasController {
             guard ready else { return false }
             alignInkSurface()
             trace.zoom = canvas.zoomScale
+            paletteStroke = palette ? touch : nil
             return true
         }
+        if gestureRecognizer === drag && palette { return false }
         if gestureRecognizer === drag && instrument != .move { return touch.type == .direct }
         if gestureRecognizer === pick || gestureRecognizer === double {
+            // The stroke recognizer may close the palette before a simultaneous
+            // recording tap sees the same contact. Reject either ordering.
+            if trace.includeFinger && (palette || touch === paletteStroke) { return false }
             return touch.type != .pencil || instrument == .move || instrument == .text
         }
         return true
@@ -202,6 +206,12 @@ extension CanvasController {
     @objc func tap(_ gesture: UITapGestureRecognizer) {
         tutorWriting.pause()
         finishCanvasText()
+        if palette {
+            palette = false
+            // Dismissing the panel must never operate a recording or select
+            // an object underneath. Drawing begins on its own input path.
+            if gesture !== typeTap || hit(point(gesture)) != nil { return }
+        }
         let position = point(gesture)
         let touched = hit(position)
         if let item = touched, questionCard(item.id) != nil {

@@ -44,6 +44,45 @@ extension PencilTests {
     }
 
     @MainActor
+    func testRecordingCardRequiresSelectionAndQuickColorsKeepDistinctSlots() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:url) }
+        let c = makeBoard(url)
+        let clip = Recording.Clip(duration:1,audio:Data("0000ftyp12345678".utf8))
+        let card = BoardBlock(kind:.recording,frame:CGRect(x:100,y:100,width:280,height:120),recording:Recording(clips:[clip]))
+        c.apply(card,centerNew:false)
+        let item = try XCTUnwrap(c.blocks.first)
+        c.instrument = .move
+        c.selected = nil
+        let gesture = FixturePinch()
+        gesture.surface = c.view
+        gesture.phase = .began
+        let z = c.canvas.zoomScale
+        gesture.center = c.canvas.convert(CGPoint(x:(item.frame.midX+c.inkOrigin.x)*z,
+                                                   y:(item.frame.midY+c.inkOrigin.y)*z),to:c.view)
+        XCTAssertNil(c.target(for:gesture))
+        c.selected = item.id
+        XCTAssertEqual(c.target(for:gesture)?.id,item.id)
+        XCTAssertEqual(BrushSwatch.quick(tool:.pen,pinned:"red"),[.black,.red,.blue])
+        XCTAssertEqual(BrushSwatch.quick(tool:.marker,pinned:"red"),[.yellow,.green,.purple])
+        let small = BoardBlock(kind:.image,frame:CGRect(x:0,y:0,width:24,height:48))
+        XCTAssertNil(small.resizeTarget(by: 0.85, pages: nil))
+        XCTAssertNotNil(small.resizeTarget(by: 1/0.85, pages: nil))
+        let pages = NotePages()
+        var text = BoardBlock(kind: .text, frame: pages.frame(0))
+        text.size = 96
+        XCTAssertNil(text.resizeTarget(by: 1/0.85, pages: pages))
+        XCTAssertNotNil(text.resizeTarget(by: 0.85, pages: pages))
+        text.frame.size.width -= 10
+        text.frame.size.height /= 2
+        XCTAssertEqual(text.resizeTarget(by: 1/0.85, pages: pages)?.size, 96)
+        c.palette = true
+        c.tap(c.pick)
+        XCTAssertFalse(c.palette)
+        XCTAssertEqual(c.selected, item.id)
+    }
+
+    @MainActor
     func testPinchOverImageNavigatesWithoutEditingOrSelecting() throws {
         for paged in [false, true] {
             let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

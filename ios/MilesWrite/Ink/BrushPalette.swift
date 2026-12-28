@@ -5,6 +5,13 @@ import SwiftUI
 enum BrushSwatch: String, CaseIterable {
     case black, blue, red, green, yellow, purple
 
+    static func quick(tool: Instrument, pinned: String) -> [Self] {
+        guard tool == .pen, let favorite = Self(rawValue:pinned), favorite != .black else {
+            return tool == .marker ? [.yellow, .green, .purple] : [.black, .blue, .red]
+        }
+        return [.black, favorite, favorite == .red ? .blue : .red]
+    }
+
     var label: LocalizedStringKey {
         switch self {
         case .black: "黑"
@@ -46,7 +53,7 @@ struct BrushPalette: View {
     let width: CGFloat
     var body: some View {
         InkPalette(settings: $board.tools, finger: $finger, tool: board.instrument,
-                   paper: board.paper, width: width, supportsStrokeErase: true) {
+                   paper: board.paper, width: width, supportsStrokeErase: true, continuous: true) {
             board.palette = false
         }
     }
@@ -60,6 +67,9 @@ struct InkPalette: View {
     let paper: Paper
     let width: CGFloat
     let supportsStrokeErase: Bool
+    @AppStorage("desk.quickPen") private var quickPen = ""
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+    var continuous = false
     let dismiss: () -> Void
 
     private var size: Binding<CGFloat> {
@@ -118,16 +128,30 @@ struct InkPalette: View {
         Binding(get: { source.wrappedValue }, set: { source.wrappedValue = ($0 / step).rounded() * step })
     }
 
+    private var angle: some View {
+        VStack(spacing:0) {
+            Divider()
+            HStack {
+                DeskIcon("angle")
+                Slider(value: snapped($settings.angle, step: 1), in: 0...180) {
+                    Text("荧光笔角度", tableName: "Canvas")
+                } onEditingChanged: { if !$0 && !continuous { dismiss() } }
+            }.frame(height: 44)
+        }
+    }
+
     private var controls: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                preview
-                Slider(value: snapped(size, step: tool == .pen ? 0.1 : 1), in: limits) {
-                    Text("粗细", tableName: "Canvas")
-                } onEditingChanged: { if !$0 { dismiss() } }
-                .frame(height: 48)
-                .accessibilityValue(Text(Double(size.wrappedValue), format: .number.precision(.fractionLength(0...1))))
-            }.padding(.bottom, 4)
+            if tool != .eraser || !supportsStrokeErase || !settings.byStroke {
+                HStack(spacing: 10) {
+                    preview
+                    Slider(value: snapped(size, step: tool == .pen ? 0.1 : 1), in: limits) {
+                        Text("粗细", tableName: "Canvas")
+                    } onEditingChanged: { if !$0 && !continuous { dismiss() } }
+                    .frame(height: 48)
+                    .accessibilityValue(Text(Double(size.wrappedValue), format: .number.precision(.fractionLength(0...1))))
+                }.padding(.bottom, 4)
+            }
             if tool != .eraser {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: width >= 196 ? 4 : 3), spacing: 0) {
                     ForEach(BrushSwatch.allCases, id: \.self) { swatch in
@@ -135,10 +159,12 @@ struct InkPalette: View {
                         let selected = ink.wrappedValue.lowercased() == color
                         Button {
                             if !selected { ink.wrappedValue = color }
-                            dismiss()
+                            if !continuous { dismiss() }
                         } label: {
-                            swatch.sample(for: tool, on: paper, selected: selected)
-                                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                            VStack(spacing:0) {
+                                swatch.sample(for: tool, on: paper, selected: selected)
+                                if differentiate { Text(swatch.label).font(.caption) }
+                            }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                         }.accessibilityLabel(Text(swatch.label))
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
@@ -152,7 +178,17 @@ struct InkPalette: View {
                             .padding(18).frame(width: 212)
                             .presentationCompactAdaptation(.popover)
                     }
-                    .onChange(of: chooseColor) { _, open in if !open { dismiss() } }
+                    .onChange(of: chooseColor) { _, open in if !open && !continuous { dismiss() } }
+                    if continuous && tool == .pen {
+                        let swatch = BrushSwatch.allCases.first { $0.hex(for:tool) == ink.wrappedValue.lowercased() }
+                        let pinned = swatch?.rawValue == quickPen
+                        Button { quickPen = pinned ? "" : (swatch?.rawValue ?? "") } label: {
+                            Image(systemName:pinned ? "pin.fill" : "pin").frame(width:44,height:44)
+                        }
+                        .disabled(swatch == nil || swatch == .black)
+                        .accessibilityLabel(pinned ? Text("恢复默认快捷色",tableName:"Canvas") : Text("固定为第二个快捷色",tableName:"Canvas"))
+                        .help(pinned ? Text("恢复默认快捷色",tableName:"Canvas") : Text("固定为第二个快捷色",tableName:"Canvas"))
+                    }
                 }
             }
             if tool == .pen {
@@ -167,13 +203,8 @@ struct InkPalette: View {
                     .accessibilityIdentifier("finger-input")
                     .onChange(of: finger) { _, _ in dismiss() }
             } else if tool == .marker {
-                Divider()
-                HStack {
-                    DeskIcon("angle")
-                    Slider(value: snapped($settings.angle, step: 1), in: 0...180) { Text("荧光笔角度", tableName: "Canvas") } onEditingChanged: {
-                        if !$0 { dismiss() }
-                    }
-                }.frame(height: 44)
+                if #available(iOS 26, *) { angle }
+                else if !continuous { angle }
             } else if tool == .eraser && supportsStrokeErase {
                 Toggle("整笔擦除", isOn: $settings.byStroke).font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
                     .onChange(of: settings.byStroke) { _, _ in dismiss() }
