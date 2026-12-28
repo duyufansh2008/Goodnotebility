@@ -833,7 +833,7 @@ struct TutorCardReview: View {
         if restoring {
             guard let drawing = clearedInk?.restore(over: scratch.answer, ticket: ticket) else { return }
             clearedInk = nil
-            scratch.answer = drawing
+            scratch.restoreAfterLayout(drawing)
         } else {
             guard let undo = QuestionReviewInkClear(drawing: scratch.answer, ticket: ticket) else { return }
             clearedInk = undo
@@ -1219,6 +1219,14 @@ final class QuestionAnswerCanvas: PKCanvasView {
     func openDraft(_ bytes: Data?) throws {
         guard let bytes else { answer = PKDrawing(); return }
         opening = (bytes, try PKDrawing(data: bytes))
+        setNeedsLayout()
+    }
+
+    // Undo also brings the horizontal navigation row back into the form.
+    // Fit the new scroll range before handing the drawing to PencilKit,
+    // exactly as when reopening this answer from a saved draft.
+    func restoreAfterLayout(_ ink: PKDrawing) {
+        opening = (ink.dataRepresentation(), ink)
         setNeedsLayout()
     }
 
