@@ -23,6 +23,7 @@ extension WritingTests {
                 XCUIDevice.shared.orientation = original.isValidInterfaceOrientation ? original : .portrait
             }
         }
+        device.orientation = .portrait
         app.launch()
         let window = app.windows.firstMatch
         func button(_ key: String) -> XCUIElement { app.buttons[key].firstMatch }
@@ -43,8 +44,8 @@ extension WritingTests {
         XCTAssertTrue(notebook.appears(within: 15))
         let size = window.frame.size
         let short = min(size.width, size.height), long = max(size.width, size.height)
-        device.orientation = .portrait
         XCTAssertTrue(window.wait(for: \.frame.size, toEqual: CGSize(width: short, height: long), timeout: 8))
+        XCTAssertGreaterThan(window.frame.height, window.frame.width)
         tap(notebook)
         tap(button("保留整份作一份讲义"))
         let confirm = button("placement-confirm")
@@ -99,8 +100,8 @@ extension WritingTests {
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
         app.launchEnvironment["MW_UI_PDF_EXPORT_B"] = nil
         app.launchEnvironment["MW_UI_PLACEMENT_B"] = nil
-        app.launch()
         device.orientation = .landscapeLeft
+        app.launch()
         XCTAssertTrue(window.wait(for: \.frame.size, toEqual: CGSize(width: long, height: short), timeout: 8))
         tap(notebook)
         XCTAssertTrue(home.hasValue(book, within: 8))
