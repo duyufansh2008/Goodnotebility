@@ -567,7 +567,7 @@ enum NotebookHistoryListing {
     }
 }
 
-private struct BoardHistoryPanel: View {
+struct BoardHistoryPanel: View {
     @ObservedObject var account: CloudAccount
     @State private var listing: NotebookHistoryListing = .unread
     @State private var selected: Library.History?

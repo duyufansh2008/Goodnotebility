@@ -154,14 +154,14 @@ private struct PublicHome: View {
                 .font(.custom("Georgia", size: max(23, min(41, width * 0.03)))).tracking(-0.7)
                 .foregroundStyle(mint).padding(.top, 14)
             Text(copy.intro)
-                .font(.system(size: max(16, min(19, width * 0.014)))).tracking(0.24).lineSpacing(7.4)
+                .font(.body).lineSpacing(5)
                 .foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: compact ? 445 : 347, alignment: .leading)
                 .padding(.top, compact ? 14 : leadSpacing)
                 .padding(.bottom, compact ? 18 : leadSpacing)
                 .offset(y: reduced || entered ? 0 : 14)
                 .animation(reduced ? nil : .easeOut(duration: 0.78).delay(0.11), value: entered)
-            Text(copy.cta).font(.system(size: 16, weight: .semibold)).padding(.bottom, 10)
+            Text(copy.cta).font(.headline).padding(.bottom, 10)
             if account.subject.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { accessButtons }.fixedSize()
@@ -207,17 +207,26 @@ private struct PublicHome: View {
 
     private func pill(_ text: String, primary: Bool) -> some View {
         Text(text)
-            .font(.system(size: 16, weight: .semibold)).tracking(0.2)
+            .font(.headline).tracking(0.2)
             .padding(.horizontal, 24).frame(minWidth: primary ? 207 : 108, minHeight: 48)
             .foregroundStyle(primary ? Color(UIColor(inkHex: "#142c39")) : .white)
             .background(primary ? mint : Color(UIColor(inkHex: "#243854")), in: Capsule())
     }
 
     private var policyLinks: some View {
-        HStack(spacing: 20) {
-            Link(destination: URL(string: "https://miles.bar/write/Privacy")!) { Text(copy.privacy).underline() }
-            Link(destination: URL(string: "https://miles.bar/write/Privacy/public")!) { Text(copy.terms).underline() }
-        }.font(.system(size: 14)).foregroundStyle(muted)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 20) { policies }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) { policies }
+        }.font(.footnote).foregroundStyle(muted)
+    }
+
+    @ViewBuilder private var policies: some View {
+        Link(destination: URL(string: "https://miles.bar/write/Privacy")!) {
+            Text(copy.privacy).underline().frame(minHeight: 44)
+        }
+        Link(destination: URL(string: "https://miles.bar/write/Privacy/public")!) {
+            Text(copy.terms).underline().frame(minHeight: 44)
+        }
     }
 
     private func details(compact: Bool, width: CGFloat) -> some View {
@@ -241,12 +250,12 @@ private struct PublicHome: View {
             Rectangle().fill(Color(UIColor(inkHex: "#6d89aa")).opacity(0.33)).frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
                 if account.offersSignIn {
-                    Text(copy.useTitle).font(.system(size: 18, weight: .semibold))
+                    Text(copy.useTitle).font(.headline)
                     Text(copy.googleUse).lineSpacing(6).foregroundStyle(muted).padding(.bottom, 16)
                 }
-                Text(copy.tutorTitle).font(.system(size: 18, weight: .semibold))
+                Text(copy.tutorTitle).font(.headline)
                 Text(copy.tutorUse).lineSpacing(6).foregroundStyle(muted)
-            }.font(.system(size: 16)).padding(.top, 30).frame(maxWidth: 760, alignment: .leading)
+            }.font(.body).padding(.top, 30).frame(maxWidth: 760, alignment: .leading)
         }
     }
 }
@@ -281,8 +290,8 @@ private struct HomeFigure: View {
             .background(Color(UIColor(inkHex: "#172843")))
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(UIColor(inkHex: "#83aed8")).opacity(0.31)))
-            Text(title).font(.system(size: 18, weight: .semibold)).padding(.top, 17)
-            Text(summary).font(.system(size: 15.2)).lineSpacing(6.5).lineLimit(nil)
+            Text(title).font(.headline).padding(.top, 17)
+            Text(summary).font(.callout).lineSpacing(5).lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(Color(UIColor(inkHex: "#bccae1"))).padding(.top, 6)
         }

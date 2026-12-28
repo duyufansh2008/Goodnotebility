@@ -4,7 +4,7 @@ import PencilKit
 
 enum DeskPanel: String, Identifiable {
     case pages, importFile, backupFolder, restoreBackup, restoreLegacyBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
-    case previewBackup, driveV2Backup, searchCurrentBook
+    case previewBackup, driveV2Backup, searchCurrentBook, history
     var id: String { rawValue }
 }
 
@@ -12,6 +12,19 @@ extension WritingDesk {
     @ViewBuilder
     func sheet(_ target: DeskPanel) -> some View {
         switch target {
+        case .history:
+            NavigationStack {
+                BoardHistoryPanel(account: account)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { panel = nil }.disabled(account.working)
+                        }
+                    }
+            }
+            .interactiveDismissDisabled(account.working)
+            .onChange(of: library.current.id) { _, _ in panel = nil }
+            .onChange(of: account.workspaceLocked) { _, locked in if locked { panel = nil } }
         case .journal: WebJournal(account: account, notebooks: library.books.filter { !$0.archived })
         case .tidy:
             if let ink = board.inkSelection {

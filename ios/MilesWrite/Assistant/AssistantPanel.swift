@@ -1213,6 +1213,11 @@ struct AssistantPanel: View {
             .accessibilityValue(Text(verbatim: speech.heldTurn == turn.id ? "\(turn.id.uuidString):\(speech.stopCount)" : ""))
             #endif
             Menu {
+                Button("复制", systemImage: "doc.on.doc") { copyAnswer(turn.id) }
+                    .disabled(body.isEmpty)
+                Button("再次提问", systemImage: "arrow.uturn.backward") { message = turn.question }.disabled(request.isRunning)
+                ShareLink(item: body) { Label("分享回答", systemImage: "square.and.arrow.up") }
+                Divider()
                 if turn.isEdit != true {
                     Button("加入错题本", systemImage: "book.closed") {
                         practiceSheet = .save(turn, turn.sourceFocusID == focus?.id ? focus : nil)
@@ -1237,13 +1242,6 @@ struct AssistantPanel: View {
                         handout = HandoutDraft(turn: turn, board: boardID, book: library.current.id,
                                                workspace: library.workspace, generation: account.generation)
                     }.disabled(request.isRunning)
-                }
-                if let ms = turn.elapsedMS, let count = turn.requests {
-                    Text("耗时 \(ms) ms · \(count) 次请求")
-                    if let first = turn.firstTextMS { Text("首字 \(first) ms") }
-                    if let bytes = turn.inputBytes {
-                        Text("累计发送 \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))")
-                    }
                 }
                 Button("记入学习笔记", systemImage: "bookmark") { openNotes(body) }.disabled(request.isRunning)
                 if let anchor = turn.anchor, turn.isEdit != true, turn.diagram == nil, turn.output?.kind != .sheet {
@@ -1282,10 +1280,15 @@ struct AssistantPanel: View {
                         } catch { errorText = error.localizedDescription }
                     }
                 }
-                Button("复制", systemImage: "doc.on.doc") { copyAnswer(turn.id) }
-                    .disabled(body.isEmpty)
-                Button("再次提问", systemImage: "arrow.uturn.backward") { message = turn.question }.disabled(request.isRunning)
-                ShareLink(item: body) { Label("分享回答", systemImage: "square.and.arrow.up") }
+                if let ms = turn.elapsedMS, let count = turn.requests {
+                    Menu(settingText("答复详情")) {
+                        Text("耗时 \(ms) ms · \(count) 次请求")
+                        if let first = turn.firstTextMS { Text("首字 \(first) ms") }
+                        if let bytes = turn.inputBytes {
+                            Text("累计发送 \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))")
+                        }
+                    }
+                }
             } label: { AnswerMenuLabel(copied: copyReceipt?.turnID == turn.id) }
         }.font(.subheadline).foregroundStyle(.secondary).buttonStyle(LivePressStyle())
             .frame(minHeight:44)

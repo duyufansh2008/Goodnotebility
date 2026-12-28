@@ -103,7 +103,7 @@ extension WritingDesk {
                 Button("方格纸") { board.setPattern(.grid) }
                 Button("点阵纸") { board.setPattern(.dots) }
                 Divider()
-                Button("纸张设置") { showSettings = true }
+                Button("纸张设置") { accountSettings = false; showSettings = true }
                 Button("另建无限白板", systemImage: "rectangle.on.easel") { perform { try create(Board()) } }
             } label: {
                 Label("本页纸张", systemImage: "rectangle.split.3x1")

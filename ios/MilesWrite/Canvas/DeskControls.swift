@@ -350,6 +350,14 @@ extension WritingDesk {
                 Button("居中到第一笔", systemImage: "scope") { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) }
             }
             Button("重命名", systemImage: "pencil") { title = book.name; rename = true }
+            Button(settingText("本笔记的本机版本历史"), systemImage: "clock.arrow.circlepath") {
+                guard !account.workspaceLocked, !account.working, library.workspaceIsReadable,
+                      library.current.id == book.id, library.current.directory == book.directory else { return }
+                closePopups()
+                panel = .history
+            }
+            .disabled(account.workspaceLocked || account.working || !library.workspaceIsReadable)
+            .accessibilityIdentifier("notebook-local-history")
             fileExtras
         }
     }

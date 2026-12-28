@@ -94,6 +94,14 @@ extension SettingsNavigationTests {
         XCTAssertFalse(app.staticTexts["尚无历史版本"].exists)
         closeHistoryAndSettings()
 
+        tap(button("board-picker"))
+        tap(button("notebook-local-history"))
+        XCTAssertTrue(history.appears(within: 8))
+        XCTAssertTrue(manual.firstMatch.appears(within: 8))
+        tap(history.buttons["完成"].firstMatch)
+        XCTAssertTrue(history.disappearsAfterInteraction(within: 8))
+        ink(1)
+
         draw(from: .init(dx: 0.38, dy: 0.51), to: .init(dx: 0.55, dy: 0.58))
         ink(2)
         openHistory()

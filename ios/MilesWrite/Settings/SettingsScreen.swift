@@ -19,6 +19,7 @@ extension WritingDesk {
 private enum PreferencePage: String, CaseIterable {
     case paper = "纸张", writing = "书写", search = "识别与搜索", boards = "画板"
     case voice = "录音", performance = "性能", account = "账户", about = "关于"
+    case tutor = "助教与隐私"
     var symbol: String {
         switch self {
         case .writing: return "pencil.tip"
@@ -29,6 +30,7 @@ private enum PreferencePage: String, CaseIterable {
         case .boards: return "book.closed"
         case .search: return "magnifyingglass"
         case .account: return "person"
+        case .tutor: return "lock.bubble"
         }
     }
 }
@@ -166,7 +168,23 @@ private struct NativeSettings: View {
                         sectionContent
                     }
                 } else {
-                    topNavigation
+                    HStack(spacing: 6) {
+                        topNavigation
+                        Menu {
+                            Picker(settingText("设置分类"), selection: $section) {
+                                ForEach(PreferencePage.allCases, id: \.self) { page in
+                                    Label(settingText(page.rawValue), systemImage: page.symbol).tag(page)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "list.bullet").frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(settingText("设置分类"))
+                        .accessibilityValue(settingText(section.rawValue))
+                        .accessibilityIdentifier("settings-categories")
+                        .disabled(account.working || account.workspaceLocked)
+                    }
                     sectionContent
                 }
             }
@@ -316,6 +334,12 @@ private struct NativeSettings: View {
                 case .paper: paperSettings
                 case .performance: performanceSettings
                 case .boards: boardSettings
+                case .tutor:
+                    modelEntry
+                    card("助教与隐私") {
+                        note("在模型设置中核对接收方。提问前可点助教顶部的资料范围，查看将使用的画面或切换为仅文字。")
+                    }
+                    tutorControls
                 case .search: searchSettings
                 case .account:
                     AccountPanel(account: account, library: library)
@@ -467,12 +491,30 @@ private struct NativeSettings: View {
         } else { note("暂无采样") }
     }
 
-    @ViewBuilder private var boardSettings: some View {
+    private var modelEntry: some View {
         SettingsCard {
             TutorModelSettingsEntry(account: account, presented: showModelSettings) {
                 showModelSettings = true
             }
         }
+    }
+
+    private var tutorControls: some View {
+        card("AI 与画布助教") {
+            toggle("检索工作区资料", $tutorSearchWorkspace)
+            note("普通提问默认提供当前画板目录，助教按需读取。开启此项还会从同一工作区的其他画板查找相关摘录。圈选和仅文字模式除外。")
+            Divider()
+            action("根据当前画面建议名称") { dismiss(); suggest() }
+            toggle("画小团团打开助教", $summon).onChange(of: summon) { _, on in
+                if !on { gesture = false }
+            }
+            toggle("继续按住，发送画布截图", $gesture).disabled(!summon)
+            note("开启后，画小团团并持续按住会将当前画布截图发送给助教。提示出现后松手即可取消。")
+        }
+    }
+
+    @ViewBuilder private var boardSettings: some View {
+        modelEntry
         card("画板") {
             toggle("自动命名", $autoName)
             note("新画板用第一段文字或文件名命名。自己改过的名字会保留。")
@@ -485,17 +527,7 @@ private struct NativeSettings: View {
             SystemPreferences(book: library.current)
             NotebookShortcutPreference(library: library, account: account)
         }
-        card("AI 与画布助教") {
-            toggle("检索工作区资料", $tutorSearchWorkspace)
-            note("普通提问默认提供当前画板目录，助教按需读取。开启此项还会从同一工作区的其他画板查找相关摘录。圈选和仅文字模式除外。")
-            Divider()
-            action("根据当前画面建议名称") { dismiss(); suggest() }
-            toggle("画小团团打开助教", $summon).onChange(of: summon) { _, on in
-                if !on { gesture = false }
-            }
-            toggle("继续按住，发送画布截图", $gesture).disabled(!summon)
-            note("开启后，画小团团并持续按住会将当前画布截图发送给助教。提示出现后松手即可取消。")
-        }
+        tutorControls
         card("画板列表") {
             ForEach(candidates) { item in
                 Divider()
