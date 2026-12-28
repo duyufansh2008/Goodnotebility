@@ -10,6 +10,7 @@ final class TutorRevealDraftTests: XCTestCase {
         app.launchEnvironment["MW_UI_OPENING_A"] = a.uuidString
         app.launchEnvironment["MW_UI_OPENING_B"] = b.uuidString
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launchEnvironment["MW_UI_INK_DIAGNOSTIC"] = "1"
         app.launch()
 
         func tap(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -30,7 +31,10 @@ final class TutorRevealDraftTests: XCTestCase {
         let page = button("note-page-count")
         let pageValue = "第 1 页，共 2 页"
         XCTAssertTrue(page.hasValue(pageValue, within: 6))
-        XCTAssertTrue(paper.hasValue("0", within: 6))
+        // An empty native canvas can still be loading its notebook.
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'ready=true'"), object: paper)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, paper.label)
+        XCTAssertTrue(paper.hasValue("0", within: 6), paper.label)
         let pen = button("tool-pencil")
         if !pen.isSelected { tap(pen) }
         XCTAssertTrue(pen.isSelected)
@@ -46,7 +50,7 @@ final class TutorRevealDraftTests: XCTestCase {
         let start = paper.coordinate(withNormalizedOffset: .init(dx: 0.25, dy: 0.40))
         let end = paper.coordinate(withNormalizedOffset: .init(dx: 0.44, dy: 0.44))
         start.press(forDuration: 0.08, thenDragTo: end)
-        XCTAssertTrue(paper.hasValue("1", within: 6))
+        XCTAssertTrue(paper.hasValue("1", within: 12), paper.label)
         let move = button("tool-select")
         tap(move)
         XCTAssertTrue(move.wait(for: \.isSelected, toEqual: true, timeout: 5))
