@@ -842,6 +842,70 @@
           }
         }
       }
+    },
+    "结束录音并返回书架": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Recording and Return to Library"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結束錄音並返回書架"
+          }
+        }
+      }
+    },
+    "本次录音已保留。请先在工具栏结束录音，再重试切换笔记。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording left unchanged. End it in the toolbar before trying to switch notebooks again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次錄音已保留。請先在工具列結束錄音，再重試切換筆記。"
+          }
+        }
+      }
+    },
+    "要结束当前录音吗？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End the current recording?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要結束目前的錄音嗎？"
+          }
+        }
+      }
+    },
+    "请先在工具栏结束录音，再切换笔记。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End recording in the toolbar before switching notebooks."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先在工具列結束錄音，再切換筆記。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

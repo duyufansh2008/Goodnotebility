@@ -205,9 +205,19 @@ extension BoardTests {
         XCTAssertTrue(LiveRecordingSearchRoute.targetStillExists(plain, block: item))
     }
 
+    func testShelfAndNotebookDepartureRequireTheConfirmedActiveTake() {
+        let permits = RecordingNotebookLeaveIntent.permitsSave
+        XCTAssertTrue(permits(false, nil, nil))
+        XCTAssertFalse(permits(true, nil, nil))
+        XCTAssertFalse(permits(true, "first", nil))
+        XCTAssertFalse(permits(false, nil, "first"))
+        XCTAssertFalse(permits(true, "second", "first"))
+        XCTAssertTrue(permits(true, "first", "first"))
+    }
+
     func testEndingRecordingForNavigationNeverAppliesAnOldTakeOrAccountDecision() {
         let book = UUID(), source = NotebookBackupTicket(book: book, workspace: "example", generation: 5)
-        let request = LiveRecordingNavigation(source: source, take: "one", open: {})
+        let request = LiveRecordingNavigation(source: source, take: "one", action: .open({}))
         XCTAssertTrue(request.matches(book: book, workspace: "example", generation: 5, take: "one"))
         XCTAssertFalse(request.matches(book: book, workspace: "example", generation: 5, take: "two"))
         XCTAssertFalse(request.matches(book: book, workspace: "example", generation: 6, take: "one"))

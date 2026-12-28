@@ -147,6 +147,7 @@ extension WritingDesk {
             switch command {
             case .finish: session.end(); return
             case .shelf:
+                try checkLiveDeparture()
                 guard showLibrary || saveCurrentBeforeNotebookDeparture() else { throw CocoaError(.fileWriteUnknown) }
                 withAnimation(.smooth) { showLibrary = true }
             case .find(let query):
@@ -167,6 +168,7 @@ extension WritingDesk {
                 notebook.pages = NotePages(sheets:groups.map { _ in .init() })
                 notebook.blocks = groups.flatMap { $0 }
                 let title = String(localized:"错题本",table:"Assistant") + " · " + Date.now.formatted(date:.abbreviated,time:.omitted)
+                try checkLiveDeparture()
                 guard showLibrary || saveCurrentBeforeNotebookDeparture() else { throw CocoaError(.fileWriteUnknown) }
                 let id = UUID()
                 session.plannedBook = id
@@ -201,6 +203,12 @@ extension WritingDesk {
             session.retry = turn.pinID == nil ? turn.text : nil
             session.transcript = ""
             session.caption = error is CancellationError ? String(localized:"已暂停",table:"Assistant") : error.localizedDescription
+        }
+    }
+
+    func checkLiveDeparture() throws {
+        guard !board.voice.capturing, !board.voice.preparing else {
+            throw TutorError("本次录音已保留。请先在工具栏结束录音，再重试切换笔记。", table: "Recording")
         }
     }
 

@@ -139,9 +139,7 @@ extension WritingDesk {
         let item = choice.book
         guard choice.current(in:library.books), item.directory == library.current.directory,
               !account.workspaceLocked, session.scope == tutorCanvasScope else { throw CancellationError() }
-        guard !board.voice.capturing, !board.voice.preparing else {
-            throw TutorError("请先结束录音或播放。",table:"Assistant")
-        }
+        try checkLiveDeparture()
         guard showLibrary ? saveCurrent() : saveCurrentBeforeNotebookDeparture(to:item) else { throw CocoaError(.fileWriteUnknown) }
         if item.id != book.id {
             session.plannedBook = item.id

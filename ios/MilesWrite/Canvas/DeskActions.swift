@@ -17,6 +17,12 @@ struct RecordingNotebookLeaveIntent: Equatable {
     let canvas: String
     let take: String
 
+    static func permitsSave(capturing: Bool, activeTake: String?, confirmedTake: String?) -> Bool {
+        if !capturing { return confirmedTake == nil }
+        guard let activeTake, !activeTake.isEmpty else { return false }
+        return activeTake == confirmedTake
+    }
+
     enum Decision: Equatable { case proceed, stale, capacity }
 
     func decision(current: Self?, count: Int, limit: Int, hasVisibleAppendTarget: Bool) -> Decision {
@@ -30,13 +36,33 @@ extension WritingDesk {
         do { try action() } catch { board.issue = error.localizedDescription }
     }
 
-    func saveCurrentBeforeNotebookDeparture(to destination: Notebook? = nil, closeMenus: () -> Void = {}) -> Bool {
+    func requestNotebookDeparture(to destination: Notebook? = nil) {
+        if board.voice.capturing {
+            guard !board.inkBusy, !board.committingNotebookEdit, let take = board.voice.activeTakeForControls,
+                  let intent = recordingLeaveIntent(for: take, to: destination) else { return }
+            closePopups()
+            liveNavigation = .init(source: NotebookBackupTicket(book: book.id, workspace: library.workspace,
+                                                                generation: account.generation),
+                                   take: take, validTarget: {
+                intent == recordingLeaveIntent(for: take, to: destination)
+            }, action: .leave(destination))
+        } else if saveCurrentBeforeNotebookDeparture(to: destination, closeMenus: closePopups) {
+            completeNotebookDeparture(to: destination)
+        }
+    }
+
+    func saveCurrentBeforeNotebookDeparture(to destination: Notebook? = nil, confirmedTake: String? = nil,
+                                            closeMenus: () -> Void = {}) -> Bool {
+        guard RecordingNotebookLeaveIntent.permitsSave(capturing: board.voice.capturing,
+              activeTake: board.voice.activeTakeForControls, confirmedTake: confirmedTake) else { return false }
         let ordinary = !book.store.practiceLayout
         let take = ordinary ? board.voice.activeTakeForControls : nil
         let intent = take.flatMap { recordingLeaveIntent(for: $0, to: destination) }
         guard !ordinary || !board.voice.capturing || intent != nil else { return false }
         closeMenus()
         let saved = saveCurrent(beforeFinishingRecording: {
+            guard !board.inkBusy, RecordingNotebookLeaveIntent.permitsSave(capturing: board.voice.capturing,
+                  activeTake: board.voice.activeTakeForControls, confirmedTake: confirmedTake) else { return false }
             guard ordinary else { return true }
             guard let take else { return !board.voice.capturing }
             guard board.voice.activeTakeForControls == take, let intent,
@@ -107,7 +133,13 @@ extension WritingDesk {
     }
 
     func saveCurrent() -> Bool {
-        saveCurrent(beforeFinishingRecording: { true })
+        // Backup imports and creating a whiteboard can also replace the desk.
+        // Only an explicitly confirmed departure may stop a live microphone.
+        guard !board.voice.capturing else {
+            board.issue = String(localized: "请先在工具栏结束录音，再切换笔记。", table: "Recording")
+            return false
+        }
+        return saveCurrent(beforeFinishingRecording: { !board.voice.capturing })
     }
 
     private func saveCurrent(beforeFinishingRecording: () -> Bool, checkDraftOnDeparture: Bool = false) -> Bool {
@@ -118,6 +150,25 @@ extension WritingDesk {
         let finished = board.voice.finish()
         guard finished || (checkDraftOnDeparture && board.status != .failed &&
                            board.voice.pendingDraftFailure != nil) else { return false }
+        guard checkpointNotebook() else { return false }
+        board.voice.reconcileCommitFailure()
+        return true
+    }
+
+    var recordingInSameNotebook: Bool {
+        board.voice.capturing && !account.workspaceLocked && !showLibrary &&
+            library.workspaceIsReadable && library.current.id == book.id &&
+            library.current.directory == book.directory && board.editorOwnerGeneration == account.generation
+    }
+
+    func saveReturningFromSettings() -> Bool {
+        guard recordingInSameNotebook else { return saveCurrent() }
+        guard !board.committingNotebookEdit else { return false }
+        // Returning to the same surface must not finish the active take.
+        return checkpointNotebook()
+    }
+
+    private func checkpointNotebook() -> Bool {
         guard board.ready else { return canLeaveDesk }
         guard !board.inkBusy else { return false }
         let prior = board.savedContentRevision
@@ -127,7 +178,6 @@ extension WritingDesk {
             return false
         }
         if prior != board.savedContentRevision { account.didSave() }
-        board.voice.reconcileCommitFailure()
         return true
     }
 
