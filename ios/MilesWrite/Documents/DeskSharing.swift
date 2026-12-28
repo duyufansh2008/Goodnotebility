@@ -70,42 +70,86 @@ extension WritingDesk {
     }
 }
 
-extension WritingDesk {
-    func exportLesson() {
-        guard let generation = openingOwner(), board.ready, !busy, !board.voice.capturing, !account.workspaceLocked else { return }
-        let name = book.name
+// Retire the presentation immediately, but let the writer close its own file
+// before removing anything. The system owns an already handed-off share.
+@MainActor
+final class DeskLessonExport {
+    private var active: (id: UUID, task: Task<Void, Never>, finished: @MainActor () -> Void)?
+
+    func cancel() {
+        guard let active else { return }
+        active.task.cancel()
+        finish(active.id)
+    }
+
+    private func finish(_ id: UUID) {
+        guard let active, active.id == id else { return }
+        self.active = nil
+        active.finished()
+    }
+
+    func start(name: String, owner: @escaping @MainActor () -> UInt64?,
+               write: @escaping @Sendable (URL) async throws -> Void,
+               share: @escaping @MainActor (DeskShareSession) throws -> Void,
+               failed: @escaping @MainActor (Error) -> Void,
+               finished: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
+        guard active == nil, let generation = owner() else { return nil }
         let stem = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let file = folder.appending(path: String(stem.prefix(50)) + ".html")
         let session = DeskShareSession(url: file, ownedDirectory: folder)
-        let scene = board.scene, workspace = library.workspace
-        busy = true
-        exportUI.lessonTask = Task {
-            defer {
-                exportUI.lessonTask = nil
-                busy = false
+        let task = Task { @MainActor in
+            @MainActor func current() -> Bool {
+                !Task.isCancelled && self.active?.id == session.id && owner() == generation
             }
-            guard ownsDeskWork(generation) else { return }
+            defer { self.finish(session.id) }
+            guard current() else { return }
             do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                    attributes: [.protectionKey: FileProtectionType.completeUnlessOpen, .posixPermissions: 0o700])
                 var handedOff = false
                 defer { if !handedOff { session.discardOwnedDirectory() } }
                 let worker = Task.detached(priority: .userInitiated) {
                     try Task.checkCancellation()
-                    try ClassroomExport.write(scene, name: name, to: file)
+                    try await write(file)
                 }
                 try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: {
                     worker.cancel()
                 }
-                guard ownsDeskWork(generation), book.id == library.current.id, workspace == library.workspace,
-                      !account.workspaceLocked, panel == nil else { return }
-                try showDeskShare(session)
+                guard current() else { return }
+                try share(session)
                 handedOff = true
+            } catch is CancellationError {
+                // No share or error should appear for a retired export.
             } catch {
-                if ownsDeskWork(generation) { board.issue = error.localizedDescription }
+                if current() { failed(error) }
             }
         }
+        active = (session.id, task, finished)
+        return task
+    }
+}
+
+extension WritingDesk {
+    func cancelLessonExport() {
+        confirmLessonExport = false
+        exportUI.lesson.cancel()
+    }
+
+    private var lessonExportOwner: UInt64? {
+        guard !board.voice.capturing, panel == nil, sharing == nil else { return nil }
+        return inlineSheetOwnerGeneration
+    }
+
+    func exportLesson() {
+        guard !busy, lessonExportOwner != nil else { return }
+        let name = book.name, scene = board.scene
+        let task = exportUI.lesson.start(name: name, owner: { lessonExportOwner },
+            write: { try ClassroomExport.write(scene, name: name, to: $0) },
+            share: { try showDeskShare($0) }, failed: { board.issue = $0.localizedDescription },
+            finished: { busy = false })
+        if task != nil { busy = true }
     }
 }

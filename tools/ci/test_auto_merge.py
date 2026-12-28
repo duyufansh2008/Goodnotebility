@@ -164,12 +164,12 @@ class AutoMergeTests(unittest.TestCase):
             diff = [("M", path)]
             jobs = {WEB: (1, dict(static="SUCCESS")),
                     IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS", build="SUCCESS"))}
-            self.assertTrue(m.coverage(diff, None, jobs))
+            self.assertTrue(m.coverage(diff, None, jobs, pr()))
             for workflow, (run, checks) in jobs.items():
                 for job in checks:
                     with self.subTest(path=path, missing=job):
                         skipped = {**jobs, workflow: (run, {**checks, job: "SKIPPED"})}
-                        self.assertFalse(m.coverage(diff, None, skipped))
+                        self.assertFalse(m.coverage(diff, None, skipped, pr()))
 
     def test_order_and_actual_verdict(self):
         rows = {1: pr(check("plan", IOS), check("enqueue", IOS), status(m.BATCH))}
