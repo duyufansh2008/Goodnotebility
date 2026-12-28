@@ -1,0 +1,79 @@
+name: Live 三语试听
+on:
+  push:
+    branches: [engineering/1228-voice-preview]
+    paths: [.github/workflows/live-preview.yml]
+permissions:
+  contents: read
+env:
+  SOURCE: c81c569f4b9af65727c244249fa6c2580a5b1282
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+  GIT_TERMINAL_PROMPT: '0'
+jobs:
+  build:
+    if: &owner >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/engineering/1228-voice-preview' && github.event_name == 'push'
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          persist-credentials: false
+      - name: Compile the app's speech engine and encode three fixed examples
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/voice.XXXXXXXX")
+          echo "PREVIEW=$work" >> "$GITHUB_ENV"
+          curl -fsSL --retry 3 https://github.com/microsoft/onnxruntime/releases/download/v1.28.2/onnxruntime-osx-arm64-1.28.2.tgz -o "$work/ort.tgz"
+          echo "c4fceacfc53765d0869dc9180c31ec91054d149017a99d1e80ffe28dc79596de  $work/ort.tgz" | shasum -a 256 -c -
+          tar -xzf "$work/ort.tgz" -C "$work" --strip-components=1
+          ln -s "$work/include" "$work/onnxruntime"
+          src=ios/NoteOCR/Sources/NoteOCR
+          xcrun clang++ -DDEBUG=1 -O2 -std=c++17 -fobjc-arc -I"$work" -I"$src/include" -c "$src/NoteVoice.mm" -o "$work/voice.o"
+          cat > "$work/main.swift" <<'SWIFT'
+          import Foundation
+          let root = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
+          for (lang, text) in [("yue","我哋先睇吓題目，邊個數字最重要？"), ("zh","我们先看题目，哪个数字最重要？"), ("en","Let's look at the question. Which number matters most?")] {
+              let start = Date()
+              let tokenizer = try LiveVoiceTokenizer(directory:root,cantonese:lang=="yue")
+              guard let rows = tokenizer.rows(text,language:lang) else { print("Tokenizer failed",lang); exit(2) }
+              guard let model = NoteVoice(directory:root.path,cantonese:lang=="yue") else { print("Load failed",lang); exit(3) }
+              guard let wav = model.render(rows,cancelled:{false}) else { print("Render failed",lang); exit(4) }
+              try wav.write(to:root.appending(path:lang+".wav"))
+              print(lang,rows.count/68,"rows, WAV",wav.count,"bytes, elapsed",Date().timeIntervalSince(start))
+          }
+          SWIFT
+          xcrun swiftc -swift-version 6 -O -import-objc-header "$src/include/NoteOCR.h" "$work/main.swift" ios/MilesWrite/Assistant/LiveVoiceTokenizer.swift "$work/voice.o" -L"$work/lib" -lonnxruntime -lc++ -Xlinker -rpath -Xlinker "$work/lib" -o "$work/sample"
+      - name: Use the pinned GitHub files with the native renderer
+        run: |
+          set -euo pipefail
+          cd "$PREVIEW"
+          python3 - <<'PY'
+          import json, subprocess, hashlib, concurrent.futures, pathlib
+          def get(item):
+              file = pathlib.Path(item["group"], item["name"])
+              file.parent.mkdir(exist_ok=True)
+              subprocess.run(["curl","-q","-fsSL","--retry","3","--proto","=https","https://github.com/duyufansh2008/Goodnotebility/releases/download/live-voices-v1/" + item["group"]+"-"+item["name"],"-o",str(file)],check=True)
+              with file.open("rb") as f:
+                  if hashlib.file_digest(f,"sha256").hexdigest() != item["digest"]: raise ValueError(file.name)
+          import os
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              list(pool.map(get,json.loads(pathlib.Path(os.environ["GITHUB_WORKSPACE"],"ios/MilesWrite/LiveVoiceAssets.json").read_text())))
+          PY
+          ./sample
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && env.PREVIEW != ''
+        with:
+          name: Live-voice-samples
+          path: ${{ env.PREVIEW }}/*.wav
+          retention-days: 7
