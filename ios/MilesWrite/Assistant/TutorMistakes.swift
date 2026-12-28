@@ -833,7 +833,7 @@ struct TutorCardReview: View {
         if restoring {
             guard let drawing = clearedInk?.restore(over: scratch.answer, ticket: ticket) else { return }
             clearedInk = nil
-            scratch.answer = drawing
+            scratch.restoreAfterLayout(drawing)
         } else {
             guard let undo = QuestionReviewInkClear(drawing: scratch.answer, ticket: ticket) else { return }
             clearedInk = undo
@@ -1212,13 +1212,66 @@ final class QuestionAnswerCanvas: PKCanvasView {
     private var opening: (bytes: Data, ink: PKDrawing)?
     private var scheduled = false
     fileprivate var visibleInForm = false {
-        didSet { if visibleInForm && opening != nil { setNeedsLayout() } }
+        didSet {
+            if visibleInForm { setNeedsLayout() }
+            else { discardPreview() }
+        }
     }
     private(set) var installingDraft = false
+
+    // The transparent canvas can lose its rendered tiles when a Form row
+    // moves or reattaches. Keep a bounded, display-only copy of the settled
+    // pen underneath. Only PencilKit receives input or supplies saved bytes.
+    private let preview = UIImageView()
+    private var needsPreview = true
+    private var previewStyle: UIUserInterfaceStyle = .unspecified
+    var previewRect: CGRect? { preview.image == nil ? nil : preview.frame }
+
+    private func discardPreview() {
+        preview.image = nil
+        needsPreview = true
+    }
+
+    fileprivate func inkDidChange() {
+        needsPreview = true
+        if drawing.strokes.isEmpty { discardPreview() }
+        setNeedsLayout()
+    }
+
+    private func displaySettledInk() {
+        guard visibleInForm, window != nil, opening == nil, !bounds.isEmpty,
+              drawingGestureRecognizer.state != .began, drawingGestureRecognizer.state != .changed else { return }
+        let style = traitCollection.userInterfaceStyle
+        let scale = min(max(traitCollection.displayScale, 1), 2)
+        guard needsPreview || previewStyle != style || preview.image?.scale != scale ||
+                !preview.frame.contains(bounds) else { return }
+        guard !drawing.strokes.isEmpty else { discardPreview(); return }
+        let rect = bounds.insetBy(dx: -bounds.width / 2, dy: 0).integral
+        if preview.superview == nil {
+            preview.isUserInteractionEnabled = false
+            preview.accessibilityElementsHidden = true
+            insertSubview(preview, at: 0)
+        }
+        preview.frame = rect
+        traitCollection.performAsCurrent {
+            preview.image = drawing.image(from: rect, scale: scale)
+        }
+        previewStyle = style
+        needsPreview = false
+    }
 
     func openDraft(_ bytes: Data?) throws {
         guard let bytes else { answer = PKDrawing(); return }
         opening = (bytes, try PKDrawing(data: bytes))
+        discardPreview()
+        setNeedsLayout()
+    }
+
+    // Undo also brings the horizontal navigation row back into the form.
+    // Fit the new scroll range before handing the drawing to PencilKit,
+    // exactly as when reopening this answer from a saved draft.
+    func restoreAfterLayout(_ ink: PKDrawing) {
+        opening = (ink.dataRepresentation(), ink)
         setNeedsLayout()
     }
 
@@ -1232,17 +1285,21 @@ final class QuestionAnswerCanvas: PKCanvasView {
         set {
             // A clear, undo or workspace redaction supersedes any queued opening.
             opening = nil
+            discardPreview()
             drawing = newValue
+            setNeedsLayout()
         }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if opening != nil { setNeedsLayout() }
+        if window == nil { discardPreview() }
+        else { setNeedsLayout() }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        displaySettledInk()
         guard visibleInForm, opening != nil, !scheduled, window != nil, !bounds.isEmpty else { return }
         scheduled = true
         // Don't change PencilKit's drawing from inside its own layout pass.
@@ -1336,7 +1393,10 @@ private struct QuestionScratch: UIViewControllerRepresentable {
             input.beganInk(strokeCount: canvasView.drawing.strokes.count)
             pending.wrappedValue = true
         }
-        func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) { input.endedInk() }
+        func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+            input.endedInk()
+            (canvasView as? QuestionAnswerCanvas)?.inkDidChange()
+        }
 
         @objc func drawingGestureChanged(_ gesture: UIGestureRecognizer) {
             if gesture.state == .cancelled || gesture.state == .failed {
@@ -1344,12 +1404,14 @@ private struct QuestionScratch: UIViewControllerRepresentable {
                 // It must not release the preceding stroke's pending save.
                 guard !input.canFinishInk, gesture.state != .failed || input.usingInk else { return }
                 input.cancelledInk()
+                (gesture.view as? QuestionAnswerCanvas)?.inkDidChange()
                 pending.wrappedValue = false
                 didFinishEdit()
             }
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            (canvasView as? QuestionAnswerCanvas)?.inkDidChange()
             guard (canvasView as? QuestionAnswerCanvas)?.installingDraft != true else { return }
             let count = canvasView.drawing.strokes.count
             canvasView.accessibilityValue = String(count)

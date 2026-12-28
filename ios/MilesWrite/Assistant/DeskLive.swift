@@ -33,6 +33,7 @@ extension WritingDesk {
                     live.proposals = []
                     live.memoOpen = false
                     live.accessKey = nil
+                    live.readingLabel = nil
                     live.transcript = ""
                     live.caption = ""
                     live.resumeSoon()
@@ -43,6 +44,9 @@ extension WritingDesk {
             }
             .onChange(of:tutorUI.visible && !tutorUI.collapsed) { _,visible in
                 if visible && live.active { live.end() }
+            }
+            .onChange(of: board.ready && !showLibrary && live.pendingAttachment != nil, initial: true) { _, ready in
+                if ready { revealLiveAttachment(live) }
             }
             .task(id:live.turn?.id) {
                 if let turn = live.turn, live.active { await performLive(turn,live) }
@@ -132,6 +136,12 @@ extension WritingDesk {
                 session.resumeSoon()
                 return
             }
+            if try await resolveLiveChoice(turn.text, in:session, check:valid) {
+                guard session.turn?.id == turn.id else { return }
+                session.turn = nil
+                if session.plannedBook == nil { session.resumeSoon() }
+                return
+            }
             let command = LiveIntent.parse(turn.text,onShelf:showLibrary)
             if command != .remove { session.memoOpen = false }
             switch command {
@@ -141,13 +151,9 @@ extension WritingDesk {
                 guard showLibrary || saveCurrentBeforeNotebookDeparture() else { throw CocoaError(.fileWriteUnknown) }
                 withAnimation(.smooth) { showLibrary = true }
             case .find(let query):
-                session.candidates = LiveIntent.matches(query,library.books)
-                session.candidateIndex = 0
-                try openCandidate(session)
+                try await findLiveBook(query, in:session, check:valid)
             case .another:
-                try checkLiveDeparture()
-                session.candidateIndex += 1
-                try openCandidate(session)
+                try openLiveBook(session.candidateIndex + 1, in:session)
             case .organize:
                 session.proposals = LiveIntent.categories(library.books)
                 if session.proposals.isEmpty { session.narrate(String(localized:"没有可自动分类的笔记",table:"Assistant")) }
@@ -200,24 +206,10 @@ extension WritingDesk {
         }
     }
 
-    private func checkLiveDeparture() throws {
+    func checkLiveDeparture() throws {
         guard !board.voice.capturing, !board.voice.preparing else {
             throw TutorError("本次录音已保留。请先在工具栏结束录音，再重试切换笔记。", table: "Recording")
         }
-    }
-
-    private func openCandidate(_ session:LiveSession) throws {
-        guard session.candidates.indices.contains(session.candidateIndex),
-              let item = library.books.first(where:{ !$0.archived && $0.id == session.candidates[session.candidateIndex] })
-        else { throw TutorError("没有找到其他匹配的笔记",table:"Assistant") }
-        try checkLiveDeparture()
-        guard showLibrary ? saveCurrent() : saveCurrentBeforeNotebookDeparture(to:item) else { throw CocoaError(.fileWriteUnknown) }
-        if item.id != book.id {
-            session.plannedBook = item.id
-            try library.open(item)
-        }
-        withAnimation(.smooth(duration:0.32)) { showLibrary = false }
-        session.narrate(item.name)
     }
 
     var liveDocument: BoardBlock? {

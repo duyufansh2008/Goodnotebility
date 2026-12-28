@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BlockLayer: View {
     let item: BoardBlock
@@ -12,6 +13,7 @@ struct BlockLayer: View {
             if let question {
                 QuestionTile(card: question, scope: scope).opacity(dimmed ? 0.28 : 1)
             } else if item.kind == .recording, let voice { RecordingBlock(item: item, voice: voice) }
+            else if item.liveMemo != nil { LiveMemoTab(item:item) }
             else if item.kind == .text || item.kind == .sheet { BlockContent(block: item) }
             else if let graph = item.mathGraph {
                 BoardGraphImage(graph: graph, size: item.frame.size)
@@ -99,5 +101,63 @@ struct DiagramLayer: View {
         }
         .background(.white)
         .accessibilityElement(children: .ignore)
+    }
+}
+
+struct LiveMemoTab: View {
+    let item: BoardBlock
+    var body: some View {
+        HStack(spacing:6) {
+            Image(systemName:"note.text")
+            if item.frame.width > 90 {
+                Text(verbatim:item.text).font(.system(size:item.size)).lineLimit(2)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+            }
+        }.padding(.leading,8).padding(.trailing,item.frame.width > 90 ? 44 : 8)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .foregroundStyle(Color(white:0.16))
+            .background(Color(red:1,green:0.93,blue:0.63),in:RoundedRectangle(cornerRadius:10))
+    }
+}
+
+private struct LiveMemoReader: View {
+    @ObservedObject var board: CanvasController
+    @ObservedObject var account: CloudAccount
+    @State private var copied = false
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if !account.workspaceLocked, let id = board.expandedMemoID,
+                   let item = board.blocks.first(where:{ $0.id == id }), let tag = item.liveMemo {
+                    VStack(alignment:.leading,spacing:16) {
+                        TutorRichText(source:item.text,size:18,live:true)
+                        Button {
+                            guard phase == .active, UIApplication.shared.isProtectedDataAvailable, !account.workspaceLocked,
+                                  board.ready, board.expandedMemoID == item.id, board.blocks.contains(item) else { return }
+                            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier:item.text]],options:[.localOnly:true])
+                            copied = true
+                        } label: {
+                            Label("复制",systemImage:copied ? "checkmark" : "doc.on.doc").frame(minHeight:44)
+                        }
+                        if let equation = tag.equation, let figure = LiveStep(say:"",equation:equation).figure() {
+                            BlockLayer(item:figure,selected:false).frame(height:200)
+                        }
+                        Text("导出纸页时只显示收起的便签。要分享全文，请复制文字。",tableName:"Assistant")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }.textSelection(.enabled).padding().frame(maxWidth:.infinity,alignment:.leading)
+                }
+            }
+            .navigationTitle(Text("便签",tableName:"Assistant")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(String(localized:"收起便签",table:"Assistant")) { dismiss() } }
+        }.presentationDetents([.medium,.large]).privacySensitive()
+    }
+}
+
+extension WritingDesk {
+    var expandedLiveMemo: some View {
+        LiveMemoReader(board:board,account:account)
     }
 }
