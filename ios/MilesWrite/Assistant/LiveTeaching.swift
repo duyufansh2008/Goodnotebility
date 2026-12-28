@@ -65,10 +65,16 @@ extension WritingDesk {
                       library.canvasID,String(describing:epoch),String(generation)].joined(separator:"|")
         let title = route.personal?.base.host ?? TutorRoute.managedRecipient
         let expanded = !shelf && (reading.expanded || !leaves.isEmpty)
-        let scopeID = leaves.isEmpty ? reading.key : "pdf|" + leaves.map(\.id).joined(separator:",")
-        let grant = policy + (shelf ? "|text" : "|" + scopeID) + (expanded ? "|\(board.contentRevision)" : "")
+        let scopeID: String
+        if shelf { scopeID = "text" }
+        else if !leaves.isEmpty { scopeID = "pdf|" + leaves.map(\.id).joined(separator:",") }
+        else if reading.expanded { scopeID = reading.key }
+        else if let pages = board.pages, pages.sheets.indices.contains(board.currentPage) {
+            scopeID = "screen|\(pages.sheets[board.currentPage].id)"
+        } else { scopeID = "screen|\(board.currentPage)|\(reading.area)" }
+        let grant = session.prepareReading(source: policy + "|" + scopeID,
+                                           revision: expanded ? board.contentRevision : nil)
         if session.accessKey != grant {
-            session.previous = []
             session.pendingExpansion = expanded
             session.pendingView = board.visible
             session.pendingRevision = board.contentRevision
@@ -76,7 +82,8 @@ extension WritingDesk {
             let content: String
             if shelf { content = String(localized:"文字对话",table:"Assistant") }
             else if leaves.isEmpty {
-                content = reading.label + " · " + String(localized:"对话及纸面书写",table:"Assistant")
+                let area = reading.expanded ? reading.label : String(localized:"每次提问时的当前画面",table:"Assistant")
+                content = area + " · " + String(localized:"对话及纸面书写",table:"Assistant")
             }
             else if !sourcePages.isEmpty {
                 let numbers = leaves.map { String($0.number) }.joined(separator:", ")

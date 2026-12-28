@@ -139,7 +139,20 @@ final class LiveSession {
     var readingLabel: String?
     var pendingExpansion = false
     var screenOnly = false
+    private var conversationSource: String?
     var accessKey: String?
+
+    // A new revision needs fresh permission, but a follow-up about the same
+    // page should still refer to the explanation we just wrote there.
+    func prepareReading(source: String, revision: Int?) -> String {
+        if conversationSource != source {
+            previous = []
+            accessKey = nil
+            conversationSource = source
+        }
+        return source + (revision.map { "|\($0)" } ?? "")
+    }
+
     var pendingKey: String?
     var paused = false {
         didSet { playback.setPaused(paused) }

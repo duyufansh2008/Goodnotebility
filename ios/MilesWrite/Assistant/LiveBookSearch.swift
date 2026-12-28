@@ -9,6 +9,18 @@ struct LiveBookChoice: Identifiable {
     var label: String {
         [book.category, book.name, title].compactMap { $0 }.joined(separator: " · ")
     }
+    static func narrowed(_ choices: [Self], by words: String) -> [Self] {
+        let hint = LiveIntent.compact(words)
+        let term = hint.hasSuffix("的") ? String(hint.dropLast()) : hint
+        guard !term.isEmpty else { return choices }
+        return choices.filter { choice in
+            if LiveIntent.compact(choice.label).contains(term) { return true }
+            var source = choice.book
+            source.name = choice.title ?? source.name
+            return !LiveIntent.matches(term, [source]).isEmpty
+        }
+    }
+
     func current(in books: [Notebook]) -> Bool { !book.archived && books.contains(book) }
 }
 
@@ -51,8 +63,8 @@ extension WritingDesk {
         results = results.filter { $0.current(in:library.books) }
         session.choices = results
         session.candidates = results.map(\.book.id)
+        session.awaitingExam = exam
         guard !results.isEmpty else {
-            session.awaitingExam = LiveIntent.wantsExam(query)
             session.narrate(String(localized:"没找到匹配的笔记。请说出科目、年份或文件名。",table:"Assistant"))
             return
         }
@@ -104,12 +116,19 @@ extension WritingDesk {
             session.resetChoices()
             return false
         }
-        let hint = value.hasSuffix("的") ? String(value.dropLast()) : value
-        let matches = session.choices.indices.filter { LiveIntent.compact(session.choices[$0].label).contains(hint) }
-        if matches.count == 1, let index = matches.first {
-            try openLiveBook(index,in:session)
+        let matches = LiveBookChoice.narrowed(session.choices, by: words)
+        if !matches.isEmpty {
+            session.choices = matches
+            session.candidates = matches.map(\.book.id)
+            session.candidateIndex = 0
+            if matches.count == 1 {
+                try openLiveBook(0,in:session)
+            } else {
+                session.narrate(String(localized:"要打开哪一份？可以说序号或点选。",table:"Assistant"))
+            }
         } else {
-            try await findLiveBook(words + (session.awaitingExam ? "试卷" : ""),in:session,check:check)
+            let exam = session.awaitingExam && !LiveIntent.wantsExam(words)
+            try await findLiveBook(words + (exam ? "试卷" : ""),in:session,check:check)
         }
         return true
     }

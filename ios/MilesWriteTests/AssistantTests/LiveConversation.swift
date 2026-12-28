@@ -88,6 +88,31 @@ extension AssistantTests {
         XCTAssertFalse(LiveBookChoice(book:a).current(in:[renamed]))
     }
 
+    func testLiveExamFollowUpNarrowsWithinTheOfferedPapers() {
+        let ordinary = Notebook(id:UUID(),name:"数学",filename:"0")
+        let a = Notebook(id:UUID(),name:"数学卷一",filename:"A")
+        let b = Notebook(id:UUID(),name:"数学卷二",filename:"B")
+        let c = Notebook(id:UUID(),name:"英语卷一",filename:"C")
+        let books = [ordinary,a,b,c]
+        let ids = LiveIntent.matches("打开一个卷子",books)
+        let choices = books.filter { ids.contains($0.id) }.map { LiveBookChoice(book:$0) }
+        let narrowed = LiveBookChoice.narrowed(choices,by:"数学的")
+        XCTAssertEqual(narrowed.map(\.book.id),[a.id,b.id])
+        XCTAssertEqual(LiveBookChoice.narrowed(narrowed,by:"卷二").map(\.book.id),[b.id])
+    }
+
+    @MainActor func testLivePermissionChangesKeepOnlySameSourceHistory() {
+        let session = LiveSession()
+        session.accessKey = session.prepareReading(source:"model|paper1",revision:1)
+        session.previous = [["role":"assistant","content":"x = -1"]]
+        let changed = session.prepareReading(source:"model|paper1",revision:2)
+        XCTAssertNotEqual(session.accessKey, changed)
+        XCTAssertEqual(session.previous.first?["content"],"x = -1")
+        _ = session.prepareReading(source:"model|screen1",revision:nil)
+        XCTAssertTrue(session.previous.isEmpty)
+        XCTAssertNil(session.accessKey)
+    }
+
     func testLiveEraseDoesNotFollowNegationOrQuotation() {
         for input in ["不要全部擦掉","先别全部擦掉","我没说要清除批注","全部擦掉？","“撤回本次”是什么意思", "怎么清除批注"] {
             XCTAssertNotEqual(LiveIntent.parse(input),.remove,input)

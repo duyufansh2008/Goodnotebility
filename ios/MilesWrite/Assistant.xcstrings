@@ -5839,6 +5839,22 @@
           }
         }
       }
+    },
+    "每次提问时的当前画面": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visible area at the time of each question"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每次提問時的目前畫面"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
