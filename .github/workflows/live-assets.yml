@@ -1,0 +1,51 @@
+name: Live 语音模型资源
+on:
+  push:
+    branches: [engineering/1228-live-assets]
+    paths: [.github/workflows/live-assets.yml]
+permissions:
+  contents: write
+env:
+  SOURCE: c81c569f4b9af65727c244249fa6c2580a5b1282
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+  GIT_TERMINAL_PROMPT: '0'
+jobs:
+  build:
+    if: &owner >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/engineering/1228-live-assets' && github.event_name == 'push'
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          persist-credentials: false
+      - name: Prepare and pin downloadable assets
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -B ios/ci/live_voice_assets.py "$RUNNER_TEMP/models"
+          cat "$RUNNER_TEMP/models/LiveVoiceAssets.json"
+      - name: Stage separate model release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat >"$RUNNER_TEMP/voice-notes.md" <<'NOTES'
+          在 Goodnotebility 的「设置 → 助教 → Live 讲解语音」选择语言包。应用会自动下载共用解码器、所选语言模型和读音资源，核对文件后在设备上合成。无需逐个下载附件。
+
+          - 粤语使用 [canto-tts-nano](https://huggingface.co/typangaa/canto-tts-nano) 的 [INT8 版本](https://huggingface.co/quacklater/canto-tts-nano-int8) 和内置示例声音。
+          - 普通话及英语使用 [OpenMOSS MOSS-TTS-Nano](https://github.com/OpenMOSS/MOSS-TTS) 的 [INT8 版本](https://huggingface.co/REALBITS/MOSS-TTS-Nano-100M-ONNX-int8)，采用 Yuewen 和 Bella。两组声音共享 OpenMOSS 音频解码器。原模型遵循 Apache 2.0，详见 LICENSE.txt 与 NOTICE.txt。保留量化权重，提取所用预设并转换分词词表。
+          - 粤音词典依据 [Rime 粤拼项目](https://github.com/rime/rime-cantonese) 的字、词表生成，按词频选择读音并转换为音素编号，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，详见 rime-LICENSE.txt。
+          - LiveVoiceAssets.json 提供文件大小和 SHA-256。资源单独发布，无需升级应用即可在支持此版本的客户端安装。
+          NOTES
+          gh release create live-voices-v1 --target "$SOURCE" --draft --prerelease --title 'Live 讲解语音模型 v1 · 粤语、英语、普通话' --notes-file "$RUNNER_TEMP/voice-notes.md" "$RUNNER_TEMP/models/"*

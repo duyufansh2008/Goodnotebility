@@ -1,0 +1,125 @@
+[
+  {
+    "path": "base.json",
+    "url": "https://huggingface.co/REALBITS/MOSS-TTS-Nano-100M-ONNX-int8/resolve/23fd19793be20a4f3f6aacd4e3a2130c8e3d2519/browser_poc_manifest.json",
+    "size": 503354,
+    "digest": "8a04b980c3b9ea2f56747650ea255efe421ada38"
+  },
+  {
+    "path": "base/moss_tts_decode_step.onnx",
+    "url": "https://huggingface.co/REALBITS/MOSS-TTS-Nano-100M-ONNX-int8/resolve/23fd19793be20a4f3f6aacd4e3a2130c8e3d2519/moss_tts_decode_step.onnx",
+    "size": 489413,
+    "digest": "854d6d905f230e58b03fd12ca9a930d852086db231d10c00d21fb66f8a567aee"
+  },
+  {
+    "path": "base/moss_tts_global_shared_int8.data",
+    "url": "https://huggingface.co/REALBITS/MOSS-TTS-Nano-100M-ONNX-int8/resolve/23fd19793be20a4f3f6aacd4e3a2130c8e3d2519/moss_tts_global_shared_int8.data",
+    "size": 110512128,
+    "digest": "b127207a2274826b113fd3f2c4917ef366535c3324dd0f8fe95d6355626a85bb"
+  },
+  {
+    "path": "base/moss_tts_local_fixed_sampled_frame.onnx",
+    "url": "https://huggingface.co/REALBITS/MOSS-TTS-Nano-100M-ONNX-int8/resolve/23fd19793be20a4f3f6aacd4e3a2130c8e3d2519/moss_tts_local_fixed_sampled_frame.onnx",
+    "size": 744178,
+    "digest": "3baf66aac8bb52e4d7adc9204299a4947788b100efdd07af198f117a59f120a6"
+  },
+  {
+    "path": "base/moss_tts_local_fixed_sampled_frame_int8.data",
+    "url": "https://huggingface.co/REALBITS/MOSS-TTS-Nano-100M-ONNX-int8/resolve/23fd19793be20a4f3f6aacd4e3a2130c8e3d2519/moss_tts_local_fixed_sampled_frame_int8.data",
+    "size": 84974592,
+    "digest": "dbbdde4c10bf59e7d63087c6688ca18bad46088d5e4c8c0b7d9e858304d44aa4"
+  },
+  {
+    "path": "base/moss_tts_prefill.onnx",
+    "url": "https://huggingface.co/REALBITS/MOSS-TTS-Nano-100M-ONNX-int8/resolve/23fd19793be20a4f3f6aacd4e3a2130c8e3d2519/moss_tts_prefill.onnx",
+    "size": 477742,
+    "digest": "25409338ab270f9cad4faea12e5ae9ee29dbc3cacb8ee9eafbc16fc85706b095"
+  },
+  {
+    "path": "LICENSE",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/LICENSE",
+    "size": 11357,
+    "digest": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+  },
+  {
+    "path": "codec/moss_audio_tokenizer_decode_full.onnx",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/MOSS-Audio-Tokenizer-Nano-ONNX/moss_audio_tokenizer_decode_full.onnx",
+    "size": 681902,
+    "digest": "0fbbafe3fd4afa2a019af5c5ced204af6e2d1db044fa40f021525d2aee95b4ac"
+  },
+  {
+    "path": "codec/moss_audio_tokenizer_decode_shared.data",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/MOSS-Audio-Tokenizer-Nano-ONNX/moss_audio_tokenizer_decode_shared.data",
+    "size": 44198912,
+    "digest": "e69d52e0f4e84ca27850557ee54face46632d3a5a16c89bd246c7c408466dcad"
+  },
+  {
+    "path": "yue/moss_tts_decode_step.onnx",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_decode_step.onnx",
+    "size": 904095,
+    "digest": "0441833cff38ea475bfb77718a916b34288a2a1a7edd98f758e008b129f1d4a0"
+  },
+  {
+    "path": "yue/moss_tts_decode_step.onnx.data",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_decode_step.onnx.data",
+    "size": 110579712,
+    "digest": "36d9664afe0391f4a73288ad29e01b5ee4146cfb60f9e2724da54e1ad23d1d35"
+  },
+  {
+    "path": "yue/moss_tts_local_fixed_sampled_frame.onnx",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_local_fixed_sampled_frame.onnx",
+    "size": 943129,
+    "digest": "6da65278218a66507d958ac6e8cf5c3507d0845cf9471e19af8674b2ad77117e"
+  },
+  {
+    "path": "yue/moss_tts_local_fixed_sampled_frame.onnx.data",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_local_fixed_sampled_frame.onnx.data",
+    "size": 85109760,
+    "digest": "0a020951d63a432f2c1da1c6d8ee45500ae1f2e29ef6bde279b45cf8543980c4"
+  },
+  {
+    "path": "yue/moss_tts_prefill.onnx",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_prefill.onnx",
+    "size": 892424,
+    "digest": "add74f6d16a83c72f3fa2d83a33780bcb03f3fb514f6f1650bcbca60881a307e"
+  },
+  {
+    "path": "NOTICE",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/NOTICE",
+    "size": 830,
+    "digest": "31798562f552b801edb6efae2c8aa6189d141480"
+  },
+  {
+    "path": "added_tokens.json",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/added_tokens.json",
+    "size": 1677,
+    "digest": "d80dc8d0dd645f40ae568d6271b1899b46a31550"
+  },
+  {
+    "path": "yue.json",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/browser_poc_manifest.json",
+    "size": 11740,
+    "digest": "e045e55853adb7161fa7ad1de19402a058390a71"
+  },
+  {
+    "path": "tokenizer.model",
+    "url": "https://huggingface.co/quacklater/canto-tts-nano-int8/resolve/56bd03818ab74bf6fc5728c9229c5d85d47dd38c/tokenizer.model",
+    "size": 470897,
+    "digest": "c353ee1479b536bf414c1b247f5542b6607fb8ae91320e5af1781fee200fddff"
+  },
+  {
+    "path": "rime-jyut6ping3.chars.dict.yaml",
+    "url": "https://raw.githubusercontent.com/rime/rime-cantonese/7c38d08310ffafe8d408942cc3d1bd6719e7a9d1/jyut6ping3.chars.dict.yaml",
+    "digest": "c9069828681a049f865a8a035c89aee9ffdf43bb"
+  },
+  {
+    "path": "rime-jyut6ping3.words.dict.yaml",
+    "url": "https://raw.githubusercontent.com/rime/rime-cantonese/7c38d08310ffafe8d408942cc3d1bd6719e7a9d1/jyut6ping3.words.dict.yaml",
+    "digest": "69d20ddc273cc91758340f58fb517eda59df686d"
+  },
+  {
+    "path": "rime-LICENSE",
+    "url": "https://raw.githubusercontent.com/rime/rime-cantonese/7c38d08310ffafe8d408942cc3d1bd6719e7a9d1/LICENSE",
+    "digest": "f987f3daa1f8637793144323bcd10e330b8db97c"
+  }
+]
