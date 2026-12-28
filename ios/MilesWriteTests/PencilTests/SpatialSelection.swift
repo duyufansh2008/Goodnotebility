@@ -5,6 +5,109 @@ import XCTest
 @testable import MilesWrite
 
 extension PencilTests {
+    @MainActor
+    func testLassoResizeReplacesOnlySelectedInkAndRoundTripsThroughHistoryAndDisk() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let marker = PKInk(.marker, color: .orange)
+        var first = mark(CGPoint(x: 80, y: 80), marker, date: Date(timeIntervalSinceReferenceDate: 10), seed: 17)
+        first.mask = UIBezierPath(rect: CGRect(x: 79, y: 75, width: 5, height: 10))
+        var second = mark(CGPoint(x: 220, y: 180), marker, date: Date(timeIntervalSinceReferenceDate: 20), seed: 18)
+        if #available(iOS 27.0, *) {
+            first.renderGroupID = UUID()
+            second.renderGroupID = first.renderGroupID
+        }
+        let store = BoardStore(url: url)
+        try store.save(Board(drawing: PKDrawing(strokes: [first, second])))
+        let c = makeBoard(url)
+        c.instrument = .lasso
+        let before = c.drawing
+        guard before.strokes.count == 2 else { return XCTFail("Expected both marker strokes to reopen.") }
+        XCTAssertNotNil(before.strokes.first?.mask)
+        if #available(iOS 27.0, *) {
+            let group = try XCTUnwrap(before.strokes[0].renderGroupID)
+            XCTAssertEqual(before.strokes[1].renderGroupID, group)
+        }
+        let history = try XCTUnwrap(c.undoManager)
+        history.removeAllActions()
+        history.groupsByEvent = false
+        lassoRectangle(c, CGRect(x: 70, y: 70, width: 30, height: 30))
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [17])
+
+        let scale = CGAffineTransform(translationX: 80, y: 80).scaledBy(x: 0.5, y: 0.5).translatedBy(x: -80, y: -80)
+        var expected = before.strokes
+        expected[0].transform = expected[0].transform.concatenating(scale)
+        history.beginUndoGrouping()
+        c.transformSelection(by: scale)
+        history.endUndoGrouping()
+        XCTAssertNil(c.inkSelection)
+        let smaller = c.drawing
+        XCTAssertEqual(smaller.strokes.count, 2)
+        XCTAssertTrue(BoardStore.hasPrefix(smaller.strokes, PKDrawing(strokes: expected)))
+        if #available(iOS 27.0, *) {
+            XCTAssertNotEqual(smaller.strokes.first?.id, before.strokes.first?.id)
+            XCTAssertEqual(smaller.strokes.last?.id, before.strokes.last?.id)
+        }
+        c.undo()
+        XCTAssertFalse(history.canUndo)
+        XCTAssertEqual(c.drawing.strokes.count, 2)
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, before))
+        c.redo()
+        XCTAssertEqual(c.drawing.strokes.count, 2)
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, smaller))
+        c.save()
+        XCTAssertEqual(c.status, .saved)
+        let reopened = try store.load().drawing
+        XCTAssertEqual(reopened.strokes.count, 2)
+        XCTAssertTrue(BoardStore.hasPrefix(reopened.strokes, smaller))
+    }
+
+    @MainActor
+    func testStraightLassoCrossesOnlyVisibleInkAndIgnoresTapAndErasedGap() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let c = makeBoard(url)
+        c.instrument = .lasso
+        let ink = PKInk(.pen, color: .black)
+        let points = (0...4).map { index in
+            PKStrokePoint(location: CGPoint(x: 10 + index * 25, y: 80), timeOffset: Double(index) * 0.01,
+                          size: CGSize(width: 4, height: 4), opacity: 1, force: 0.7, azimuth: 0, altitude: 1)
+        }
+        let mask = UIBezierPath(rect: CGRect(x: 0, y: 70, width: 42, height: 20))
+        mask.append(UIBezierPath(rect: CGRect(x: 78, y: 70, width: 42, height: 20)))
+        let stroke = PKStroke(ink: ink, path: PKStrokePath(controlPoints: points, creationDate: Date()),
+                              transform: .identity, mask: mask, randomSeed: 42)
+        c.replaceInk(PKDrawing(strokes: [mark(CGPoint(x: 18, y: 58), ink), stroke]))
+        let original = c.drawing
+        XCTAssertEqual(try XCTUnwrap(original.strokes.last).visibleCenterline.count, 2)
+
+        func sweep(_ points: [CGPoint]) {
+            c.selectInk(points.map { InkSample(point: $0, time: 0, force: 0.5, altitude: 1, azimuth: 0, roll: 0) })
+        }
+        // The diagonal's bounding box also contains a second, untouched mark.
+        sweep([CGPoint(x: 10, y: 100), CGPoint(x: 25, y: 85), CGPoint(x: 55, y: 55)])
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [42])
+        sweep([CGPoint(x: 60, y: 60), CGPoint(x: 60, y: 80), CGPoint(x: 60, y: 100)])
+        XCTAssertNil(c.inkSelection)
+        sweep([CGPoint(x: 92, y: 60), CGPoint(x: 92, y: 100)])
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [42])
+        sweep([CGPoint(x: 92, y: 80), CGPoint(x: 92, y: 80)])
+        XCTAssertNil(c.inkSelection)
+        sweep([CGPoint(x: 92, y: 79), CGPoint(x: 92, y: 80), CGPoint(x: 92, y: 81)])
+        XCTAssertNil(c.inkSelection)
+        sweep([CGPoint(x: 80, y: 80.1), CGPoint(x: 110, y: 80.1)])
+        XCTAssertNil(c.inkSelection)
+        lassoRectangle(c, CGRect(x: 10, y: 50, width: 20, height: 16))
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [7])
+        c.beginBoardZoom(at: CGPoint(x: 100, y: 100))
+        XCTAssertTrue(c.zoomingBoard)
+        sweep([CGPoint(x: 92, y: 60), CGPoint(x: 92, y: 100)])
+        c.endBoardZoom()
+        XCTAssertEqual(c.inkSelection?.strokes.map(\.randomSeed), [7])
+        XCTAssertTrue(BoardStore.hasPrefix(c.drawing.strokes, original))
+        XCTAssertEqual(c.drawing.strokes.count, original.strokes.count)
+    }
+
     func testGridRejectsOffscreenInkAtOneHundredThousandStrokes() {
         var grid = InkGrid()
         for n in 0..<100_000 {
