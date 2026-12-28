@@ -38,6 +38,44 @@ extension SettingsTests {
     }
 
     @MainActor
+    func testPublicInstallCountsOnlyMergedMainPRsFromItsSourceRevision() async throws {
+        let suite = "SettingsTests.PublicUpdates.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = String(repeating: "a", count: 40)
+        let head = String(repeating: "b", count: 40)
+        let direct = String(repeating: "c", count: 40)
+        let info = ["CFBundleShortVersionString": "1.8.5", "CFBundleVersion": "128",
+                    "GoodnotebilitySourceRevision": source]
+        let model = UpdateNotice(info: info, defaults: defaults) {
+            ReleaseNoticeFeed { path, _ in
+                let body: String
+                if path == "/git/ref/heads/main" {
+                    body = #"{"ref":"refs/heads/main","object":{"type":"commit","sha":"\#(head)"}}"#
+                } else if path.hasPrefix("/compare/\(source)...\(head)?") {
+                    body = """
+                    {"status":"ahead","ahead_by":2,"behind_by":0,"total_commits":2,
+                     "base_commit":{"sha":"\(source)"},"merge_base_commit":{"sha":"\(source)"},
+                     "commits":[{"sha":"\(direct)"},{"sha":"\(head)"}]}
+                    """
+                } else if path.hasPrefix("/pulls?") {
+                    body = """
+                    [{"number":12,"title":"Example","state":"closed","merged_at":"2026-01-01T00:00:00Z",
+                      "merge_commit_sha":"\(head)","base":{"ref":"main","repo":{"full_name":"\(ReleaseNoticeFeed.repository)"}}}]
+                    """
+                } else { throw ReleaseNoticeFeed.Failure.incomplete }
+                return .init(data: Data(body.utf8), more: false)
+            }
+        }
+        XCTAssertTrue(model.canCheckReleases)
+        XCTAssertTrue(model.canCompareRepository)
+        XCTAssertNil(model.currentCount)
+        await model.check(manual: true, includeRelease: false)
+        XCTAssertEqual(model.currentCount, 1)
+        XCTAssertEqual(model.mainGap?.rows.map(\.number), [12])
+    }
+
+    @MainActor
     func testPrivateInstallDoesNotOpenUpdateTransportOrExposeCachedRepositoryData() async throws {
         let suite = "SettingsTests.PrivateUpdates.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -54,7 +92,7 @@ extension SettingsTests {
             transportsOpened += 1
             return ReleaseNoticeFeed { _, _ in throw ReleaseNoticeFeed.Failure.incomplete }
         }
-        let fresh = UpdateNotice(info: info, defaults: defaults, makeFeed: makeFeed)
+        let fresh = UpdateNotice(info: info, defaults: defaults, channel: .unavailable, makeFeed: makeFeed)
         await fresh.check(manual: false)
         await fresh.check(manual: true)
         XCTAssertEqual(fresh.version, "1.8.5")
@@ -77,7 +115,7 @@ extension SettingsTests {
         defaults.set(releaseBytes, forKey: releasedKey)
         defaults.set(mainBytes, forKey: repositoryKey)
 
-        let reopened = UpdateNotice(info: info, defaults: defaults, makeFeed: makeFeed)
+        let reopened = UpdateNotice(info: info, defaults: defaults, channel: .unavailable, makeFeed: makeFeed)
         await reopened.check(manual: true, includeRelease: false)
         await reopened.check(manual: false)
         XCTAssertEqual(reopened.result?.version, "1.8.6")
