@@ -37,7 +37,7 @@ struct HomeCopy {
         paperNote: "沿着曲线写下你的批注",
         featureTitle: "从第一笔到下一步",
         cards: [
-            ("手写与绘图", "铅笔与荧光笔随手切换。长按笔尾整理形状，双指缩放查看细节。"),
+            ("手写与绘图", "铅笔与荧光笔随手切换。停笔后若出现整形提示，点「停笔整形」整理形状；双指缩放查看细节。"),
             ("在资料上批注", "打开 PDF、照片、Word 与 PowerPoint，直接在页面上圈画和记笔记。"),
             ("边写边问", "把画板上的公式或图交给助教，再把解答带回画板。")
         ],
@@ -66,7 +66,7 @@ struct HomeCopy {
         paperNote: "沿著曲線寫下你的批註",
         featureTitle: "從第一筆到下一步",
         cards: [
-            ("手寫與繪圖", "隨手切換鉛筆與螢光筆。長按筆尾整理形狀，雙指縮放查看細節。"),
+            ("手寫與繪圖", "隨手切換鉛筆與螢光筆。停筆後若出現整形提示，點「停筆整形」整理形狀；雙指縮放查看細節。"),
             ("在資料上批註", "開啟 PDF、照片、Word 與 PowerPoint，直接在頁面上圈畫和寫筆記。"),
             ("邊寫邊問", "把畫板上的公式或圖交給助教，再把解答帶回畫板。")
         ],
@@ -95,7 +95,7 @@ struct HomeCopy {
         paperNote: "Try adding a note to the curve",
         featureTitle: "From the first stroke",
         cards: [
-            ("Write and draw", "Switch between pencil and highlighter. Hold to tidy a shape and pinch to zoom in."),
+            ("Write and draw", "Switch between pencil and highlighter. When a shape hint appears after you lift the pen, tap Snap to Shape to tidy it, and pinch to zoom in."),
             ("Mark up documents", "Open a PDF, photo, Word or PowerPoint file and write directly on the page."),
             ("Ask as you write", "Show the tutor a diagram or equation on your canvas, then bring its answer back onto the board.")
         ],
