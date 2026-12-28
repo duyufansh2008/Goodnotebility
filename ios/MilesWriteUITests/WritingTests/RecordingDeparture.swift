@@ -45,6 +45,10 @@ extension WritingTests {
 
         tap(card)
         start()
+        tap(app.buttons["tool-settings"].firstMatch)
+        tap(app.buttons["settings-close"].firstMatch)
+        XCTAssertTrue(home.hasValue(b, within: 5))
+        XCTAssertTrue(record.hasValue("正在录音", within: 6))
         tap(home)
         let confirm = app.alerts["要结束当前录音吗？"].firstMatch
         XCTAssertTrue(confirm.buttons["结束录音并返回书架"].appears(within: 8))

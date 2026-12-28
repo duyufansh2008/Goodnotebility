@@ -78,7 +78,8 @@ extension WritingDesk {
             liveNavigation = nil
             recordingDraftDeparture = nil
             board.finishCanvasText()
-            board.voice.leave()
+            let covered = showSettings || showQuestions || reading || panel != nil
+            if !covered || !recordingInSameNotebook { board.voice.leave() }
             if !account.workspaceLocked, showLibrary || library.current.id != book.id,
                let failure = board.voice.pendingDraftFailure {
                 library.noteRecordingDraft(take: failure.take, failure: failure.message, book: book)

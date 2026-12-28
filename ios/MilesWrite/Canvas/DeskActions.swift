@@ -150,6 +150,25 @@ extension WritingDesk {
         let finished = board.voice.finish()
         guard finished || (checkDraftOnDeparture && board.status != .failed &&
                            board.voice.pendingDraftFailure != nil) else { return false }
+        guard checkpointNotebook() else { return false }
+        board.voice.reconcileCommitFailure()
+        return true
+    }
+
+    var recordingInSameNotebook: Bool {
+        board.voice.capturing && !account.workspaceLocked && !showLibrary &&
+            library.workspaceIsReadable && library.current.id == book.id &&
+            library.current.directory == book.directory && board.editorOwnerGeneration == account.generation
+    }
+
+    func saveReturningFromSettings() -> Bool {
+        guard recordingInSameNotebook else { return saveCurrent() }
+        guard !board.committingNotebookEdit else { return false }
+        // Returning to the same surface must not finish the active take.
+        return checkpointNotebook()
+    }
+
+    private func checkpointNotebook() -> Bool {
         guard board.ready else { return canLeaveDesk }
         guard !board.inkBusy else { return false }
         let prior = board.savedContentRevision
@@ -159,7 +178,6 @@ extension WritingDesk {
             return false
         }
         if prior != board.savedContentRevision { account.didSave() }
-        board.voice.reconcileCommitFailure()
         return true
     }
 

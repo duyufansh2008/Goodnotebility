@@ -9,7 +9,7 @@ extension WritingDesk {
 
     private func settings(startingAt page: PreferencePage) -> some View {
         NativeSettings(board: board, account: account, library: library, section: page,
-                       save: saveCurrent,
+                       save: saveCurrent, returnToDesk: saveReturningFromSettings,
                        open: { target in panel = target },
                        showBoard: { showLibrary = false },
                        suggest: nameFromContent)
@@ -63,12 +63,13 @@ private struct NativeSettings: View {
     @ObservedObject var library: Library
     @State private var section: PreferencePage
     let save: () -> Bool
+    let returnToDesk: () -> Bool
     let open: (DeskPanel) -> Void
     let showBoard: () -> Void
     let suggest: () -> Void
 
     init(board: CanvasController, account: CloudAccount, library: Library, section: PreferencePage,
-         save: @escaping () -> Bool, open: @escaping (DeskPanel) -> Void,
+         save: @escaping () -> Bool, returnToDesk: @escaping () -> Bool, open: @escaping (DeskPanel) -> Void,
          showBoard: @escaping () -> Void, suggest: @escaping () -> Void) {
         self.board = board
         self.account = account
@@ -76,6 +77,7 @@ private struct NativeSettings: View {
         // The entry point chooses only the initial page. Selection then belongs to settings.
         _section = State(initialValue: section)
         self.save = save
+        self.returnToDesk = returnToDesk
         self.open = open
         self.showBoard = showBoard
         self.suggest = suggest
@@ -237,7 +239,7 @@ private struct NativeSettings: View {
     private var header: some View {
         HStack(spacing: 10) {
             Button {
-                guard save() else { error = board.issue ?? settingText("保存失败"); return }
+                guard returnToDesk() else { error = board.issue ?? settingText("保存失败"); return }
                 if account.canCancel { account.cancelOperation() }
                 dismiss()
             } label: {
