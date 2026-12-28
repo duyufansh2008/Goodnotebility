@@ -1,10 +1,12 @@
 """Offline real-Git fixtures for the manual pilot's matrix checkout."""
+import errno
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import prove_plan_checkout as proof
@@ -22,7 +24,20 @@ class PlanCheckoutTests(unittest.TestCase):
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
+        # On macOS a late directory entry can race rmdir in this disposable
+        # Git fixture. Retry only ENOTEMPTY, never a failed checkout assertion.
+        def cleanup():
+            for delay in (0.05, 0.2):
+                try:
+                    tmp.cleanup()
+                    return
+                except OSError as error:
+                    if error.errno != errno.ENOTEMPTY:
+                        raise
+                    time.sleep(delay)
+            tmp.cleanup()
+
+        self.addCleanup(cleanup)
         self.w = Path(tmp.name)
         self.cmd("git", "init", "-qb", "main")
         (self.w / "tools/ci").mkdir(parents=True)
