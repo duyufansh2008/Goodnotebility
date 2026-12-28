@@ -139,9 +139,11 @@ struct ToolSettings: Codable {
         default: return pen
         }
     }
+    func inkHex(for item: Instrument) -> String {
+        item == .marker ? markerColor : (item == .text ? (textColor ?? "#282828") : penColor)
+    }
     func baseColor(_ item: Instrument) -> UIColor {
-        let hex = item == .marker ? markerColor : (item == .text ? (textColor ?? "#282828") : penColor)
-        return UIColor(inkHex: hex)
+        UIColor(inkHex: inkHex(for: item))
     }
     func color(_ item: Instrument, on paper: Paper) -> UIColor {
         let base = baseColor(item)

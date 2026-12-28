@@ -9,7 +9,7 @@ import XCTest
 /// One sample per operation. Keep logging, attachment encoding and correctness
 /// reads out of all measured intervals. No hardware-dependent pass thresholds.
 @MainActor
-private final class SaveSamples {
+final class SaveSamples {
     private struct Sample: Encodable {
         let scenario: String
         let iteration: Int

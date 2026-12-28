@@ -4,6 +4,33 @@ import PhotosUI
 import PencilKit
 
 extension WritingDesk {
+    /// The sender has proved an exact live accepted single-leaf result. This
+    /// only opens a new local review; its mounted confirm owns the only write.
+    @MainActor
+    @discardableResult
+    func openTutorPDFPlacement(source: BoardBlock, leaf: Int, acceptedAnswer: String,
+                               stillShowsAcceptedAnswer: @escaping @MainActor () -> Bool) -> Bool {
+        guard stillShowsAcceptedAnswer(), let owner = localTutorPlacementOwner,
+              TutorNativePDFPlacementPreview.canDisplayAnswer(acceptedAnswer),
+              board.pdfAnnotationCanvasIsIdle, board.status == .saved,
+              board.store.bookID == owner.book, !board.store.practiceLayout,
+              source.kind == .pdf, source.page == leaf,
+              board.blocks.first(where: { $0.id == source.id }) == source,
+              board.blocks.lazy.filter({ $0.id == source.id }).count == 1
+        else { return false }
+        let editor = board, host = tutorPlacementUIKit
+        let copy = TutorNativePDFPlacementPreview.Copy.current
+        return host.open(owner: owner, in: editor, ownerNow: {
+            // Read the live accepted row before inspecting the editor owner.
+            stillShowsAcceptedAnswer() ? localTutorPlacementOwner : nil
+        }, content: { [weak host, weak editor] ticket in
+            guard let host, let editor, stillShowsAcceptedAnswer() else { return nil }
+            return AnyView(TutorNativePDFPlacementPreview(
+                host: host, ticket: ticket, editor: editor, source: source, leaf: leaf,
+                acceptedAnswer: acceptedAnswer, stillShowsAcceptedAnswer: stillShowsAcceptedAnswer, copy: copy))
+        }) != nil
+    }
+
     // No reference command on phones or in scenes that cannot open another window.
     private var readerReference: ((BoardBlock) -> Void)? {
         guard multipleWindows, UIDevice.current.userInterfaceIdiom == .pad else { return nil }
@@ -36,9 +63,26 @@ extension WritingDesk {
         let ticket = ReferenceWindow.offer(item, book: book.id, workspace: library.workspace, generation: account.generation)
         openWindow(id: "pdf-reference", value: ticket)
     }
+    @ViewBuilder private var tutorPlacementAnchor: some View {
+        // A window witness is needed only for a local PDF preview. Do not add
+        // a full-window UIKit child to the shelf, pencil or keyboard paths.
+        // Keep an active witness mounted until the native dismissal finishes.
+        if tutorPlacementUIKit.blocksDeskCommands ||
+            (localTutorPlacementOwner != nil && board.blocks.contains(where: { $0.kind == .pdf })) {
+            TutorPlacementUIKitAnchor(host: tutorPlacementUIKit)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
     private var deskWithSheets: some View {
         let cover = questionUI.cover
         return deskWithOverlays
+            .disabled(tutorPlacementUIKit.blocksDeskCommands)
+            .accessibilityHidden(tutorPlacementUIKit.blocksDeskCommands)
+            .background { tutorPlacementAnchor }
+            .onChange(of: localTutorPlacementOwner) { _, _ in tutorPlacementUIKit.revoke() }
             .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
             .task(id: imports.pages?.selection.id) {
                 guard let nonce = imports.pages?.selection.id, let deadline = imports.pages?.expiresAt else { return }
@@ -64,6 +108,7 @@ extension WritingDesk {
             }
             .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
             .onChange(of: library.workspace) { _, _ in
+                cancelLessonExport()
                 abandonQuestionPlayback()
                 questionUI.cancelPending()
                 closeUnownedReader()
@@ -73,12 +118,14 @@ extension WritingDesk {
                 if !readable {
                     abandonQuestionPlayback()
                     questionUI.cancelPending()
+                    cancelLessonExport()
                     cancelNotebookPDFExport()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
                             .receive(on: RunLoop.main)) { _ in
                 abandonQuestionPlayback()
+                cancelLessonExport()
                 cancelNotebookPDFExport()
             }
             .onReceive(library.$current) { current in
@@ -90,6 +137,7 @@ extension WritingDesk {
             }
             .onChange(of: showLibrary) { _, showing in
                 if showing {
+                    cancelLessonExport()
                     abandonQuestionPlayback()
                     cancelDeskFileImport()
                     cancelNotebookPDFExport()
