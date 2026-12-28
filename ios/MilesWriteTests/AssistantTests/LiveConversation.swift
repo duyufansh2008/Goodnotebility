@@ -3,6 +3,40 @@ import PencilKit
 @testable import MilesWrite
 
 extension AssistantTests {
+    @MainActor func testLiveCaptureWaitsForTheMicrophoneAndTheFinalTranscript() {
+        let session = LiveSession()
+        session.active = true
+        session.phase = .preparing
+        session.microphone()
+        XCTAssertEqual(session.phase, .preparing)
+        session.phase = .finalizing
+        session.transcript = "上次的试卷"
+        session.microphone()
+        XCTAssertEqual(session.transcript, "上次的试卷")
+        XCTAssertEqual(session.phase, .finalizing)
+        session.spoken = false
+        session.narrate("第二题")
+        XCTAssertEqual(session.displayedPhase, .answering)
+        session.paused = true
+        XCTAssertEqual(session.displayedPhase, .paused)
+        session.end()
+        XCTAssertFalse(session.active)
+    }
+
+    func testLiveWaitsForLateWordsAndAnUnfinishedSentence() {
+        var gate = LiveGate()
+        XCTAssertFalse(gate.sample(160, at: 0))
+        XCTAssertFalse(gate.sample(160, at: 0.5))
+        XCTAssertFalse(gate.sample(8, at: 1.4))
+        gate.transcribed("因为")
+        XCTAssertFalse(gate.sample(8, at: 1.7))
+        XCTAssertFalse(gate.sample(160, at: 1.9))
+        XCTAssertFalse(gate.sample(8, at: 2.8))
+        gate.transcribed("因为是负号")
+        XCTAssertFalse(gate.sample(8, at: 3.1))
+        XCTAssertTrue(gate.sample(8, at: 3.6))
+    }
+
     func testLiveRecognizesPageReferenceWithoutLosingFollowup() {
         XCTAssertEqual(LiveIntent.parse("好，那你帮我看下上一页吧，我记得上一页有个类似的题目。"),.page(-1,teach:true))
         XCTAssertEqual(LiveIntent.parse("你给我讲一下这道题该怎么做吧。"),.lesson)

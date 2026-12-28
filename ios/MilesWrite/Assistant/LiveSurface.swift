@@ -109,11 +109,12 @@ struct LiveSurface: View {
                     .transition(.move(edge:.bottom).combined(with:.opacity))
                 }
                 HStack(spacing:10) {
-                    Button(action:microphone) {
+                    Button(action:session.microphone) {
                         LivePulse(session:session)
                             .frame(width:compact ? 38 : 54,height:compact ? 38 : 54).frame(minWidth:44,minHeight:44)
                     }.buttonStyle(LivePressStyle()).accessibilityIdentifier("live-orb")
-                        .accessibilityLabel(Text(LocalizedStringKey(session.phase == .listening ? "发送" : "打断并说话"),tableName:"Assistant"))
+                        .disabled(session.phase.press == .wait)
+                        .accessibilityLabel(Text(verbatim: session.phase.buttonLabel))
                     if landed {
                         LiveCaptions(session:session).frame(width:sideTitle,alignment:.leading)
                             .transition(.opacity.combined(with:.scale(scale:0.92,anchor:.leading)))
@@ -140,7 +141,9 @@ struct LiveSurface: View {
             raised = true
         }
         .sheet(isPresented:$session.showingHistory,onDismiss:{
-            if session.phase == .paused && session.turn == nil && session.retry == nil { session.resumeSoon() }
+            let resume = session.resumeAfterHistory
+            session.resumeAfterHistory = false
+            if resume && session.phase == .paused && session.turn == nil { session.resumeSoon() }
         }) {
             NavigationStack {
                 ScrollView {
@@ -159,17 +162,6 @@ struct LiveSurface: View {
     }
 
     private func send() { if !session.draft.tutorTrim.isEmpty { session.submit(session.draft) } }
-
-    private func microphone() {
-        if session.phase == .listening && session.input.listening { session.input.finish() }
-        else {
-            session.interrupt()
-            session.wantsVoice = true
-            session.keyboard = false
-            session.proposals = []
-            session.listen()
-        }
-    }
 
     private var categories: some View {
         VStack(spacing:10) {
@@ -191,13 +183,17 @@ struct LiveSurface: View {
             action(session.spoken ? "speaker.wave.2.fill":"speaker.slash","朗读") {
                 session.spoken.toggle()
                 UserDefaults.standard.set(session.spoken,forKey:"live.spoken")
-                if !session.spoken { session.speech.stop() }
-                else if !session.caption.isEmpty && session.phase == .speaking { session.narrate(session.caption) }
+                if !session.spoken {
+                    session.speech.stop()
+                    if session.phase == .speaking { session.phase = .answering }
+                }
+                else if !session.caption.isEmpty && session.phase == .answering { session.narrate(session.caption) }
             }
             action(session.keyboard ? "mic.fill":"keyboard","切换输入") {
-                if session.keyboard { microphone() }
+                if session.keyboard { session.microphone() }
                 else { session.interrupt(); session.proposals = []; session.keyboard = true; session.wantsVoice = false }
             }
+            .disabled(session.phase == .finalizing)
             if session.turn != nil || session.phase == .speaking {
                 action(session.paused ? "play.fill":"pause.fill",session.paused ? "继续":"暂停") {
                     session.paused.toggle()
@@ -213,13 +209,16 @@ struct LiveSurface: View {
                 }))
                 if !session.history.isEmpty {
                     Button(String(localized:"查看字幕",table:"Assistant")) {
+                        let listening = session.phase == .listening && session.input.listening
                         if session.input.active { session.interrupt() }
+                        session.resumeAfterHistory = listening
                         session.showingHistory = true
-                    }
+                    }.disabled(session.phase == .finalizing || session.turn != nil || session.phase == .speaking)
                 }
                 if !session.applied.isEmpty { Button(String(localized:"撤回分类",table:"Assistant")) { apply(true) } }
                 if let query = session.retry { Button(String(localized:"重试",table:"Assistant")) { session.submit(query) } }
-                Button(String(localized:"打断并说话",table:"Assistant"),action:microphone)
+                Button(session.phase.buttonLabel, action:session.microphone)
+                    .disabled(session.phase.press == .wait || session.permission != nil || !session.proposals.isEmpty)
             } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }
             if session.hasWriting {
                 action("eraser","撤回本次书写",erase).accessibilityIdentifier("live-erase")
@@ -240,7 +239,7 @@ struct LiveSurface: View {
 private struct LivePulse: View {
     let session: LiveSession
     var body: some View {
-        LiveOrb(phase:session.paused ? .paused : session.phase,level:session.level)
+        LiveOrb(phase:session.displayedPhase,level:session.level)
     }
 }
 
@@ -248,7 +247,7 @@ private struct LiveCaptions: View {
     let session: LiveSession
     var body: some View {
         VStack(alignment:.leading,spacing:2) {
-            Text(verbatim:session.phase.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(verbatim:session.displayedPhase.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             let words = session.transcript.isEmpty ? session.caption : session.transcript
             if !words.isEmpty {
                 ScrollView {
@@ -261,10 +260,23 @@ private struct LiveCaptions: View {
 }
 
 extension LivePhase {
+    var buttonLabel: String {
+        switch press {
+        case .wait: return label
+        case .finish: return String(localized:"说完了",table:"Assistant")
+        case .speak: return self == .paused || self == .idle
+            ? String(localized:"开始说话",table:"Assistant") : String(localized:"打断并说话",table:"Assistant")
+        }
+    }
+
     var label: String {
         switch self {
         case .idle: return "Live"
-        case .listening: return String(localized:"正在听",table:"Assistant")
+        case .preparing: return String(localized:"正在准备麦克风",table:"Assistant")
+        case .finalizing: return String(localized:"正在整理这句话",table:"Assistant")
+        case .answering: return String(localized:"正在回答",table:"Assistant")
+        case .writing: return String(localized:"正在写入笔记",table:"Assistant")
+        case .listening: return String(localized:"正在听 · 说完可点按发送",table:"Assistant")
         case .working: return String(localized:"思考中",table:"Assistant")
         case .speaking: return String(localized:"讲解中",table:"Assistant")
         case .paused: return String(localized:"已暂停",table:"Assistant")
