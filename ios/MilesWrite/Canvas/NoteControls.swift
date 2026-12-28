@@ -37,7 +37,9 @@ extension WritingDesk {
             .font(.caption.monospacedDigit()).foregroundStyle(.primary)
             .deskGlass(radius: 20)
             .offset(x: layout.pageStepper.minX, y: layout.pageStepper.minY)
-            if !board.pageFooterShowsStatus {
+            // Keep the page counter available while typing. Hide just the
+            // empty-page actions until the inline text session ends.
+            if !board.typingOnCanvas && !board.pageFooterShowsStatus {
                 let width = min(736, max(1, work.width - 62))
                 ViewThatFits(in: .horizontal) {
                     pageTools.fixedSize(horizontal: true, vertical: false)

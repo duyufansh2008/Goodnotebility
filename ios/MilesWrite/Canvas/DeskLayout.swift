@@ -19,7 +19,13 @@ struct ToolbarGlyph: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Image("toolbar-" + name).renderingMode(.template).resizable().scaledToFit()
+        Group {
+            switch name {
+            case "settings": Image(systemName: "gearshape").font(.system(size: 22))
+            case "file": Image(systemName: "folder.badge.plus").font(.system(size: 21))
+            default: Image("toolbar-" + name).renderingMode(.template).resizable().scaledToFit()
+            }
+        }
             .foregroundStyle(active && name != "select" ? Color(uiColor: .link) :
                 (scheme == .dark ? Color(white: 0.92) : Color(red: 0.27, green: 0.31, blue: 0.38)))
             .background {
@@ -81,6 +87,7 @@ struct DeskLayout {
     let focusButtonWidth: CGFloat
     let edge: ToolbarEdge
     let step: CGFloat
+    let quickInkCount: Int
     let scrolls: Bool
 
     init(size: CGSize, insets: EdgeInsets, edge: ToolbarEdge = .right, paged: Bool = false, focused: Bool = false) {
@@ -93,14 +100,18 @@ struct DeskLayout {
     init(safe: CGRect, edge: ToolbarEdge, paged: Bool, focused: Bool) {
         self.safe = safe
         self.edge = edge
-        // Size the leading controls from the safe window, never the dock-dependent work rect.
-        // Keep their existing right-docked sizing, including the compact/paged variants.
+        // Keep the same title anchor across all four edges. Spend spare width
+        // on the title only after reserving a full row for the original tools.
+        let fixedSlots = CGFloat(Instrument.allCases.count + 7)
+        let minimumDock = 52 + fixedSlots * 44
         let navigationWidth = max(1, safe.width - 66)
         focusButtonWidth = navigationWidth >= 470 ? 142 : 44
         let focusSpace = focused ? focusButtonWidth + 8 : 0
-        boardPickerWidth = paged && !focused
+        let compactTitle: CGFloat = paged && !focused
             ? (navigationWidth >= 300 ? min(112, navigationWidth - 52 - Self.pageActionsWidth - 8) : 44)
             : max(44, min(168, navigationWidth - 52 - focusSpace))
+        let spare = safe.width - 52 - focusSpace - 10 - minimumDock
+        boardPickerWidth = max(compactTitle, min(252, spare))
         navigation = CGRect(origin: safe.origin, size: CGSize(width: 52 + boardPickerWidth + focusSpace, height: 48))
 
         // Give the dock, not the navigation, responsibility for avoiding the corner.
@@ -119,8 +130,12 @@ struct DeskLayout {
                 lane.size.height = max(1, safe.maxY - lane.minY)
             }
         }
-        let slots = CGFloat(Instrument.allCases.count + 7)
         let length = edge.horizontal ? lane.width : lane.height
+        // Never hide another tool to make room for a shortcut. Keep the
+        // geometry stable when switching tools, including the eraser.
+        let extra = length - minimumDock
+        quickInkCount = extra >= 3 * 44 ? 3 : (extra >= 2 * 44 ? 2 : 0)
+        let slots = fixedSlots + CGFloat(quickInkCount)
         // Reserve 44 pt for the fixed drag handle and 4 pt at either end.
         step = min(48, max(44, (length - 52) / slots))
         let full = slots * step + 52
