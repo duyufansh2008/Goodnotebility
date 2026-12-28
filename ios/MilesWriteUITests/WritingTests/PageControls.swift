@@ -24,21 +24,21 @@ extension WritingTests {
         XCTAssertEqual(number.label, "页码")
         XCTAssertGreaterThanOrEqual(number.frame.width, 44)
         XCTAssertGreaterThanOrEqual(number.frame.height, 44)
-        XCTAssertTrue(number.hasValue("第 1 页，共 2 页", within: 8))
+        XCTAssertTrue(number.hasValue("第 1 页，共 1 页", within: 8))
         attachPreview(app, "Paper page controls")
         thumbnails.tap()
-        let reserve = app.buttons["前往末尾空白页"].firstMatch
+        let reserve = app.buttons["下一张空白纸，写后加入"].firstMatch
         XCTAssertTrue(reserve.becomesHittable(within: 8))
         reserve.tap()
         XCTAssertTrue(reserve.disappearsAfterInteraction(within: 8))
-        XCTAssertTrue(number.hasValue("第 2 页，共 2 页", within: 8))
+        XCTAssertTrue(number.hasValue("下一张空白纸，写后加入", within: 8))
         XCTAssertTrue(number.becomesHittable(within: 8))
         number.tap()
-        let first = app.buttons.matching(NSPredicate(format: "label == %@", "第 1 页，共 2 页")).firstMatch
+        let first = app.buttons.matching(NSPredicate(format: "label == %@", "第 1 页，共 1 页")).firstMatch
         XCTAssertTrue(first.becomesHittable(within: 8))
         first.tap()
         XCTAssertTrue(first.disappearsAfterInteraction(within: 8))
-        XCTAssertTrue(number.hasValue("第 1 页，共 2 页", within: 8))
+        XCTAssertTrue(number.hasValue("第 1 页，共 1 页", within: 8))
         XCTAssertEqual(UUID(uuidString: home.value as? String ?? ""), notebook)
         XCTAssertTrue(reserve.waitForNonExistence(timeout: 5))
         XCTAssertTrue(thumbnails.isHittable)

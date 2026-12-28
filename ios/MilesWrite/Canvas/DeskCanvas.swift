@@ -58,6 +58,9 @@ extension WritingDesk {
             } else { deskControls }
         }
         .background { RecordingPanel(voice: board.voice, account: account) }
+        .sheet(isPresented:Binding(get:{ board.expandedMemoID != nil && !account.workspaceLocked && !showLibrary },
+                                   set:{ if !$0 { board.expandedMemoID = nil } })) { expandedLiveMemo }
+        .onChange(of: account.generation) { _,_ in board.expandedMemoID = nil }
         .onChange(of: showLibrary) { _, showing in
             if showing {
                 board.tutorWriting.close()

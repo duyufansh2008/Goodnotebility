@@ -421,19 +421,39 @@ struct NoteRenderer {
         }
     }
 
+    func liveImage(in area: CGRect, sheet: Int?) throws -> UIImage {
+        let scale = 1500 / max(area.width,area.height)
+        let size = CGSize(width:area.width*scale,height:area.height*scale)
+        guard scale.isFinite, scale > 0, min(size.width,size.height) >= 8 else { throw TutorError() }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        var failed = false
+        let image = UIGraphicsImageRenderer(size:size,format:format).image { context in
+            draw(sheet ?? 0,in:context.cgContext,width:size.width,raster:scale,reading:true,
+                 region:area,onInvalidInk:{ failed = true })
+        }
+        guard !failed else { throw TutorError() }
+        return image
+    }
+
     fileprivate func draw(_ i: Int, in g: CGContext, width: CGFloat, raster: CGFloat, reading: Bool = false,
+                          region: CGRect? = nil,
                           traits: UITraitCollection = UITraitCollection(userInterfaceStyle: .light),
                           onInvalidInk: () -> Void = {}) {
-        let rect = pages.frame(i)
+        let rect = region ?? pages.frame(i)
         g.saveGState()
         defer { g.restoreGState() }
         let scale = width / rect.width
         g.scaleBy(x: scale, y: scale)
-        g.translateBy(x: 0, y: -rect.minY)
+        g.translateBy(x: -rect.minX, y: -rect.minY)
         g.clip(to: rect)
         let paper = Paper(pattern: pages.pattern(i), tone: scene.paper.tone)
         NotePages.paint(paper, in: rect, context: g, traits: traits)
-        for item in objects[i] ?? [] {
+        for item in (region == nil ? (objects[i] ?? []) : scene.blocks) {
+            if let tag = item.liveMemo, let id = tag.document, let page = tag.page,
+               let file = scene.blocks.first(where:{ $0.id == id && $0.kind == .pdf && !$0.continuousPDF }),
+               !Documents.spreadRange(file.page,count:Documents.pageCount(file),mode:file.mode).contains(page) { continue }
             g.saveGState()
             defer { g.restoreGState() }
             let box = item.frame
@@ -442,7 +462,14 @@ struct NoteRenderer {
             g.translateBy(x: -box.midX, y: -box.midY)
             g.clip(to: box)
             if item.kind == .pdf, let pdf = try? Documents.document(item.data) {
-                for leaf in PDFPageStrip(item).visible(in: box) {
+                if region != nil && item.pdfSizes == nil {
+                    guard let preview = Documents.preview(item,maxSize:CGSize(width:box.width*raster,height:box.height*raster),
+                                                          cachedPDF:pdf) else { onInvalidInk(); continue }
+                    preview.draw(in:box)
+                    continue
+                }
+                let visible = region != nil && item.rotation == 0 ? rect.intersection(box) : box
+                for leaf in PDFPageStrip(item).visible(in: visible) {
                     guard let page = pdf.page(at: leaf.index) else { continue }
                     let natural = Documents.pageSize(page)
                     g.saveGState()
@@ -475,6 +502,11 @@ struct NoteRenderer {
                         }
                     }
                 }
+            } else if item.liveMemo != nil {
+                let tab = LiveMemoTab(item:item).frame(width:box.width,height:box.height)
+                let renderer = ImageRenderer(content:tab)
+                renderer.scale = min(raster,1536 / max(box.width,box.height))
+                renderer.uiImage?.draw(in:box)
             } else if item.kind == .text || item.kind == .sheet {
                 let view = BlockContent(block: item).frame(width: box.width, height: box.height).environment(\.colorScheme, .light)
                 let renderer = ImageRenderer(content: view)
@@ -486,7 +518,8 @@ struct NoteRenderer {
                 item.title.draw(in: box, withAttributes: [.font: UIFont.systemFont(ofSize: 16), .foregroundColor: UIColor.label])
             }
         }
-        if let ink = strokes[i], !ink.isEmpty {
+        let ink = region == nil ? (strokes[i] ?? []) : scene.drawing.strokes
+        if !ink.isEmpty {
             let layer = Paper.displayDrawing(PKDrawing(strokes: ink), dark: paper.isDark(in: traits))
             traits.performAsCurrent { layer.image(from: rect, scale: raster).draw(in: rect) }
         }

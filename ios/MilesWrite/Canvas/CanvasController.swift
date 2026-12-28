@@ -178,6 +178,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     var editingGraphID: String? { didSet { positionObjects() } }
     @Published var palette = false
     @Published var openSelected = false
+    @Published var expandedMemoID: String?
     var summonCenter: CGPoint?
     @Published var ask = false
     @Published private var selectedInk: PKDrawing?

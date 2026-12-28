@@ -3,6 +3,7 @@ import PhotosUI
 import PencilKit
 
 struct WritingDesk: View {
+    @Environment(ShelfNavigation.self) var liveShelfNavigation
     @EnvironmentObject var iCloudBackup: ICloudAutoBackup
     @Environment(\.scenePhase) var phase
     @ObservedObject var access = StudyAccess.shared

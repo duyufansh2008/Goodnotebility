@@ -14,6 +14,7 @@ final class TutorDictation: ObservableObject {
     private var hasAudioSession = false
 
     func begin(_ voice: RecordingSession,
+               started: (@MainActor @Sendable () -> Void)? = nil,
                liveMeter: (@MainActor @Sendable (Double, UInt8) -> Void)? = nil,
                preparation: (@MainActor @Sendable (String) -> Void)? = nil,
                partial: (@MainActor @Sendable (String) -> Void)? = nil,
@@ -60,6 +61,7 @@ final class TutorDictation: ObservableObject {
                 audio = capture
                 try capture.start()
                 listening = true
+                started?()
                 let rows = try await SpeechNotes.recognize(.microphone(samples),engine:engine,locale:locale,
                     preparing:{ [weak self] message in
                         Task { @MainActor in
@@ -78,7 +80,8 @@ final class TutorDictation: ObservableObject {
             } catch {
                 guard self.token == id else { return }
                 cancel()
-                if !(error is CancellationError) { failed(error.localizedDescription) }
+                // Explicit cancellation has already invalidated the token above.
+                failed(error is CancellationError ? String(localized:"已暂停",table:"Assistant") : error.localizedDescription)
             }
         }
     }

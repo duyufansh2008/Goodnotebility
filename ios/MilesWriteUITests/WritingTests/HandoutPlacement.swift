@@ -105,7 +105,7 @@ extension WritingTests {
         XCTAssertTrue(window.wait(for: \.frame.size, toEqual: CGSize(width: long, height: short), timeout: 8))
         tap(notebook)
         XCTAssertTrue(home.hasValue(book, within: 8))
-        XCTAssertTrue(button("note-page-count").hasValue("第 1 页，共 2 页", within: 8))
+        XCTAssertTrue(button("note-page-count").hasValue("第 1 页，共 1 页", within: 8))
         let select = button("tool-select")
         tap(select)
         XCTAssertTrue(select.wait(for: \.isSelected, toEqual: true, timeout: 6))

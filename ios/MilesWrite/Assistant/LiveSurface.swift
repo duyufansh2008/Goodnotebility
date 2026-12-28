@@ -78,7 +78,12 @@ struct LiveSurface: View {
             let x = compact || geo.size.width < 640 ? center.x : center.x+(sideTitle+10)/2
             let y = compact ? max(42,geo.size.height-(session.keyboard ? 198:139)) : center.y
             ZStack {
-                if session.memoOpen && !session.memos.isEmpty {
+                if session.choosingBook {
+                    LiveBookPicker(session:session)
+                        .frame(maxWidth:440, maxHeight:min(240,geo.size.height * 0.42))
+                        .padding(.horizontal,12).frame(maxHeight:.infinity, alignment:.top).padding(.top,8)
+                }
+                if session.memoOpen && !session.memos.isEmpty && !session.choosingBook {
                     LiveMemoPad(session:session,pin:pin)
                         .frame(width:max(0,min(362,geo.size.width-28)),height:min(440,max(145,geo.size.height-230)))
                         .position(x:max(center.x,geo.size.width-204),y:max(90,(geo.size.height-185)/2))
@@ -89,11 +94,24 @@ struct LiveSurface: View {
                     VStack(spacing:9) {
                         if !session.proposals.isEmpty { categories }
                         else if let name = session.permission {
-                            HStack {
-                                Text(verbatim:name).font(.footnote).lineLimit(3)
-                                Button(String(localized:"允许本轮 Live",table:"Assistant"),action:approve).buttonStyle(.borderedProminent)
-                                    .accessibilityIdentifier("live-approve")
-                            }.padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
+                            ScrollView {
+                                VStack(alignment:.leading,spacing:8) {
+                                    Text(verbatim:name).font(.footnote).fixedSize(horizontal:false,vertical:true)
+                                    Button(String(localized:"允许本轮 Live",table:"Assistant"),action:approve)
+                                        .buttonStyle(.borderedProminent).accessibilityIdentifier("live-approve")
+                                    if session.pendingExpansion {
+                                        Button(String(localized:"仅当前画面",table:"Assistant")) {
+                                            guard let retry = session.retry else { return }
+                                            session.screenOnly = true
+                                            session.pendingKey = nil
+                                            session.accessKey = nil
+                                            session.submit(retry)
+                                        }
+                                    }
+                                    Button("取消",role:.cancel) { session.interrupt(); session.pendingKey = nil; session.retry = nil }
+                                }.padding(12)
+                            }.frame(maxHeight:min(220,geo.size.height * 0.52)).scrollBounceBehavior(.basedOnSize)
+                                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
                         } else if session.keyboard {
                             HStack {
                                 TextField(String(localized:"输入问题",table:"Assistant"),text:$session.draft,axis:.vertical).lineLimit(1...3)
@@ -109,11 +127,12 @@ struct LiveSurface: View {
                     .transition(.move(edge:.bottom).combined(with:.opacity))
                 }
                 HStack(spacing:10) {
-                    Button(action:microphone) {
+                    Button(action:session.microphone) {
                         LivePulse(session:session)
                             .frame(width:compact ? 38 : 54,height:compact ? 38 : 54).frame(minWidth:44,minHeight:44)
                     }.buttonStyle(LivePressStyle()).accessibilityIdentifier("live-orb")
-                        .accessibilityLabel(Text(LocalizedStringKey(session.phase == .listening ? "发送" : "打断并说话"),tableName:"Assistant"))
+                        .disabled(session.phase.press == .wait)
+                        .accessibilityLabel(Text(verbatim: session.phase.buttonLabel))
                     if landed {
                         LiveCaptions(session:session).frame(width:sideTitle,alignment:.leading)
                             .transition(.opacity.combined(with:.scale(scale:0.92,anchor:.leading)))
@@ -121,7 +140,7 @@ struct LiveSurface: View {
                 }.padding(landed ? 9:0)
                     .background { if landed { RoundedRectangle(cornerRadius:30).fill(.regularMaterial) } }
                     .opacity((session.keyboard && session.caption.isEmpty) || !session.proposals.isEmpty || session.permission != nil ? 0 : 1)
-                    .allowsHitTesting(session.proposals.isEmpty && session.permission == nil)
+                    .allowsHitTesting(session.proposals.isEmpty && session.permission == nil && !(session.keyboard && session.caption.isEmpty))
                     .position(landed ? CGPoint(x:x,y:y) : point)
             }
             .animation(reduced ? nil:.smooth(duration:0.25),value:session.permission)
@@ -140,7 +159,9 @@ struct LiveSurface: View {
             raised = true
         }
         .sheet(isPresented:$session.showingHistory,onDismiss:{
-            if session.phase == .paused && session.turn == nil && session.retry == nil { session.resumeSoon() }
+            let resume = session.resumeAfterHistory
+            session.resumeAfterHistory = false
+            if resume && session.phase == .paused && session.turn == nil { session.resumeSoon() }
         }) {
             NavigationStack {
                 ScrollView {
@@ -159,17 +180,6 @@ struct LiveSurface: View {
     }
 
     private func send() { if !session.draft.tutorTrim.isEmpty { session.submit(session.draft) } }
-
-    private func microphone() {
-        if session.phase == .listening && session.input.listening { session.input.finish() }
-        else {
-            session.interrupt()
-            session.wantsVoice = true
-            session.keyboard = false
-            session.proposals = []
-            session.listen()
-        }
-    }
 
     private var categories: some View {
         VStack(spacing:10) {
@@ -191,14 +201,18 @@ struct LiveSurface: View {
             action(session.spoken ? "speaker.wave.2.fill":"speaker.slash","朗读") {
                 session.spoken.toggle()
                 UserDefaults.standard.set(session.spoken,forKey:"live.spoken")
-                if !session.spoken { session.speech.stop() }
-                else if !session.caption.isEmpty && session.phase == .speaking { session.narrate(session.caption) }
+                if !session.spoken {
+                    session.speech.stop()
+                    if session.phase == .speaking { session.phase = .answering }
+                }
+                else if !session.paused && !session.caption.isEmpty && session.phase == .answering { session.narrate(session.caption) }
             }
             action(session.keyboard ? "mic.fill":"keyboard","切换输入") {
-                if session.keyboard { microphone() }
+                if session.keyboard { session.microphone() }
                 else { session.interrupt(); session.proposals = []; session.keyboard = true; session.wantsVoice = false }
             }
-            if session.turn != nil || session.phase == .speaking {
+            .disabled(session.phase == .finalizing)
+            if session.paused || session.turn != nil || session.phase == .speaking {
                 action(session.paused ? "play.fill":"pause.fill",session.paused ? "继续":"暂停") {
                     session.paused.toggle()
                     session.speech.pauseLive(session.paused)
@@ -211,15 +225,24 @@ struct LiveSurface: View {
                     UserDefaults.standard.set(value,forKey:"live.online")
                     if !value { session.interrupt() }
                 }))
+                if session.screenOnly {
+                    Button(String(localized:"自动查看整页",table:"Assistant")) {
+                        session.screenOnly = false
+                        session.accessKey = nil
+                    }.disabled(session.turn != nil || session.permission != nil)
+                }
                 if !session.history.isEmpty {
                     Button(String(localized:"查看字幕",table:"Assistant")) {
+                        let listening = session.phase == .listening && session.input.listening
                         if session.input.active { session.interrupt() }
+                        session.resumeAfterHistory = listening
                         session.showingHistory = true
-                    }
+                    }.disabled(session.phase == .finalizing || session.turn != nil || session.phase == .speaking)
                 }
                 if !session.applied.isEmpty { Button(String(localized:"撤回分类",table:"Assistant")) { apply(true) } }
                 if let query = session.retry { Button(String(localized:"重试",table:"Assistant")) { session.submit(query) } }
-                Button(String(localized:"打断并说话",table:"Assistant"),action:microphone)
+                Button(session.phase.buttonLabel, action:session.microphone)
+                    .disabled(session.phase.press == .wait || session.permission != nil || !session.proposals.isEmpty)
             } label: { Image(systemName:"ellipsis").frame(width:44,height:44) }
             if session.hasWriting {
                 action("eraser","撤回本次书写",erase).accessibilityIdentifier("live-erase")
@@ -240,7 +263,7 @@ struct LiveSurface: View {
 private struct LivePulse: View {
     let session: LiveSession
     var body: some View {
-        LiveOrb(phase:session.paused ? .paused : session.phase,level:session.level)
+        LiveOrb(phase:session.displayedPhase,level:session.level)
     }
 }
 
@@ -248,7 +271,10 @@ private struct LiveCaptions: View {
     let session: LiveSession
     var body: some View {
         VStack(alignment:.leading,spacing:2) {
-            Text(verbatim:session.phase.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(verbatim:session.displayedPhase.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if let label = session.readingLabel {
+                Text(verbatim:label).font(.caption2).lineLimit(2).foregroundStyle(.secondary)
+            }
             let words = session.transcript.isEmpty ? session.caption : session.transcript
             if !words.isEmpty {
                 ScrollView {
@@ -261,10 +287,23 @@ private struct LiveCaptions: View {
 }
 
 extension LivePhase {
+    var buttonLabel: String {
+        switch press {
+        case .wait: return label
+        case .finish: return String(localized:"说完了",table:"Assistant")
+        case .speak: return self == .paused || self == .idle
+            ? String(localized:"开始说话",table:"Assistant") : String(localized:"打断并说话",table:"Assistant")
+        }
+    }
+
     var label: String {
         switch self {
         case .idle: return "Live"
-        case .listening: return String(localized:"正在听",table:"Assistant")
+        case .preparing: return String(localized:"正在准备麦克风",table:"Assistant")
+        case .finalizing: return String(localized:"正在整理这句话",table:"Assistant")
+        case .answering: return String(localized:"正在回答",table:"Assistant")
+        case .writing: return String(localized:"正在写入笔记",table:"Assistant")
+        case .listening: return String(localized:"正在听 · 说完可点按发送",table:"Assistant")
         case .working: return String(localized:"思考中",table:"Assistant")
         case .speaking: return String(localized:"讲解中",table:"Assistant")
         case .paused: return String(localized:"已暂停",table:"Assistant")
@@ -287,11 +326,15 @@ private struct LiveMemoPad: View {
                     }
                 }
                 Spacer()
-                Button(String(localized:"写入新页",table:"Assistant")) { if let current { pin(current) } }.accessibilityIdentifier("live-pin")
+                Button(current?.saved == true ? String(localized:"复制到新页",table:"Assistant")
+                       : String(localized:"写入新页",table:"Assistant")) { if let current { pin(current) } }.accessibilityIdentifier("live-pin")
                 Button { session.memoOpen = false } label: { Image(systemName:"xmark").frame(width:40,height:40) }
             }.font(.subheadline.bold())
             Divider()
             if let current {
+                Text(verbatim:current.saved ? String(localized:"已留在纸上，点便签可展开",table:"Assistant")
+                    : String(localized:"尚未保存，可写入新页",table:"Assistant"))
+                    .font(.caption).foregroundStyle(.secondary)
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) {
                         TutorRichText(source:current.text,size:18,live:true)
@@ -302,5 +345,33 @@ private struct LiveMemoPad: View {
         }.foregroundStyle(.primary).padding(16)
             .background { RoundedRectangle(cornerRadius:19).fill(Color(uiColor:.systemBackground)).overlay(RoundedRectangle(cornerRadius:19).fill(Color.yellow.opacity(0.12))) }
             .shadow(color:.black.opacity(0.15),radius:18,y:8).onChange(of:session.memos.last?.id) { _,id in selected = id }
+    }
+}
+
+private struct LiveBookPicker: View {
+    let session: LiveSession
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:2) {
+                ForEach(Array(session.choices.prefix(3).enumerated()), id:\.element.id) { index, choice in
+                    Button { session.submit(String(index+1)) } label: {
+                        HStack {
+                            Image(systemName:"\(index+1).circle")
+                            Text(verbatim:choice.label).multilineTextAlignment(.leading)
+                        }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+                    }.accessibilityIdentifier("live-choice-\(index+1)")
+                }
+                HStack {
+                    Button("取消") { session.submit("取消") }.frame(minHeight:44)
+                    Spacer()
+                    if session.choices.count > 3 {
+                        Button(String(localized:"下一组",table:"Assistant")) { session.submit("下一组") }.frame(minHeight:44)
+                    }
+                }
+            }.padding(.horizontal,14)
+        }.scrollBounceBehavior(.basedOnSize)
+            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
+            .disabled(session.turn != nil || session.phase == .finalizing)
     }
 }
