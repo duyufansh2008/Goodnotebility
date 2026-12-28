@@ -220,6 +220,7 @@ struct LiveSurface: View {
             }
             if !session.memos.isEmpty { action("note.text","便签") { session.memoOpen.toggle() }.accessibilityIdentifier("live-memos") }
             Menu {
+                LiveNarrationPicker().pickerStyle(.menu)
                 Toggle(String(localized:"联网",table:"Assistant"),isOn:Binding(get:{session.online},set:{ value in
                     session.online = value
                     UserDefaults.standard.set(value,forKey:"live.online")

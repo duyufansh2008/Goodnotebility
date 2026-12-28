@@ -3,6 +3,36 @@ import PencilKit
 @testable import MilesWrite
 
 extension AssistantTests {
+    func testLiveVoiceLanguagesAndAmountBoundaries() {
+        XCTAssertEqual(LiveNarration.automatic.resolved("我哋睇吓呢一題點計。"),.yue)
+        XCTAssertEqual(LiveNarration.automatic.resolved("Consider the net sales."),.en)
+        XCTAssertEqual(LiveNarration.zh.resolved("看这一行。"),.zh)
+        XCTAssertEqual(LiveNarration.en.clauses("Net sales were 786,000.50. Why?"),
+                       ["Net sales were 786,000.50.","Why?"])
+        XCTAssertEqual(LiveNarration.zh.pack,LiveNarration.en.pack)
+        XCTAssertNotEqual(LiveNarration.yue.pack,LiveNarration.en.pack)
+    }
+
+    func testLiveVoiceDownloadsShareOnlyTheCodecAndVerifyBytes() throws {
+        let files = LiveVoiceFile.catalog
+        XCTAssertFalse(files.isEmpty)
+        XCTAssertEqual(Set(files.map(\.location)).count,files.count)
+        XCTAssertTrue(files.allSatisfy { $0.digest.count == 64 && $0.bytes > 0 })
+        for pack in LiveVoicePack.allCases {
+            XCTAssertEqual(pack.files.filter { $0.name == "moss_tts_prefill.onnx" }.count,1)
+            XCTAssertTrue(pack.files.contains { $0.name == "moss_audio_tokenizer_decode_full.onnx" })
+            XCTAssertEqual(pack.files.contains { $0.name == "jyut.json" },pack == .yue)
+        }
+        let url = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:url) }
+        let file = LiveVoiceFile(group:"base",name:"sample",
+            digest:"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",bytes:3)
+        try Data("abc".utf8).write(to:url)
+        XCTAssertNoThrow(try file.verify(url))
+        try Data("abd".utf8).write(to:url)
+        XCTAssertThrowsError(try file.verify(url))
+    }
+
     @MainActor func testLiveKeepsLedgerColumnsClearAndRestoresStructuredRows() throws {
         let area = CGRect(x:0,y:0,width:1000,height:1000)
         let preview = UIGraphicsImageRenderer(size:area.size).image { context in

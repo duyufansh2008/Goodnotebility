@@ -1,0 +1,92 @@
+[
+  {
+    "group": "base",
+    "name": "moss_tts_decode_step.onnx",
+    "bytes": 489413,
+    "digest": "854d6d905f230e58b03fd12ca9a930d852086db231d10c00d21fb66f8a567aee"
+  },
+  {
+    "group": "base",
+    "name": "moss_tts_global_shared_int8.data",
+    "bytes": 110512128,
+    "digest": "b127207a2274826b113fd3f2c4917ef366535c3324dd0f8fe95d6355626a85bb"
+  },
+  {
+    "group": "base",
+    "name": "moss_tts_local_fixed_sampled_frame.onnx",
+    "bytes": 744178,
+    "digest": "3baf66aac8bb52e4d7adc9204299a4947788b100efdd07af198f117a59f120a6"
+  },
+  {
+    "group": "base",
+    "name": "moss_tts_local_fixed_sampled_frame_int8.data",
+    "bytes": 84974592,
+    "digest": "dbbdde4c10bf59e7d63087c6688ca18bad46088d5e4c8c0b7d9e858304d44aa4"
+  },
+  {
+    "group": "base",
+    "name": "moss_tts_prefill.onnx",
+    "bytes": 477742,
+    "digest": "25409338ab270f9cad4faea12e5ae9ee29dbc3cacb8ee9eafbc16fc85706b095"
+  },
+  {
+    "group": "yue",
+    "name": "jyut.json",
+    "bytes": 14849534,
+    "digest": "1024c9a7bbe6b6be1083de60c4cce150ef450d6f4df6a9fdd3fe2cf172913d42"
+  },
+  {
+    "group": "yue",
+    "name": "moss_tts_decode_step.onnx",
+    "bytes": 904095,
+    "digest": "0441833cff38ea475bfb77718a916b34288a2a1a7edd98f758e008b129f1d4a0"
+  },
+  {
+    "group": "yue",
+    "name": "moss_tts_decode_step.onnx.data",
+    "bytes": 110579712,
+    "digest": "36d9664afe0391f4a73288ad29e01b5ee4146cfb60f9e2724da54e1ad23d1d35"
+  },
+  {
+    "group": "yue",
+    "name": "moss_tts_local_fixed_sampled_frame.onnx",
+    "bytes": 943129,
+    "digest": "6da65278218a66507d958ac6e8cf5c3507d0845cf9471e19af8674b2ad77117e"
+  },
+  {
+    "group": "yue",
+    "name": "moss_tts_local_fixed_sampled_frame.onnx.data",
+    "bytes": 85109760,
+    "digest": "0a020951d63a432f2c1da1c6d8ee45500ae1f2e29ef6bde279b45cf8543980c4"
+  },
+  {
+    "group": "yue",
+    "name": "moss_tts_prefill.onnx",
+    "bytes": 892424,
+    "digest": "add74f6d16a83c72f3fa2d83a33780bcb03f3fb514f6f1650bcbca60881a307e"
+  },
+  {
+    "group": "codec",
+    "name": "moss_audio_tokenizer_decode_full.onnx",
+    "bytes": 681902,
+    "digest": "0fbbafe3fd4afa2a019af5c5ced204af6e2d1db044fa40f021525d2aee95b4ac"
+  },
+  {
+    "group": "codec",
+    "name": "moss_audio_tokenizer_decode_shared.data",
+    "bytes": 44198912,
+    "digest": "e69d52e0f4e84ca27850557ee54face46632d3a5a16c89bd246c7c408466dcad"
+  },
+  {
+    "group": "codec",
+    "name": "pieces.json",
+    "bytes": 355787,
+    "digest": "2298e1a2ed6b62b618c82b66101dd0513373fead80b91162e75fb73f77cb2f39"
+  },
+  {
+    "group": "codec",
+    "name": "voices.json",
+    "bytes": 14509,
+    "digest": "fe12c73d8d5cffe80f5e4fb018b9aaae8440d2ca853b597677ffe1d54d3b5551"
+  }
+]

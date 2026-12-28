@@ -88,9 +88,11 @@ enum OnDeviceTutor {
         return answer
     }
 
-    static func askScoped(_ input: String, validate: @escaping TutorWeb.DispatchCheck) async throws -> String {
+    static func askScoped(_ input: String, live: LiveNarration? = nil, validate: @escaping TutorWeb.DispatchCheck) async throws -> String {
         try await ask(input, generate: { question in
-            try await generate(question, instructions: TutorPrompts.joined(["appleText", "language"]), validate: validate)
+            var instructions = try TutorPrompts.joined(["appleText", "language"],language:live?.promptLanguage)
+            if let live { instructions += "\n" + live.direction }
+            return try await generate(question,instructions:instructions,validate:validate)
         })
     }
 

@@ -1,0 +1,196 @@
+import SwiftUI
+
+extension LiveNarration {
+    var title: String {
+        switch self {
+        case .automatic: String(localized:"自动选择",table:"Assistant")
+        case .yue: String(localized:"粤语",table:"Assistant")
+        case .en: "English"
+        case .zh: String(localized:"普通话",table:"Assistant")
+        }
+    }
+}
+
+struct LiveNarrationPicker: View {
+    @AppStorage(LiveNarration.key) private var language = LiveNarration.automatic
+    var body: some View {
+        Picker(selection:$language) {
+            ForEach(LiveNarration.allCases,id:\.self) { option in
+                Text(verbatim:option.title).tag(option)
+            }
+        } label: { Text("讲解语言",tableName:"Assistant") }
+        .accessibilityIdentifier("live-voice-language")
+    }
+}
+
+/// One installation continues across settings navigation and windows.
+@MainActor
+private final class LiveVoiceLibrary: ObservableObject {
+    static let shared = LiveVoiceLibrary()
+    let sample = TutorSpeech()
+    @Published var example: LiveNarration?
+    @Published var previewError: LiveVoicePack?
+    var owner: UUID?
+
+    func preview(_ language: LiveNarration,text: String,window: UUID) {
+        owner = window
+        example = language
+        previewError = nil
+        sample.read(text,id:UUID(),live:language) { [weak self] in self?.previewError = language.pack }
+    }
+    func leave(_ window: UUID) {
+        guard window == owner else { return }
+        sample.stop()
+        owner = nil
+    }
+
+    @Published var active: LiveVoicePack?
+    @Published var transfer: SearchTransfer?
+    @Published var failed: LiveVoicePack?
+    @Published var installed = Set(LiveVoicePack.allCases.filter(\.installed))
+    private var job: Task<Void,Never>?
+
+    func start(_ pack: LiveVoicePack, removing: Bool = false) {
+        guard job == nil else { return }
+        if removing { sample.stop(); previewError = nil }
+        active = pack
+        failed = nil
+        transfer = removing ? nil : SearchTransfer(phase:.downloading,total:pack.remaining)
+        job = Task {
+            defer {
+                installed = Set(LiveVoicePack.allCases.filter(\.installed))
+                transfer = nil
+                active = nil
+                job = nil
+            }
+            do {
+                if removing { try await LiveVoiceEngine.shared.remove(pack) }
+                else {
+                    try await pack.install { [weak self] change in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.active == pack, let old = self.transfer,
+                                  change.sampledAt >= old.sampledAt else { return }
+                            self.transfer = change
+                        }
+                    }
+                }
+            } catch {
+                if !Task.isCancelled { failed = pack }
+            }
+        }
+    }
+
+    func cancel() { job?.cancel() }
+}
+
+struct LiveVoiceSettings: View {
+    @ObservedObject private var scheduler = LocalWorkScheduler.shared
+    @ObservedObject private var library = LiveVoiceLibrary.shared
+    @ObservedObject private var sample = LiveVoiceLibrary.shared.sample
+    @State private var window = UUID()
+    @Environment(\.scenePhase) private var phase
+    @State private var removal: LiveVoicePack?
+
+    var body: some View {
+        SettingsCard {
+            Text("Live 讲解语音",tableName:"Assistant").font(.headline).accessibilityAddTraits(.isHeader)
+            LiveNarrationPicker().pickerStyle(.menu).frame(minHeight:44)
+            Text("按需从 GitHub 下载，合成语音在本机完成。未下载时使用系统声音。",tableName:"Assistant")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            ForEach(LiveVoicePack.allCases,id:\.self) { pack in
+                Divider()
+                row(pack)
+            }
+        }.onDisappear { library.leave(window) }
+            .onChange(of:scheduler.speechCount) { _,count in if count > 0 { library.leave(window) } }
+            .onChange(of:phase) { _,state in if state != .active { library.leave(window) } }
+            .confirmationDialog(String(localized:"移除本机语音文件？",table:"Assistant"),
+                                isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),
+                                titleVisibility:.visible,presenting:removal) { pack in
+                Button(String(localized:"移除",table:"Assistant"),role:.destructive) {
+                    library.start(pack,removing:true)
+                }
+            }
+    }
+
+    @ViewBuilder private func row(_ pack: LiveVoicePack) -> some View {
+        let title = pack == .yue ? LiveNarration.yue.title : String(localized:"普通话与英语",table:"Assistant")
+        let ready = library.installed.contains(pack)
+        let busy = library.active == pack
+        let incomplete = !ready && pack.incomplete
+        HStack(spacing:12) {
+            VStack(alignment:.leading,spacing:4) {
+                Text(verbatim:title).font(.body.weight(.medium))
+                if ready {
+                    Label { Text("已下载",tableName:"Assistant") } icon: { Image(systemName:"checkmark.circle.fill") }
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if !busy {
+                    Text(verbatim:SearchTransfer.size(Double(pack.remaining))).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if busy {
+                if library.transfer != nil {
+                    Button(String(localized:"取消",table:"Assistant")) { library.cancel() }.frame(minHeight:44)
+                } else { ProgressView() }
+            } else {
+                if ready || incomplete {
+                    Button(role:.destructive) { removal = pack } label: {
+                        Image(systemName:"trash").frame(width:44,height:44)
+                    }.accessibilityLabel(String(localized:"移除",table:"Assistant") + title)
+                        .disabled(library.active != nil)
+                }
+                if !ready {
+                    Button(incomplete ? String(localized:"继续下载",table:"Assistant") : String(localized:"下载",table:"Assistant")) {
+                        library.start(pack)
+                    }.buttonStyle(.bordered).frame(minHeight:44).disabled(library.active != nil)
+                        .accessibilityLabel(String(localized:"下载",table:"Assistant") + title)
+                        .accessibilityIdentifier("live-voice-download-" + pack.rawValue)
+                }
+            }
+        }
+        if busy, let transfer = library.transfer {
+            ProgressView(value:transfer.fraction)
+            TimelineView(.periodic(from:.now,by:1)) { _ in
+                if transfer.phase == .verifying {
+                    Text("正在校验语音文件",tableName:"Assistant")
+                } else {
+                    let rate = transfer.speed(at:ProcessInfo.processInfo.systemUptime)
+                    let received = SearchTransfer.size(Double(transfer.received))
+                    let total = SearchTransfer.size(Double(transfer.total))
+                    Text(verbatim:"\(received) / \(total) · \(Int(transfer.fraction*100))% · \(SearchTransfer.size(rate))/s")
+                        .monospacedDigit()
+                }
+            }.font(.footnote).foregroundStyle(.secondary)
+        }
+        if library.failed == pack {
+            Text("未能完成操作。请检查网络和可用空间后重试。",tableName:"Assistant")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        if library.previewError == pack {
+            Text("无法播放已下载的声音。请稍后重试或重新下载。",tableName:"Assistant")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        if ready && !busy {
+            HStack {
+                if pack == .yue { preview(.yue,"我哋先睇吓題目，邊個數字最重要？") }
+                else {
+                    preview(.zh,"我们先看题目，哪个数字最重要？")
+                    preview(.en,"Let's look at the question. Which number matters most?")
+                }
+            }.disabled(scheduler.speechCount > 0)
+        }
+    }
+
+    private func preview(_ language: LiveNarration,_ text: String) -> some View {
+        let playing = sample.current != nil && library.example == language
+        return Button {
+            if playing { sample.stop() }
+            else { library.preview(language,text:text,window:window) }
+        } label: {
+            Label((playing ? String(localized:"停止试听",table:"Assistant") : String(localized:"试听",table:"Assistant"))
+                  + " " + language.title,systemImage:playing ? "stop.fill" : "play.fill")
+                .font(.subheadline).frame(minHeight:44)
+        }
+    }
+}
