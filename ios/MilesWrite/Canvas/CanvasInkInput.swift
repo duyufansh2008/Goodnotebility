@@ -4,6 +4,9 @@ import SwiftUI
 
 @MainActor
 final class CanvasPencilInput {
+    #if DEBUG && targetEnvironment(simulator)
+    var observeCanonicalRead: ((_ count: Int, _ hasOriginalInk: Bool) -> Void)?
+    #endif
     fileprivate var usingTool = false
     fileprivate var settlingTool = false
     fileprivate var toolSequence = 0
@@ -127,7 +130,11 @@ extension CanvasController {
         var ended = false
     }
     var nativeDrawing: PKDrawing {
-        Self.canonicalInk(canvas.drawing, origin: inkOrigin, originalInk: originalInk)
+        let native = canvas.drawing
+        #if DEBUG && targetEnvironment(simulator)
+        pencilInput.observeCanonicalRead?(native.strokes.count, !originalInk.isEmpty)
+        #endif
+        return Self.canonicalInk(native, origin: inkOrigin, originalInk: originalInk)
     }
 
     nonisolated static func canonicalInk(_ drawing: PKDrawing, origin: CGPoint,
