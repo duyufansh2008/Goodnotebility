@@ -32,6 +32,24 @@ extension BoardTests {
     }
 
     @MainActor
+    func testManualGroupUsesExactSnapshotsAndDoesNotPartiallyMove() throws {
+        let root = store.url.deletingLastPathComponent()
+        let library = Library(root: root)
+        try library.create(.notebook(), title: "Lecture")
+        let first = library.current
+        try library.create(.notebook(), title: "Lecture")
+        let second = library.current
+        try library.categorize(second, as: "Elsewhere")
+        XCTAssertThrowsError(try library.categorizeTogether([first, second], as: "Math"))
+        XCTAssertNil(library.books.first { $0.id == first.id }?.category)
+        XCTAssertThrowsError(try library.categorizeTogether([first, first], as: "Math"))
+        try library.categorizeTogether([first, library.current], as: " Math ")
+        let reopened = Library(root: root)
+        XCTAssertEqual(reopened.current.id, second.id)
+        XCTAssertEqual(ShelfInventory(reopened.books, selected: "Math").visibleIDs, [first.id, second.id])
+    }
+
+    @MainActor
     func testAutomaticLocalTitleRespectsManualTitlesAndWorkspace() throws {
         let library = Library(root: store.url.deletingLastPathComponent())
         try library.create(Board(), title: "")

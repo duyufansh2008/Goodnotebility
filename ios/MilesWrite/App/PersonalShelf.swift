@@ -15,7 +15,7 @@ struct PersonalShelf: View {
     let settings: (Bool) -> Void
     let search: () -> Void
     let questions: () -> Void
-    @ObservedObject private var routing = StudyAccess.shared
+    @ObservedObject var routing = StudyAccess.shared
     @Environment(ShelfNavigation.self) private var navigation
     private var navigationScope: ShelfNavigation.Scope? {
         account.workspaceLocked ? nil : .init(workspace: library.workspace, generation: account.generation)
@@ -56,6 +56,13 @@ struct PersonalShelf: View {
     @State private var proposedName = ""
     @State private var categorizing: Notebook?
     @State private var choosingCategory: Notebook?
+    private struct Grouping: Identifiable {
+        let id = UUID()
+        let context: RemovalContext
+        let first: Notebook
+        let items: [Notebook]
+    }
+    @State private var grouping: Grouping?
     @State private var moved: Notebook?
     @State private var categoryName = ""
     @State private var failure: String?
@@ -149,6 +156,18 @@ struct PersonalShelf: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                 clearRemovalPresentation()
+            }
+            .sheet(item: $grouping) { request in
+                if request.context == removalContext {
+                    ShelfGroupSelection(books: request.items, first: request.first, categories: library.categories) { items, name in
+                        guard grouping?.id == request.id, request.context == removalContext, !account.working else {
+                            throw CloudFailure.identity
+                        }
+                        try library.categorizeTogether(items, as: name)
+                        moved = library.books.first { $0.id == items.first?.id }
+                        grouping = nil
+                    }
+                }
             }
             .sheet(item: $choosingCategory) { book in
                 if let context = removalContext, currentRemovalItem(book, in: context, archived: false) == book {
@@ -302,6 +321,7 @@ struct PersonalShelf: View {
     }
 
     private func clearRemovalPresentation() {
+        grouping = nil
         choosingCategory = nil
         categorizing = nil
         moved = nil
@@ -580,6 +600,14 @@ struct PersonalShelf: View {
                     else { Text(verbatim: label) }
                 }
             }
+            if library.books.count > 1 {
+                Button(String(localized: "批量归类", table: "Library"), systemImage: "checklist") {
+                    guard let context = removalContext,
+                          currentRemovalItem(item, in: context, archived: false) == item else { return }
+                    let items = ShelfInventory(library.books, selected: filter).visible
+                    grouping = Grouping(context: context, first: item, items: items)
+                }.accessibilityIdentifier("library-group-selection")
+            }
             Button("新建分类", systemImage: "folder.badge.plus") { categoryName = ""; categorizing = item }
             if item.category != nil {
                 Button("移出分类", systemImage: "folder.badge.minus") { assign(item, nil) }
@@ -759,6 +787,71 @@ private struct ShelfCategoryPicker: View {
             .searchable(text: $query)
             .navigationTitle(Text(verbatim: item.name))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }
+    }
+}
+
+private struct ShelfGroupSelection: View {
+    let books: [Notebook]
+    let categories: [String]
+    let apply: ([Notebook], String) throws -> Void
+    @State private var selected: Set<UUID>
+    @State private var name = ""
+    @State private var issue: String?
+    @Environment(\.dismiss) private var dismiss
+
+    init(books: [Notebook], first: Notebook, categories: [String],
+         apply: @escaping ([Notebook], String) throws -> Void) {
+        self.books = books
+        self.categories = categories
+        self.apply = apply
+        _selected = State(initialValue: [first.id])
+    }
+
+    var body: some View {
+        let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let changed = books.filter { selected.contains($0.id) && $0.category != target }
+        NavigationStack {
+            List {
+                Section {
+                    TextField("输入学科或用途", text: $name)
+                    if !categories.isEmpty {
+                        Menu {
+                            ForEach(categories, id: \.self) { category in
+                                Button { name = category } label: { Text(verbatim: category) }
+                            }
+                        } label: { Text("选择分类…", tableName: "Library") }
+                    }
+                    if let issue { Text(verbatim: issue).foregroundStyle(.red).font(.footnote) }
+                }
+                Section {
+                    ForEach(books) { book in
+                        let marked = selected.contains(book.id)
+                        Button {
+                            if marked { selected.remove(book.id) } else { selected.insert(book.id) }
+                        } label: {
+                            HStack {
+                                Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+                                VStack(alignment: .leading) {
+                                    Text(verbatim: book.name).foregroundStyle(.primary)
+                                    if let label = book.category { Text(verbatim: label).font(.caption).foregroundStyle(.secondary) }
+                                }
+                            }.frame(minHeight: 44)
+                        }.accessibilityAddTraits(marked ? .isSelected : [])
+                    }
+                } header: { Text("已选 \(selected.count) 本", tableName: "Library") }
+            }
+            .navigationTitle(Text("批量归类", tableName: "Library"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        do { try apply(changed, target) } catch { issue = error.localizedDescription }
+                    } label: { Text("移动 \(changed.count) 本", tableName: "Library") }
+                    .disabled(changed.isEmpty || target.isEmpty || target.count > 32)
+                }
+            }
         }
     }
 }

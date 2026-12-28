@@ -523,6 +523,14 @@ final class Library: ObservableObject {
         return changed
     }
 
+    func categorizeTogether(_ selected: [Notebook], as label: String) throws {
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Set(selected.map(\.id)).count == selected.count else { throw CocoaError(.fileWriteUnknown) }
+        // Reuse the all-or-nothing directory, identity and snapshot checks.
+        // The student chose each book here. No automatic classification runs.
+        _ = try applyLiveCategories(selected.map { LiveCategory(book: $0, label: name) })
+    }
+
     func categorize(_ book: Notebook, as label: String?) throws {
         guard book.directory == directory,
               let index = books.firstIndex(where: { $0.id == book.id && !$0.archived }) else {
