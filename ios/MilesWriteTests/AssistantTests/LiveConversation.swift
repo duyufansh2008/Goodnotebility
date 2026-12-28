@@ -95,6 +95,43 @@ extension AssistantTests {
         XCTAssertEqual(LiveIntent.parse("请帮我全部擦掉吧。"),.remove)
     }
 
+    @MainActor func testFoldedLiveMemoSurvivesClosingReopeningReorderingAndTransfer() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:url) }
+        let store = BoardStore(url:url)
+        var scene = Board.notebook()
+        let pages = try XCTUnwrap(scene.pages)
+        let area = pages.frame(0)
+        let image = UIGraphicsPDFRenderer(bounds:area).pdfData { $0.beginPage() }
+        let paper = try XCTUnwrap(UIImage(systemName:"doc")?.withTintColor(.black))
+        let preview = UIGraphicsImageRenderer(size:CGSize(width:128,height:192)).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x:0,y:0,width:128,height:192))
+            paper.draw(in:CGRect(x:0,y:0,width:8,height:8))
+        }
+        scene.blocks = [BoardBlock(kind:.pdf,frame:area,data:image)]
+        let source = TutorWritingLeaf(source:nil,page:0,number:1,area:area)
+        let evidence = TutorWritingPage(image:"",mask:try TutorPaperMask(XCTUnwrap(preview.cgImage)),anchors:[:])
+        var layout = TutorWritingLayout(leaf:source,paper:evidence,scene:scene,style:TutorNotebookStyle())
+        let memo = LiveSession.Memo(text:"Isolate x",plot:nil,equation:"y=x+1")
+        let block = try XCTUnwrap(layout.memoBlock(memo,near:CGRect(x:300,y:400,width:12,height:12)))
+        XCTAssertEqual(block.liveMemo?.document,scene.blocks.first?.id)
+        XCTAssertTrue(area.contains(block.frame))
+        scene.blocks.append(block)
+        try store.save(scene)
+        let reopened = try store.load()
+        XCTAssertEqual(reopened.blocks.last,block)
+        let shifted = try XCTUnwrap(pages.reordered(reopened,into:[.init(),pages.sheets[0]]))
+        XCTAssertEqual(shifted.blocks.last?.id,block.id)
+        XCTAssertEqual(shifted.blocks.last?.frame.minY ?? 0,block.frame.minY+NotePages.pitch,accuracy:0.001)
+        var portable = Board()
+        portable.blocks = [block]
+        let archive = try WebBoard.encode(portable,visible:area) { _ in nil }
+        let restored = try WebBoard.read(archive,viewport:area.size)
+        XCTAssertEqual(restored.blocks.first?.liveMemo,block.liveMemo)
+        XCTAssertEqual(restored.blocks.first?.text,block.text)
+    }
+
     @MainActor func testLiveInsertBeforeEarlierWritingLeavesManualEditsIntact() throws {
         var scene = Board.notebook()
         let sheets = [NotePages.Sheet(),NotePages.Sheet()]

@@ -170,11 +170,15 @@ extension WritingDesk {
             if step.text.isEmpty && step.equation.isEmpty && step.mark.isEmpty && !step.say.isEmpty &&
                 (summary || prompt.contains("写下") || prompt.contains("讲一下")) { step.text = step.say }
             var layout = TutorWritingLayout(leaf:leaf,paper:evidence,scene:board.scene,style:TutorNotebookStyle())
-            let (edit,memo) = layout.live(step)
+            let result = layout.live(step)
+            var edit = result.0
+            let memo = result.1
+            if let memo, let block = layout.memoBlock(memo,near:edit.target) { edit.blocks.append(block) }
             session.narrate(step.say)
             if let memo { session.memos.append(memo); session.memoOpen = true }
             if !edit.blocks.isEmpty || !edit.ink.isEmpty {
                 let work = board.view.bounds.inset(by:UIEdgeInsets(top:40,left:40,bottom:166,right:64))
+                if !session.spoken { session.phase = .writing }
                 try await player.play(edit,on:board,work:work,rate:1) {
                     try validate()
                     guard board.contentRevision == expected && board.acceptsTutorWriting else { throw CancellationError() }
@@ -185,6 +189,12 @@ extension WritingDesk {
                 guard board.contentRevision == expected else { throw CancellationError() }
                 let item = try board.appendWriting(edit,question:UUID().uuidString,leaf:leaf)
                 session.remember(item,in:board.scene)
+                if let memo, item.ids.contains(memo.id.uuidString) {
+                    board.save()
+                    if board.status == .saved, let i = session.memos.firstIndex(where:{ $0.id == memo.id }) {
+                        session.memos[i].saved = true
+                    }
+                }
                 player.clear()
                 expected = board.contentRevision
                 if board.status == .failed { throw CocoaError(.fileWriteUnknown) }
@@ -236,6 +246,7 @@ extension WritingDesk {
                 if block.kind == .text { session.narrate(block.text) }
                 let edit = TutorWritingEdit(target:block.frame,blocks:[block])
                 let work = board.view.bounds.inset(by:UIEdgeInsets(top:36,left:30,bottom:186,right:42))
+                if !session.spoken { session.phase = .writing }
                 try await player.play(edit,on:board,work:work,rate:1,validity:ready)
                 while session.paused { try await Task.sleep(for:.milliseconds(60)) }
                 try ready()

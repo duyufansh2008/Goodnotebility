@@ -97,6 +97,7 @@ final class LiveSession {
         let plot: BoardBlock?
         var equation = ""
         var table: [[String]]?
+        var saved = false
     }
 
     var active = false

@@ -5599,6 +5599,102 @@
           }
         }
       }
+    },
+    "复制到新页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy to New Page"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製到新頁"
+          }
+        }
+      }
+    },
+    "已留在纸上，点便签可展开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved on paper. Tap the note to expand it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已留在紙上，點便箋可展開"
+          }
+        }
+      }
+    },
+    "尚未保存，可写入新页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not saved yet. You can write it on a new page."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未儲存，可寫入新頁"
+          }
+        }
+      }
+    },
+    "展开便签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand Note"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開便箋"
+          }
+        }
+      }
+    },
+    "收起便签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse Note"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起便箋"
+          }
+        }
+      }
+    },
+    "导出纸页时只显示收起的便签。要分享全文，请复制文字。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page exports show the folded note. Copy the text to share the entire note."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出紙頁時只顯示收起的便箋。如要分享全文，請複製文字。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

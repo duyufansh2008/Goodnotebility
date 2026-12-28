@@ -304,11 +304,15 @@ private struct LiveMemoPad: View {
                     }
                 }
                 Spacer()
-                Button(String(localized:"写入新页",table:"Assistant")) { if let current { pin(current) } }.accessibilityIdentifier("live-pin")
+                Button(current?.saved == true ? String(localized:"复制到新页",table:"Assistant")
+                       : String(localized:"写入新页",table:"Assistant")) { if let current { pin(current) } }.accessibilityIdentifier("live-pin")
                 Button { session.memoOpen = false } label: { Image(systemName:"xmark").frame(width:40,height:40) }
             }.font(.subheadline.bold())
             Divider()
             if let current {
+                Text(verbatim:current.saved ? String(localized:"已留在纸上，点便签可展开",table:"Assistant")
+                    : String(localized:"尚未保存，可写入新页",table:"Assistant"))
+                    .font(.caption).foregroundStyle(.secondary)
                 ScrollView {
                     VStack(alignment:.leading,spacing:12) {
                         TutorRichText(source:current.text,size:18,live:true)

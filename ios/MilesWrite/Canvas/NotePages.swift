@@ -434,6 +434,9 @@ struct NoteRenderer {
         let paper = Paper(pattern: pages.pattern(i), tone: scene.paper.tone)
         NotePages.paint(paper, in: rect, context: g, traits: traits)
         for item in objects[i] ?? [] {
+            if let tag = item.liveMemo, let id = tag.document, let page = tag.page,
+               let file = scene.blocks.first(where:{ $0.id == id && $0.kind == .pdf && !$0.continuousPDF }),
+               !Documents.spreadRange(file.page,count:Documents.pageCount(file),mode:file.mode).contains(page) { continue }
             g.saveGState()
             defer { g.restoreGState() }
             let box = item.frame
@@ -475,6 +478,11 @@ struct NoteRenderer {
                         }
                     }
                 }
+            } else if item.liveMemo != nil {
+                let tab = LiveMemoTab(item:item).frame(width:box.width,height:box.height)
+                let renderer = ImageRenderer(content:tab)
+                renderer.scale = min(raster,1536 / max(box.width,box.height))
+                renderer.uiImage?.draw(in:box)
             } else if item.kind == .text || item.kind == .sheet {
                 let view = BlockContent(block: item).frame(width: box.width, height: box.height).environment(\.colorScheme, .light)
                 let renderer = ImageRenderer(content: view)

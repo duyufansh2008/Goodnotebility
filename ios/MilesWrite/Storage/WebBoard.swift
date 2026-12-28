@@ -202,6 +202,13 @@ enum WebBoard {
                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: UIFont.systemFont(ofSize: size)], context: nil).height
             var block = BoardBlock(id: id, kind: .text, title: "文字", frame: CGRect(origin: pos, size: CGSize(width: width, height: max(64, h + size))),
                               rotation: rotation, text: string, color: obj["color"] as? String ?? "#151716", size: size)
+            if let raw = obj["milesMemo"] {
+                guard let data = raw as? String, data.utf8.count <= 131072, let bytes = Data(base64Encoded:data),
+                      let tag = try? JSONDecoder().decode(LiveMemoTag.self,from:bytes), tag.valid,
+                      obj["milesExercise"] == nil else { throw WebBoardError.invalid }
+                block.liveMemo = tag
+                block.frame.size.height = try value(obj["milesMemoHeight"] ?? 56, 0.01...32768)
+            }
             if let raw = obj["milesExercise"] {
                 guard let code = raw as? String, code.utf8.count <= 21_336,
                       let bytes = Data(base64Encoded: code), bytes.count < 16_000,
@@ -459,6 +466,14 @@ enum WebBoard {
             guard item.text.utf16.count <= 16000 else { throw WebBoardError.large }
             obj["tool"] = "text"
             obj["text"] = item.text
+            if let memo = item.liveMemo {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                let data = try encoder.encode(memo).base64EncodedString()
+                guard memo.valid, data.utf8.count <= 131072 else { throw WebBoardError.large }
+                obj["milesMemo"] = data
+                obj["milesMemoHeight"] = item.frame.height
+            }
             if let exercise = item.exerciseCode {
                 obj["milesExercise"] = Data(exercise.utf8).base64EncodedString()
             }
