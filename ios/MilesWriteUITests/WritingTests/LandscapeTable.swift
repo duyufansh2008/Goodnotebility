@@ -13,10 +13,15 @@ extension WritingTests {
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
         let device = XCUIDevice.shared
         let original = device.orientation
-        defer {
-            app.terminate()
-            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        addTeardownBlock {
+            await MainActor.run {
+                XCUIApplication().terminate()
+                XCUIDevice.shared.orientation = original.isValidInterfaceOrientation ? original : .portrait
+            }
         }
+        // Start in the final size class so the first nested menu is not
+        // presented while the shelf's rotation is still settling.
+        device.orientation = .landscapeLeft
         app.launch()
         let window = app.windows.firstMatch
         func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
@@ -36,8 +41,8 @@ extension WritingTests {
         XCTAssertTrue(create.becomesHittable(within: 15))
         let initial = window.frame.size
         let wide = CGSize(width: max(initial.width, initial.height), height: min(initial.width, initial.height))
-        device.orientation = .landscapeLeft
         XCTAssertTrue(window.wait(for: \.frame.size, toEqual: wide, timeout: 8))
+        XCTAssertGreaterThan(window.frame.width, window.frame.height)
         tap(create)
         let home = button("go-home")
         XCTAssertTrue(home.becomesHittable(within: 8))
@@ -92,8 +97,8 @@ extension WritingTests {
 
         app.terminate()
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
-        app.launch()
         device.orientation = .landscapeLeft
+        app.launch()
         XCTAssertTrue(window.wait(for: \.frame.size, toEqual: wide, timeout: 8))
         tap(saved)
         XCTAssertTrue(home.hasValue(id.uuidString, within: 8))
