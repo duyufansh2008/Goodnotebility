@@ -143,6 +143,7 @@ final class CanvasController: UIViewController, ObservableObject, PKCanvasViewDe
     let viewport = CanvasViewportState()
 
     let drag = UIPanGestureRecognizer()
+    weak var paletteStroke: UITouch?
     let pick = UITapGestureRecognizer()
     let typeTap = UITapGestureRecognizer()
     let double = UITapGestureRecognizer()

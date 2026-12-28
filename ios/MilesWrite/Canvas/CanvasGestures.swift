@@ -178,10 +178,15 @@ extension CanvasController {
             guard ready else { return false }
             alignInkSurface()
             trace.zoom = canvas.zoomScale
+            paletteStroke = palette ? touch : nil
             return true
         }
+        if gestureRecognizer === drag && palette { return false }
         if gestureRecognizer === drag && instrument != .move { return touch.type == .direct }
         if gestureRecognizer === pick || gestureRecognizer === double {
+            // The stroke recognizer may close the palette before a simultaneous
+            // recording tap sees the same contact. Reject either ordering.
+            if trace.includeFinger && (palette || touch === paletteStroke) { return false }
             return touch.type != .pencil || instrument == .move || instrument == .text
         }
         return true
@@ -205,7 +210,7 @@ extension CanvasController {
             palette = false
             // Dismissing the panel must never operate a recording or select
             // an object underneath. Drawing begins on its own input path.
-            if gesture !== typeTap { return }
+            if gesture !== typeTap || hit(point(gesture)) != nil { return }
         }
         let position = point(gesture)
         let touched = hit(position)
