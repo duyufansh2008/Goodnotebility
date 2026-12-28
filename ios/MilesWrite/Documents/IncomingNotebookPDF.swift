@@ -23,7 +23,7 @@ struct IncomingNotebookPDF: Identifiable {
 
 extension WritingDesk {
     private var deliveryCategory: String? {
-        guard showLibrary, let name = pdfNavigation.filter(in: .init(workspace: library.workspace,
+        guard showLibrary, let name = liveShelfNavigation.filter(in: .init(workspace: library.workspace,
                                                                      generation: account.generation)),
               !name.isEmpty, library.categories.contains(name) else { return nil }
         return name
@@ -32,10 +32,10 @@ extension WritingDesk {
     func receiveNotebookPDF(_ url: URL) {
         guard url.isFileURL, url.pathExtension.lowercased() == "pdf", !account.workspaceLocked else { return }
         guard access.ready else {
-            if pdfNavigation.startupPDF == nil { pdfNavigation.startupPDF = url }
+            if liveShelfNavigation.startupPDF == nil { liveShelfNavigation.startupPDF = url }
             return
         }
-        guard incomingPDF == nil, buildingPDF == nil, !busy, pdfNavigation.startupPDF == nil,
+        guard incomingPDF == nil, buildingPDF == nil, !busy, liveShelfNavigation.startupPDF == nil,
               library.workspaceIsReadable, library.workspace == account.intendedWorkspaceKey,
               library.current.id == book.id, library.current.directory == book.directory else { return }
         incomingPDF = IncomingNotebookPDF(url: url, context: backupContext,
@@ -85,8 +85,8 @@ extension WritingDesk {
                 }
             .task(id: access.ready && phase == .active && !account.workspaceLocked) {
                 guard access.ready, phase == .active, !Task.isCancelled, !account.workspaceLocked,
-                      let url = pdfNavigation.startupPDF, ownsDeskWork(account.generation) else { return }
-                pdfNavigation.startupPDF = nil
+                      let url = liveShelfNavigation.startupPDF, ownsDeskWork(account.generation) else { return }
+                liveShelfNavigation.startupPDF = nil
                 receiveNotebookPDF(url)
             }
             .onChange(of: backupContext) { _, _ in discardDelivery() }

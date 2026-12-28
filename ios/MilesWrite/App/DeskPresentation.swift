@@ -220,7 +220,7 @@ extension WritingDesk {
                         receiveNotebookPDF(url)
                         return
                     }
-                    if buildingPDF != nil || incomingPDF != nil || pdfNavigation.startupPDF != nil {
+                    if buildingPDF != nil || incomingPDF != nil || liveShelfNavigation.startupPDF != nil {
                         if ExternalEditableBackupAdmission.evaluate(url, ownsDestination: ownsDeskWork(account.generation),
                                                                     busy: true) == .notifyBusy {
                             let notice = String(localized: "这次没有打开备份。请等当前操作结束，再从「文件」重试。", table: "Backup")

@@ -67,7 +67,6 @@ struct WritingDesk: View {
     @State var incomingPDF: IncomingNotebookPDF?
     @State var pdfOfferID: UUID?
     @State var buildingPDF: IncomingNotebookPDF?
-    @Environment(ShelfNavigation.self) var pdfNavigation
     @StateObject var board: CanvasController
 
     @State var panel: DeskPanel?
