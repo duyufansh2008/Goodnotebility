@@ -48,9 +48,11 @@ extension HomeTests {
         let device = XCUIDevice.shared
         let original = device.orientation
         let app = XCUIApplication()
-        defer {
-            app.terminate()
-            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        addTeardownBlock {
+            await MainActor.run {
+                XCUIApplication().terminate()
+                XCUIDevice.shared.orientation = original.isValidInterfaceOrientation ? original : .portrait
+            }
         }
         let book = UUID().uuidString
         let question = "Solve \(Int.random(in: 100000...999999))x = 7"
@@ -103,12 +105,15 @@ extension HomeTests {
         func open(_ strokes: Int, narrow: Bool = false) {
             app.launchEnvironment["MW_UI_OPENING_MODE"] = strokes == 0 ? "hold" : "reopen"
             app.launchEnvironment["MW_UI_NARROW_ANSWER"] = narrow ? question : nil
+            // Launch the shelf at its final width. The live rotation under
+            // test happens below with both answer strokes still on screen.
+            device.orientation = .landscapeLeft
             app.launch()
             XCTAssertTrue(button("library-board-" + book).appears(within: 12))
             let initial = window.frame.size
             let wide = CGSize(width: max(initial.width, initial.height), height: min(initial.width, initial.height))
-            device.orientation = .landscapeLeft
             XCTAssertTrue(window.wait(for: \.frame.size, toEqual: wide, timeout: 8))
+            XCTAssertGreaterThan(window.frame.width, window.frame.height)
             tap(button("library-questions"))
             if strokes == 0 {
                 tap(button("questions-add"))
