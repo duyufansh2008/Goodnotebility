@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BlockLayer: View {
     let item: BoardBlock
@@ -122,6 +123,8 @@ struct LiveMemoTab: View {
 private struct LiveMemoReader: View {
     @ObservedObject var board: CanvasController
     @ObservedObject var account: CloudAccount
+    @State private var copied = false
+    @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -131,6 +134,14 @@ private struct LiveMemoReader: View {
                    let item = board.blocks.first(where:{ $0.id == id }), let tag = item.liveMemo {
                     VStack(alignment:.leading,spacing:16) {
                         TutorRichText(source:item.text,size:18,live:true)
+                        Button {
+                            guard phase == .active, UIApplication.shared.isProtectedDataAvailable, !account.workspaceLocked,
+                                  board.ready, board.expandedMemoID == item.id, board.blocks.contains(item) else { return }
+                            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier:item.text]],options:[.localOnly:true])
+                            copied = true
+                        } label: {
+                            Label("复制",systemImage:copied ? "checkmark" : "doc.on.doc").frame(minHeight:44)
+                        }
                         if let equation = tag.equation, let figure = LiveStep(say:"",equation:equation).figure() {
                             BlockLayer(item:figure,selected:false).frame(height:200)
                         }

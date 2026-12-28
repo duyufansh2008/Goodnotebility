@@ -140,7 +140,7 @@ struct LiveSurface: View {
                 }.padding(landed ? 9:0)
                     .background { if landed { RoundedRectangle(cornerRadius:30).fill(.regularMaterial) } }
                     .opacity((session.keyboard && session.caption.isEmpty) || !session.proposals.isEmpty || session.permission != nil ? 0 : 1)
-                    .allowsHitTesting(session.proposals.isEmpty && session.permission == nil)
+                    .allowsHitTesting(session.proposals.isEmpty && session.permission == nil && !(session.keyboard && session.caption.isEmpty))
                     .position(landed ? CGPoint(x:x,y:y) : point)
             }
             .animation(reduced ? nil:.smooth(duration:0.25),value:session.permission)
@@ -205,14 +205,14 @@ struct LiveSurface: View {
                     session.speech.stop()
                     if session.phase == .speaking { session.phase = .answering }
                 }
-                else if !session.caption.isEmpty && session.phase == .answering { session.narrate(session.caption) }
+                else if !session.paused && !session.caption.isEmpty && session.phase == .answering { session.narrate(session.caption) }
             }
             action(session.keyboard ? "mic.fill":"keyboard","切换输入") {
                 if session.keyboard { session.microphone() }
                 else { session.interrupt(); session.proposals = []; session.keyboard = true; session.wantsVoice = false }
             }
             .disabled(session.phase == .finalizing)
-            if session.turn != nil || session.phase == .speaking {
+            if session.paused || session.turn != nil || session.phase == .speaking {
                 action(session.paused ? "play.fill":"pause.fill",session.paused ? "继续":"暂停") {
                     session.paused.toggle()
                     session.speech.pauseLive(session.paused)

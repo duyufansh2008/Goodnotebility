@@ -78,7 +78,8 @@ extension WritingDesk {
             return true
         }
         guard session.choosingBook || session.awaitingExam else { return false }
-        if value.hasPrefix("不要") || value.hasPrefix("不用") || value.hasPrefix("别") ||
+        if ["不要","不用","别","怎么打开","如何打开"].contains(where:value.contains) ||
+            words.contains(where:{ "“”「」\"?？".contains($0) }) ||
             ["取消","算了","不用了","都不是","别打开","不要打开","cancel"].contains(value) {
             session.resetChoices()
             session.narrate(String(localized:"已取消查找",table:"Assistant"))
@@ -87,6 +88,10 @@ extension WritingDesk {
         let command = LiveIntent.parse(words,onShelf:showLibrary)
         if command == .finish || command == .shelf { session.resetChoices(); return false }
         if session.choosingBook, let index = LiveIntent.choice(words) {
+            guard index < min(3,session.choices.count) else {
+                session.narrate(String(localized:"要打开哪一份？可以说序号或点选。",table:"Assistant"))
+                return true
+            }
             try openLiveBook(index,in:session)
             return true
         }

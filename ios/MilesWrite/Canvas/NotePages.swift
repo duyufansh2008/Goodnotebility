@@ -462,6 +462,12 @@ struct NoteRenderer {
             g.translateBy(x: -box.midX, y: -box.midY)
             g.clip(to: box)
             if item.kind == .pdf, let pdf = try? Documents.document(item.data) {
+                if region != nil && item.pdfSizes == nil {
+                    guard let preview = Documents.preview(item,maxSize:CGSize(width:box.width*raster,height:box.height*raster),
+                                                          cachedPDF:pdf) else { onInvalidInk(); continue }
+                    preview.draw(in:box)
+                    continue
+                }
                 let visible = region != nil && item.rotation == 0 ? rect.intersection(box) : box
                 for leaf in PDFPageStrip(item).visible(in: visible) {
                     guard let page = pdf.page(at: leaf.index) else { continue }
