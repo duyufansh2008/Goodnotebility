@@ -1,3 +1,4 @@
+import Observation
 import PencilKit
 import SwiftUI
 
@@ -145,9 +146,39 @@ extension CanvasController {
         }
     }
 }
+
+// One shortcut for the latest assistant edit on this canvas. The native history
+// owns the full undo stack, so switching chats cannot accumulate board snapshots.
+@MainActor @Observable
+final class TutorUndo {
+    struct Owner: Equatable {
+        let scope: TutorHistoryTicket.Scope
+        let canvas: String
+        let thread: UUID
+    }
+
+    struct Edit: Identifiable {
+        let id = UUID()
+        let owner: Owner
+        let turn: UUID
+        let receipt: TutorReceipt
+    }
+
+    fileprivate var latest: Edit?
+
+    func edit(for owner: Owner, in thread: TutorThread) -> Edit? {
+        guard let latest, latest.owner == owner, owner.thread == thread.id,
+              thread.turns.contains(where: { $0.id == latest.turn }) else { return nil }
+        return latest
+    }
+
+    func clear() { latest = nil }
+}
+
 extension CanvasController {
-    func applyTutor(_ draft: TutorDraft, count: Int) throws -> TutorReceipt {
-        guard canEditPages, canvas.drawingGestureRecognizer.state == .possible else {
+    func applyTutor(_ draft: TutorDraft, count: Int, owner: TutorUndo.Owner) throws -> TutorUndo.Edit {
+        guard store.bookID == nil || store.bookID == owner.scope.book else { throw CloudFailure.identity }
+        guard canEditPages, !committingNotebookEdit, !typingOnCanvas, canvas.drawingGestureRecognizer.state == .possible else {
             throw TutorError("请先退出专注模式或结束当前笔迹操作。", table: "Assistant")
         }
         captureNativeChanges()
@@ -168,14 +199,23 @@ extension CanvasController {
                 inkSelection = PKDrawing(strokes:ids.map { ink[$0] })
             }
         }
-        return TutorReceipt(before:before,after:scene,parts:parts)
+        let edit = TutorUndo.Edit(owner: owner, turn: draft.id,
+                                  receipt: TutorReceipt(before: before, after: scene, parts: parts))
+        tutorUndo.latest = edit
+        return edit
     }
 
-    func undoTutor(_ receipt: TutorReceipt) throws {
-        guard canEditPages, canvas.drawingGestureRecognizer.state == .possible else { throw TutorError() }
+    func undoTutor(_ id: UUID, owner: TutorUndo.Owner, thread: TutorThread) throws {
+        guard let edit = tutorUndo.edit(for: owner, in: thread), edit.id == id else { throw CloudFailure.identity }
+        guard canEditPages, !committingNotebookEdit, !typingOnCanvas, canvas.drawingGestureRecognizer.state == .possible else {
+            throw TutorError("请先退出专注模式或结束当前笔迹操作。", table: "Assistant")
+        }
         captureNativeChanges()
         let before = scene
-        let result = try receipt.restoring(before)
+        guard let result = try? edit.receipt.restoring(before) else {
+            throw TutorError("笔记已有其他修改，无法单独撤销这次助教操作。可用画布的撤销按钮按顺序撤销。", table: "Assistant")
+        }
         installPages(result, replacing: before)
+        tutorUndo.clear()
     }
 }
