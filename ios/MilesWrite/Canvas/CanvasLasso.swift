@@ -19,15 +19,37 @@ extension CanvasController {
     var hasLassoLabels: Bool { !lasso.labels.isEmpty }
 
     func selectInk(_ samples: [InkSample]) {
-        guard let first = samples.first, samples.count > 2 else { inkSelection = nil; return }
+        guard !zoomingBoard, !canvas.isZooming, !canvas.isDragging else { return }
+        guard let first = samples.first, let last = samples.last, samples.count > 1 else {
+            inkSelection = nil
+            return
+        }
         let path = CGMutablePath()
         path.move(to: first.point)
         for point in samples.dropFirst() { path.addLine(to: point.point) }
         path.closeSubpath()
         let bounds = path.boundingBoxOfPath
+
+        // PencilKit can select ink with a straight sweep. A collinear lasso
+        // has no fill, so test the actual crossing, not a wider hit target.
+        let dx = last.point.x - first.point.x, dy = last.point.y - first.point.y
+        let length = hypot(dx, dy)
+        let sweep = instrument == .lasso && length > 0 && samples.allSatisfy {
+            abs(($0.point.x - first.point.x) * dy - ($0.point.y - first.point.y) * dx) <= length * 0.0001
+        }
+        guard sweep ? length * canvas.zoomScale >= 4 : samples.count > 2 else { inkSelection = nil; return }
+        func crosses(_ a: CGPoint, _ b: CGPoint) -> Bool {
+            let x = a.x - first.point.x, y = a.y - first.point.y
+            let w = b.x - a.x, h = b.y - a.y
+            let determinant = dx * h - dy * w
+            guard determinant != 0 else { return false }
+            let alongSweep = (x * h - y * w) / determinant
+            let alongInk = (x * dy - y * dx) / determinant
+            return alongSweep > 0 && alongSweep < 1 && alongInk >= 0 && alongInk <= 1
+        }
         // Pre-1.5.1 diagrams stored labels separately. Only include enclosed
         // plain text when explicitly requested from the lasso menu.
-        lasso.labels = Set(self.candidates(in: bounds).compactMap { _, item in
+        lasso.labels = sweep ? [] : Set(self.candidates(in: bounds).compactMap { _, item in
             guard item.kind == .text, item.exerciseCode == nil,
                   path.contains(CGPoint(x: item.frame.midX, y: item.frame.midY), using: .evenOdd)
             else { return nil }
@@ -37,7 +59,8 @@ extension CanvasController {
         // and recolor the entire notebook just to test a small polygon.
         let native = canvas.drawing
         let strokes = native.strokes
-        let nativeBounds = nativeInkRect(bounds)
+        // The spatial index needs a nonempty box even for an axis-aligned line.
+        let nativeBounds = nativeInkRect(sweep ? bounds.insetBy(dx: -0.01, dy: -0.01) : bounds)
         let toWorld = CGAffineTransform(translationX: -inkOrigin.x, y: -inkOrigin.y)
         let candidates: [Int]
         if strokes.count >= 256 {
@@ -64,13 +87,15 @@ extension CanvasController {
                 while t <= piece.upperBound {
                     let sample = stroke.path.count == 1 ? stroke.path[0] : stroke.path.interpolatedPoint(at: t)
                     let p = sample.location.applying(worldTransform)
-                    if path.contains(p, using: .evenOdd) { indices.insert(i); break }
+                    let hit = sweep ? (t > piece.lowerBound && crosses(segment.currentPoint, p))
+                                    : path.contains(p, using: .evenOdd)
+                    if hit { indices.insert(i); break }
                     if t == piece.lowerBound { segment.move(to: p) } else { segment.addLine(to: p) }
                     if t == piece.upperBound { break }
                     t = min(t + 0.5, piece.upperBound)
                 }
                 if indices.contains(i) { break }
-                if piece.lowerBound < piece.upperBound,
+                if !sweep, piece.lowerBound < piece.upperBound,
                    path.intersects(segment.copy(strokingWithWidth: 0.01, lineCap: .round, lineJoin: .round, miterLimit: 1)) {
                     indices.insert(i)
                     break

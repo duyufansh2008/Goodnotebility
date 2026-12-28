@@ -61,7 +61,9 @@ struct AssistantPanel: View {
     @State private var plan: TutorDraft?
     @State private var writingOffer: TutorWritingPlan?
     @State private var progressCount = 1
-    @State private var receipt: TutorReceipt?
+    // Reopening a conversation restores a local undo option only. Do not
+    // automatically restore prior drawing references to a new request.
+    @State private var plannerEditID: UUID?
     private struct CopyReceipt: Equatable {
         let turnID: UUID
         let event = UUID()
@@ -431,6 +433,7 @@ struct AssistantPanel: View {
             }
         }
         .onChange(of: account.generation) { _, _ in
+            controller?.tutorUndo.clear()
             studySession = nil
             pdfReview = nil
             pdfQuestion = nil
@@ -566,7 +569,7 @@ struct AssistantPanel: View {
         copyReceipt = nil
         dictation.cancel()
         clearPreview()
-        receipt = nil
+        plannerEditID = nil
         course = TutorNotebookStyle()
         styleSheet = false
         canvasCapture = nil
@@ -862,22 +865,37 @@ struct AssistantPanel: View {
         collapse?()
     }
 
+    private var editOwner: TutorUndo.Owner {
+        .init(scope: boardScope, canvas: library.canvasID, thread: thread.id)
+    }
+
+    private var lastTutorEdit: TutorUndo.Edit? {
+        guard hasActiveBoard else { return nil }
+        return controller?.tutorUndo.edit(for: editOwner, in: thread)
+    }
+
+    private var receipt: TutorReceipt? {
+        guard let current = lastTutorEdit, current.id == plannerEditID else { return nil }
+        return current.receipt
+    }
+
     private func commit() {
         guard let plan, let controller, hasActiveBoard, thread.turns.last?.id == plan.id else { return }
         do {
-            receipt = try controller.applyTutor(plan,count:progressCount)
+            let applied = try controller.applyTutor(plan, count: progressCount, owner: editOwner)
+            plannerEditID = applied.id
             added.insert(plan.id)
             clearPreview()
-            if receipt?.parts.contains(where:\.changesOriginal) == true { focus = nil }
+            if applied.receipt.parts.contains(where: \.changesOriginal) { focus = nil }
             if !pinScreenshot { refreshCapture() }
         } catch { errorText = error.localizedDescription }
     }
 
-    private func undoPlan() {
-        guard let controller, let receipt, hasActiveBoard else { return }
+    private func undoPlan(_ id: UUID) {
+        guard let controller, hasActiveBoard, !request.isRunning else { return }
         do {
-            try controller.undoTutor(receipt)
-            self.receipt = nil
+            try controller.undoTutor(id, owner: editOwner, thread: thread)
+            plannerEditID = nil
             clearPreview()
             if !pinScreenshot { refreshCapture() }
         } catch { errorText = error.localizedDescription }
@@ -959,7 +977,7 @@ struct AssistantPanel: View {
         retirePDFOrigin()
         copyReceipt = nil
         clearPreview()
-        receipt = nil
+        plannerEditID = nil
         speech.stop()
         dictation.cancel()
         conversations.select(item)
@@ -1036,8 +1054,8 @@ struct AssistantPanel: View {
                         }
                         actions(turn)
                     }
-                    if receipt != nil {
-                        Button("撤销助教操作", systemImage: "arrow.uturn.backward", action: undoPlan)
+                    if let id = lastTutorEdit?.id {
+                        Button("撤销助教操作", systemImage: "arrow.uturn.backward") { undoPlan(id) }
                             .disabled(request.isRunning)
                     }
                     TutorReplyFeedback(request: request, copiedTurn: copyReceipt?.turnID, canCopy: canCopyRetryQuestion,
@@ -2167,7 +2185,7 @@ struct AssistantPanel: View {
             try board.tutorWriting.begin(job,all:all,on:board,account:account,library:library,
                 conversations:conversations,style:course,recognize:imageOCR && !lowPower,resume:resume,local:local)
             clearPreview()
-            receipt = nil
+            plannerEditID = nil
             if job.input.frozenPlan == nil { message = "" }
             request.reset()
             contextRequested = false
