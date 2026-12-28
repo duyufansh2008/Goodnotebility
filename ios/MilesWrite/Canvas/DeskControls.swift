@@ -220,9 +220,7 @@ extension WritingDesk {
     @ViewBuilder private func navigationControls(_ layout: DeskLayout) -> some View {
         HStack(spacing: 8) {
             Button {
-                if saveCurrentBeforeNotebookDeparture(closeMenus: closePopups) {
-                    completeNotebookDeparture(to: nil)
-                }
+                requestNotebookDeparture()
             } label: {
                 DeskIcon("home", size: 20).frame(width: 44, height: 44).contentShape(Rectangle()).deskMaterial()
             }.accessibilityLabel("返回书架").accessibilityIdentifier("go-home")
@@ -341,7 +339,7 @@ extension WritingDesk {
         NotebookSwitchMenu(books: library.books, current: book, width: width, open: { other in
             let leavesNotebook = other.id != book.id || other.directory != book.directory
             if leavesNotebook {
-                if saveCurrentBeforeNotebookDeparture(to: other) { completeNotebookDeparture(to: other) }
+                requestNotebookDeparture(to: other)
             } else if !board.voice.capturing && saveCurrent() {
                 perform { try library.open(other) }
             }

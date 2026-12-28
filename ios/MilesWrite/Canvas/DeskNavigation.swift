@@ -157,19 +157,27 @@ extension WritingDesk {
         guard currentLiveSource, let take = board.voice.activeTakeForControls else { return }
         liveNavigation = .init(source: NotebookBackupTicket(book: book.id, workspace: library.workspace,
                                                             generation: account.generation),
-                               take: take, validTarget: validTarget, open: open)
+                               take: take, validTarget: validTarget, action: .open(open))
     }
 
     func finishRecordingAndNavigate(_ request: LiveRecordingNavigation) {
         guard currentLiveSource, request.matches(book: book.id, workspace: library.workspace,
-              generation: account.generation, take: board.voice.activeTakeForControls),
-              board.status != .failed else { return }
+              generation: account.generation, take: board.voice.activeTakeForControls) else { return }
+        guard board.status != .failed else { board.issue = board.saveFailure.guidance; return }
         guard request.validTarget() else {
             board.issue = String(localized: "目标已变化，未结束录音。请重新查找。")
             return
         }
-        guard board.voice.finish() else { return }
-        request.open()
+        switch request.action {
+        case .open(let open):
+            guard board.voice.finish() else { return }
+            open()
+        case .leave(let destination):
+            // The notebook path checks capacity before stopping and can retain an interrupted draft.
+            if saveCurrentBeforeNotebookDeparture(to: destination, confirmedTake: request.take) {
+                completeNotebookDeparture(to: destination)
+            }
+        }
     }
 
     @discardableResult
@@ -278,7 +286,11 @@ struct LiveRecordingNavigation {
     let source: NotebookBackupTicket
     let take: String
     var validTarget: @MainActor () -> Bool = { true }
-    let open: @MainActor () -> Void
+    enum Action {
+        case open(@MainActor () -> Void)
+        case leave(Notebook?)
+    }
+    let action: Action
     func matches(book: UUID, workspace: String, generation: UInt64, take current: String?) -> Bool {
         source == NotebookBackupTicket(book: book, workspace: workspace, generation: generation) && current == take
     }

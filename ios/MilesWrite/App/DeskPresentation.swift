@@ -229,10 +229,14 @@ extension WritingDesk {
 
     var deskWithDialogs: some View {
         deskWithSheets
-            .confirmationDialog("结束当前录音再打开？", isPresented: Binding(
+            .confirmationDialog(String(localized: "要结束当前录音吗？", table: "Recording"), isPresented: Binding(
                 get: { liveNavigation != nil }, set: { if !$0 { liveNavigation = nil } }
             ), titleVisibility: .visible, presenting: liveNavigation) { request in
-                Button("结束录音并打开") { finishRecordingAndNavigate(request) }
+                if case .leave(nil) = request.action {
+                    Button(String(localized: "结束录音并返回书架", table: "Recording")) { finishRecordingAndNavigate(request) }
+                } else {
+                    Button("结束录音并打开") { finishRecordingAndNavigate(request) }
+                }
                 Button("继续录音", role: .cancel) {}
             } message: { _ in Text("继续录音会留在当前笔记，不会切断本次录音。") }
             .confirmationDialog("讲义要怎样放进笔记？", isPresented: Binding(

@@ -17,6 +17,12 @@ struct RecordingNotebookLeaveIntent: Equatable {
     let canvas: String
     let take: String
 
+    static func permitsSave(capturing: Bool, activeTake: String?, confirmedTake: String?) -> Bool {
+        if !capturing { return confirmedTake == nil }
+        guard let activeTake, !activeTake.isEmpty else { return false }
+        return activeTake == confirmedTake
+    }
+
     enum Decision: Equatable { case proceed, stale, capacity }
 
     func decision(current: Self?, count: Int, limit: Int, hasVisibleAppendTarget: Bool) -> Decision {
@@ -30,13 +36,33 @@ extension WritingDesk {
         do { try action() } catch { board.issue = error.localizedDescription }
     }
 
-    func saveCurrentBeforeNotebookDeparture(to destination: Notebook? = nil, closeMenus: () -> Void = {}) -> Bool {
+    func requestNotebookDeparture(to destination: Notebook? = nil) {
+        if board.voice.capturing {
+            guard !board.inkBusy, !board.committingNotebookEdit, let take = board.voice.activeTakeForControls,
+                  let intent = recordingLeaveIntent(for: take, to: destination) else { return }
+            closePopups()
+            liveNavigation = .init(source: NotebookBackupTicket(book: book.id, workspace: library.workspace,
+                                                                generation: account.generation),
+                                   take: take, validTarget: {
+                intent == recordingLeaveIntent(for: take, to: destination)
+            }, action: .leave(destination))
+        } else if saveCurrentBeforeNotebookDeparture(to: destination, closeMenus: closePopups) {
+            completeNotebookDeparture(to: destination)
+        }
+    }
+
+    func saveCurrentBeforeNotebookDeparture(to destination: Notebook? = nil, confirmedTake: String? = nil,
+                                            closeMenus: () -> Void = {}) -> Bool {
+        guard RecordingNotebookLeaveIntent.permitsSave(capturing: board.voice.capturing,
+              activeTake: board.voice.activeTakeForControls, confirmedTake: confirmedTake) else { return false }
         let ordinary = !book.store.practiceLayout
         let take = ordinary ? board.voice.activeTakeForControls : nil
         let intent = take.flatMap { recordingLeaveIntent(for: $0, to: destination) }
         guard !ordinary || !board.voice.capturing || intent != nil else { return false }
         closeMenus()
         let saved = saveCurrent(beforeFinishingRecording: {
+            guard !board.inkBusy, RecordingNotebookLeaveIntent.permitsSave(capturing: board.voice.capturing,
+                  activeTake: board.voice.activeTakeForControls, confirmedTake: confirmedTake) else { return false }
             guard ordinary else { return true }
             guard let take else { return !board.voice.capturing }
             guard board.voice.activeTakeForControls == take, let intent,

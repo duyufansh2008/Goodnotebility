@@ -137,6 +137,7 @@ extension WritingDesk {
             switch command {
             case .finish: session.end(); return
             case .shelf:
+                try checkLiveDeparture()
                 guard showLibrary || saveCurrentBeforeNotebookDeparture() else { throw CocoaError(.fileWriteUnknown) }
                 withAnimation(.smooth) { showLibrary = true }
             case .find(let query):
@@ -160,6 +161,7 @@ extension WritingDesk {
                 notebook.pages = NotePages(sheets:groups.map { _ in .init() })
                 notebook.blocks = groups.flatMap { $0 }
                 let title = String(localized:"错题本",table:"Assistant") + " · " + Date.now.formatted(date:.abbreviated,time:.omitted)
+                try checkLiveDeparture()
                 guard showLibrary || saveCurrentBeforeNotebookDeparture() else { throw CocoaError(.fileWriteUnknown) }
                 let id = UUID()
                 session.plannedBook = id
@@ -197,10 +199,17 @@ extension WritingDesk {
         }
     }
 
+    private func checkLiveDeparture() throws {
+        guard !board.voice.capturing, !board.voice.preparing else {
+            throw TutorError("本次录音已保留。请先在工具栏结束录音，再重试切换笔记。", table: "Recording")
+        }
+    }
+
     private func openCandidate(_ session:LiveSession) throws {
         guard session.candidates.indices.contains(session.candidateIndex),
               let item = library.books.first(where:{ !$0.archived && $0.id == session.candidates[session.candidateIndex] })
         else { throw TutorError("没有找到其他匹配的笔记",table:"Assistant") }
+        try checkLiveDeparture()
         guard showLibrary ? saveCurrent() : saveCurrentBeforeNotebookDeparture(to:item) else { throw CocoaError(.fileWriteUnknown) }
         if item.id != book.id {
             session.plannedBook = item.id
