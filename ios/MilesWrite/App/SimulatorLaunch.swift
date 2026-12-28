@@ -25,6 +25,10 @@ private extension OpeningUITestFixture {
         let library = Library(root: root)
         guard library.workspace.isEmpty, library.workspaceIsReadable else { throw CocoaError(.fileReadNoPermission) }
         if holdA {
+            let courses = !pagedExport && ProcessInfo.processInfo.environment["MW_UI_COURSE_B"] == b.uuidString
+            if courses {
+                for n in 1...12 { try library.create(Board(), title: "自习 \(n)") }
+            }
             let points = [CGPoint(x: 95, y: 142), CGPoint(x: 120, y: 166)].enumerated().map { index, location in
                 PKStrokePoint(location: location, timeOffset: Double(index) / 120, size: CGSize(width: 3, height: 3),
                               opacity: 1, force: 0.6, azimuth: 1, altitude: .pi / 2)
@@ -32,6 +36,10 @@ private extension OpeningUITestFixture {
             let ink = PKStroke(ink: PKInk(.pen, color: .black),
                                path: PKStrokePath(controlPoints: points, creationDate: Date()))
             try library.create(Board(drawing: PKDrawing(strokes: [ink])), title: "Opening fixture A", id: a)
+            if courses {
+                try library.rename("课堂笔记")
+                try library.categorize(library.current, as: "大学物理")
+            }
             // Same opaque padding as the large-open component fixture. No app format
             // flags or timing changes; this legitimately reaches the real async reader.
             let archive = try PropertyListSerialization.propertyList(from: Data(contentsOf: url(a)),
@@ -46,6 +54,10 @@ private extension OpeningUITestFixture {
                 scene.blocks = [try Self.spreadPDF()]
             }
             try library.create(scene, title: "Opening fixture B", id: b)
+            if courses {
+                try library.rename("课堂笔记")
+                try library.categorize(library.current, as: "高等数学")
+            }
         }
         guard [a, b].allSatisfy({ id in
             library.books.contains(where: { $0.id == id && !$0.archived && matches($0.store, book: id) })
@@ -217,7 +229,34 @@ private struct LastNotebookRemovalUITestFixture {
 }
 
 enum SimulatorLaunch {
+    @MainActor private static func performanceShelf(first: UUID, last: UUID) throws -> Library {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let library = Library(root: root)
+        guard library.workspaceIsReadable, library.books.count == 1 else { throw CocoaError(.fileReadUnknown) }
+        for i in 1...119 {
+            let id = i == 119 ? first : (i == 1 ? last : UUID())
+            let card = BoardBlock(kind: .text, frame: CGRect(x: 3920, y: 4020, width: 350, height: 150),
+                                  text: "Example lesson \(i)")
+            try library.create(Board(blocks: [card]), title: "Lesson \(i)", id: id)
+        }
+        return library
+    }
+
     @MainActor static func libraryIfRequested() -> Library? {
+        let env = ProcessInfo.processInfo.environment
+        if env["MW_UI_SHELF_FIRST"] != nil || env["MW_UI_SHELF_LAST"] != nil {
+            guard let raw = env["MW_UI_SHELF_FIRST"], let first = UUID(uuidString: raw),
+                  let second = env["MW_UI_SHELF_LAST"],
+                  let last = UUID(uuidString: second), first != last,
+                  !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
+                  !LastNotebookRemovalUITestFixture.isRequested,
+                  let library = try? performanceShelf(first: first, last: last) else {
+                fatalError("Cannot prepare isolated shelf benchmark.")
+            }
+            return library
+        }
         if LastNotebookRemovalUITestFixture.isRequested {
             guard !OpeningUITestFixture.isRequested, !NotebookPDFExportUITestGate.isRequested,
                   let seeded = try? LastNotebookRemovalUITestFixture.library() else {

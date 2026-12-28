@@ -295,4 +295,73 @@ extension TutorSourcesTests {
         XCTAssertEqual(a.data, source)
         XCTAssertEqual(b.data, other)
     }
+
+    @MainActor
+    func testPDFOriginRequiresExactStoredAnswerAndPhysicalLeaf() async throws {
+        let bounds = CGRect(x: 0, y: 0, width: 96, height: 128)
+        func fixture(_ text: String) -> Data {
+            UIGraphicsPDFRenderer(bounds: bounds).pdfData { output in
+                for page in 1...2 {
+                    output.beginPage()
+                    ("\(text)\(page)" as NSString).draw(at: CGPoint(x: 8, y: 12), withAttributes: nil)
+                }
+            }
+        }
+        let original = BoardBlock(kind: .pdf, title: "Same", data: fixture("A"))
+        let leaf = TutorSources.PDFLeaf(document: original, page: 2)
+        let checked = try await leaf.originIdentity()
+        let source = try XCTUnwrap(checked)
+        XCTAssertEqual(source.physicalPage, 1)
+        var replacement = original
+        replacement.data = fixture("B")
+        let changedBytes = try await TutorSources.PDFLeaf(document: replacement, page: 2).originIdentity()
+        XCTAssertNotEqual(changedBytes, source)
+        let differentPage = try await TutorSources.PDFLeaf(document: original, page: 1).originIdentity()
+        XCTAssertNotEqual(differentPage, source)
+        replacement = original
+        replacement.pageInk = [1: Data()]
+        let emptyInk = try await TutorSources.PDFLeaf(document: replacement, page: 2).originIdentity()
+        XCTAssertNotEqual(emptyInk, source, "Nil differs from an explicit empty page-ink record")
+
+        let fileManager = FileManager.default
+        let board = "synthetic-pdf-origin-" + UUID().uuidString
+        let archive = TutorThread.location(board)
+        let folder = archive.appendingPathExtension("turns")
+        try fileManager.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer {
+            try? fileManager.removeItem(at: archive)
+            try? fileManager.removeItem(at: folder)
+        }
+        let proofReference = TutorReference(blockID: original.id, page: 1, label: "Synthetic A2")
+        let turn = TutorTurn(question: "Question", answer: "Answer A2", sources: [], output: nil, references: [proofReference])
+        let conversations = TutorConversations()
+
+        // Fail the real save after append mutates the current in-memory thread.
+        try Data("synthetic blocker".utf8).write(to: folder, options: .withoutOverwriting)
+        XCTAssertThrowsError(try conversations.append(turn, boardID: board))
+        XCTAssertEqual(conversations.current.turns.last?.id, turn.id)
+        let afterFailure = await TutorSources.PDFLeaf.archiveContains(turn, source: source, at: archive)
+        XCTAssertFalse(afterFailure)
+
+        try fileManager.removeItem(at: folder)
+        conversations.select(TutorThread())
+        try conversations.append(turn, boardID: board)
+        let afterSuccess = await TutorSources.PDFLeaf.archiveContains(turn, source: source, at: archive)
+        XCTAssertTrue(afterSuccess)
+        XCTAssertEqual(try TutorThread.load(board).first?.turns.last?.id, turn.id)
+        let a1 = try XCTUnwrap(differentPage)
+        let wrongPage = await TutorSources.PDFLeaf.archiveContains(turn, source: a1, at: archive)
+        XCTAssertFalse(wrongPage)
+
+        // The archive intentionally keeps an already-existing payload file for the same ID.
+        // A different thread can append successfully yet expose a different in-memory answer.
+        let wrongAnswer = TutorTurn(id: turn.id, question: turn.question, answer: "Different answer", sources: [],
+                                    output: nil, references: [proofReference])
+        conversations.select(TutorThread())
+        try conversations.append(wrongAnswer, boardID: board)
+        XCTAssertEqual(conversations.current.turns.last?.answer, wrongAnswer.answer)
+        XCTAssertEqual(try TutorThread.load(board).first?.turns.last?.answer, turn.answer)
+        let reused = await TutorSources.PDFLeaf.archiveContains(wrongAnswer, source: source, at: archive)
+        XCTAssertFalse(reused, "A reused ID does not verify the actual saved answer")
+    }
 }

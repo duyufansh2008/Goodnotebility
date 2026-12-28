@@ -156,6 +156,7 @@ extension HomeTests {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        app.launchEnvironment["MW_UI_TEXT_FOCUS"] = "1"
         app.launch()
         let create = app.buttons["library-create"].firstMatch
         XCTAssertTrue(create.becomesHittable(within: 15))
@@ -173,15 +174,26 @@ extension HomeTests {
             XCTAssertEqual(XCTWaiter.wait(for: [atPage], timeout: 8), .completed)
             let tool = app.buttons["tool-text"].firstMatch
             XCTAssertTrue(tool.becomesHittable(within: 8))
+            XCTAssertTrue(tool.becomesEnabled(within: 6))
             tool.tap()
+            XCTAssertTrue(tool.wait(for: \.isSelected, toEqual: true, timeout: 6))
             let canvas = app.descendants(matching: .any)["writing-surface"].firstMatch
             XCTAssertTrue(canvas.wait(for: \.isHittable, toEqual: true, timeout: 6))
             canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
             let editor = app.textViews["canvas-editor"].firstMatch
-            XCTAssertTrue(editor.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            guard editor.wait(for: \.isHittable, toEqual: true, timeout: 6) else {
+                let image = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+                image.name = "Paper text entry, page \(page)"
+                add(image)
+                XCTFail("Page \(page), selected=\(tool.isSelected), editor=\(editor.exists), keyboard=\(app.keyboards.firstMatch.exists), focus=\(canvas.label)")
+                return
+            }
             editor.typeText(word)
             XCTAssertEqual(editor.value as? String, word)
-            app.buttons["tool-pencil"].firstMatch.tap()
+            let pencil = app.buttons["tool-pencil"].firstMatch
+            XCTAssertTrue(pencil.becomesHittable(within: 6))
+            pencil.tap()
+            XCTAssertTrue(pencil.wait(for: \.isSelected, toEqual: true, timeout: 6))
             XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
         }
         typeInPage(1, first)
@@ -192,12 +204,17 @@ extension HomeTests {
         XCTAssertTrue(addPage.becomesHittable(within: 6))
         addPage.tap()
         typeInPage(2, second)
-        app.buttons["go-home"].firstMatch.tap()
+        let home = app.buttons["go-home"].firstMatch
+        XCTAssertTrue(home.becomesHittable(within: 6))
+        let opened = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
+        XCTAssertTrue(app.buttons["note-page-count"].firstMatch.hasValue("第 2 页，共 3 页", within: 6))
+        home.tap()
         XCTAssertTrue(create.becomesHittable(within: 10))
         let added = shelfIDs().subtracting(originalIDs)
         XCTAssertEqual(added.count, 1)
         let card = try XCTUnwrap(added.first)
-        let menu = app.buttons["library-category-" + card.dropFirst("library-board-".count)].firstMatch
+        XCTAssertEqual(card, "library-board-" + opened.uuidString)
+        let menu = app.buttons["library-category-" + opened.uuidString].firstMatch
 
         app.terminate()
         app.launch()
