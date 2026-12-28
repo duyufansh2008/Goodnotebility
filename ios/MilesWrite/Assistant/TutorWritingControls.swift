@@ -116,43 +116,6 @@ struct TutorWritingConsent: View {
     }
 }
 
-/// A narrow pair of independent moving highlights keeps the center clear.
-/// Neither the animation clock nor the glow participates in canvas hit tests.
-private struct TutorEdgeLight: View {
-    let quiet: Bool
-    let writing: Bool
-    @State private var spread: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.colorScheme) private var scheme
-    private let colors: [Color] = [.cyan,.blue,.purple,.pink,.orange,.pink,.indigo,.cyan]
-
-    var body: some View {
-        let still = quiet || reduced
-        let outline = RoundedRectangle(cornerRadius:24,style:.continuous)
-        TimelineView(.animation(minimumInterval:1/24,paused:still)) { clock in
-            let time = still ? 0 : clock.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:48)
-            let gradient = AngularGradient(colors:colors,center:.center,angle:.degrees(15*time))
-            ZStack {
-                if !still {
-                    outline.strokeBorder(gradient,lineWidth:writing ? 7:12).blur(radius:9)
-                    outline.strokeBorder(AngularGradient(colors:[.clear,.cyan,.clear,.clear,.pink,.clear],
-                        center:.center,angle:.degrees(-22.5*time)),lineWidth:8).blur(radius:4)
-                }
-                outline.strokeBorder(gradient,lineWidth:still ? 2:3.5)
-                outline.strokeBorder(Color.white.opacity(scheme == .dark ? 0.4:0.72),lineWidth:1)
-            }
-            .mask {
-                outline.trim(from:0,to:spread).stroke(style:StrokeStyle(lineWidth:62,lineCap:.round))
-            }
-        }
-        .onAppear {
-            if still { spread = 1 }
-            else { withAnimation(.easeOut(duration:0.43)) { spread = 1 } }
-        }
-        .opacity(writing ? 0.69:0.94).allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
 struct TutorWritingControls: View {
     let session: TutorWritingSession
     let layout: DeskLayout
@@ -166,10 +129,6 @@ struct TutorWritingControls: View {
         let work = layout.work
         let narrow = work.width < 520
         ZStack(alignment:.topLeading) {
-            if session.running && !blocked {
-                TutorEdgeLight(quiet:lowPower || ProcessInfo.processInfo.isLowPowerModeEnabled,writing:!session.question.isEmpty)
-                    .transition(.opacity)
-            }
             if !blocked {
                 VStack(spacing:6) {
                     if !session.error.isEmpty {
@@ -182,7 +141,7 @@ struct TutorWritingControls: View {
                             details = true
                         } label: {
                             HStack(spacing:6) {
-                                Image(systemName:"sparkles").foregroundStyle(.tint)
+                                LiveOrb(phase:session.running ? .working : .idle, level:0).frame(width:24,height:24)
                                 VStack(alignment:.leading,spacing:2) {
                                     Text(verbatim:session.caption).font(.subheadline.weight(.medium)).lineLimit(1)
                                     HStack(spacing:5) {

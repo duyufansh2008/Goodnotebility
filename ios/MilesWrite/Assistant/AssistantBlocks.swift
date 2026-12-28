@@ -9,9 +9,10 @@ struct TutorRichText: UIViewRepresentable {
     let source: String
     var size: CGFloat = 17
     var color: UIColor = .label
+    var live = false
 
     func makeUIView(context: Context) -> UILabel {
-        let label = UILabel()
+        let label = LiveInkLabel()
         label.numberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -28,7 +29,9 @@ struct TutorRichText: UIViewRepresentable {
         let key = "\(size)|\(resolved)|\(source)"
         if context.coordinator.key == key { return }
         context.coordinator.key = key
-        view.attributedText = TutorTextRenderer(source: source, size: size, color: resolved).attributedText()
+        let rendered = TutorTextRenderer(source:source,size:size,color:resolved).attributedText()
+        if let label = view as? LiveInkLabel { label.display(rendered,animate:live) }
+        else { view.attributedText = rendered }
         view.accessibilityLabel = source
     }
 

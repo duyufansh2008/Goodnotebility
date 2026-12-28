@@ -72,6 +72,7 @@ extension WritingDesk {
                 }
             }
             .overlay { if showLibrary { webHome } }
+            .overlay { liveControls }
             .onChange(of: showLibrary, initial: true) { _, showing in
                 board.setPDFCoveredByShelf(showing)
             }

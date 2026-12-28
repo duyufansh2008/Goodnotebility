@@ -252,12 +252,13 @@ enum SpeechSamples: Sendable {
 
 enum SpeechNotes {
     static func recognize(_ source: SpeechSamples, engine: VoiceEngine, locale: Locale,
+                          preparing: (@Sendable (String) -> Void)? = nil,
                           caption: @escaping @Sendable (String) -> Void) async throws -> [Recording.Cue] {
         if #available(iOS 26, *), engine != .xasr, SpeechTranscriber.isAvailable,
            let language = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
             let module = SpeechTranscriber(locale: language, preset: .timeIndexedProgressiveTranscription)
             do {
-                try await installSystem(module, caption: caption)
+                try await installSystem(module, caption: preparing ?? caption)
             } catch {
                 try Task.checkCancellation()
                 if engine == .automatic && XASR.installed { return try await XASR.recognize(source, caption: caption) }

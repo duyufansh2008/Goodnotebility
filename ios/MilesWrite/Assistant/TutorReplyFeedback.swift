@@ -16,7 +16,7 @@ struct TutorReplyFeedback: View {
         if let outgoing = request.pending ?? request.retry {
             VStack(alignment: .trailing, spacing: 6) {
                 Text(verbatim: outgoing.question).textSelection(.enabled)
-                    .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                    .liveQuestion()
                     .accessibilityIdentifier("chat-outgoing")
                 if !outgoing.pages.isEmpty || outgoing.pdfQuestion != nil {
                     Label(outgoing.name, systemImage: "paperclip").font(.caption).foregroundStyle(.secondary)

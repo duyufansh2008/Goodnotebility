@@ -109,7 +109,7 @@ extension WritingDesk {
                                                         stillShowsAcceptedAnswer: request.stillShowsAcceptedAnswer)
                               }, collapse: { collapseTutor() },
                               expand: layout.work.width >= 720 ? { tutorWide.toggle() } : nil,
-                              expanded: tutorWide, minimized:tutorUI.collapsed,
+                              expanded: tutorWide, startLive:{ point,typing in startLive(at:point,typing:typing) }, minimized:tutorUI.collapsed,
                               reportIdle: { scope in tutorUI.idleAt = scope })
         }.id(account.subject)
     }

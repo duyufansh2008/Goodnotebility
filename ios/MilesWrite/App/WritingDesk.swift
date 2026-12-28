@@ -7,6 +7,7 @@ struct WritingDesk: View {
     @Environment(\.scenePhase) var phase
     @ObservedObject var access = StudyAccess.shared
     @AppStorage("studyHandoff") var useHandoff = false
+    @Environment(LiveSession.self) var live: LiveSession?
     @State var tutorUI = DeskTutorState()
     @StateObject var tutorPlacementUIKit = TutorPlacementUIKitHost()
     @EnvironmentObject var savedScans: SavedQuestionScans

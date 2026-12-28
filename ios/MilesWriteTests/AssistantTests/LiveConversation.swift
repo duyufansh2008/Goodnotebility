@@ -1,0 +1,234 @@
+import XCTest
+import PencilKit
+@testable import MilesWrite
+
+extension AssistantTests {
+    func testLiveRecognizesPageReferenceWithoutLosingFollowup() {
+        XCTAssertEqual(LiveIntent.parse("好，那你帮我看下上一页吧，我记得上一页有个类似的题目。"),.page(-1,teach:true))
+        XCTAssertEqual(LiveIntent.parse("你给我讲一下这道题该怎么做吧。"),.lesson)
+        XCTAssertEqual(LiveIntent.parse("给我再出一道题呗"),.lesson)
+        XCTAssertEqual(LiveIntent.parse("把刚才那道练习写到新页上"),.pinMemo)
+        XCTAssertEqual(LiveIntent.parse("不是这个，是另外一个"),.another)
+        XCTAssertEqual(LiveIntent.requestedPages("不不不，那你给我在下面新开一页再给我写道题"),1)
+        XCTAssertEqual(LiveIntent.requestedPages("新开三页给这份课件总结一下笔记"),3)
+        XCTAssertNil(LiveIntent.requestedPages("上一页也有类似的题"))
+        XCTAssertEqual(LiveIntent.parse("帮我整理一下今天的错题吧"),.mistakes(today:true))
+        XCTAssertEqual(LiveIntent.parse("笔记太多了，帮我整理一下"),.organize)
+        XCTAssertEqual(LiveIntent.parse("不要整理笔记"),.lesson)
+        XCTAssertEqual(LiveIntent.parse("帮我整理一下",onShelf:true),.organize)
+        for request in ["不用整理了","不要整理笔记","怎么整理笔记","别打开那本笔记","不要打开 2017 年的卷子"] {
+            XCTAssertEqual(LiveIntent.parse(request,onShelf:true),.lesson,request)
+        }
+    }
+
+    func testLiveShelfUsesYearAndPreservesFiledAndArchivedItems() {
+        let a = Notebook(id:UUID(),name:"BAFS 2017 卷一",filename:"A")
+        var b = Notebook(id:UUID(),name:"2017 BAFS 第 2 卷",filename:"B")
+        let c = Notebook(id:UUID(),name:"BAFS 2018",filename:"C")
+        var d = Notebook(id:UUID(),name:"2017 BAFS",filename:"D")
+        b.category = "原分类"
+        d.archived = true
+        let list = [a,b,c,d]
+        let request = "你帮我找一下啊，我记得上次有一道 BFS 2017年的卷子，帮我打开一下。"
+        XCTAssertEqual(LiveIntent.parse(request,onShelf:true),.find(request))
+        XCTAssertEqual(LiveIntent.matches(request,list),[a.id,b.id])
+        let named = Notebook(id:UUID(),name:"你的名字",filename:"E")
+        XCTAssertEqual(LiveIntent.matches("帮我打开你的名字",[named]),[named.id])
+        XCTAssertEqual(LiveIntent.matches("我记得上次有一道 BFS 2017年的卷子，帮我打开一下",list),[a.id,b.id])
+        XCTAssertEqual(LiveIntent.categories(list).map(\.id),[a.id,c.id])
+        XCTAssertTrue(LiveIntent.matches("打开一下",list).isEmpty)
+        XCTAssertEqual(LiveIntent.matches("帮我找一下啊，我记得上次有一道 BFS 二零一七年的卷子，帮我打开一下",list),[a.id,b.id])
+    }
+
+    func testLiveEraseDoesNotFollowNegationOrQuotation() {
+        for input in ["不要全部擦掉","先别全部擦掉","我没说要清除批注","全部擦掉？","“撤回本次”是什么意思", "怎么清除批注"] {
+            XCTAssertNotEqual(LiveIntent.parse(input),.remove,input)
+        }
+        XCTAssertEqual(LiveIntent.parse("请帮我全部擦掉吧。"),.remove)
+    }
+
+    @MainActor func testLiveInsertBeforeEarlierWritingLeavesManualEditsIntact() throws {
+        var scene = Board.notebook()
+        let sheets = [NotePages.Sheet(),NotePages.Sheet()]
+        let pages = NotePages(sheets:sheets)
+        scene.pages = pages
+        scene.blocks = (0..<2).map { i in
+            BoardBlock(kind:.text,frame:CGRect(x:40,y:NotePages.pitch+CGFloat(40+i*100),width:280,height:46),text:"Live")
+        }
+        let records = try scene.blocks.map {
+            try TutorWritingReceipt(question:$0.id,page:"2",location:$0.frame,blocks:[$0],strokes:[])
+        }
+        scene.blocks[0].text = "我修改过"
+        let moved = try XCTUnwrap(pages.reordered(scene,into:[sheets[0],.init(),sheets[1]]))
+        let updated = LivePages.shifted(records,from:scene,to:moved)
+        let (restored,removed) = TutorWritingReceipt.removing(updated,from:moved)
+        XCTAssertEqual(removed.count,1)
+        XCTAssertEqual(restored.blocks.map(\.text),["我修改过"])
+        let origin = LivePages.extensionOrigin(restored,view:pages.frame(1))
+        XCTAssertGreaterThan(origin.y,restored.blocks[0].frame.maxY)
+    }
+
+    @MainActor func testLiveCategoriesAreAtomicAndUndoSkipsRenamedCategories() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path:UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let library = Library(root:root)
+        let first = UUID(), second = UUID()
+        try library.create(.notebook(),title:"电脑编程",id:first)
+        try library.create(.notebook(),title:"数学讲义",id:second)
+        let books = library.books.filter { $0.id == first || $0.id == second }
+        let changes = LiveIntent.categories(books)
+        XCTAssertEqual(try library.applyLiveCategories(changes),2)
+        try library.categorize(try XCTUnwrap(library.books.first { $0.id == first }),as:"我的课")
+        XCTAssertEqual(try library.applyLiveCategories(changes,undo:true),1)
+        let opened = Library(root:root)
+        XCTAssertEqual(opened.books.first { $0.id == first }?.category,"我的课")
+        XCTAssertNil(opened.books.first { $0.id == second }?.category)
+        XCTAssertThrowsError(try opened.applyLiveCategories(changes))
+        XCTAssertNil(opened.books.first { $0.id == second }?.category)
+    }
+
+    @MainActor func testLiveSwitchDiscardsTurnAndHistoryButKeepsCandidates() {
+        let first = TutorCanvasShortcutScope(generation:1,workspace:"a",book:UUID(),canvas:"1")
+        let second = TutorCanvasShortcutScope(generation:1,workspace:"a",book:UUID(),canvas:"2")
+        let session = LiveSession(), voice = RecordingSession()
+        session.begin(at:nil,voice:voice,scope:first,typing:true)
+        session.candidates = [first.book,second.book]
+        session.accessKey = "first"
+        session.previous = [["role":"user","content":"first"]]
+        session.plannedBook = second.book
+        session.attach(to:second,voice:voice)
+        XCTAssertNil(session.accessKey)
+        XCTAssertTrue(session.previous.isEmpty)
+        XCTAssertEqual(session.candidates,[first.book,second.book])
+        XCTAssertTrue(session.active)
+        session.submit("讲解这道题")
+        session.attach(to:first,voice:voice)
+        XCTAssertFalse(session.active)
+        XCTAssertNil(session.turn)
+        XCTAssertTrue(session.candidates.isEmpty)
+    }
+
+    @MainActor func testLiveOnlyIncludesRecordedMistakesInScopeAndDay() {
+        let now = Date()
+        let id = UUID()
+        var item = TutorMistake(id:UUID(),book:id,bounds:nil,prompt:"Today",reason:"one",solution:"two")
+        item.created = now
+        var previous = item
+        previous.created = now.addingTimeInterval(-172800)
+        var locked = item
+        locked.locked = true
+        let source = [item,previous,locked]
+        XCTAssertEqual(LiveMistakes.collect(source,today:true,book:nil,now:now).count,1)
+        XCTAssertEqual(LiveMistakes.collect(source,today:false,book:id,now:now).count,2)
+        XCTAssertTrue(LiveMistakes.collect(source,today:false,book:UUID(),now:now).isEmpty)
+    }
+
+    @MainActor func testLiveLessonKeepsSourceAndOutputPagesSeparate() throws {
+        let ask = "总结第4页"
+        XCTAssertNil(LiveIntent.requestedPages(ask))
+        XCTAssertEqual(LiveIntent.sourcePages(ask),[4])
+        let multi = "把第4到6页的内容总结成两页笔记"
+        XCTAssertEqual(LiveIntent.requestedPages(multi),2)
+        XCTAssertEqual(LiveIntent.sourcePages(multi),[4,5,6])
+        XCTAssertEqual(LiveIntent.sourcePages("总结第十一页"),[11])
+        XCTAssertEqual(LiveIntent.sourcePages("总结第 4、6 页"),[4,6])
+        XCTAssertEqual(LiveIntent.sourcePages("总结第4页和第六页"),[4,6])
+        XCTAssertNil(LiveIntent.requestedPages("总结第4、6页"))
+        let steps = [LiveStep(say:"",mark:"circle",target:[50,90,20,10],page:1),LiveStep(say:"讲义",page:2)]
+        let groups = try LivePages.compose(steps,count:2,startingAt:3)
+        XCTAssertEqual(groups.count,1)
+        let block = try XCTUnwrap(groups.first?.first)
+        XCTAssertTrue(NotePages().frame(3).contains(block.frame))
+        XCTAssertThrowsError(try LivePages.compose(Array(steps.prefix(1)),count:1,startingAt:0))
+    }
+
+    @MainActor func testLiveRetractOnAnotherPDFSpreadPreservesStudentInk() throws {
+        let size = CGSize(width:200,height:300)
+        let pdf = UIGraphicsPDFRenderer(bounds:CGRect(origin:.zero,size:size)).pdfData { ctx in
+            for _ in 0..<4 { ctx.beginPage() }
+        }
+        var file = BoardBlock(kind:.pdf,frame:CGRect(x:40,y:60,width:402,height:300),
+                              data:pdf,mode:"flip",pdfSizes:Array(repeating:size,count:4))
+        let nib = try TutorNib(TutorStep(action:.highlight,target:"new",brush:"auto",width:0),
+                               height:12,accent:"#0000FF")
+        let generated = try nib.stroke([CGPoint(x:65,y:175),CGPoint(x:123,y:175)],date:Date())
+        let student = try nib.stroke([CGPoint(x:65,y:195),CGPoint(x:123,y:195)],date:Date().addingTimeInterval(-10))
+        var drawing = PKDrawing(strokes:[student,generated])
+        var scene = Board(drawing:drawing,center:CGPoint(x:210,y:210),blocks:[file])
+        let item = try TutorWritingReceipt(question:"one",page:"live",location:generated.renderBounds,
+                                           blocks:[],strokes:[generated])
+        let session = LiveSession()
+        session.remember(item,in:scene)
+        XCTAssertEqual(session.paperInk.count,1)
+        XCTAssertTrue(try Documents.collectPageInk(&file,drawing:&drawing))
+        file.page = 2
+        scene.drawing = drawing
+        scene.blocks = [file]
+        XCTAssertTrue(scene.drawing.strokes.isEmpty)
+        let (restored,count) = try session.removingWriting(from:scene)
+        XCTAssertEqual(count,1)
+        let hidden = try XCTUnwrap(restored.blocks[0].markupInk?[0])
+        let kept = try PKDrawing(data:hidden)
+        XCTAssertEqual(kept.strokes.map(\.groupKey),[student.groupKey])
+        file.page = 0
+        XCTAssertTrue(try Documents.restorePageInk(&file,drawing:&drawing))
+        scene.blocks = [file]
+        scene.drawing = drawing
+        let (returned,removed) = try session.removingWriting(from:scene)
+        XCTAssertEqual(removed,1)
+        XCTAssertEqual(returned.drawing.strokes.map(\.groupKey),[student.groupKey])
+    }
+
+    func testLiveEndOfUtteranceWaitsForSpeechAndSilence() {
+        var gate = LiveGate()
+        XCTAssertFalse(gate.sample(18,at:0))
+        XCTAssertFalse(gate.sample(10,at:4))
+        XCTAssertFalse(gate.sample(130,at:4.2))
+        XCTAssertFalse(gate.sample(140,at:4.6))
+        XCTAssertFalse(gate.sample(12,at:5))
+        XCTAssertTrue(gate.sample(10,at:5.8))
+    }
+
+    func testLiveDelayedTranscriptDoesNotCutOffSpeech() {
+        var gate = LiveGate()
+        XCTAssertFalse(gate.sample(160,at:0))
+        gate.transcribed()
+        for time in 1...5 { XCTAssertFalse(gate.sample(160,at:Double(time))) }
+        XCTAssertTrue(gate.sample(10,at:6.2))
+        var soft = LiveGate()
+        XCTAssertFalse(soft.sample(13,at:7))
+        soft.transcribed()
+        XCTAssertFalse(soft.sample(10,at:8))
+        XCTAssertTrue(soft.sample(10,at:9.1))
+    }
+
+    @MainActor func testLiveGraphNotesAndRecoveryWhenPaperIsFull() throws {
+        let steps = try LiveStep.decode(#"[{"say":"看这个函数","equation":"y=x^2","text":"向上开口","mark":"circle","target":[70,70,40,20]},{"say":"找顶点","text":"顶点在原点"},{"say":"试一试","text":"练习"}]"#)
+        let pages = try LivePages.compose(steps,count:3,startingAt:1)
+        XCTAssertEqual(pages.count,3)
+        let handout = try LivePages.compose([LiveStep(say:"定义。推导。例题。")],count:3,startingAt:0)
+        XCTAssertEqual(handout.map { $0.first?.text },["定义。","推导。","例题。"])
+        let marks = try LiveStep.decode(#"[{"target":[10,20,20,10],"mark":"circle"}]"#)
+        XCTAssertEqual(marks.first?.mark,"circle")
+        XCTAssertNotNil(pages.first?.last?.diagram)
+        for (i,items) in pages.enumerated() {
+            XCTAssertTrue(items.allSatisfy { NotePages().frame(i+1).contains($0.frame) && $0.valid })
+        }
+        let area = NotePages().frame(0)
+        let image = UIGraphicsImageRenderer(size:area.size).image { c in
+            UIColor.white.setFill(); c.fill(area)
+        }
+        let leaf = TutorWritingLeaf(source:nil,page:0,number:1,area:area)
+        let evidence = TutorWritingPage(image:"",mask:try TutorPaperMask(XCTUnwrap(image.cgImage)),anchors:[:])
+        var scene = Board.notebook()
+        scene.blocks = [BoardBlock(kind:.text,frame:area,text:"手写笔记")]
+        var layout = TutorWritingLayout(leaf:leaf,paper:evidence,scene:scene,style:TutorNotebookStyle())
+        let (edit,memo) = layout.live(steps[0])
+        XCTAssertTrue(edit.ink.isEmpty && edit.blocks.isEmpty)
+        XCTAssertEqual(memo?.text,"向上开口")
+        XCTAssertNotNil(memo?.plot)
+        XCTAssertThrowsError(try LiveStep.decode("[{\"say\":"))
+        let bad = try LiveStep.decode(#"[{"say":"解释","target":[true,0,20,20]}]"#)
+        XCTAssertNil(bad.first?.target)
+    }
+}

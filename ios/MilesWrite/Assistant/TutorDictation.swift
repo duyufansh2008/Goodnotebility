@@ -13,7 +13,11 @@ final class TutorDictation: ObservableObject {
     private weak var session: RecordingSession?
     private var hasAudioSession = false
 
-    func begin(_ voice: RecordingSession, completion: @escaping (String) -> Void, failed: @escaping (String) -> Void) {
+    func begin(_ voice: RecordingSession,
+               liveMeter: (@MainActor @Sendable (Double, UInt8) -> Void)? = nil,
+               preparation: (@MainActor @Sendable (String) -> Void)? = nil,
+               partial: (@MainActor @Sendable (String) -> Void)? = nil,
+               completion: @escaping (String) -> Void, failed: @escaping (String) -> Void) {
         guard !active else { return }
         guard !voice.locked, !voice.playing else {
             failed(String(localized:"请先结束录音或播放。", table: "Assistant"))
@@ -46,16 +50,25 @@ final class TutorDictation: ObservableObject {
                 let (samples, channel) = AsyncThrowingStream<[Float],Error>.makeStream(bufferingPolicy:.bufferingOldest(620))
                 capture.speech = channel
                 capture.onError = { message in channel.finish(throwing:RecordingError(message)) }
-                capture.meter = { [weak self] elapsed,_ in
-                    if elapsed >= 60 {
-                        Task { @MainActor in if self?.token == id { self?.finish() } }
+                capture.meter = { [weak self] elapsed,level in
+                    Task { @MainActor in
+                        guard let self, self.token == id else { return }
+                        if let liveMeter { liveMeter(elapsed,level) }
+                        else if elapsed >= 60 { self.finish() }
                     }
                 }
                 audio = capture
                 try capture.start()
                 listening = true
-                let rows = try await SpeechNotes.recognize(.microphone(samples),engine:engine,locale:locale) { [weak self] text in
-                    Task { @MainActor in if self?.token == id { self?.caption = text } }
+                let rows = try await SpeechNotes.recognize(.microphone(samples),engine:engine,locale:locale,
+                    preparing:{ [weak self] message in
+                        Task { @MainActor in
+                            guard let self, self.token == id else { return }
+                            self.caption = message
+                            preparation?(message)
+                        }
+                    }) { [weak self] text in
+                    Task { @MainActor in if self?.token == id { self?.caption = text; partial?(text) } }
                 }
                 try Task.checkCancellation()
                 guard self.token == id else { return }

@@ -7,6 +7,32 @@ import SwiftUI
     private var overlay: UIView?
     private var previews = [UIViewController]()
 
+    private var pauseStart: CFTimeInterval?
+    private var pauseDuration = 0.0
+    var time: CFTimeInterval { (pauseStart ?? CACurrentMediaTime()) - pauseDuration }
+
+    func setPaused(_ paused: Bool) {
+        let now = CACurrentMediaTime()
+        if paused, pauseStart == nil {
+            pauseStart = now
+            if let layer = overlay?.layer {
+                let local = layer.convertTime(now,from:nil)
+                layer.speed = 0
+                layer.timeOffset = local
+            }
+        } else if !paused, let start = pauseStart {
+            pauseDuration += now-start
+            pauseStart = nil
+            if let layer = overlay?.layer {
+                let offset = layer.timeOffset
+                layer.speed = 1
+                layer.timeOffset = 0
+                layer.beginTime = 0
+                layer.beginTime = layer.convertTime(now,from:nil)-offset
+            }
+        }
+    }
+
     func clear() {
         overlay?.layer.removeAllAnimations()
         overlay?.removeFromSuperview()
@@ -15,7 +41,11 @@ import SwiftUI
     }
 
     private func wait(_ seconds:Double) async throws {
-        try await Task.sleep(for:.milliseconds(max(1,Int(seconds*1000))))
+        let end = time + seconds
+        while pauseStart != nil || time < end {
+            try await Task.sleep(for:.seconds(pauseStart == nil ? max(0.001,end-time) : 0.05))
+        }
+        try Task.checkCancellation()
     }
 
     private func focus(_ target:CGRect, in board:CanvasController, work:CGRect, fast:Bool) async throws {
@@ -38,28 +68,17 @@ import SwiftUI
         let to = CGPoint(x:keepColumn ? from.x : target.midX+(board.view.bounds.midX-safe.midX)/scale,
                          y:target.midY+(board.view.bounds.midY-safe.midY)/scale)
         let travel = hypot(to.x-from.x,to.y-from.y)*scale
-        let frames = fast || travel > available.height*1.8 ? 1 : min(24,max(10,Int(travel/22)))
-        for i in 1...frames {
-            try Task.checkCancellation()
-            guard board.acceptsTutorWriting else { throw TutorError() }
-            let t = CGFloat(i)/CGFloat(frames)
-            let f = t*t*(3-2*t)
-            let center = CGPoint(x:from.x+(to.x-from.x)*f,y:from.y+(to.y-from.y)*f)
-            if abs(z-scale) < 0.001 { board.go(to:center,animated:false) }
-            else {
-                board.applyZoom(z+(scale-z)*f,anchor:center,
-                                at:CGPoint(x:board.view.bounds.midX,y:board.view.bounds.midY))
-            }
-            if frames > 1 { try await wait(1.0/60) }
-        }
-        if !fast { try await wait(0.095) }
+        try await LivePan.move(board, to:to, scale:scale, instant:fast, distance:travel, clock:self)
+        if !fast { try await wait(0.04) }
     }
 
     func play(_ edit:TutorWritingEdit, on board:CanvasController, work:CGRect, rate:Double,
               validity: @MainActor () throws -> Void) async throws {
         let reduced = UIAccessibility.isReduceMotionEnabled
         let fast = rate >= 3 || reduced
+        try await wait(0)
         try await focus(edit.bounds,in:board,work:work,fast:fast)
+        try await wait(0)
         try validity()
         clear()
         let view = UIView(frame:board.view.bounds)
@@ -163,15 +182,19 @@ import SwiftUI
                 let rows = block.kind == .sheet ? max(1,block.rows.count) :
                     (block.kind == .text ? max(1,Int((block.frame.height-10)/(block.size*1.3))) : 1)
                 let seconds = min(1.45,0.38+Double(rows-1)*0.15)/rate
-                let mask = CALayer()
-                mask.backgroundColor = UIColor.black.cgColor
+                let mask = CAGradientLayer()
+                mask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+                mask.locations = [0,0.86,1]
+                mask.startPoint = .zero
+                mask.endPoint = rows == 1 ? CGPoint(x:1,y:0) : CGPoint(x:0,y:1)
                 mask.anchorPoint = .zero
                 mask.position = .zero
-                mask.bounds = host.view.bounds
+                mask.bounds = CGRect(x:0,y:0,width:block.frame.width*1.18,height:block.frame.height*1.18)
                 host.view.layer.mask = mask
                 let reveal = CABasicAnimation(keyPath:rows == 1 ? "bounds.size.width":"bounds.size.height")
                 reveal.fromValue = 0
-                reveal.toValue = rows == 1 ? block.frame.width:block.frame.height
+                reveal.toValue = (rows == 1 ? block.frame.width:block.frame.height)*1.18
+                reveal.timingFunction = CAMediaTimingFunction(name:.easeInEaseOut)
                 reveal.duration = seconds
                 mask.add(reveal,forKey:"show")
                 try await wait(seconds)

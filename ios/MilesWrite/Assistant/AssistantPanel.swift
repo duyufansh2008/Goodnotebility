@@ -59,6 +59,7 @@ struct AssistantPanel: View {
     var collapse: (() -> Void)? = nil
     var expand: (() -> Void)? = nil
     var expanded = false
+    var startLive: ((CGPoint,Bool) -> Void)?
     @State private var plan: TutorDraft?
     @State private var writingOffer: TutorWritingPlan?
     @State private var progressCount = 1
@@ -227,7 +228,7 @@ struct AssistantPanel: View {
         @Bindable var picker = attachments
         return VStack(spacing: 0) {
             header(sendPlan)
-            Divider()
+                .padding(.bottom,4)
             if focus != nil && !appleSelected {
                 focusActions
                 if localOCR && !textOnly { selectionReview }
@@ -283,7 +284,9 @@ struct AssistantPanel: View {
                     attachPhoto(item, to: owner)
                 }
         }
-        .deskGlass(radius: 26)
+        .background(Color(uiColor:.systemBackground),in:RoundedRectangle(cornerRadius:28,style:.continuous))
+        .overlay { RoundedRectangle(cornerRadius:28).stroke(.primary.opacity(0.08)).allowsHitTesting(false) }
+        .tint(.primary)
         .task(id: copyReceipt) { [copyReceipt] in
             guard let receipt = copyReceipt else { return }
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -840,18 +843,7 @@ struct AssistantPanel: View {
             }
             if let collapse {
                 Button(action: collapse) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "minus").accessibilityHidden(true)
-                            Text("收起助教").font(.subheadline.weight(.medium))
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 8)
-                        Image(systemName: "minus")
-                            .frame(width: 44, height: 44)
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                    Image(systemName:"minus").frame(width:44,height:44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("收起助教").accessibilityIdentifier("chat-minimize")
             }
@@ -860,6 +852,7 @@ struct AssistantPanel: View {
             } label: { DeskIcon("close",size:17).frame(width:44,height:44).contentShape(Rectangle()) }
                 .accessibilityLabel(Text("关闭画布助教", tableName: "Assistant")).accessibilityIdentifier("chat-close")
         }.padding(.horizontal,12).padding(.top,6).foregroundStyle(.primary)
+            .buttonStyle(LivePressStyle())
     }
 
     private func clearPreview() {
@@ -921,7 +914,7 @@ struct AssistantPanel: View {
                 guard let scope = historyScope else { return }
                 conversations.present(in: scope)
             }
-        } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44) }
+        } label: { Image(systemName:"ellipsis").font(.headline).frame(width:44,height:44) }
             .accessibilityLabel(Text("更多助教操作", tableName: "Assistant")).accessibilityIdentifier("chat-more")
     }
 
@@ -1009,26 +1002,25 @@ struct AssistantPanel: View {
     private var transcript: some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 20) {
                     if activePDFQuestion == nil && thread.turns.isEmpty && !request.isRunning && request.retry == nil {
-                        if !appleSelected {
-                            Button {
-                                send(input: TutorInput(text: String(localized: "请帮我理解当前画布上的内容")), canvasRequest: true)
-                        } label: {
-                            Label("讲解当前画面", systemImage: "arrow.up.right")
-                                .font(.body.weight(.medium)).frame(minHeight: 44)
-                            }.disabled(!ready)
-                        }
-                        if !appleSelected && destination.isEmpty {
-                            Button("设置 AI 接口和模型") { retirePDFOrigin(); modelSettings = true }
-                        }
-                        Text(LocalizedStringKey(appleSelected
-                            ? "仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。"
-                            : "直接提问即可。点左上角的提问范围，可以查看或调整这次使用的资料。"))
-                            .font(.caption).foregroundStyle(.secondary)
+                        VStack(spacing:14) {
+                            Text("想从哪里开始？",tableName:"Assistant")
+                                .font(.title2.weight(.semibold)).tracking(-0.6)
+                            if !appleSelected {
+                                Button {
+                                    send(input:TutorInput(text:String(localized:"请帮我理解当前画布上的内容")),canvasRequest:true)
+                                } label: {
+                                    Label("讲解当前画面",systemImage:"arrow.up.right")
+                                        .frame(minHeight:44).padding(.horizontal,18)
+                                        .background(.quaternary,in:Capsule())
+                                }.buttonStyle(.plain).disabled(!ready)
+                                if destination.isEmpty { Button("设置 AI 接口和模型") { retirePDFOrigin(); modelSettings = true } }
+                            }
+                        }.frame(maxWidth:.infinity).padding(.vertical,24)
                     }
                     ForEach(thread.turns) { turn in
-                        Text(verbatim: turn.question).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                        Text(verbatim:turn.question).liveQuestion()
                             .frame(maxWidth: .infinity, alignment: .trailing)
                         citations(turn)
                         if turn.isEdit == true {
@@ -1284,7 +1276,8 @@ struct AssistantPanel: View {
                 Button("再次提问", systemImage: "arrow.uturn.backward") { message = turn.question }.disabled(request.isRunning)
                 ShareLink(item: body) { Label("分享回答", systemImage: "square.and.arrow.up") }
             } label: { AnswerMenuLabel(copied: copyReceipt?.turnID == turn.id) }
-        }.font(.subheadline).buttonStyle(.bordered)
+        }.font(.subheadline).foregroundStyle(.secondary).buttonStyle(LivePressStyle())
+            .frame(minHeight:44)
     }
 
     private func copyAnswer(_ turnID: UUID) {
@@ -1405,13 +1398,13 @@ struct AssistantPanel: View {
                 }.buttonStyle(.plain).disabled(request.isRunning)
             } else if !destination.isEmpty, !plan.isBlocked {
                 Button(action: openCapture) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("发送给：\(destination)").font(.caption.weight(.semibold))
-                        Text("可能包含：\(sharingSummary(plan).joined(separator: " · "))").font(.caption)
-                        Text("外发前核对授权", tableName: "Assistant").font(.caption2)
-                    }
-                    .foregroundStyle(.secondary).multilineTextAlignment(.leading)
-                    .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    HStack(spacing:6) {
+                        Image(systemName:"globe")
+                        Text(verbatim:destination).fontWeight(.medium)
+                        Text(verbatim:sharingSummary(plan).joined(separator:" · ")).lineLimit(1)
+                        Image(systemName:"chevron.down").font(.caption2)
+                    }.font(.caption).foregroundStyle(.secondary)
+                        .frame(minHeight:32,alignment:.leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(request.isRunning)
                  .accessibilityHint(Text("查看或调整本次提问的资料范围", tableName: "Assistant"))
             }
@@ -1483,7 +1476,7 @@ struct AssistantPanel: View {
                         PhotosPicker(selection: $picker.photo, matching: .images) { Label("从照片选择", systemImage: "photo") }
                             .id(ObjectIdentifier(picker))
                         Button("粘贴图片或 PDF", systemImage: "doc.on.clipboard") { paste() }
-                    } label: { Image(systemName: "paperclip").frame(width: 40, height: 44) }
+                    } label: { Image(systemName:"plus").font(.title3).frame(width:40,height:44) }
                     .accessibilityLabel("选择附件").disabled(request.isRunning || textOnly || appleSelected)
                 }
                 TextField(text: Binding(get: { message }, set: {
@@ -1496,25 +1489,13 @@ struct AssistantPanel: View {
                     }
                 }
                     .disabled(pdfQuestionPending)
-                    .lineLimit(1...5).padding(10).background(.background, in: RoundedRectangle(cornerRadius: 18))
+                    .lineLimit(1...5).padding(.vertical,11)
                     .accessibilityIdentifier("chat-input")
                     .onChange(of: message) { _, value in
                         if value.utf16.count > 2_000 { message = value.tutorLimit(2_000) }
                     }
                 if let controller, !request.isRunning {
-                    Button {
-                        if dictation.listening { dictation.finish() }
-                        else if !dictation.active {
-                            speech.stop()
-                            dictation.begin(controller.voice,completion:{ text in
-                                message = (message + (message.isEmpty ? "" : " ") + text).tutorLimit(2000)
-                            },failed:{ errorText = $0 })
-                        }
-                    } label: {
-                        Image(systemName:dictation.listening ? "stop.fill" : "mic")
-                            .foregroundStyle(dictation.listening ? Color.red : Color.accentColor).frame(width:36,height:44)
-                    }.disabled(dictation.active && !dictation.listening)
-                    .accessibilityLabel(LocalizedStringKey(dictation.listening ? "停止" : "本机语音输入"))
+                    voiceButton(controller)
                 }
                 if request.isRunning {
                     Button { cancel() } label: { Image(systemName: "stop.circle.fill").font(.title).frame(width: 40, height: 44) }
@@ -1529,15 +1510,32 @@ struct AssistantPanel: View {
                 }
             }
         }
-        .padding(14)
-        .background {
-            if #available(iOS 26, *) {
-                Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26))
-            } else {
-                RoundedRectangle(cornerRadius: 24).fill(.regularMaterial)
-            }
+        .padding(.horizontal,12).padding(.vertical,8)
+        .background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:26,style:.continuous))
+        .overlay { RoundedRectangle(cornerRadius:26).stroke(.primary.opacity(0.06)).allowsHitTesting(false) }
+        .padding([.horizontal,.bottom],12)
+    }
+
+    @ViewBuilder private func voiceButton(_ controller: CanvasController) -> some View {
+        let dictate: () -> Void = {
+            speech.stop()
+            dictation.begin(controller.voice,completion:{ text in
+                message = (message + (message.isEmpty ? "" : " ") + text).tutorLimit(2000)
+            },failed:{ errorText = $0 })
         }
-        .padding([.horizontal, .bottom], 8)
+        if let startLive, !dictation.active, activePDFQuestion == nil, focus == nil, !textOnly, !pinScreenshot,
+           attachments.pages.isEmpty, !attachments.picking, !explicitWeb {
+            LiveLaunch(start:{ point,typing in
+                speech.stop()
+                retirePDFOrigin()
+                startLive(point,typing)
+            },mic:true,dictate:dictate)
+        } else {
+            Button { if dictation.listening { dictation.finish() } else { dictate() } } label: {
+                Image(systemName:dictation.listening ? "stop.fill":"mic").frame(width:44,height:44)
+            }.disabled(dictation.active && !dictation.listening)
+            .accessibilityLabel(LocalizedStringKey(dictation.listening ? "停止":"本机语音输入"))
+        }
     }
 
     private func paste() {

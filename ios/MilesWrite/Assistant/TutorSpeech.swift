@@ -47,6 +47,11 @@ final class TutorSpeech: ObservableObject {
         voice.speak(utterance)
     }
 
+    func pauseLive(_ pause: Bool) {
+        if pause { synthesizer?.pauseSpeaking(at:.immediate) }
+        else { synthesizer?.continueSpeaking() }
+    }
+
     func stop() {
         #if DEBUG && targetEnvironment(simulator)
         if let heldTurn, heldTurn == current, let active {
