@@ -342,7 +342,7 @@ final class LiveSession {
         if !value.isEmpty && value != history.last { history.append(value) }
         caption = value
         transcript = ""
-        if spoken, !value.isEmpty { speech.read(value,id:UUID()) }
+        if spoken, !value.isEmpty { speech.read(value,id:UUID(),live:.preference) }
     }
 
     func waitForVoice() async throws {

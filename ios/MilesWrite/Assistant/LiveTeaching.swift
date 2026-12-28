@@ -14,7 +14,7 @@ extension WritingDesk {
             session.readingLabel = String(localized:"本机模式 · 只读问题文字",table:"Assistant")
             session.previous = []
             session.accessKey = nil
-            let reply = try await OnDeviceTutor.askScoped(words,validate:check)
+            let reply = try await OnDeviceTutor.askScoped(words,live:.preference,validate:check)
             try check()
             session.narrate(reply)
             return
@@ -134,18 +134,18 @@ extension WritingDesk {
                 page = try await TutorWritingPage.prepare(input,screenshot:nil,recognize:false)
             }
             try frozen()
-            let instruction = LiveStep.format + "\n" + plan +
+            let instruction = LiveStep.format + "\n" + LiveNarration.preference.direction + "\n" + plan +
                 (leaves.isEmpty ? "" : summary ? " Summarize this slide \(index+1)/\(count) concisely, without repeating other slides."
                     : " Answer from original page \(leaves[index].number). Do not invent missing information.") +
                 "\nStudent: " + words
             var body: TutorJSON = ["nativeTutor":2,"intent":"explain","canvasActions":false,
                 "threadId":turn.id.uuidString.lowercased(),"protocol":"chatkit","question":instruction,
-                "language":Tutor.language,"history":Array(session.previous.suffix(6)),
+                "language":LiveNarration.preference.promptLanguage ?? Tutor.language,"history":Array(session.previous.suffix(6)),
                 "pages":page.map { [$0.image] } ?? [],"tutorMode":TutorIntent.Style.automatic.rawValue]
             if page != nil && route.personal != nil { body["liveLesson"] = true }
             if shelf {
                 body["textOnly"] = true
-                body["question"] = words
+                body["question"] = LiveNarration.preference.direction + "\nStudent: " + words
             }
             if route.personal == nil {
                 while let first = session.managedCalls.first, session.managedCalls.count >= 5 {
@@ -322,13 +322,13 @@ extension WritingDesk {
         }
         try checked()
         if let profile = route.personal {
-            let reply = try await TutorRelayWeb.answer(profile,question:query,forced:true,validate:checked)
+            let reply = try await TutorRelayWeb.answer(profile,question:query,forced:true,live:.preference,validate:checked)
             try checked()
             return reply.answer
         }
         let request = try TutorWeb.request(query:query,language:Tutor.language,authenticated:true)
         let result = try await TutorWeb.lookup(request,session:account.session,validate:checked)
         try checked()
-        return try await TutorWeb.summarize(query:query,result:result,choice:.custom,account:account,validate:checked)
+        return try await TutorWeb.summarize(query:query,result:result,choice:.custom,account:account,live:.preference,validate:checked)
     }
 }

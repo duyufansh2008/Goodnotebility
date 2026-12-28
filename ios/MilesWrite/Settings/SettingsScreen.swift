@@ -336,6 +336,7 @@ private struct NativeSettings: View {
                 case .boards: boardSettings
                 case .tutor:
                     modelEntry
+                    LiveVoiceSettings()
                     card("助教与隐私") {
                         note("在模型设置中核对接收方。提问前可点助教顶部的资料范围，查看将使用的画面或切换为仅文字。")
                     }

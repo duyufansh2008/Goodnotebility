@@ -14,6 +14,10 @@ final class TutorSpeech: ObservableObject {
     @Published private(set) var current: UUID?
     private var synthesizer: AVSpeechSynthesizer?
     private var active: Playback?
+    private var narration: Task<Void,Never>?
+    private var player: AVAudioPlayer?
+    private var paused = false
+    private var resumePlayer = false
 
     #if DEBUG && targetEnvironment(simulator)
     // A synthetic answer can stay active without depending on installed voices.
@@ -22,13 +26,62 @@ final class TutorSpeech: ObservableObject {
     private var cancelledCompletion: (@MainActor @Sendable () -> Void)?
     #endif
 
-    func read(_ text: String, id: UUID) {
+    func read(_ text: String, id: UUID, live: LiveNarration? = nil,
+              previewFailure: (@MainActor () -> Void)? = nil) {
         stop()
+        current = id
+        let selected = live?.resolved(text)
+        guard let selected, selected.pack.installed else {
+            if let previewFailure { resetPlayback(); previewFailure(); return }
+            system(text,id:id,language:selected?.locale)
+            return
+        }
+        let parts = selected.clauses(text)
+        guard !parts.isEmpty else { resetPlayback(); return }
+        narration = Task { [weak self] in
+            var pending = Task { await LiveVoiceEngine.shared.render(parts[0],language:selected) }
+            defer { pending.cancel() }
+            for i in parts.indices {
+                let scheduled = pending
+                let audio = await withTaskCancellationHandler(operation:{ await scheduled.value },
+                                                               onCancel:{ scheduled.cancel() })
+                guard let self, !Task.isCancelled, self.current == id else { return }
+                while self.paused {
+                    do { try await Task.sleep(for:.milliseconds(50)) } catch { return }
+                }
+                guard !Task.isCancelled, self.current == id else { return }
+                guard let audio, let player = try? AVAudioPlayer(data:audio), player.play() else {
+                    if let previewFailure { self.resetPlayback(); previewFailure(); return }
+                    self.system(parts[i...].joined(separator:" "),id:id,language:selected.locale)
+                    return
+                }
+                self.player = player
+                if i + 1 < parts.count {
+                    let next = parts[i+1]
+                    pending = Task { await LiveVoiceEngine.shared.render(next,language:selected) }
+                }
+                while player.isPlaying || self.paused {
+                    do { try await Task.sleep(for:.milliseconds(35)) } catch { return }
+                }
+                guard !Task.isCancelled, self.current == id else { return }
+                self.player = nil
+            }
+            guard !Task.isCancelled, let self, self.current == id else { return }
+            self.resetPlayback()
+        }
+    }
+
+    private func system(_ text: String,id: UUID,language locale: String?) {
         let voice = synthesizer ?? AVSpeechSynthesizer()
         synthesizer = voice
         let utterance = AVSpeechUtterance(string: text)
         let language = Tutor.language == "en" ? "en-US" : (Tutor.language == "zh-Hant" ? "zh-TW" : "zh-CN")
-        utterance.voice = AVSpeechSynthesisVoice(language: language)
+        if let locale {
+            let choices = locale == "zh-HK" ? ["zh-HK","yue-HK"] : [locale]
+            utterance.voice = AVSpeechSynthesisVoice.speechVoices().filter { choices.contains($0.language) }
+                .max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language:locale)
+            utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96
+        } else { utterance.voice = AVSpeechSynthesisVoice(language:language) }
         let token = UUID()
         let delegate = TutorSpeechDelegate(utterance: ObjectIdentifier(utterance)) { [weak self] in
             self?.completed(token)
@@ -48,8 +101,17 @@ final class TutorSpeech: ObservableObject {
     }
 
     func pauseLive(_ pause: Bool) {
-        if pause { synthesizer?.pauseSpeaking(at:.immediate) }
-        else { synthesizer?.continueSpeaking() }
+        guard paused != pause else { return }
+        paused = pause
+        if pause {
+            resumePlayer = player?.isPlaying == true
+            player?.pause()
+            synthesizer?.pauseSpeaking(at:.immediate)
+        } else {
+            if resumePlayer { player?.play() }
+            resumePlayer = false
+            synthesizer?.continueSpeaking()
+        }
     }
 
     func stop() {
@@ -71,6 +133,12 @@ final class TutorSpeech: ObservableObject {
     }
 
     private func resetPlayback() {
+        narration?.cancel()
+        narration = nil
+        player?.stop()
+        player = nil
+        paused = false
+        resumePlayer = false
         synthesizer?.delegate = nil
         active = nil
         current = nil

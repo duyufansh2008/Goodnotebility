@@ -320,3 +320,19 @@ Changes include temporal resampling, normalization and model fitting.
 Google Sign-In for iOS 10.1.0 and dependencies
 https://github.com/google/GoogleSignIn-iOS/tree/bfaebbc04a4d13ed7a89b0fc1fb8ad66b362cc1c
 Copyright Google LLC. Licensed under the Apache License, Version 2.0, reproduced above.
+
+Optional Live narration downloads, release live-voices-v1
+MOSS-TTS-Nano and MOSS Audio Tokenizer by OpenMOSS, Apache License 2.0.
+https://github.com/OpenMOSS/MOSS-TTS
+https://huggingface.co/REALBITS/MOSS-TTS-Nano-100M-ONNX-int8
+Canto-TTS-Nano by typangaa, quantized by quacklater, Apache License 2.0.
+https://huggingface.co/typangaa/canto-tts-nano
+https://huggingface.co/quacklater/canto-tts-nano-int8
+Selected built-in voice codes and the vocabulary were converted to JSON.
+The original int8 graphs and weights are unchanged. See LICENSE.txt and NOTICE.txt at
+https://github.com/duyufansh2008/Goodnotebility/releases/tag/live-voices-v1
+
+Rime Cantonese contributors, https://github.com/rime/rime-cantonese
+Character and word dictionaries were filtered, disambiguated by weight and
+converted to phoneme IDs. Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/

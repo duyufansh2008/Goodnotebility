@@ -175,7 +175,7 @@ enum TutorWeb {
     }
 
     @MainActor static func summarize(query: String, result: Result, choice: TutorModelChoice,
-                                     account: CloudAccount, validate: @escaping DispatchCheck) async throws -> String {
+                                     account: CloudAccount, live: LiveNarration? = nil, validate: @escaping DispatchCheck) async throws -> String {
         try validate()
         let data = try evidence(result)
         if choice == .apple {
@@ -186,7 +186,7 @@ enum TutorWeb {
         // A saved personal relay does its own query-only search; first-party results never go there.
         guard route.personal == nil else { throw CloudFailure.identity }
         let body: TutorJSON = ["question":query, "study":data, "history":[], "pages":[], "webEvidence":true,
-                               "language":Tutor.language, "threadId":UUID().uuidString.lowercased(),
+                               "language":live?.promptLanguage ?? Tutor.language, "threadId":UUID().uuidString.lowercased(),
                                "protocol":"chatkit","textOnly":true,"canvasActions":false]
         // Public retrieval already succeeded. Don't ask for another provider's data permission
         // just to summarize optional public excerpts; the UI always shows those sources.

@@ -65,7 +65,7 @@ enum TutorRelayWeb {
         return result
     }
 
-    static func makeRequest(_ profile: TutorProfile, question: String, method: Method, forced: Bool, diagnostic: Bool = false) throws -> URLRequest {
+    static func makeRequest(_ profile: TutorProfile, question: String, method: Method, forced: Bool, diagnostic: Bool = false, live: LiveNarration? = nil) throws -> URLRequest {
         let input = question.tutorTrim
         guard !input.isEmpty, input.utf16.count <= 2000,
               input.unicodeScalars.allSatisfy({ $0.value >= 32 || $0.value == 10 || $0.value == 9 }) else { throw unavailable }
@@ -78,7 +78,8 @@ enum TutorRelayWeb {
         let name = method == .responses ? "web_search" : "web_search_preview"
         var tool: TutorJSON = ["type": name]
         if method == .responses { tool["external_web_access"] = true }
-        let instructions = try diagnostic ? diagnosticInstructions : TutorPrompts.joined(["relaySearch", "language"])
+        var instructions = try diagnostic ? diagnosticInstructions : TutorPrompts.joined(["relaySearch", "language"],language:live?.promptLanguage)
+        if let live, !diagnostic { instructions += "\n" + live.direction }
         var body: TutorJSON = [
             "model": profile.assistant, "instructions": instructions, "input": input,
             "tools": [tool], "tool_choice": forced ? "required" : "auto", "store": false,
@@ -193,7 +194,7 @@ enum TutorRelayWeb {
         profile.searchAccess?.enabled == true && profile.searchAccess?.verification.method != nil
     }
 
-    static func answer(_ profile: TutorProfile, question: String, forced: Bool,
+    static func answer(_ profile: TutorProfile, question: String, forced: Bool, live: LiveNarration? = nil,
                        validate: TutorWeb.DispatchCheck? = nil, exchange: Exchange? = nil) async throws -> Reply {
         guard let method = profile.searchAccess?.verification.method, profile.searchAccess?.enabled == true else {
             throw TutorError("请在 AI 模型设置中开启并验证网页搜索。", table: "Assistant")
@@ -204,7 +205,7 @@ enum TutorRelayWeb {
             return try await transport($0, validate: validate)
         }
         try await validate?()
-        let result = try await send(makeRequest(profile, question: question, method: method, forced: forced))
+        let result = try await send(makeRequest(profile, question: question, method: method, forced: forced,live:live))
         try await validate?()
         try Task.checkCancellation()
         guard result.status == 200 else { throw unavailable }

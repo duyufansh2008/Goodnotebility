@@ -1,0 +1,126 @@
+import Foundation
+import NoteOCR
+
+enum LiveNarration: String, CaseIterable, Sendable {
+    case automatic, yue, en, zh
+    static let key = "live.narration.language"
+    static var preference: Self {
+        Self(rawValue: UserDefaults.standard.string(forKey:key) ?? "") ?? .automatic
+    }
+
+    var pack: LiveVoicePack { self == .yue ? .yue : .base }
+    var locale: String {
+        switch self {
+        case .en: "en-US"
+        case .yue: "zh-HK"
+        default: "zh-CN"
+        }
+    }
+
+    func resolved(_ text: String) -> Self {
+        let han = text.unicodeScalars.contains { $0.properties.isIdeographic }
+        // An external source or a system message can ignore the requested language.
+        if self != .automatic && !(self == .en && han) { return self }
+        if !han && text.contains(where:{ $0.isASCII && $0.isLetter }) { return .en }
+        let language = Locale.preferredLanguages.first?.lowercased() ?? ""
+        let hongKong = language.hasPrefix("yue") || (language.hasPrefix("zh") && language.contains("-hk"))
+        if hongKong || text.contains(where:{ "嘅喺佢啲咗唔哋咩睇噉".contains($0) }) { return .yue }
+        return !han && language.hasPrefix("en") ? .en : .zh
+    }
+
+    var promptLanguage: String? {
+        switch self {
+        case .automatic: nil
+        case .yue: "zh-Hant"
+        case .zh: "zh-Hans"
+        case .en: "en"
+        }
+    }
+
+    var direction: String {
+        let language: String
+        switch self {
+        case .automatic: language = "the language the student is speaking, including colloquial Cantonese"
+        case .yue: language = "conversational Hong Kong Cantonese with natural spoken particles and familiar English terms"
+        case .en: language = "conversational English"
+        case .zh: language = "spoken Mandarin"
+        }
+        return """
+        Speak in \(language). Sound like a tutor beside the student. Start with what to notice, then
+        explain why it matters. Use short connected sentences, natural pauses and varied phrasing.
+        Read mathematical expressions as words. Do not recite the table, labels or Markdown. Keep written
+        answers in the exam language unless asked otherwise.
+        """
+    }
+
+    func clauses(_ input: String) -> [String] {
+        let text = input.replacingOccurrences(of:"**",with:"").replacingOccurrences(of:"\u{60}",with:"")
+        var result = [String]()
+        var line = ""
+        var units = 0
+        func flush() {
+            let part = line.trimmingCharacters(in:.whitespacesAndNewlines)
+            if !part.isEmpty { result.append(part) }
+            line = ""
+            units = 0
+        }
+        for i in text.indices {
+            let c = text[i]
+            let next = text.index(after:i)
+            let numeric = (c == "." || c == ",") && next < text.endIndex && text[next].isNumber
+            line.append(c)
+            units += c.isASCII ? 1 : 4
+            if !numeric && ("。？！!?\n".contains(c) || (c == "." && (next == text.endIndex || text[next].isWhitespace)) ||
+                (units > 55 && "，,；;：:".contains(c)) || (units > 108 && c.isWhitespace) || units >= 148) {
+                flush()
+            }
+        }
+        flush()
+        return result
+    }
+}
+
+/// Serialize all four graphs across windows. Unload on a language pack change,
+/// deletion or a period of inactivity to leave memory for the canvas.
+actor LiveVoiceEngine {
+    static let shared = LiveVoiceEngine()
+    private var pack: LiveVoicePack?
+    private var model: NoteVoice?
+    private var tokenizer: LiveVoiceTokenizer?
+    private var expiry: Task<Void,Never>?
+
+    private func clear() {
+        pack = nil
+        model = nil
+        tokenizer = nil
+    }
+
+    func remove(_ value: LiveVoicePack) throws {
+        if pack == value { clear() }
+        try value.remove()
+    }
+
+    func render(_ text: String,language: LiveNarration) -> Data? {
+        let value = language.pack
+        guard !Task.isCancelled, value.installed, ProcessInfo.processInfo.thermalState != .critical else { return nil }
+        expiry?.cancel()
+        defer {
+            expiry = Task { [weak self] in
+                try? await Task.sleep(for:.seconds(45))
+                if !Task.isCancelled { await self?.clear() }
+            }
+        }
+        if value != pack {
+            clear()
+            let root = LiveVoicePack.root
+            let yue = value == .yue
+            guard let reader = try? LiveVoiceTokenizer(directory:root,cantonese:yue),
+                  !Task.isCancelled, let voice = NoteVoice(directory:root.path,cantonese:yue) else { return nil }
+            model = voice
+            tokenizer = reader
+            pack = value
+        }
+        guard !Task.isCancelled, let rows = tokenizer?.rows(text,language:language.rawValue) else { return nil }
+        return model?.render(rows,cancelled:{ Task.isCancelled })
+    }
+}
