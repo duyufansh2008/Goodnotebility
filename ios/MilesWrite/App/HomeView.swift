@@ -12,6 +12,13 @@ extension WritingDesk {
                 }, create: { category in
                     try create(.notebook(), Board.noteTitle(), category: category)
                     showLibrary = false
+                }, createPDF: { scene, title, category, generation in
+                    guard showLibrary, !showSettings, !showingIntro, panel == nil, live?.active != true,
+                          buildingPDF == nil, incomingPDF == nil, ownsDeskWork(generation) else {
+                        throw CocoaError(.userCancelled)
+                    }
+                    try create(scene, title, category: category)
+                    showLibrary = false
                 }, createWhiteboard: { category in
                     try create(Board(), category: category)
                     showLibrary = false

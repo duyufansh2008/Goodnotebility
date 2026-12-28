@@ -151,6 +151,32 @@ enum Documents {
         let pdfPageInsertion: PDFPageInsertion
         var allowsPDFPageInsertion: Bool { pdfPageInsertion == .allowed }
 
+        // Build the entire notebook before the library publishes anything.
+        // Preserve single-page bytes. Never split a protected multi-page file.
+        func notebookFromPDF() throws -> Board {
+            try Task.checkCancellation()
+            guard block.kind == .pdf, let count = block.pdfSizes?.count,
+                  (1...NotePages.limit).contains(count) else { throw DocumentError.pdf }
+            var files: [BoardBlock]
+            if count == 1 { files = [NotePages.singleImportPage(block)] }
+            else {
+                guard allowsPDFPageInsertion else { throw DocumentError.pdfPageInsertion }
+                files = try NotePages.splitPDF(block)
+            }
+            guard files.count == count else { throw DocumentError.pdf }
+            let pages = NotePages(sheets: files.map { _ in NotePages.Sheet() })
+            for index in files.indices {
+                try Task.checkCancellation()
+                let box = pages.frame(index)
+                files[index].center(at: CGPoint(x: box.midX, y: box.midY))
+                guard files[index].valid else { throw DocumentError.pdf }
+            }
+            var notebook = Board.notebook()
+            notebook.pages = pages
+            notebook.blocks = files
+            return notebook
+        }
+
         fileprivate init(block: BoardBlock, pdfPageInsertion: PDFPageInsertion = .unavailable) {
             self.block = block
             self.pdfPageInsertion = pdfPageInsertion

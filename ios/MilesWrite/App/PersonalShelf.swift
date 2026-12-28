@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PersonalShelf: View {
     @Environment(\.openWindow) private var openWindow
@@ -7,6 +8,7 @@ struct PersonalShelf: View {
     @ObservedObject var account: CloudAccount
     let open: (Notebook) throws -> Void
     let create: (String?) throws -> Void
+    let createPDF: (Board, String, String?, UInt64) throws -> Void
     let createWhiteboard: (String?) throws -> Void
     let remove: (Notebook) throws -> Void
     let intro: () -> Void
@@ -36,6 +38,16 @@ struct PersonalShelf: View {
         let id = UUID()
     }
 
+    private struct PDFRequest: Identifiable {
+        let id = UUID()
+        let context: RemovalContext
+        let current: UUID
+        let category: String?
+        var source: URL?
+    }
+    @State private var pdfPicker: PDFRequest?
+    @State private var pdfSelection: PDFRequest?
+    @State private var pdfReady = false
     @State private var removing: RemovalRequest?
     @State private var removedShelf: RemovedShelfRoute?
     @State private var restoreFailure: String?
@@ -60,7 +72,7 @@ struct PersonalShelf: View {
     }
 
     var body: some View {
-        editableShelf
+        pdfCreation
             .alert("画板分类", isPresented: Binding(get: { categorizing != nil }, set: { if !$0 { categorizing = nil } }),
                    presenting: categorizing) { item in
                 TextField("输入学科或用途", text: $categoryName)
@@ -71,6 +83,62 @@ struct PersonalShelf: View {
             .alert("Goodnotebility", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
                 Button("好") { failure = nil }
             } message: { Text(failure ?? "") }
+    }
+
+    private var pdfCreation: some View {
+        editableShelf
+            .disabled(pdfSelection != nil)
+            .overlay {
+                if pdfSelection != nil {
+                    VStack(spacing: 14) {
+                        ProgressView { Text("正在从 PDF 建笔记…", tableName: "Library") }
+                        Button("取消", role: .cancel) { cancelPDFCreation() }
+                            .frame(minHeight: 44)
+                    }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                }
+            }
+            .sheet(item: $pdfPicker, onDismiss: { pdfReady = pdfSelection != nil }) { request in
+                BoardFilePicker(types: [.pdf], asCopy: false) { url in
+                    guard pdfPicker?.id == request.id else { return }
+                    pdfPicker = nil
+                    guard let url else { return }
+                    var selection = request
+                    selection.source = url
+                    pdfSelection = selection
+                }
+            }
+            .onChange(of: navigationScope) { _, _ in cancelPDFCreation() }
+            .onChange(of: shelfPhase) { _, phase in if phase == .background { cancelPDFCreation() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                cancelPDFCreation()
+            }
+            .task(id: pdfReady && shelfPhase == .active ? pdfSelection?.id : nil) {
+                guard pdfReady, shelfPhase == .active, let request = pdfSelection, let url = request.source else { return }
+                defer {
+                    if !Task.isCancelled && pdfSelection?.id == request.id { cancelPDFCreation() }
+                }
+                do {
+                    guard canCreatePDF(request) else { throw CloudFailure.identity }
+                    let (scene, name) = try await IncomingNotebookPDF.prepare(url)
+                    guard canCreatePDF(request) else { throw CloudFailure.identity }
+                    try createPDF(scene, name, request.category, request.context.scope.generation)
+                } catch is CancellationError {}
+                catch {
+                    if !Task.isCancelled && pdfSelection?.id == request.id { failure = error.localizedDescription }
+                }
+            }
+    }
+
+    private func canCreatePDF(_ request: PDFRequest) -> Bool {
+        pdfSelection?.id == request.id && request.context == removalContext &&
+            library.current.id == request.current && request.category == creationCategory &&
+            !account.working
+    }
+
+    private func cancelPDFCreation() {
+        pdfReady = false
+        pdfPicker = nil
+        pdfSelection = nil
     }
 
     private var editableShelf: some View {
@@ -219,6 +287,7 @@ struct PersonalShelf: View {
             navigation.invalidateRemoval(ifMissingFrom: books)
         }
         .onChange(of: library.books, initial: true) { _, books in
+            if let choosingCategory, !books.contains(choosingCategory) { self.choosingCategory = nil }
             if let filter, !ShelfInventory.canSelect(filter, in: books) {
                 self.filter = nil
             }
@@ -337,6 +406,13 @@ struct PersonalShelf: View {
                     .frame(minHeight: 44).foregroundStyle(.white).background(buttonBlue, in: Capsule())
                 }.layoutPriority(1).accessibilityIdentifier("library-create")
                     Menu {
+                        Button(String(localized: "从 PDF 建笔记", table: "Library"), systemImage: "doc.badge.plus") {
+                            guard let context = removalContext, pdfPicker == nil, pdfSelection == nil else { return }
+                            pdfReady = false
+                            pdfPicker = PDFRequest(context: context, current: library.current.id, category: creationCategory)
+                        }
+                        .disabled(removalContext == nil || account.working)
+                        .accessibilityIdentifier("library-create-pdf")
                         Button("新建无限白板", systemImage: "rectangle.on.easel") {
                             do { try createWhiteboard(creationCategory) } catch { failure = error.localizedDescription }
                         }.accessibilityIdentifier("library-create-whiteboard")

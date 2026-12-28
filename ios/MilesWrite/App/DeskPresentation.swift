@@ -216,6 +216,11 @@ extension WritingDesk {
                 if url.scheme == "mileswrite", url.host == "recent", recentTitles,
                    let id = UUID(uuidString: url.lastPathComponent) { access.send(.open(id)) }
                 if url.isFileURL && !account.workspaceLocked {
+                    if url.pathExtension.lowercased() == "pdf" {
+                        receiveNotebookPDF(url)
+                        return
+                    }
+                    guard buildingPDF == nil && incomingPDF == nil else { return }
                     showLibrary = false
                     if board.canHandleQueuedOpen { load(url) }
                     else { openingFile = url }
