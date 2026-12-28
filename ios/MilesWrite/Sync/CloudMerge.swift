@@ -67,6 +67,51 @@ struct CloudMerge {
         }
     }
 
+    struct Impact: Identifiable {
+        enum Area: String, CaseIterable {
+            case title = "笔记名", layout = "页面排列", ink = "笔迹", text = "文字", attachment = "附件", other = "其他对象"
+        }
+        let id = UUID()
+        var counts: [Area: Int] = [:]
+        var removedHere = 0
+        var removedThere = 0
+        var total: Int { counts.values.reduce(0,+) }
+
+        var description: String {
+            var parts = Area.allCases.compactMap { area -> String? in
+                guard let count = counts[area] else { return nil }
+                return NSLocalizedString(area.rawValue, tableName: "Sync", comment: "") + " × \(count)"
+            }
+            if removedHere > 0 { parts.append(String(localized: "本机已删除", table: "Sync") + " × \(removedHere)") }
+            if removedThere > 0 { parts.append(String(localized: "远端已删除", table: "Sync") + " × \(removedThere)") }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    // Use the same divergent keys as the merge decision. Never include the
+    // actual text, document bytes or identifiers in the dialog.
+    var impact: Impact {
+        var result = Impact()
+        for key in conflicts {
+            let local = records[key], remote = pull.received[key]?.value
+            let area: Impact.Area
+            if key.isEmpty { area = .title }
+            else {
+                if local == nil { result.removedHere += 1 }
+                if remote == nil { result.removedThere += 1 }
+                switch (local ?? remote)?["tool"] as? String {
+                case "notePages": area = .layout
+                case "pencil", "marker", "eraser": area = .ink
+                case "text": area = .text
+                case "document": area = .attachment
+                default: area = .other
+                }
+            }
+            result.counts[area, default: 0] += 1
+        }
+        return result
+    }
+
     func matchesSaved(_ snapshot: Data) throws -> Bool {
         var saved = local
         saved.pending.removeAll()

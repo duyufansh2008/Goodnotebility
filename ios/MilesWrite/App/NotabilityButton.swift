@@ -1,5 +1,15 @@
 import SwiftUI
 
+struct NotabilityImportSummary {
+    private(set) var pdfPages = 0
+    private(set) var strokes = 0
+
+    mutating func include(_ board: Board) {
+        for block in board.blocks where block.kind == .pdf { pdfPages += block.pdfSizes?.count ?? 0 }
+        strokes += board.drawing.strokes.count
+    }
+}
+
 struct NotabilityButton: View {
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
@@ -20,7 +30,11 @@ struct NotabilityButton: View {
             }
         } label: {
             HStack {
-                Label("同步 Notability", systemImage: "folder.badge.plus")
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(String(localized: "从 Notability 备份导入", table: "Documents"), systemImage: "folder.badge.plus")
+                    Text("从 Google Drive 单次导入。PDF 保留原貌，.note 尝试读取可编辑笔迹。请保留原备份。", tableName: "Documents")
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer()
                 Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
             }
@@ -71,6 +85,7 @@ struct NotabilityButton: View {
             return
         }
         var imported = 0, skipped = 0, errors = [String]()
+        var summary = NotabilityImportSummary()
         for (index, file) in files.enumerated() {
             try Task.checkCancellation()
             guard account.acceptsDrive(subject: grant.subject, generation: drive.generation, notes: true) else { throw CloudFailure.identity }
@@ -83,13 +98,18 @@ struct NotabilityButton: View {
                 let board = try await drive.downloadNote(file)
                 try Task.checkCancellation()
                 guard account.acceptsDrive(subject: grant.subject, generation: drive.generation, notes: true) else { throw CloudFailure.identity }
+                guard !library.books.contains(where: { $0.notabilitySource == source }) else { skipped += 1; continue }
                 try library.importNote(board, title: file.name, source: source)
+                summary.include(board)
                 imported += 1
             } catch is CancellationError { throw CancellationError() }
             catch CloudFailure.identity { throw CloudFailure.identity }
             catch { errors.append(file.name) }
         }
         status = String(format: String(localized: "已导入 %lld 份，跳过 %lld 份，失败 %lld 份", table: "Documents"), imported, skipped, errors.count)
+        if imported > 0 {
+            status += "\n" + String(localized: "本次读到 PDF \(summary.pdfPages) 页、可编辑笔迹 \(summary.strokes) 笔。录音、文字和其他附件是否完整，请对照原件核实。", table: "Documents")
+        }
         if !errors.isEmpty {
             status += " · " + errors.prefix(3).joined(separator: "、") + " · " + String(localized: "请检查文件大小或尝试 PDF 备份", table: "Documents")
         }

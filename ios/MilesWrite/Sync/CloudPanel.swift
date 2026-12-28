@@ -5,6 +5,7 @@ struct AccountPanel: View {
     @EnvironmentObject private var iCloudBackup: ICloudAutoBackup
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
+    let openCopy: (Notebook) throws -> Void
     @State private var username = ""
     @State private var password = ""
     @State private var disconnecting = false
@@ -45,7 +46,7 @@ struct AccountPanel: View {
                     else if account.offersSignIn { signIn }
                 }.disabled(account.working)
             }
-            ICloudBackupPanel(backup: iCloudBackup, book: library.current)
+            ICloudBackupPanel(backup: iCloudBackup, book: library.current, openCopy: openCopy)
             if CloudAccount.cloudAccountsEnabled && NotebookMirror.configured && account.inAccountWorkspace && !account.isAdmin {
                 NotebookMirrorPanel(account: account, library: library).id(account.generation)
             }
@@ -516,17 +517,25 @@ private struct LocalRecoveryPicker: View {
 
 private struct ConflictPicker: View {
     @ObservedObject var account: CloudAccount
-    @State private var choosing = false
+    @State private var choosing: CloudMerge.Impact?
 
     var body: some View {
-        Button("解决 \(account.conflictingItems) 个对象冲突") { choosing = true }
-            .confirmationDialog("选择冲突对象的保留版本", isPresented: $choosing, titleVisibility: .visible) {
-                Button("保留本机修改并同步") { account.resolve(preferRemote: false) }
-                Button("采用远端修改") { account.resolve(preferRemote: true) }
-                Button("稍后处理", role: .cancel) {}
-            } message: {
-                Text("关闭面板后会重新核对两端改动。未冲突的内容自动合并，原版和包含远端冲突内容的副本都会保存在本机历史。", tableName: "Sync")
-            }
+        if let impact = account.conflictImpact {
+            Text(verbatim: impact.description).font(.footnote).foregroundStyle(.secondary)
+            Button("解决 \(account.conflictingItems) 个对象冲突") { choosing = impact }
+                .confirmationDialog("选择冲突对象的保留版本", isPresented: Binding(
+                    get: { choosing != nil }, set: { if !$0 { choosing = nil } }
+                ), titleVisibility: .visible, presenting: choosing) { shown in
+                    Button("保留本机修改并同步") { account.resolve(preferRemote: false, expected: shown.id) }
+                    Button("采用远端修改") { account.resolve(preferRemote: true, expected: shown.id) }
+                    Button("稍后处理", role: .cancel) {}
+                } message: { shown in
+                    Text(verbatim: shown.description + "\n" +
+                         String(localized: "一次选择适用于以上所有冲突，包括删除。", table: "Sync") + "\n" +
+                         String(localized: "关闭面板后会重新核对两端改动。未冲突的内容自动合并，原版和包含远端冲突内容的副本都会保存在本机历史。", table: "Sync"))
+                }
+                .onChange(of: impact.id) { _, _ in choosing = nil }
+        }
     }
 }
 

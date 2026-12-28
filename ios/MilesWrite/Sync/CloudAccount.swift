@@ -550,7 +550,8 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     @Published private(set) var shelfIssue = ""
     @Published private(set) var preferenceIssue = ""
     @Published private(set) var remoteBoard: String?
-    @Published private(set) var conflictingItems = 0
+    @Published private(set) var conflictImpact: CloudMerge.Impact?
+    var conflictingItems: Int { conflictImpact?.total ?? 0 }
     private var conflict: CloudMerge.Decision?
     private var resolution: CloudMerge.Decision?
     @Published private(set) var syncing = false
@@ -697,7 +698,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         backupEnabled = false
         remoteBoard = nil
         conflict = nil
-        conflictingItems = 0
+        conflictImpact = nil
         resolution = nil
         syncing = false
         backupMessage = ""
@@ -1128,11 +1129,12 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         message = String(localized: "已另存为本机恢复副本。当前画板保持不变。")
     }
 
-    func resolve(preferRemote: Bool) {
-        guard let conflict, backupEnabled, hasSource else { return }
+    func resolve(preferRemote: Bool, expected: UUID) {
+        guard let conflict, backupEnabled, hasSource, !workspaceLocked,
+              expected == conflictImpact?.id else { return }
         resolution = CloudMerge.Decision(receipt: conflict.receipt, local: conflict.local, preferRemote: preferRemote)
         remoteBoard = nil
-        conflictingItems = 0
+        conflictImpact = nil
         self.conflict = nil
         didSave()
     }
@@ -1369,7 +1371,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         if !merge.conflicts.isEmpty {
             guard let choice, choice == merge.decision(preferRemote: choice.preferRemote) else {
                 conflict = merge.decision(preferRemote: false)
-                conflictingItems = merge.conflicts.count
+                conflictImpact = merge.impact
                 throw CloudFailure.conflict
             }
             // Preserve the alternative result locally, with syncing disabled.

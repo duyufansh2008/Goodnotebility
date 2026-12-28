@@ -125,11 +125,15 @@ final class ICloudAutoBackupTests: XCTestCase {
         try book.store.save(Board(blocks: [BoardBlock(kind: .text, text: "disk revision")]))
         for failure in [ICloudBackupFailure.offline, .quota, .restricted] {
             await backend.fail(failure)
+            var issues = [ICloudBackupPass.Problem]()
             do {
                 _ = try await ICloudBackupPass.run(library: library, owner: owner, scope: "",
-                                                   backend: backend, preferences: prefs, verify: {})
+                                                   backend: backend, preferences: prefs, verify: {},
+                                                   report: { issues.append($0) })
                 XCTFail("Failed upload appeared confirmed")
             } catch { XCTAssertEqual(error as? ICloudBackupFailure, failure) }
+            XCTAssertEqual(issues.map(\.id), [book.id])
+            XCTAssertEqual(issues.first?.stage, .upload(failure))
             XCTAssertNil(prefs.receipt(owner, scope: "", book: book.id))
             XCTAssertEqual(try book.store.load().blocks.first?.text, "disk revision")
         }
@@ -188,7 +192,7 @@ final class ICloudAutoBackupTests: XCTestCase {
                 }
             }
             let task = Task { @MainActor in try await backup.restore(entry) }
-            do { try await task.value; XCTFail("Stale restore escaped") }
+            do { _ = try await task.value; XCTFail("Stale restore escaped") }
             catch is CancellationError { XCTAssertEqual(interruption, .cancel) }
             catch { XCTAssertEqual(error as? ICloudBackupFailure, .accountChanged) }
             XCTAssertFalse(library.books.contains { $0.name.contains("Late") })
@@ -330,10 +334,11 @@ final class ICloudAutoBackupTests: XCTestCase {
         _ = try await backup.backups(for: try await backend.currentOwner())
         let entry = ICloudBackupEntry(id: String(repeating: "a", count: 64), book: original.id,
                       title: "Cloud fixture", date: .now, digest: String(repeating: "b", count: 64), bytes: 20)
-        try await backup.restore(entry)
+        let restored = try await backup.restore(entry)
         XCTAssertEqual(library.current.id, original.id)
         XCTAssertEqual(try original.store.load().blocks.first?.text, "original fixture")
         let copy = try XCTUnwrap(library.books.first(where: { $0.id != original.id }))
+        XCTAssertEqual(restored.id, copy.id)
         XCTAssertEqual(try copy.store.load().blocks.first?.text, "restored fixture")
         XCTAssertFalse(backup.enabled)
     }

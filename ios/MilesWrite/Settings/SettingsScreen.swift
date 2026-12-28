@@ -316,7 +316,14 @@ private struct NativeSettings: View {
                 case .boards: boardSettings
                 case .search: searchSettings
                 case .account:
-                    AccountPanel(account: account, library: library)
+                    AccountPanel(account: account, library: library) { copy in
+                        guard !account.workspaceLocked, !account.working, library.workspaceIsReadable,
+                              library.books.contains(copy), !copy.archived else { throw CloudFailure.identity }
+                        try persist()
+                        try library.open(copy)
+                        showBoard()
+                        dismiss()
+                    }
                 }
             }
             .padding(3)
