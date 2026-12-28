@@ -110,6 +110,24 @@ final class ICloudAutoBackupTests: XCTestCase {
     }
 
     @MainActor
+    func testMissingIndexedNotebookAppearsInProblemsWithoutFlaggingNewDefault() async throws {
+        let suite = UUID().uuidString, root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let library = Library(root: root), backend = Fake()
+        let prefs = ICloudBackupPreferences(defaults), owner = try await backend.currentOwner()
+        let missing = try library.appendRemote(Board.notebook(), title: "Missing")
+        try FileManager.default.removeItem(at: missing.store.url)
+        var problems = [ICloudBackupPass.Problem]()
+        let result = try await ICloudBackupPass.run(library: library, owner: owner, scope: "",
+            backend: backend, preferences: prefs, verify: {}, report: { problems.append($0) })
+        XCTAssertEqual(result.unreadable, 1)
+        XCTAssertEqual(problems.first?.id, missing.id)
+        XCTAssertEqual(problems.first?.stage, .localRead)
+        XCTAssertNil(prefs.receipt(owner, scope: "", book: missing.id))
+    }
+
+    @MainActor
     func testOnlyDurableArchivesAndServerAcknowledgementsCount() async throws {
         let suite = UUID().uuidString, root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

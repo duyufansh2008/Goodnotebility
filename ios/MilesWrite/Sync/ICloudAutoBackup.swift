@@ -74,7 +74,14 @@ enum ICloudBackupPass {
             guard let book = activeBook() else { continue }
             let stamp: ICloudBackupSnapshot.Stamp
             do {
-                guard let saved = try ICloudBackupSnapshot.stamp(book) else { continue }
+                guard let saved = try ICloudBackupSnapshot.stamp(book) else {
+                    // Only a never-written default notebook may lack its file.
+                    if book.store.requiresCheckpointOnOpen ||
+                        preferences.receipt(owner, scope: scope, book: book.id) != nil {
+                        throw ICloudBackupFailure.invalid
+                    }
+                    continue
+                }
                 stamp = saved
             } catch {
                 outcome.unreadable += 1
@@ -148,8 +155,8 @@ final class ICloudAutoBackup: ObservableObject {
     @Published private(set) var unreadable = 0
     @Published private var problems = [ICloudBackupPass.Problem]()
 
-    // Resolve names only in the currently authorized workspace. No titles,
-    // error descriptions or paths are persisted in the backup preferences.
+    // The issue list only resolves names in the authorized workspace. It
+    // adds no titles, paths or error descriptions to the existing receipts.
     var issues: [ICloudBackupPass.Problem] {
         guard enabled, let context, current == context, let owner,
               preferences.consent(context.scope) == owner.fingerprint, let library else { return [] }

@@ -169,6 +169,11 @@ private struct ICloudBackupHistory: View {
     @State private var message: LocalizedStringKey?
     @State private var error: LocalizedStringKey?
 
+    private var verifiedSelection: ICloudBackupEntry? {
+        guard identity == backup.identityVersion, owner == backup.owner else { return nil }
+        return selection
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -204,6 +209,8 @@ private struct ICloudBackupHistory: View {
                             if let restored, backup.owner == owner, identity == backup.identityVersion {
                                 Button {
                                     do {
+                                        guard identity == backup.identityVersion, owner == backup.owner,
+                                              self.restored == restored, restoring == nil else { return }
                                         try openCopy(restored)
                                         dismiss()
                                     } catch {
@@ -240,8 +247,8 @@ private struct ICloudBackupHistory: View {
                 }
             }
             .confirmationDialog("将这份备份恢复为副本？", isPresented: Binding(
-                get: { selection != nil }, set: { if !$0 { selection = nil } }
-            ), titleVisibility: .visible, presenting: selection) { entry in
+                get: { verifiedSelection != nil }, set: { if !$0 { selection = nil } }
+            ), titleVisibility: .visible, presenting: verifiedSelection) { entry in
                 Button("恢复为副本") { restore(entry) }
                 Button("取消", role: .cancel) {}
             } message: { entry in
@@ -263,7 +270,13 @@ private struct ICloudBackupHistory: View {
         .onDisappear { restoring?.cancel() }
         .onChange(of: backup.identityVersion) { _, _ in dismiss() }
         .onChange(of: backup.owner) { _, found in
-            if let found, found != owner { dismiss() }
+            if found != owner {
+                selection = nil
+                restored = nil
+                restoring?.cancel()
+                message = nil
+                if found != nil { dismiss() }
+            }
         }
     }
 

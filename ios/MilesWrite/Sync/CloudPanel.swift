@@ -434,6 +434,7 @@ private struct LocalRecoveryPicker: View {
     let generation: UInt64
     @Environment(\.dismiss) private var dismiss
     @State private var entries = [Library.RecoveryEntry]()
+    @State private var readRequest = UUID()
     @State private var loaded = false
     @State private var problem = ""
     @State private var job: Task<Void, Never>?
@@ -452,6 +453,15 @@ private struct LocalRecoveryPicker: View {
                     Text("选择一个时间点，检查后将副本存到「文件」的「我的 iPhone」或「我的 iPad」。不会修改书架或自动上传。", tableName: "Sync")
                     if !problem.isEmpty { Text(problem) }
                     if !loaded || job != nil { ProgressView() }
+                    if loaded && !problem.isEmpty && entries.isEmpty {
+                        Button {
+                            guard current, job == nil, !exporting else { return }
+                            loaded = false
+                            problem = ""
+                            readRequest = UUID()
+                        } label: { Text("重新读取历史版本", tableName: "Settings") }
+                            .accessibilityIdentifier("recovery-history-retry")
+                    }
                     if loaded && entries.isEmpty && problem.isEmpty {
                         Text("未找到可供检查的本机历史。原文件已保留；不会猜测其他文件的归属。", tableName: "Sync")
                     }
@@ -472,10 +482,12 @@ private struct LocalRecoveryPicker: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
         }
         .privacySensitive()
-        .task(id: generation) {
+        .task(id: readRequest) {
             guard current else { return }
             do {
+                guard UIApplication.shared.isProtectedDataAvailable else { throw CloudFailure.identity }
                 let found = try await library.recoveryEntries(for: key)
+                guard UIApplication.shared.isProtectedDataAvailable else { throw CloudFailure.identity }
                 guard current, !Task.isCancelled else { return }
                 entries = found
             } catch {
