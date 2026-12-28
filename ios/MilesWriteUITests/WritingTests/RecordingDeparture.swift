@@ -38,12 +38,20 @@ extension WritingTests {
         func requestSwitch() {
             tap(picker)
             tap(app.buttons["Opening fixture A"].firstMatch)
+            tap(app.alerts["要结束当前录音吗？"].buttons["结束录音并打开"])
             XCTAssertTrue(alert.appears(within: 8))
             XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "中断的原始录音")).firstMatch.exists)
         }
 
         tap(card)
         start()
+        tap(home)
+        let confirm = app.alerts["要结束当前录音吗？"].firstMatch
+        XCTAssertTrue(confirm.buttons["结束录音并返回书架"].appears(within: 8))
+        tap(confirm.buttons["继续录音"])
+        XCTAssertTrue(confirm.disappearsAfterInteraction(within: 5))
+        XCTAssertTrue(home.hasValue(b, within: 5))
+        XCTAssertTrue(record.hasValue("正在录音", within: 6))
         requestSwitch()
         attach(alert, "Recording departure warning")
         tap(alert.buttons["留在本笔记"])

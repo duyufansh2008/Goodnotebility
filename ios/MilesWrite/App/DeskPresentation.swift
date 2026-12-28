@@ -229,9 +229,9 @@ extension WritingDesk {
 
     var deskWithDialogs: some View {
         deskWithSheets
-            .confirmationDialog(String(localized: "要结束当前录音吗？", table: "Recording"), isPresented: Binding(
+            .alert(String(localized: "要结束当前录音吗？", table: "Recording"), isPresented: Binding(
                 get: { liveNavigation != nil }, set: { if !$0 { liveNavigation = nil } }
-            ), titleVisibility: .visible, presenting: liveNavigation) { request in
+            ), presenting: liveNavigation) { request in
                 if case .leave(nil) = request.action {
                     Button(String(localized: "结束录音并返回书架", table: "Recording")) { finishRecordingAndNavigate(request) }
                 } else {

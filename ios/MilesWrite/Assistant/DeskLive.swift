@@ -145,6 +145,7 @@ extension WritingDesk {
                 session.candidateIndex = 0
                 try openCandidate(session)
             case .another:
+                try checkLiveDeparture()
                 session.candidateIndex += 1
                 try openCandidate(session)
             case .organize:
