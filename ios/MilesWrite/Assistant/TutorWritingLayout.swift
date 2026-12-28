@@ -460,6 +460,33 @@ struct TutorWritingLayout {
         return edit
     }
 
+    mutating func memoBlock(_ memo: LiveSession.Memo, near target: CGRect) -> BoardBlock? {
+        let document = scene.blocks.last { $0.kind == .pdf && !$0.continuousPDF && $0.frame.intersects(target) }
+        let tag = LiveMemoTag(document:document?.id, page:document?.page,
+                              equation:memo.equation.isEmpty ? nil : memo.equation, table:memo.table)
+        let lines = [memo.text,memo.equation] + (memo.table ?? []).map { $0.joined(separator:" · ") }
+        let content = lines.filter { !$0.isEmpty }.joined(separator:"\n")
+        guard !content.isEmpty, content.utf16.count <= 16000, tag.valid else { return nil }
+        let area = scene.pages.map { $0.frame($0.index(target.midY)).intersection(page) } ?? page
+        guard area.width >= 44, area.height >= 44 else { return nil }
+        var frame: CGRect?
+        for size in [CGSize(width:208,height:64), CGSize(width:132,height:52), CGSize(width:44,height:44)] {
+            if let box = try? place(size,near:target,suggested:nil), area.contains(box) {
+                frame = box
+                break
+            }
+        }
+        // A dense worksheet may have no blank band. Keep only a small edge tab.
+        if frame == nil {
+            for row in 0..<16 {
+                let box = CGRect(x:area.maxX-44, y:area.minY+(area.height-44)*CGFloat(row)/15, width:44, height:44)
+                if !occupied.contains(where:{ $0.intersects(box) }) { frame = box; break }
+            }
+        }
+        guard let frame else { return nil }
+        return BoardBlock(id:memo.id.uuidString,kind:.text,title:"文字",frame:frame,text:content,size:15,liveMemo:tag)
+    }
+
     mutating func live(_ step:LiveStep) -> (TutorWritingEdit, LiveSession.Memo?) {
         let item = TutorWritingAnswer(id:"Live",target:step.target ?? [],mark:step.mark)
         let hint = item.rect(step.target,in:page)
