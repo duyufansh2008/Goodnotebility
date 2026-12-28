@@ -123,41 +123,73 @@ struct LiveMemoTab: View {
 private struct LiveMemoReader: View {
     @ObservedObject var board: CanvasController
     @ObservedObject var account: CloudAccount
+    let item: BoardBlock
     @State private var copied = false
     @Environment(\.scenePhase) private var phase
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                if !account.workspaceLocked, let id = board.expandedMemoID,
-                   let item = board.blocks.first(where:{ $0.id == id }), let tag = item.liveMemo {
-                    VStack(alignment:.leading,spacing:16) {
-                        TutorRichText(source:item.text,size:18,live:true)
-                        Button {
-                            guard phase == .active, UIApplication.shared.isProtectedDataAvailable, !account.workspaceLocked,
-                                  board.ready, board.expandedMemoID == item.id, board.blocks.contains(item) else { return }
-                            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier:item.text]],options:[.localOnly:true])
-                            copied = true
-                        } label: {
-                            Label("复制",systemImage:copied ? "checkmark" : "doc.on.doc").frame(minHeight:44)
-                        }
-                        if let equation = tag.equation, let figure = LiveStep(say:"",equation:equation).figure() {
-                            BlockLayer(item:figure,selected:false).frame(height:200)
-                        }
-                        Text("导出纸页时只显示收起的便签。要分享全文，请复制文字。",tableName:"Assistant")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }.textSelection(.enabled).padding().frame(maxWidth:.infinity,alignment:.leading)
+        VStack(spacing:10) {
+            HStack {
+                Image(systemName:"note.text")
+                Text("便签",tableName:"Assistant").font(.headline)
+                Spacer()
+                Button {
+                    guard phase == .active, UIApplication.shared.isProtectedDataAvailable, !account.workspaceLocked,
+                          board.ready, board.expandedMemoID == item.id, board.blocks.contains(item) else { return }
+                    UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier:item.text]],options:[.localOnly:true])
+                    copied = true
+                } label: {
+                    Image(systemName:copied ? "checkmark" : "doc.on.doc").frame(width:44,height:44)
                 }
+                .accessibilityLabel("复制")
+                Button { board.expandedMemoID = nil } label: {
+                    Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel(Text("收起便签",tableName:"Assistant"))
             }
-            .navigationTitle(Text("便签",tableName:"Assistant")).navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(String(localized:"收起便签",table:"Assistant")) { dismiss() } }
-        }.presentationDetents([.medium,.large]).privacySensitive()
+            Divider()
+            ScrollView {
+                VStack(alignment:.leading,spacing:14) {
+                    LiveMemoContent(content:.init(item),plot:nil)
+                    Text("导出纸页时只显示收起的便签。要分享全文，请复制文字。",tableName:"Assistant")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+        }
+        .modifier(LiveMemoPaper())
+        .accessibilityIdentifier("paper-live-memo")
+        .privacySensitive()
+        .onChange(of:item.text) { _,_ in copied = false }
     }
 }
 
 extension WritingDesk {
-    var expandedLiveMemo: some View {
-        LiveMemoReader(board:board,account:account)
+    private var openLiveNote: BoardBlock? {
+        guard phase == .active, !account.workspaceLocked, board.ready, !showLibrary, !reading,
+              !showSettings, !showQuestions, panel == nil, graphLaunch == nil,
+              let id = board.expandedMemoID, let item = board.blocks.first(where:{ $0.id == id }),
+              let tag = item.liveMemo else { return nil }
+        if let doc = tag.document, let page = tag.page {
+            guard let file = board.blocks.first(where:{ $0.id == doc && $0.kind == .pdf }),
+                  Documents.spreadRange(file.page,count:Documents.pageCount(file),mode:file.mode).contains(page) else { return nil }
+        }
+        return item
+    }
+
+    @ViewBuilder var expandedLiveMemo: some View {
+        if let item = openLiveNote {
+            GeometryReader { geometry in
+                let wide = geometry.size.width > 640
+                let left = wide && item.frame.midX > board.visible.midX
+                let margin: CGFloat = wide && toolbarEdge == (left ? ToolbarEdge.left : .right) ? 78 : 12
+                let reserved: CGFloat = live?.active == true ? 192 : 72
+                LiveMemoReader(board:board,account:account,item:item)
+                    .id(item.id)
+                    .frame(width:max(0,min(380,geometry.size.width-margin-12)),
+                           height:max(0,min(490,geometry.size.height-reserved-74)))
+                    .padding(.horizontal,margin).padding(.top,66)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:left ? .topLeading : .topTrailing)
+                    .transition(.opacity)
+            }
+        }
     }
 }

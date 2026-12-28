@@ -57,7 +57,7 @@ extension WritingDesk {
         }
         let newPages = LiveIntent.requestedPages(words) ?? (!summary || leaves.isEmpty ? nil : (sourcePages.isEmpty ? 3 : 1))
         let onMemo = prompt.contains("便签") || prompt.contains("便利贴") ||
-            (newPages == nil && (prompt.contains("出一道") || prompt.contains("出题")))
+            (newPages == nil && (prompt.contains("出一道") || prompt.contains("留一道") || prompt.contains("出题")))
         let reading = LiveReading.plan(view:board.visible,pages:board.pages,current:board.currentPage,
                                        blocks:board.blocks,selected:board.selected,
                                        screenOnly:shelf || !leaves.isEmpty || session.screenOnly)
@@ -99,6 +99,7 @@ extension WritingDesk {
             return
         }
         var evidence: TutorWritingPage?
+        var referenceImage: CGImage?
         let viewport = board.visible
         let revision = board.contentRevision
         let leaf = TutorWritingLeaf(source:nil,page:board.currentPage,number:board.currentPage+1,area:reading.area)
@@ -115,6 +116,7 @@ extension WritingDesk {
         session.caption = shelf ? "" : String(localized:"正在看这道题",table:"Assistant")
         if !shelf && leaves.isEmpty {
             let image = try reading.image(on:board)
+            referenceImage = image.cgImage
             evidence = try await TutorWritingPage.prepare(leaf,screenshot:image,recognize:false)
         }
         try frozen()
@@ -187,6 +189,12 @@ extension WritingDesk {
             return
         }
         guard let evidence else { throw TutorError() }
+        if let referenceImage { steps = try await LiveAlignment.read(referenceImage,steps:steps) }
+        else { steps = steps.map { LiveAlignment.align($0,with:[]) } }
+        try frozen()
+        steps = LiveAlignment.groupNotes(steps)
+        let targets = steps.map { TutorWritingAnswer(id:"Live",target:[]).rect($0.target,in:leaf.area) }
+        var accents = 0
         var expected = board.contentRevision
         let player = TutorWritingPlayback()
         session.playback = player
@@ -199,14 +207,20 @@ extension WritingDesk {
             if step.text.isEmpty && step.equation.isEmpty && step.mark.isEmpty && !step.say.isEmpty &&
                 (summary || prompt.contains("写下") || prompt.contains("讲一下")) { step.text = step.say }
             var layout = TutorWritingLayout(leaf:leaf,paper:evidence,scene:board.scene,style:TutorNotebookStyle())
-            let result = layout.live(step)
+            let target = TutorWritingAnswer(id:"Live",target:[]).rect(step.target,in:leaf.area)
+            let limit = target.flatMap { anchor in
+                targets.compactMap { $0 }.filter { $0.minY > anchor.maxY }.map(\.minY).min()
+            }
+            let result = layout.live(step,limit:limit,allowEmphasis:accents < 3)
+            if !result.0.ink.isEmpty { accents += 1 }
             var edit = result.0
             let memo = result.1
             if let memo, let block = layout.memoBlock(memo,near:edit.target) { edit.blocks.append(block) }
             session.narrate(step.say)
             if let memo { session.memos.append(memo); session.memoOpen = true }
             if !edit.blocks.isEmpty || !edit.ink.isEmpty {
-                let work = board.view.bounds.inset(by:UIEdgeInsets(top:40,left:40,bottom:166,right:64))
+                let side: CGFloat = memo != nil && board.view.bounds.width > 760 ? 408 : 64
+                let work = board.view.bounds.inset(by:UIEdgeInsets(top:40,left:40,bottom:166,right:side))
                 if !session.spoken { session.phase = .writing }
                 try await player.play(edit,on:board,work:work,rate:1) {
                     try validate()
