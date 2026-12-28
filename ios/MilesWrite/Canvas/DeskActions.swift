@@ -255,18 +255,13 @@ extension WritingDesk {
         let label = item.resizeLabel(enlarge:enlarge)
         return Button { resize(item.id, ratio) } label: {
             icon(enlarge ? "plus.magnifyingglass" : "minus.magnifyingglass")
-        }.disabled(!item.allowsResize(by:ratio))
+        }.disabled(item.resizeTarget(by: ratio, pages: board.pages) == nil)
             .accessibilityLabel(Text(verbatim:label)).help(Text(verbatim:label))
     }
 
     func resize(_ id: String, _ ratio: CGFloat) {
-        guard let original = board.canvasBlockForAction(id) else { return }
-        var item = original
-        let width = original.frame.width * ratio, height = original.frame.height * ratio
-        guard original.allowsResize(by:ratio) else { return }
-        item.frame.size = CGSize(width: width, height: height)
-        item.center(at: CGPoint(x: original.frame.midX, y: original.frame.midY))
-        if item.kind == .text { item.size = min(96, max(8, item.size * ratio)) }
+        guard let original = board.canvasBlockForAction(id),
+              let item = original.resizeTarget(by: ratio, pages: board.pages) else { return }
         board.apply(item)
     }
 
@@ -279,10 +274,31 @@ extension WritingDesk {
 }
 
 extension BoardBlock {
-    func allowsResize(by ratio: CGFloat) -> Bool {
-        let width = frame.width * ratio, height = frame.height * ratio
-        return !continuousPDF && recording?.locked != true && ratio.isFinite &&
-            min(width,height) >= 24 && max(width,height) <= 8192
+    func resizeTarget(by ratio: CGFloat, pages: NotePages?) -> BoardBlock? {
+        guard !continuousPDF, recording?.locked != true, ratio.isFinite, ratio > 0 else { return nil }
+        var target = self
+        target.frame.size = CGSize(width: frame.width * ratio, height: frame.height * ratio)
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        target.center(at: center)
+        guard min(target.frame.width, target.frame.height) >= 24,
+              max(target.frame.width, target.frame.height) <= 8192 else { return nil }
+        if let pages {
+            if kind == .pdf, mode == "flip", let pdfSizes {
+                // CanvasDocuments applies the real leaf scaling once, on commit.
+                let gap: CGFloat = pdfSizes.count > page - page % 2 + 1 ? 2 : 0
+                let factor = (target.frame.width - gap) / (frame.width - gap)
+                var preview = target
+                preview.pdfSizes = pdfSizes.map { CGSize(width: $0.width * factor, height: $0.height * factor) }
+                preview.updatePDFFrame()
+                preview.center(at: center)
+                if ratio > 1 && pages.fitted(preview).frame.width <= frame.width + 0.001 { return nil }
+            } else {
+                target = pages.fitted(target)
+                if ratio > 1 && target.frame.width <= frame.width + 0.001 { return nil }
+            }
+        }
+        if kind == .text { target.size = min(96, max(8, size * target.frame.width / frame.width)) }
+        return target
     }
 
     func resizeLabel(enlarge: Bool) -> String {

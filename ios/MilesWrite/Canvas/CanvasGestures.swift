@@ -201,7 +201,12 @@ extension CanvasController {
     @objc func tap(_ gesture: UITapGestureRecognizer) {
         tutorWriting.pause()
         finishCanvasText()
-        palette = false
+        if palette {
+            palette = false
+            // Dismissing the panel must never operate a recording or select
+            // an object underneath. Drawing begins on its own input path.
+            if gesture !== typeTap { return }
+        }
         let position = point(gesture)
         let touched = hit(position)
         if let item = touched, questionCard(item.id) != nil {

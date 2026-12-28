@@ -61,7 +61,8 @@ extension WritingDesk {
                 }
             }.accessibilityIdentifier("note-add-following-page")
             Divider().frame(height: 20)
-            if !fingerDrawing && !fingerOfferDismissed && board.currentPage == 0 &&
+            if (board.instrument == .pen || board.instrument == .marker) &&
+                !fingerDrawing && !fingerOfferDismissed && board.currentPage == 0 &&
                 board.pages?.sheets.count == 1 && board.blocks.isEmpty && board.canvas.drawing.strokes.isEmpty {
                 Button {
                     fingerDrawing = true

@@ -66,8 +66,20 @@ extension PencilTests {
         XCTAssertEqual(BrushSwatch.quick(tool:.pen,pinned:"red"),[.black,.red,.blue])
         XCTAssertEqual(BrushSwatch.quick(tool:.marker,pinned:"red"),[.yellow,.green,.purple])
         let small = BoardBlock(kind:.image,frame:CGRect(x:0,y:0,width:24,height:48))
-        XCTAssertFalse(small.allowsResize(by:0.85))
-        XCTAssertTrue(small.allowsResize(by:1/0.85))
+        XCTAssertNil(small.resizeTarget(by: 0.85, pages: nil))
+        XCTAssertNotNil(small.resizeTarget(by: 1/0.85, pages: nil))
+        let pages = NotePages()
+        var text = BoardBlock(kind: .text, frame: pages.frame(0))
+        text.size = 96
+        XCTAssertNil(text.resizeTarget(by: 1/0.85, pages: pages))
+        XCTAssertNotNil(text.resizeTarget(by: 0.85, pages: pages))
+        text.frame.size.width -= 10
+        text.frame.size.height /= 2
+        XCTAssertEqual(text.resizeTarget(by: 1/0.85, pages: pages)?.size, 96)
+        c.palette = true
+        c.tap(c.pick)
+        XCTAssertFalse(c.palette)
+        XCTAssertEqual(c.selected, item.id)
     }
 
     @MainActor
