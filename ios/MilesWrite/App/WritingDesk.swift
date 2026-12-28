@@ -39,6 +39,8 @@ struct WritingDesk: View {
 
     @State var filesOpen = false
     @AppStorage("fingerDrawing") var fingerDrawing = false
+    @AppStorage("desk.quickPen") var quickPen = ""
+    @AppStorage("desk.fingerOfferDismissed") var fingerOfferDismissed = false
     @AppStorage("shapeAssist") var shapes = true
     @AppStorage("lowPower") var lowPower = false
     @AppStorage("hover") var hover = true

@@ -161,7 +161,7 @@ extension WritingDesk {
             case .text: .text
             default: .pen
             }
-            let colors: [BrushSwatch] = tool == .marker ? [.yellow, .green, .purple] : [.black, .blue, .red]
+            let colors = BrushSwatch.quick(tool:tool, pinned:quickPen)
             ForEach(colors.prefix(count), id: \.self) { swatch in
                 let hex = swatch.hex(for: tool)
                 let selected = board.instrument == tool && board.tools.inkHex(for: tool).lowercased() == hex

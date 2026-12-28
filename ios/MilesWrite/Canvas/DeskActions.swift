@@ -169,8 +169,8 @@ extension WritingDesk {
                     .accessibilityLabel("下一页").disabled(range.upperBound >= count)
             }
             if !item.continuousPDF && item.recording?.locked != true {
-                Button { resize(item.id, 0.85) } label: { icon("minus.magnifyingglass") }.accessibilityLabel("缩小")
-                Button { resize(item.id, 1/0.85) } label: { icon("plus.magnifyingglass") }.accessibilityLabel("放大")
+                resizeButton(item, enlarge:false)
+                resizeButton(item, enlarge:true)
             }
             Menu {
                 if !item.continuousPDF && item.recording?.locked != true {
@@ -250,11 +250,20 @@ extension WritingDesk {
         board.apply(item)
     }
 
+    private func resizeButton(_ item: BoardBlock, enlarge: Bool) -> some View {
+        let ratio: CGFloat = enlarge ? 1/0.85 : 0.85
+        let label = item.resizeLabel(enlarge:enlarge)
+        return Button { resize(item.id, ratio) } label: {
+            icon(enlarge ? "plus.magnifyingglass" : "minus.magnifyingglass")
+        }.disabled(!item.allowsResize(by:ratio))
+            .accessibilityLabel(Text(verbatim:label)).help(Text(verbatim:label))
+    }
+
     func resize(_ id: String, _ ratio: CGFloat) {
         guard let original = board.canvasBlockForAction(id) else { return }
         var item = original
         let width = original.frame.width * ratio, height = original.frame.height * ratio
-        guard min(width, height) >= 24, max(width, height) <= 8192 else { return }
+        guard original.allowsResize(by:ratio) else { return }
         item.frame.size = CGSize(width: width, height: height)
         item.center(at: CGPoint(x: original.frame.midX, y: original.frame.midY))
         if item.kind == .text { item.size = min(96, max(8, item.size * ratio)) }
@@ -266,5 +275,23 @@ extension WritingDesk {
         let angle = radians.map { item.rotation + $0 } ?? 0
         item.rotation = atan2(sin(angle), cos(angle))
         board.apply(item)
+    }
+}
+
+extension BoardBlock {
+    func allowsResize(by ratio: CGFloat) -> Bool {
+        let width = frame.width * ratio, height = frame.height * ratio
+        return !continuousPDF && recording?.locked != true && ratio.isFinite &&
+            min(width,height) >= 24 && max(width,height) <= 8192
+    }
+
+    func resizeLabel(enlarge: Bool) -> String {
+        switch kind {
+        case .image: return enlarge ? String(localized:"放大此图片",table:"Canvas") : String(localized:"缩小此图片",table:"Canvas")
+        case .text: return enlarge ? String(localized:"放大此文字",table:"Canvas") : String(localized:"缩小此文字",table:"Canvas")
+        case .sheet: return enlarge ? String(localized:"放大此表格",table:"Canvas") : String(localized:"缩小此表格",table:"Canvas")
+        case .recording: return enlarge ? String(localized:"放大录音卡",table:"Canvas") : String(localized:"缩小录音卡",table:"Canvas")
+        default: return enlarge ? String(localized:"放大此对象",table:"Canvas") : String(localized:"缩小此对象",table:"Canvas")
+        }
     }
 }

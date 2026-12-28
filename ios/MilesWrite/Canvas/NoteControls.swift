@@ -1,3 +1,4 @@
+import PencilKit
 import SwiftUI
 import VisionKit
 
@@ -60,6 +61,19 @@ extension WritingDesk {
                 }
             }.accessibilityIdentifier("note-add-following-page")
             Divider().frame(height: 20)
+            if !fingerDrawing && !fingerOfferDismissed && board.currentPage == 0 &&
+                board.pages?.sheets.count == 1 && board.blocks.isEmpty && board.canvas.drawing.strokes.isEmpty {
+                Button {
+                    fingerDrawing = true
+                    fingerOfferDismissed = true
+                } label: {
+                    Label { Text("用手指写字",tableName:"Canvas") } icon: { Image(systemName:"hand.draw") }
+                        .frame(minHeight:44)
+                }
+                Button { fingerOfferDismissed = true } label: {
+                    Image(systemName:"xmark").frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel("关闭")
+            }
             pageAction("导入", "square.and.arrow.down") { beginDeskFileImport() }
                 .disabled(busy)
             if VNDocumentCameraViewController.isSupported {
