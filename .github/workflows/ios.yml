@@ -58,6 +58,7 @@ jobs:
       actions: read
       contents: read
     outputs:
+      device_fixtures: ${{ steps.route.outputs.device_fixtures }}
       prefer_second: ${{ vars.MILES_PAIR_PREFER_SECOND == 'true' && steps.capacity.outputs.prefer_second == 'true' }}
       mode: ${{ steps.batch.outputs.mode }}
       # Only the physical distribution of an already independent full run
@@ -101,6 +102,9 @@ jobs:
             echo 'device=true' >> "$GITHUB_OUTPUT"
           fi
 
+      - name: 确认工程排除项或回执查询无需模拟器
+        if: steps.route.outputs.checkout_proof == 'true' && steps.route.outputs.simulator == 'false'
+        run: echo '已核对当前提交的工程排除项或回执查询范围。' >> "$GITHUB_STEP_SUMMARY"
       - name: 判断是否进入自动批量回归
         id: batch
         if: github.event_name == 'pull_request' && steps.route.outputs.simulator == 'true'
@@ -361,6 +365,13 @@ jobs:
           persist-credentials: false
       - run: bash tools/ci/mac-cache.sh device
       - run: bash tools/ci/device-checks.sh
+      - &standalone-checks
+        name: 核对独立的助教流与版本通知样本
+        if: needs.plan.outputs.device_fixtures == 'true'
+        run: |
+          set -euo pipefail
+          bash ios/ci/check-tutor-stream.sh
+          cat ios/MilesWrite/Settings/ReleaseNotice.swift ios/ci/ReleaseNoticeChecks.swift | swift -swift-version 6 -strict-concurrency=complete -warnings-as-errors -
       - name: Verify unsigned device build without producing an IPA
         env:
           MILES_CAS: ${{ vars.MILES_DISABLE_CAS != 'true' }}
@@ -402,6 +413,7 @@ jobs:
         run: bash tools/ci/mac-cache.sh device
       - name: Verify resources, graphs, canvas input, signing fixtures and CocoaPods
         run: bash tools/ci/device-checks.sh
+      - *standalone-checks
       - name: Verify unsigned device build without producing an IPA
         if: steps.device.outputs.mode == 'verify' && (needs.simulator.result != 'success' || needs.simulator.outputs.device_verified != github.sha)
         env:

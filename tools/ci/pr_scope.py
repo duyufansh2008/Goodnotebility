@@ -1,4 +1,5 @@
-"""Choose work for the checked-out PR merge. Emit only fixed boolean outputs."""
+"""Choose work for a verified PR merge or first-parent main push."""
+import ast
 from pathlib import Path
 import os
 import re
@@ -24,7 +25,11 @@ SERVER_WEB_INPUTS = frozenset({
 # unsigned device build, which runs ios/ci/package.sh itself, so none of these
 # paths may enter MAINTENANCE or the maintenance fast path.
 DEVICE_FILES = {"ios/Podfile", "ios/Podfile.lock", "ios/ci/device-mode.sh", "ios/ci/sign.sh",
-                "ios/ci/archive-store.sh", "ios/ci/package.sh"}
+                "ios/ci/archive-store.sh", "ios/ci/package.sh", "ios/ci/profile.py",
+                "ios/ci/source-revision.sh", "ios/ci/device_inputs.py",
+                "ios/ci/GraphChecks.swift", "ios/ci/CanvasChecks.swift", "ios/ci/check-diagnostic.mjs"}
+DEVICE_FIXTURES = {"ios/ci/ReleaseNoticeChecks.swift", "ios/ci/TutorCompletionChecks.swift",
+                   "ios/ci/check-tutor-stream.sh"}
 # These files jointly define the default test targets. Run the ownership and
 # scheme checks on their own edits, in addition to the normal native jobs.
 TEST_TARGET_FILES = {"ios/MilesWrite.xcodeproj/project.pbxproj",
@@ -33,7 +38,20 @@ STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios
               "ios/ci/check-test-plans.py"}
 CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
 NATIVE_NOTE = re.compile(r"changes/(ios|development)/[a-f0-9]{32}\.md")
+TARGET_GUIDE = re.compile(r"ios/(?:MilesWrite(?:/[A-Za-z0-9_]+)?|MilesWrite(?:UI)?Tests)/AGENTS\.md")
+RECEIPT = "ios/ci/offline_gate.py"
 MAINTENANCE = {
+    "tools/ci/auto_merge.py", "tools/ci/batch_gate.py", "tools/ci/check_pr.py", "tools/ci/unsigned_manifest.py",
+    ".github/workflows/ios-concurrency.yml", "ios/ci/concurrency-inventory.py",
+    ".github/actions/ios-package-archive-cache/action.yml", ".github/actions/ios-package-archive-cache/archive.py",
+    ".github/actions/ios-package-archive-cache/test_archive.py",
+    "ios/ci/failure_summary.py", "ios/ci/shelf_previews.py", "ios/ci/module_provenance.py",
+    "ios/ci/mac_slots.py", "ios/ci/main_simulator.py", "ios/ci/merge_candidate.py",
+    "ios/ci/preview_lookahead.py", "ios/ci/shard_schedule.py", "ios/ci/split_pilot.py",
+    "ios/ci/ui_priority.py", "ios/ci/ui_split.py", "ios/ci/sim_products.py",
+    "ios/ci/catalogs.py", "ios/ci/xctest_sources.py", "ios/ci/validate-ocr-pack.py",
+    "ios/ci/inktext/train.py", "ios/ci/inktext/fetch.py", "ios/ci/inktext/tegaki.tsv",
+    "ios/ci/live_voice_assets.py", "ios/ci/live-voice-assets.json", "ios/.gitignore",
     ".github/workflows/mac-storage.yml", "tools/ci/mac_storage.py",
     "tools/agents/parallel.py", "tools/agents/health.py", "tools/agents/sources.py",
     "tools/ci/changelog.py", ".github/workflows/changelog.yml",
@@ -64,7 +82,7 @@ def excluded_guides(diff, revision):
         if (NATIVE_NOTE.fullmatch(path) or path in {"AGENTS.md", "ios/AGENTS.md", "tools/ci/test_module_docs.py"}
                 or re.fullmatch(r"docs/[a-zA-Z0-9_-]+\.md", path)):
             continue
-        if not re.fullmatch(r"ios/(?:MilesWrite(?:/[A-Za-z0-9_]+)?|MilesWrite(?:UI)?Tests)/AGENTS\.md", path):
+        if not TARGET_GUIDE.fullmatch(path):
             return False
         changed.append(path)
     if not changed:
@@ -81,24 +99,51 @@ def excluded_guides(diff, revision):
         sys.path.pop(0)
 
 
-def maintenance_only(diff):
-    # Limit the fast path to CI routing and its fixtures. Product tests,
-    # packaging, proof, test plans, shared resources and unknown edits stay out.
-    found = False
+def documentation(path):
+    return (NATIVE_NOTE.fullmatch(path) or path == ".github/PULL_REQUEST_TEMPLATE.md"
+            or re.fullmatch(r"(?:docs/|\.agents/|ios/\.impeccable/|ios/NoteOCR/|ios/ci/).+\.md", path)
+            or re.fullmatch(r"(?:ios/|src/|server/)?[^/]+\.md", path))
+
+
+def maintenance(path):
+    # test_shards.py is an executable proof verifier despite its test_ prefix.
+    if path in DEVICE_FILES | DEVICE_FIXTURES | TEST_TARGET_FILES or path == "ios/ci/test_shards.py":
+        return False
+    return path in MAINTENANCE or bool(re.fullmatch(r"(tools|ios)/ci/test_[a-z_]+\.py", path))
+
+
+def non_simulator_scope(diff):
+    """Return (lanes, needs checkout proof) or None. Never subtract from a product diff."""
+    lanes, proof = set(), False
     for status, path in diff or []:
-        if status not in ("A", "M") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
-            return False
-        if path in DEVICE_FILES or path in TEST_TARGET_FILES:
-            return False
-        if (path in {"CHANGELOG.md", "AGENTS.md", "README.md", "ios/AGENTS.md", ".github/PULL_REQUEST_TEMPLATE.md"}
-                or (path.startswith("docs/") and path.endswith(".md")) or NATIVE_NOTE.fullmatch(path)):
+        if (status not in ("A", "M") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path)
+                or any(part in ("", ".", "..") for part in path.split("/"))):
+            return None
+        if documentation(path):
+            if path.startswith(("ios/ci/", "ios/.impeccable/")) and path.count("/") >= 3:
+                lanes.add("ci")
             continue
-        if path not in MAINTENANCE and not re.fullmatch(r"(tools|ios)/ci/test_[a-z_]+\.py", path):
-            return False
-        if path in {"ios/ci/test_shards.py", "ios/ci/test_main_simulator.py"}:
-            return False
-        found = True
-    return found
+        if maintenance(path):
+            lanes.add("ci")
+        elif TARGET_GUIDE.fullmatch(path) or (path == RECEIPT and status == "M"):
+            proof = True
+            lanes.add("ci")
+        elif (path in DEVICE_FILES | DEVICE_FIXTURES | STATIC_IOS or path == "ios/ci/check-board.ts"
+              or path.startswith("ios/MilesWrite/Assets.xcassets/") and path.endswith((".png", ".svg", ".json"))
+              or path.startswith(("src/", "server/", "tests/", "public/", "assets/", "shared/", "compat/"))):
+            lanes.update(scope([(status, path)]))
+        else:
+            return None
+    if not lanes or "simulator" in lanes:
+        return None
+    if lanes & WEB_CHECKS and any(p in {".github/workflows/checks.yml", "tools/ci/pr_scope.py",
+                                       "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py"} for _, p in diff):
+        lanes.update(WEB_CHECKS)
+    return lanes, proof
+
+
+def maintenance_only(diff):
+    return non_simulator_scope(diff) == ({"ci"}, False)
 
 
 def git(*args):
@@ -135,13 +180,15 @@ def scope(diff):
             return ALL
         if p.startswith(("docs/", ".agents/", "changes/")) or re.fullmatch(r"(?:ios/|server/|src/|ios/ci/)?[^/]+\.md", p):
             continue
-        if p in DEVICE_FILES:
+        if p in DEVICE_FILES or p in DEVICE_FIXTURES:
             lanes |= {"device", "ci"}
+        elif p == "ios/ci/check-board.ts":
+            lanes |= BROWSER | {"ci"}
         elif p.startswith("ios/MilesWrite/Assets.xcassets/"):
             lanes |= {"device", "shared"}
         elif p in STATIC_IOS:
             lanes |= {"shared", "ci"}
-        elif CI_TEST.fullmatch(p) and p not in {"ios/ci/test_shards.py", "ios/ci/test_main_simulator.py"}:
+        elif CI_TEST.fullmatch(p) and p != "ios/ci/test_shards.py":
             lanes.add("ci")
         elif p.startswith(("ios/MilesWriteTests/", "ios/MilesWriteUITests/", "ios/TestPlans/")):
             lanes.add("simulator")
@@ -174,6 +221,48 @@ def scope(diff):
     return lanes
 
 
+def lookup_only(base, sha):
+    """Only GitHub receipt lookup bodies may differ, not the XCTest or promotion contract."""
+    def contract(revision):
+        tree = ast.parse(git("show", f"{revision}:{RECEIPT}"))
+        # Keep signatures, decorators, imports, constants and all other functions.
+        lookup = {"candidate", "cancelled_wake", "verify_empty_wakes", "find_batch", "fetch", "miss_reason"}
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in lookup:
+                node.body = []
+        # A plain diagnostic formatter can be introduced alongside lookup changes.
+        formatter = ast.parse("def miss_reason(error): pass").body[0]
+        formatter.body = []
+        tree.body = [node for node in tree.body if not (
+            isinstance(node, ast.FunctionDef) and node.name == "miss_reason"
+            and ast.dump(node) == ast.dump(formatter))]
+        return ast.dump(tree)
+
+    try:
+        return contract(base) == contract(sha)
+    except (OSError, SyntaxError, ValueError, RecursionError, subprocess.CalledProcessError):
+        return False
+
+
+def checked_scope(diff, base, sha, *, main_push=False):
+    """Resolve conditional exemptions only in the checkout with validated parents."""
+    candidate = non_simulator_scope(diff)
+    if candidate:
+        lanes, proof = candidate
+        if proof:
+            guides = [(s, p) for s, p in diff if TARGET_GUIDE.fullmatch(p)]
+            if ((guides and not excluded_guides(guides, sha))
+                    or (("M", RECEIPT) in diff and not lookup_only(base, sha))):
+                return ALL, False
+        # Keep the normal Web, server and shared checks on non-maintenance pushes.
+        if main_push and lanes != {"ci"}:
+            lanes = lanes | WEB_CHECKS
+        return lanes, proof
+    if main_push:
+        return (ALL if not diff or "ci" in scope(diff) else NATIVE | WEB_CHECKS), False
+    return scope(diff), False
+
+
 def main():
     env = os.environ
     pr = env["GITHUB_EVENT_NAME"] == "pull_request"
@@ -183,13 +272,11 @@ def main():
         diff = changes(env.get("PR_BASE_SHA", ""), env.get("PR_HEAD_SHA", ""), env["GITHUB_SHA"])
     elif main_push:
         diff = changes(env.get("PUSH_BEFORE", ""), "", env["GITHUB_SHA"], push=True)
-    fast = maintenance_only(diff) or excluded_guides(diff, env.get("GITHUB_SHA", ""))
-    if fast:
-        lanes = {"ci"}
-    elif pr:
-        lanes = scope(diff)
+    base = env.get("PR_BASE_SHA" if pr else "PUSH_BEFORE", "")
+    if pr or main_push:
+        lanes, proof = checked_scope(diff, base, env.get("GITHUB_SHA", ""), main_push=main_push)
     else:
-        lanes = ALL if main_push and (not diff or "ci" in scope(diff)) else NATIVE | WEB_CHECKS
+        lanes, proof = NATIVE | WEB_CHECKS, False
     if pr and sys.argv[1] == "native" and lanes & NATIVE:
         # Omit the duplicate Release build only for reviewed, ordinary Swift edits.
         # The simulator still builds the application, then runs smoke + impacted suites.
@@ -200,14 +287,22 @@ def main():
                 lanes = lanes - {"device"}
     selected = lanes & (NATIVE if sys.argv[1] == "native" else ALL - NATIVE)
     message = "本次检查范围为 " + (", ".join(sorted(selected)) or "基础校验")
-    if fast:
+    if lanes == {"ci"}:
         message += "（仅维护工程脚本或已排除的开发说明，跳过应用编译、模拟器和浏览器）"
-    if pr and not diff:
+    elif sys.argv[1] == "native" and "simulator" not in lanes:
+        message += "（按路径保留设备或资源核验，无需启动模拟器）"
+    if proof:
+        message += "（已核对工程排除项或回执查询范围）"
+    if (pr or main_push) and not diff:
         message += "（无法验证合并快照，执行完整检查）"
     print(message)
     with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
         print(message, file=summary)
     with open(env["GITHUB_OUTPUT"], "a") as output:
+        if sys.argv[1] == "native" and proof:
+            print("checkout_proof=true", file=output)
+        if sys.argv[1] == "native" and any(p in DEVICE_FIXTURES for _, p in diff or []):
+            print("device_fixtures=true", file=output)
         for lane in sorted(ALL):
             print(f"{lane}={str(lane in selected).lower()}", file=output)
 
