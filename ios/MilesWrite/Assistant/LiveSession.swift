@@ -10,14 +10,21 @@ struct LiveWindow<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.scenePhase) private var phase
 
+    private var ownerScope: TutorCanvasShortcutScope? {
+        guard !account.workspaceLocked, library.workspaceIsReadable,
+              UIApplication.shared.isProtectedDataAvailable else { return nil }
+        return .init(generation:account.generation,workspace:library.workspace,book:library.current.id,canvas:library.canvasID)
+    }
+
     var body: some View {
         content()
             .environment(session)
             .onChange(of:account.workspaceLocked || !library.workspaceIsReadable) { _, locked in if locked { session.end() } }
             .onChange(of:account.generation) { _,_ in session.end() }
             .onChange(of:library.workspace) { _,_ in session.end() }
+            .onChange(of:ownerScope) { _, scope in session.invalidateBackgroundMemoRecovery(unless:scope) }
             .onChange(of:phase) { _, next in
-                if next == .background { session.end() }
+                if next == .background { session.suspendForBackground(ownedBy:ownerScope) }
                 else if next == .inactive && (session.input.listening || session.phase == .finalizing || session.turn != nil || session.speech.current != nil) { session.interrupt() }
             }
             .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in session.end() }
@@ -212,11 +219,73 @@ final class LiveSession {
     var currentMemo: Memo? { memos.first { $0.id == selectedMemo } ?? memos.last }
     var unprotectedMemos:[Memo] { memos.filter { !$0.saved && $0.draftPage == nil } }
     var closeWarning = false
+
+    // Only unsaved model-produced notes are held in this window's memory.
+    // Never keep the turn, audio, a writing receipt or a prior permission.
+    private struct BackgroundMemoRecovery {
+        let scope: TutorCanvasShortcutScope
+        let memos: [Memo]
+        let selected: UUID?
+        let uncertainWrites: Set<UUID>
+    }
+    private(set) var uncertainRecoveredMemoIDs = Set<UUID>()
+    private var backgroundMemoRecovery: BackgroundMemoRecovery?
+
+    func hasBackgroundMemoRecovery(for owner: TutorCanvasShortcutScope) -> Bool {
+        backgroundMemoRecovery?.scope == owner
+    }
+
+    func invalidateBackgroundMemoRecovery(unless owner: TutorCanvasShortcutScope?) {
+        if backgroundMemoRecovery?.scope != owner { backgroundMemoRecovery = nil }
+    }
+
+    func suspendForBackground(ownedBy owner: TutorCanvasShortcutScope?) {
+        // A second background transition while the recovery offer is visible
+        // must neither delete it nor carry it to a different editor.
+        let retained: BackgroundMemoRecovery?
+        if let owner, active, scope == owner, !unprotectedMemos.isEmpty {
+            let notes = unprotectedMemos
+            // When a page insertion or write already began, the old live
+            // receipts must not authorize a new write after backgrounding.
+            let seen = Set(receipts.flatMap(\.ids).compactMap { UUID(uuidString:$0) })
+                .union(partialPins).union(pinnedReceipts.keys).union(uncertainRecoveredMemoIDs)
+            retained = .init(scope:owner,memos:notes,selected:selectedMemo,
+                             uncertainWrites:seen.intersection(notes.map(\.id)))
+        } else if let owner, !active, backgroundMemoRecovery?.scope == owner {
+            retained = backgroundMemoRecovery
+        } else { retained = nil }
+        end()
+        backgroundMemoRecovery = retained
+    }
+
+    @discardableResult func recoverBackgroundMemos(ownedBy owner:TutorCanvasShortcutScope,voice:RecordingSession) -> Bool {
+        guard !active, let recovery = backgroundMemoRecovery, recovery.scope == owner else { return false }
+        end()
+        attach(to:owner,voice:voice)
+        // Reopening notes is a local action, not an instruction to listen or
+        // continue the previous model response. The normal mic remains explicit.
+        wantsVoice = false
+        keyboard = false
+        active = true
+        phase = .paused
+        origin = nil
+        memos = recovery.memos.map { memo in
+            var note = memo
+            note.restored = true
+            return note
+        }
+        selectedMemo = memos.first { $0.id == recovery.selected }?.id ?? memos.last?.id
+        uncertainRecoveredMemoIDs = recovery.uncertainWrites
+        memoOpen = true
+        return true
+    }
+
     func discard(_ memo:Memo) throws {
         // Selection and confirmation closures can hold the value from before it was staged.
         guard let i = memos.firstIndex(where:{ $0.id == memo.id }) else { return }
         try memos[i].draftPage?.remove(memo.id)
         memos.remove(at:i)
+        uncertainRecoveredMemoIDs.remove(memo.id)
         if selectedMemo == memo.id { selectedMemo = memos.last?.id }
         if memos.isEmpty { memoOpen = false }
     }
@@ -476,6 +545,7 @@ final class LiveSession {
         includeNext = false
         continuationQuestion = nil
         memos = []
+        uncertainRecoveredMemoIDs = []
         pinnedReceipts = [:]
         partialPins = []
         selectedMemo = nil
@@ -489,6 +559,7 @@ final class LiveSession {
     }
 
     func end() {
+        backgroundMemoRecovery = nil
         interrupt()
         scope = nil
         plannedBook = nil
@@ -508,6 +579,8 @@ final class LiveSession {
         proposals = []
         applied = []
         accessKey = nil; pendingKey = nil
+        pendingView = nil; pendingRevision = nil; pendingPage = nil
+        conversationSource = nil
         retry = nil
         draft = ""
         transcript = ""

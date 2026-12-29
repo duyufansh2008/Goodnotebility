@@ -412,6 +412,7 @@ private struct LiveMemoPad: View {
     let pin: (LiveSession.Memo) -> Void
     var body: some View {
         let current = session.currentMemo
+        let uncertain = current.map { session.uncertainRecoveredMemoIDs.contains($0.id) } ?? false
         VStack {
             HStack {
                 Image(systemName:"note.text")
@@ -422,20 +423,22 @@ private struct LiveMemoPad: View {
                 }
                 Spacer()
                 Button(current?.saved == true ? String(localized:"复制到新页",table:"Assistant")
-                       : String(localized:"写入新页",table:"Assistant")) { if let current { pin(current) } }.accessibilityIdentifier("live-pin")
+                       : String(localized:"写入新页",table:"Assistant")) { if let current { pin(current) } }
+                    .disabled(uncertain).accessibilityIdentifier("live-pin")
                 Button { session.memoOpen = false } label: { Image(systemName:"xmark").frame(width:40,height:40) }
             }.font(.subheadline.bold())
             Divider()
             if let current {
                 Text(verbatim:current.saved ? String(localized:"已留在纸上，点便签可展开",table:"Assistant")
                     : current.draftPage != nil ? String(localized:"草稿已保存在本机，重开本页可找回",table:"Assistant")
-                    : String(localized:"尚未保存，可写入新页",table:"Assistant"))
-                    .font(.caption).foregroundStyle(.secondary)
+                    : uncertain ? String(localized:"便签可能已有部分内容写入。请先核对笔记，结束时可选择复制并结束。",table:"Assistant")
+                    : String(localized:"便签仅暂存在内存。请保存，或在结束时选择复制并结束；锁屏或强退后可能无法找回。",table:"Assistant"))
+                    .font(.caption).foregroundStyle(current.saved || current.draftPage != nil ? Color.secondary : Color.orange)
                 if !current.saved {
                     HStack {
                         Button(String(localized:"重试保存",table:"Assistant")) {
                             session.pinDraft = current.id
-                        }.disabled(session.turn != nil)
+                        }.disabled(session.turn != nil || uncertain)
                         Spacer()
                         Button(String(localized:"删除草稿",table:"Assistant"),role:.destructive) {
                             session.discardDraft = current.id

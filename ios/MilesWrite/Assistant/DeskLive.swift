@@ -12,15 +12,25 @@ extension WritingDesk {
                 } else if (showLibrary || (!focusMode && (!tutorUI.visible || tutorUI.collapsed) && !board.tutorWriting.presented &&
                                            !board.palette && !board.typingOnCanvas && !board.voice.expanded)) &&
                             !showSettings && !showQuestions && !reading {
-                    if !showLibrary && board.ready && library.workspaceIsReadable && phase == .active {
-                        let page = liveDraftPage
-                        LiveDraftButton(page:page) { restoreLiveDrafts($0,page:$1,live:live) }
-                            .id(page).padding(.bottom,76).padding(.trailing,80)
+                    if live.hasBackgroundMemoRecovery(for:tutorCanvasScope) {
+                        Button { startLive(at:.zero,typing:true) } label: {
+                            Label(String(localized:"找回未保存便签",table:"Assistant"),systemImage:"note.text")
+                                .font(.subheadline.weight(.medium)).padding(.horizontal,12).frame(minHeight:44)
+                                .background(.regularMaterial,in:Capsule())
+                        }.accessibilityIdentifier("live-recover-unsaved")
+                            .disabled(phase != .active || !UIApplication.shared.isProtectedDataAvailable || (!showLibrary && !board.ready))
+                            .padding(.trailing,showLibrary ? 24:80).padding(.bottom,showLibrary ? 24:16)
+                    } else {
+                        if !showLibrary && board.ready && library.workspaceIsReadable && phase == .active {
+                            let page = liveDraftPage
+                            LiveDraftButton(page:page) { restoreLiveDrafts($0,page:$1,live:live) }
+                                .id(page).padding(.bottom,76).padding(.trailing,80)
+                        }
+                        LiveLaunch(start:{ point, typing in startLive(at:point,typing:typing) })
+                            .padding(.trailing,showLibrary ? 24:80)
+                            .padding(.bottom,showLibrary ? 24:16)
+                            .transition(.scale.combined(with:.opacity))
                     }
-                    LiveLaunch(start:{ point, typing in startLive(at:point,typing:typing) })
-                        .padding(.trailing,showLibrary ? 24:80)
-                        .padding(.bottom,showLibrary ? 24:16)
-                        .transition(.scale.combined(with:.opacity))
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.bottomTrailing)
             .animation(reduceMotion ? nil:.smooth(duration:0.25),value:live.active)
@@ -73,12 +83,54 @@ extension WritingDesk {
     }
 
     func startLive(at point:CGPoint,typing:Bool) {
-        guard let live, !account.workspaceLocked, library.workspaceIsReadable, phase == .active else { return }
+        guard let live, !account.workspaceLocked, library.workspaceIsReadable, phase == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        let scope = tutorCanvasScope
+        if live.hasBackgroundMemoRecovery(for:scope) {
+            guard library.current.id == book.id, library.current.directory == book.directory,
+                  ownsDeskWork(scope.generation) else { return }
+            if showLibrary { showLibrary = false; return }
+            guard board.ready else { return }
+            board.tutorWriting.pause()
+            if tutorUI.visible { collapseTutor() }
+            board.finishCanvasText()
+            live.recoverBackgroundMemos(ownedBy:scope,voice:board.voice)
+            return
+        }
         board.tutorWriting.pause()
         if tutorUI.visible { collapseTutor() }
         if !showLibrary { board.finishCanvasText() }
+        #if DEBUG && targetEnvironment(simulator)
+        if stageFailedLiveMemoFixture(live, scope:scope) { return }
+        #endif
         live.begin(at:point,voice:board.voice,scope:tutorCanvasScope,typing:typing)
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// The disposable UI test's own notebook; fail the actual file create,
+    /// not a mock save result. No model, microphone or private source is used.
+    private func stageFailedLiveMemoFixture(_ live:LiveSession,scope:TutorCanvasShortcutScope) -> Bool {
+        let env = ProcessInfo.processInfo.environment
+        guard env["MW_UI_LIVE_UNSAVED_MEMO"] != nil else { return false }
+        guard let fixture = OpeningUITestFixture.active, fixture.holdA,
+              env["MW_UI_LIVE_UNSAVED_MEMO"] == fixture.b.uuidString,
+              library.workspace.isEmpty, !account.inAccountWorkspace, !showLibrary, board.ready,
+              book.id == fixture.b, fixture.matches(book.store,book:fixture.b),
+              fixture.matches(board.store,book:fixture.b), openingOwner() != nil else { return true }
+        let page = liveDraftPage
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath:page.folder.path) else { return true }
+        do {
+            try fm.createDirectory(at:page.folder.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try Data([1]).write(to:page.folder,options:.withoutOverwriting)
+        } catch { return true }
+        defer { try? fm.removeItem(at:page.folder) }
+        live.begin(at:.zero,voice:board.voice,scope:scope,typing:true)
+        live.keyboard = false
+        live.stage(.init(text:"Live recovery fixture: 42",plot:nil),on:page)
+        return true
+    }
+    #endif
 
     /// Full-screen covers own touch delivery. Hand off to the same window,
     /// without taking a snapshot of a password form, reader or question sheet.
@@ -127,7 +179,8 @@ extension WritingDesk {
     }
 
     private func livePin(_ memo:LiveSession.Memo,in session:LiveSession) {
-        guard session.scope == tutorCanvasScope, !showLibrary, !account.workspaceLocked else { return }
+        guard session.scope == tutorCanvasScope, !showLibrary, !account.workspaceLocked,
+              !session.uncertainRecoveredMemoIDs.contains(memo.id) else { return }
         session.interrupt()
         session.memoOpen = false
         session.submit(memo.text.isEmpty ? "Live" : memo.text,pin:memo.id)
@@ -146,7 +199,7 @@ extension WritingDesk {
             try valid()
             if let id = turn.pinID {
                 guard let memo = session.memos.first(where:{ $0.id == id }), !showLibrary else { throw TutorError() }
-                guard !session.partialPins.contains(id) else {
+                guard !session.partialPins.contains(id), !session.uncertainRecoveredMemoIDs.contains(id) else {
                     throw TutorError("新页已有部分内容，请先核对本次书写。",table:"Assistant")
                 }
                 if let records = session.pinnedReceipts[id] {
