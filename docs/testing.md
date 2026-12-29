@@ -88,7 +88,7 @@ xcodebuild test -project MilesWrite.xcodeproj -scheme MilesWriteFocused \
 | 命令 | 覆盖范围 |
 | --- | --- |
 | `bun run check:shared` | SVG、日志、助教工具定义与原生笔迹样例，无需 Xcode |
-| `bun run test:smoke` | 基本书写、导出、撤销、离线重开 |
+| `bun run test:smoke` | 基本书写、导出、撤销、离线重开。Mac 网页检查还在各引擎中用新上下文、独立本机服务运行首页。设置 `MILES_SEPARATE_WEB_BROWSERS=true` 恢复分开启动 |
 | `bun run test:ink` | 手写、触摸、预测、套索和擦除 |
 | `bun run test:canvas` | 画板、手势导航、文字、公式和对象变换 |
 | `bun run test:documents` | 离线包、文档、媒体、备份，媒体样例需要带 libvpx 的 FFmpeg |

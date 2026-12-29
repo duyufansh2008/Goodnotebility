@@ -13,6 +13,31 @@ done
 cd "$GITHUB_WORKSPACE"
 ledger="$RUNNER_TEMP/goodnotebility-outputs"
 outputs=(ios/build node_modules dist dist-server public/search-v1 public/voice-xasr-v1)
+# These checks use builtins and repository sources. Any script drift returns
+# to the normal locked tree. Never retry a failed resource assertion.
+minimal_shared() {
+  local expected actual status log
+  expected='node ios/ci/icons.mjs --check && node ios/ci/journal.mjs --check && node ios/ci/tutor.mjs --check && bun ios/ci/check-ink-model.ts'
+  actual=$(node -p 'const s=require("./package.json").scripts; s["precheck:shared"] || s["postcheck:shared"] ? "" : s["check:shared"]') || return 1
+  [[ "$actual" == "$expected" && ! -e node_modules && ! -L node_modules ]] || return 1
+  log="$RUNNER_TEMP/shared-resources.log"
+  if ( node ios/ci/icons.mjs --check &&
+       node ios/ci/journal.mjs --check &&
+       node ios/ci/tutor.mjs --check &&
+       bun --no-install ios/ci/check-ink-model.ts ) >"$log" 2>&1; then
+    cat "$log"
+    echo "四项共享资源检查通过，无需复制依赖树。"
+    return 0
+  else
+    status=$?
+    cat "$log"
+    if grep -Eq 'ERR_MODULE_NOT_FOUND|Cannot find (module|package)|MODULE_NOT_FOUND' "$log"; then
+      echo "本地模块不足，返回锁定依赖准备。"
+      return 1
+    fi
+    exit "$status"
+  fi
+}
 web_sample() {
   # Correlate timestamps with the native runners. No load-based scheduling.
   python3 -B - "$1" <<'PY' || echo 'Web 资源采样不可用'
@@ -66,6 +91,10 @@ if [[ "$1" == simulator && ${MILES_SIM_POOL:-} == true ]]; then
 fi
 check_space "$HOME" "System volume" "$system_min"
 check_space "$volume" "CI volume" 20
+system_free=$(df -Pk "$HOME" | awk 'NR == 2 {print int($4/1024/1024)}')
+if [[ $system_free =~ ^[0-9]+$ && $system_free -lt 30 ]]; then
+  echo "::notice::系统卷剩余 $system_free GiB，低于 30 GiB 预警线，保留原启动与中止门槛。"
+fi
 case "$1" in
   device|simulator|web)
     (set -C; : > "$ledger")
@@ -113,6 +142,11 @@ case "$1" in
       echo "MILES_DEVICE_CACHE=$device_root/device" >> "$GITHUB_ENV"
     fi
     if [[ $1 == simulator ]]; then
+      if [[ $xcode == */review/Xcode-27C47/slot-[0-3] ]]; then
+        mkdir -p "$xcode/simulator"
+        [[ "$(cd "$xcode/simulator" && pwd -P)" == "$xcode/simulator" && ! -L "$xcode/simulator/.last-review-use" ]] || exit 1
+        touch "$xcode/simulator/.last-review-use"
+      fi
       echo "MILES_SIMULATOR_CACHE=$xcode/simulator" >> "$GITHUB_ENV"
     fi
     ;;
@@ -147,7 +181,17 @@ case "$1" in
     # Keep a single ready dependency tree per scope. Clone it before executing tests.
     key=$( { shasum -a 256 package.json bun.lock; node --version; bun --version; } | shasum -a 256 | cut -d' ' -f1)
     deps="$web/dependencies"
+    if [[ ${MILES_SHARED_MODE:-} == compare ]]; then
+      minimal_shared || { echo "::error::共享资源最小环境对照未完成"; exit 1; }
+      echo "最小环境对照耗时 $((SECONDS - setup_start)) 秒，继续标准验证"
+    fi
     if [[ -x "$deps/node_modules/.bin/playwright" && -f "$deps/key" && $(cat "$deps/key") == "$key" ]]; then
+      if [[ ${MILES_SHARED_MODE:-} == only ]] && minimal_shared; then
+        echo "共享资源准备和核验耗时 $((SECONDS - setup_start)) 秒"
+        echo 'MILES_SHARED_VERIFIED=true' >> "$GITHUB_ENV"
+        web_sample ready
+        exit 0
+      fi
       echo "Reusing locked Web dependencies ($scope)"
       cp -cR "$deps/node_modules" node_modules
     else
