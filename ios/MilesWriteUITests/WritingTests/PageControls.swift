@@ -62,29 +62,59 @@ extension WritingTests {
         }
         number.tap()
         let jump = app.buttons["note-jump-page"].firstMatch
-        XCTAssertTrue(jump.becomesHittable(within: 8))
-        jump.tap()
-        var alert = app.alerts["跳到指定页"].firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        var field = alert.textFields.firstMatch
-        XCTAssertTrue(field.becomesHittable(within: 5))
+        let field = app.textFields["note-jump-input"].firstMatch
+        let confirmQuery = app.buttons.matching(identifier: "note-jump-confirm")
+        let cancelQuery = app.buttons.matching(identifier: "note-jump-cancel")
+        let go = confirmQuery.firstMatch
+        let cancel = cancelQuery.firstMatch
+
+        func startJump() {
+            XCTAssertTrue(jump.becomesHittable(within: 8))
+            jump.tap()
+            XCTAssertTrue(field.becomesHittable(within: 8))
+            XCTAssertFalse(app.alerts["跳到指定页"].firstMatch.exists)
+            XCTAssertEqual(field.identifier, "note-jump-input")
+            let value = field.value as? String
+            XCTAssertTrue(value == nil || value?.isEmpty == true || value == field.placeholderValue,
+                          "Each attempt starts with an empty number.")
+            XCTAssertTrue(cancel.becomesHittable(within: 8))
+            XCTAssertEqual(cancelQuery.count, 1)
+            XCTAssertEqual(cancel.label, "取消")
+            XCTAssertEqual(confirmQuery.count, 1)
+            XCTAssertEqual(go.label, "前往")
+            XCTAssertFalse(go.isEnabled)
+        }
+
+        startJump()
         field.tap()
         field.typeText("4")
-        XCTAssertFalse(alert.buttons["前往"].isEnabled, "The unwritten reserve is not page 4.")
-        alert.buttons["取消"].tap()
+        XCTAssertTrue(field.hasValue("4", within: 5))
+        XCTAssertFalse(go.isEnabled, "The unwritten reserve is not page 4.")
+        // A single, real Cancel in the same sheet must clear the input and
+        // restore the jump button, not merely dismiss a software keyboard.
+        cancel.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(go.waitForNonExistence(timeout: 8))
         XCTAssertTrue(jump.becomesHittable(within: 8))
-        jump.tap()
-        alert = app.alerts["跳到指定页"].firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        field = alert.textFields.firstMatch
-        XCTAssertTrue(field.becomesHittable(within: 5))
+        XCTAssertTrue(app.buttons["note-page-list-add"].firstMatch.becomesHittable(within: 8))
+        XCTAssertTrue(number.hasValue("第 3 页，共 3 页", within: 8))
+        XCTAssertEqual(UUID(uuidString: home.value as? String ?? ""), notebook)
+
+        startJump()
         field.tap()
         field.typeText("1")
-        let go = alert.buttons["前往"]
+        XCTAssertTrue(field.hasValue("1", within: 5))
         XCTAssertTrue(go.becomesHittable(within: 5))
         XCTAssertTrue(go.isEnabled)
         go.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
         XCTAssertTrue(jump.disappearsAfterInteraction(within: 8))
+        // The collapsed jump button was absent while editing too. Check
+        // the actual canvas and page-list dismissal, not that alone.
+        XCTAssertTrue(number.becomesHittable(within: 8))
+        XCTAssertTrue(thumbnails.becomesHittable(within: 8))
+        XCTAssertFalse(app.buttons["note-page-list-add"].firstMatch.exists)
         XCTAssertTrue(number.hasValue("第 1 页，共 3 页", within: 8))
         XCTAssertEqual(UUID(uuidString: home.value as? String ?? ""), notebook)
     }
