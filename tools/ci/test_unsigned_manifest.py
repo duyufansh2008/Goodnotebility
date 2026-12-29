@@ -1,9 +1,12 @@
 """Synthetic property lists only. No app, signing material or Xcode."""
+from contextlib import chdir
 import hashlib
+import os
 from pathlib import Path
 import plistlib
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import unsigned_manifest as manifest
@@ -42,6 +45,26 @@ class UnsignedEvidence(unittest.TestCase):
         for value, refs in [(branch, f"{self.head} refs/heads/main"), (record, ""), (record, f"{'b'*40} {self.ref}")]:
             with self.assertRaises(ValueError):
                 manifest.check_tag(value, refs)
+
+    def test_workflow_records_then_rechecks_the_same_attempt(self):
+        build = self.root / "ios/build"
+        build.mkdir(parents=True)
+        for name in (manifest.IPA, manifest.IPA + ".sha256"):
+            (self.root / name).rename(build / name)
+        with (patch.dict(os.environ, self.env),
+              patch.object(manifest.subprocess, "check_output",
+                           side_effect=[self.head, self.head, f"{self.head} {self.ref}", self.head]) as git):
+            with chdir(self.root):
+                manifest.main("record")
+            # The release job downloads the three files into its working directory.
+            with chdir(build):
+                manifest.main("verify")
+                self.assertEqual(git.call_args.args[0], ["git", "ls-remote", "--tags", "origin",
+                                                         self.ref, self.ref + "^{}"])
+                os.environ["GITHUB_RUN_ATTEMPT"] = "3"
+                with self.assertRaisesRegex(ValueError, "artifact metadata differs"):
+                    manifest.main("verify")
+                self.assertEqual(git.call_count, 4)
 
     def test_never_publish_mismatched_product(self):
         for change in (dict(GITHUB_REF="refs/tags/ios-v1.2.4"), dict(GITHUB_RUN_NUMBER="124"),
