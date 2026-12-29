@@ -249,6 +249,55 @@ extension PencilTests {
     }
 
     @MainActor
+    func testNumberedPageJumpKeepsReserveAndOtherEditorsOutOfItsRange() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var initial = Board.notebook()
+        let pages = NotePages(sheets: (0..<80).map { _ in NotePages.Sheet() })
+        initial.pages = pages
+        initial.drawing = PKDrawing(strokes: [
+            mark(CGPoint(x: 30, y: 80), PKInk(.pen, color: .black)),
+            mark(CGPoint(x: 30, y: pages.frame(79).minY + 80), PKInk(.pen, color: .black))
+        ])
+        let store = BoardStore(url: url)
+        try store.save(initial)
+        let board = makeBoard(url)
+        let request = try XCTUnwrap(NotePageJump(board))
+        XCTAssertEqual(request.count, 80)
+        XCTAssertEqual(board.pages?.count, 81)
+        let history = try XCTUnwrap(board.undoManager)
+        history.removeAllActions()
+        let origin = board.canvas.contentOffset
+        XCTAssertTrue(request.navigate("1", in: board))
+        XCTAssertEqual(board.canvas.contentOffset, origin)
+        for input in ["", "0", "81", "-2", "1.2"] {
+            XCTAssertFalse(request.navigate(input, in: board))
+            XCTAssertEqual(board.canvas.contentOffset, origin)
+        }
+        let drawing = board.drawing
+        XCTAssertTrue(request.navigate("80", in: board))
+        XCTAssertEqual(board.currentPage, 79)
+        XCTAssertEqual(board.pages, pages)
+        XCTAssertTrue(BoardStore.hasPrefix(board.drawing.strokes, drawing))
+        XCTAssertEqual(board.drawing.strokes.count, drawing.strokes.count)
+        XCTAssertFalse(history.canUndo)
+        XCTAssertFalse(history.canRedo)
+        board.save()
+        XCTAssertEqual(board.status, .saved)
+        let reopened = makeBoard(url)
+        XCTAssertEqual(reopened.pages, pages)
+        XCTAssertEqual(reopened.currentPage, 79)
+        XCTAssertFalse(request.navigate("2", in: reopened), "The alert belongs only to the original editor.")
+        XCTAssertEqual(reopened.currentPage, 79)
+        XCTAssertTrue(board.applyPageListAction(.moveTo(pages.sheets[0].id, position: 1, replacing: pages.sheets[1].id)))
+        let afterMove = board.canvas.contentOffset
+        XCTAssertFalse(request.navigate("2", in: board), "A page reordering retires the old numeric offer.")
+        XCTAssertEqual(board.canvas.contentOffset, afterMove)
+        board.undo()
+        XCTAssertEqual(board.pages, pages)
+    }
+
+    @MainActor
     func testPageMenuRefusesMissingMovedOrBusyTargetsWithoutUndoOrQueuedMutation() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

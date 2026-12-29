@@ -158,6 +158,40 @@ private struct PagePosition: View {
     }
 }
 
+/// A page-number alert names the visible numbered pages of one editor.
+@MainActor
+struct NotePageJump {
+    let count: Int
+    private let owner: ObjectIdentifier
+    private let generation: UInt64
+    private let sheets: [UUID]
+
+    init?(_ board: CanvasController) {
+        guard let generation = board.editorOwnerGeneration, let pages = board.pages else { return nil }
+        self.owner = ObjectIdentifier(board)
+        self.generation = generation
+        self.sheets = pages.sheets.map(\.id)
+        self.count = Self.numberedPages(pages, on: board)
+    }
+
+    private static func numberedPages(_ pages: NotePages, on board: CanvasController) -> Int {
+        // The unwritten trailing reserve is not a numbered page. Its existing
+        // separate thumbnail button remains available for starting new content.
+        pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks, blockIndex: board.blockIndex)
+    }
+
+    func navigate(_ input: String, in board: CanvasController) -> Bool {
+        guard ObjectIdentifier(board) == owner, board.editorOwnerGeneration == generation,
+              !board.inkBusy, !board.committingNotebookEdit, !board.isFocused,
+              let pages = board.pages, pages.sheets.map(\.id) == sheets,
+              Self.numberedPages(pages, on: board) == count,
+              let target = PageNumberInput.index(input, count: count) else { return false }
+        // Like cancel, entering the current number must not recenter a
+        // student who is midway down that page.
+        return target == board.currentPage || board.showPage(target, explicit: true)
+    }
+}
+
 struct NotePageList: View {
     private enum Destination: Hashable {
         case sheet(UUID)
@@ -176,6 +210,8 @@ struct NotePageList: View {
         let source: UUID
         let ids: [UUID]
     }
+    @State private var jumping: NotePageJump?
+    @State private var jumpPosition = ""
     @State private var moving: Move?
     @State private var position = ""
     @State private var recenter: UUID?
@@ -231,6 +267,11 @@ struct NotePageList: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let pages = board.pages, listTotal(pages) > 1 {
+                    jumpControl
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 if actionRefused {
                     Text("页面操作未完成，请确认当前页后重试。", tableName: "Canvas")
@@ -266,6 +307,42 @@ struct NotePageList: View {
                     organize(.delete(id))
                 }
             }
+        }
+    }
+
+    private var jumpControl: some View {
+        Button {
+            guard let request = NotePageJump(board), request.count > 1 else {
+                complete(false)
+                return
+            }
+            jumpPosition = ""
+            jumping = request
+        } label: {
+            Label {
+                Text("跳到指定页", tableName: "Documents")
+            } icon: {
+                Image(systemName: "number")
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("note-jump-page")
+        .padding(.horizontal, 16)
+        .background(.regularMaterial)
+        .alert(String(localized: "跳到指定页", table: "Documents"), isPresented: Binding(
+            get: { jumping != nil }, set: { if !$0 { jumping = nil } }
+        ), presenting: jumping) { request in
+            TextField(String(localized: "页码", table: "Documents"), text: $jumpPosition)
+                .keyboardType(.numberPad)
+            Button(String(localized: "前往", table: "Documents")) {
+                complete(request.navigate(jumpPosition, in: board))
+            }
+            .disabled(PageNumberInput.index(jumpPosition, count: request.count) == nil)
+            .keyboardShortcut(.defaultAction)
+            Button("取消", role: .cancel) {}
+        } message: { request in
+            Text("输入 1 到 \(request.count) 之间的页码", tableName: "Documents")
         }
     }
 
