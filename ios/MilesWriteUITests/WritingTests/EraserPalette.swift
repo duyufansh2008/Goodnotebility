@@ -46,19 +46,28 @@ extension WritingTests {
             XCTAssertTrue(mode.isEnabled, file: file, line: line)
             let before = mode.value as? String
             if before != value {
-                // The labeled accessibility element may describe the whole
-                // palette, including the width slider. Its normalized center
-                // is not necessarily on the actual native toggle when the
-                // width control appears. Resolve the one real switch inside
-                // the labeled bounds instead of tapping that wrapper.
+                // The labeled wrapper can describe either the switch row or
+                // the entire palette. UIKit also lets the actual switch extend
+                // a little past the label row's trailing edge. Require its
+                // center inside that row and its entire bounds inside the
+                // actual palette, rather than rejecting a valid native switch
+                // or tapping the shifting wrapper.
+                let palette = app.otherElements["brush-palette"].firstMatch
+                XCTAssertTrue(palette.exists, app.debugDescription, file: file, line: line)
                 let bounds = mode.frame
+                let panelBounds = palette.frame
                 let controls = app.switches.allElementsBoundByIndex.filter {
-                    $0.identifier != "brush-eraser-by-stroke" && bounds.contains($0.frame)
+                    guard $0.identifier != "brush-eraser-by-stroke" else { return false }
+                    let controlFrame = $0.frame
+                    return !controlFrame.isEmpty &&
+                        bounds.contains(CGPoint(x: controlFrame.midX, y: controlFrame.midY)) &&
+                        panelBounds.contains(controlFrame)
                 }
                 XCTAssertEqual(controls.count, 1, app.debugDescription, file: file, line: line)
                 guard let control = controls.first else { return }
                 XCTAssertEqual(control.value as? String, before, file: file, line: line)
                 tap(control, file: file, line: line)
+                XCTAssertTrue(control.hasValue(value, within: 5), app.debugDescription, file: file, line: line)
             }
             XCTAssertTrue(mode.hasValue(value, within: 5), app.debugDescription, file: file, line: line)
         }
