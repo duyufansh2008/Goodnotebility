@@ -134,7 +134,7 @@ struct DeskLayout {
         // Never hide another tool to make room for a shortcut. Keep the
         // geometry stable when switching tools, including the eraser.
         let extra = length - minimumDock
-        quickInkCount = extra >= 3 * 44 ? 3 : (extra >= 2 * 44 ? 2 : 0)
+        quickInkCount = extra >= 3 * 44 ? 3 : (extra >= 2 * 44 ? 2 : (extra >= 44 ? 1 : 0))
         let slots = fixedSlots + CGFloat(quickInkCount)
         // Reserve 44 pt for the fixed drag handle and 4 pt at either end.
         step = min(48, max(44, (length - 52) / slots))
