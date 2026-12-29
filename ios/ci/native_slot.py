@@ -188,6 +188,77 @@ def supervise(role, start, primary, suite):
                 pass
 
 
+def active_lanes():
+    """A bounded scheduling hint. A partial listing is never an idle queue."""
+    deadline = time.monotonic() + 12
+    repo, current = os.environ["GITHUB_REPOSITORY"], int(os.environ["GITHUB_RUN_ID"])
+
+    def page(path, key):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        data = json.loads(subprocess.check_output(
+            ["gh", "api", f"repos/{repo}/actions/runs{path}per_page=100"],
+            stderr=subprocess.DEVNULL, timeout=remaining))
+        rows = data[key]
+        if not isinstance(rows, list) or data["total_count"] != len(rows):
+            raise ValueError
+        return rows
+
+    runs = set()
+    for state in ("queued", "pending", "waiting", "in_progress"):
+        for run in page(f"?status={state}&", "workflow_runs"):
+            if run["id"] != current and run["path"].startswith((".github/workflows/ios", ".github/workflows/mac-storage", ".github/workflows/light-runners")):
+                runs.add((int(run["id"]), int(run["run_attempt"])))
+    if len(runs) > 6:
+        raise ValueError
+    lanes = set()
+    for run, attempt in sorted(runs):
+        for job in page(f"/{run}/attempts/{attempt}/jobs?", "jobs"):
+            if job["status"] == "completed":
+                continue
+            labels = set(job["labels"])
+            if not labels:
+                raise ValueError
+            if labels & {"miles-sim-1", "miles-ci", "miles-simulator"}:
+                lanes.add(1)
+            if labels & {"miles-sim-2", "miles-simulator"}:
+                lanes.add(2)
+    return lanes
+
+
+def can_handoff():
+    from ui_split import exchange, read_json
+
+    offer = exchange() / "offer.json"
+    if offer.resolve(strict=True) != offer or admission_busy(ROOT):
+        return False
+    # The producer's claim deadline already subtracts iPad startup time.
+    until = read_json(offer).get("claim_until")
+    return type(until) in (float, int) and 30 < until - time.monotonic() < 3600
+
+
+def dispatch_hint(peer):
+    try:
+        busy = active_lanes()
+        report("可见的占用或排队位置：" + (", ".join(map(str, sorted(busy))) or "无"))
+        if peer:
+            allowed = 1 not in busy and can_handoff()
+        else:
+            allowed = 2 not in busy
+    except (KeyError, ValueError, TypeError, OSError, RuntimeError, AttributeError, subprocess.SubprocessError):
+        report("无法取得完整队列或有效交接时限。")
+        allowed = False
+    if peer:
+        report("可派发一号接手。" if allowed else "不派发接手作业，由二号补齐。")
+        key = "available"
+    else:
+        report("配对验证原方案为共享，当前建议" + ("使用二号。" if allowed else "继续共享。"))
+        key = "prefer_second"
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print(f"{key}={str(allowed).lower()}", file=output)
+
+
 def main(suite):
     def stop(*_):
         raise KeyboardInterrupt
@@ -215,4 +286,7 @@ def main(suite):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    if sys.argv[1] in {"peer-dispatch", "pair-dispatch"}:
+        dispatch_hint(sys.argv[1] == "peer-dispatch")
+    else:
+        sys.exit(main(sys.argv[1]))
