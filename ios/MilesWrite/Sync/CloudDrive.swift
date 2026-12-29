@@ -541,7 +541,7 @@ extension CloudDrive {
 }
 
 extension CloudDrive {
-    struct Backup: Decodable, Identifiable {
+    struct Backup: Decodable, Identifiable, Hashable {
         let id, name, mimeType: String
         let modifiedTime, size, sha256Checksum: String?
     }
@@ -587,14 +587,33 @@ extension CloudDrive {
         return files
     }
 
-    func backups(in folder: String) async throws -> [Backup] {
-        var folders = [folder], files = [Backup]()
+    /// A traversal-local location, not persisted in the local notebook format.
+    /// Folder IDs distinguish same-named folders without exposing them in the UI.
+    struct LocatedBackup: Hashable {
+        let file: Backup
+        let folderID: String
+        let relativePath: [String]
+    }
+
+    func backups(in folder: String) async throws -> [LocatedBackup] {
+        try await Self.locatedBackups(in: folder) { id in try await entries(in: id) }
+    }
+
+    static func locatedBackups(in folder: String,
+                               entries: (String) async throws -> [Backup]) async throws -> [LocatedBackup] {
+        var folders: [(id: String, relativePath: [String])] = [(folder, [])]
+        var files = [LocatedBackup]()
         var seen: Set<String> = [folder]
-        while let id = folders.popLast() {
+        while let location = folders.popLast() {
             try Task.checkCancellation()
-            for file in try await entries(in: id) where seen.insert(file.id).inserted {
-                if file.mimeType == Self.folderType { folders.append(file.id) }
-                else { files.append(file) }
+            let children = try await entries(location.id)
+            try Task.checkCancellation()
+            for file in children where seen.insert(file.id).inserted {
+                if file.mimeType == Self.folderType {
+                    folders.append((file.id, location.relativePath + [file.name]))
+                } else {
+                    files.append(.init(file: file, folderID: location.id, relativePath: location.relativePath))
+                }
             }
         }
         return files

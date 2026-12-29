@@ -266,9 +266,13 @@ final class Library: ObservableObject {
         _ = try add(board, title: title, activate: true, id: id, category: category)
     }
 
-    func importNote(_ board: Board, title: String, source: String) throws {
+    func importNote(_ board: Board, title: String, source: String, category: String? = nil) throws {
         guard !books.contains(where: { $0.notabilitySource == source }) else { return }
-        _ = try add(board, title: title, activate: false, source: source)
+        guard !locked else { throw CocoaError(.fileWriteNoPermission) }
+        if let category, category.isEmpty || !categories.contains(category) {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        _ = try add(board, title: title, activate: false, source: source, category: category)
     }
 
     private func add(_ board: Board, title: String, activate: Bool, source: String? = nil,
