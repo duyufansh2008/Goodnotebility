@@ -271,7 +271,7 @@ class CoordinatorTests(unittest.TestCase):
             m.main(publish=True)
             api.assert_not_called()
             item["mergeStateStatus"] = "CLEAN"
-            api.side_effect = [dict(merged=True, sha=HEAD), dict(tree=dict(sha=TREE), parents=[dict(sha=BASE)])]
+            api.side_effect = [dict(merged=True, sha=HEAD), dict(sha=HEAD, tree=dict(sha=TREE), parents=[dict(sha=BASE)])]
             m.main(publish=True)
             self.assertEqual(api.call_args_list[0].args[0], "pulls/1/merge")
             m.revoke_stale(TREE, {1: item}, {1: m.green(item)})

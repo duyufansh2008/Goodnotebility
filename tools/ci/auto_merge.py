@@ -19,7 +19,7 @@ BATCH = "iOS 批量回归"
 DESCRIPTION = "简体中文说明检查"
 GATE = "合入验证"
 WORKFLOWS = {"Goodnotebility iOS": "ios", "Web, server and shared resources": "checks",
-             "开发文档与源码入口": "guides", "更新日志": "changelog"}
+             "开发文档与源码入口": "guides", "更新日志": "changelog", "原生评审缓存盘点": "mac-storage"}
 QUIET = 300
 OPTIONAL = {
     "Goodnotebility iOS": {"enqueue", "simulator", "verify-device", "build", "ui-ready", "ui-peer", "release"},
