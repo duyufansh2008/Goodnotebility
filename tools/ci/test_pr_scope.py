@@ -1,4 +1,6 @@
 """Exercise both sides of the PR decision on disposable, real two-parent merges."""
+import ast
+import json
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +13,106 @@ import pr_scope as route
 
 
 class Scope(unittest.TestCase):
+    def test_maintenance_examples_on_pr_and_push(self):
+        examples = [
+            # Failure diagnostics (#444, #448), UI dispatch (#426), owner checks (#482),
+            # and unsigned manifest plus workflow (#532 before the split).
+            ["ios/ci/failure_summary.py", "ios/ci/test.sh", "ios/ci/test_lanes.py"],
+            ["ios/ci/failure_summary.py", "ios/ci/parallel_gate.py"],
+            ["ios/ci/ui_split.py", "ios/ci/native_slot.py", ".github/workflows/ios.yml"],
+            ["tools/ci/auto_merge.py", "tools/ci/test_auto_merge.py", ".github/workflows/ios.yml"],
+            ["tools/ci/unsigned_manifest.py", "tools/ci/test_unsigned_manifest.py", ".github/workflows/ios.yml"],
+            ["ios/ci/test_main_simulator.py", "ios/ci/main_simulator.py"],
+            ["ios/ci/inktext/README.md"], ["ios/ci/inktext/train.py"], ["ios/ci/live-voice-assets.json"],
+            ["ios/ci/preview_lookahead.py", "ios/ci/module_provenance.py", "ios/ci/mac_slots.py"],
+        ]
+        for paths in examples:
+            diff = [("M", p) for p in [*paths, "docs/macos-runner.md", "ios/CHANGELOG.md"]]
+            for push in (False, True):
+                with self.subTest(paths=paths, push=push):
+                    self.assertEqual(route.checked_scope(diff, "", "", main_push=push), ({"ci"}, False))
+
+    def test_registered_scripts_parse_without_loading_models_or_executing_them(self):
+        for path in sorted(route.MAINTENANCE):
+            with self.subTest(path=path):
+                source = route.ROOT / path
+                self.assertTrue(source.is_file())
+                if source.suffix == ".py":
+                    ast.parse(source.read_bytes(), filename=path)
+                if source.suffix == ".json":
+                    json.loads(source.read_bytes())
+        for line in (route.ROOT / "ios/ci/inktext/tegaki.tsv").read_text().splitlines():
+            self.assertRegex(line, r"^[0-9a-f]{40}\t\S+\.xml$")
+
+    def test_native_guides_mixed_with_diagnostics_require_verified_exclusion(self):
+        # #528 has both engineering changes and a guide inside a synchronized target.
+        guide = ("M", "ios/MilesWriteUITests/AGENTS.md")
+        diff = [guide, ("M", ".github/workflows/ios-recheck.yml"), ("M", "ios/ci/recheck.py"),
+                ("M", "ios/ci/test_recheck.py"), ("M", "ios/ci/failure_summary.py")]
+        head = route.git("rev-parse", "HEAD").decode().strip()
+        for push in (False, True):
+            if os.uname().sysname == "Darwin":
+                self.assertEqual(route.checked_scope(diff, "", head, main_push=push), ({"ci"}, True))
+            with patch.object(route, "excluded_guides", return_value=False):
+                self.assertEqual(route.checked_scope(diff, "", head, main_push=push), (route.ALL, False))
+            for path in ["ios/MilesWriteUITests/HomeTests.swift", "ios/MilesWrite/Canvas/README.md",
+                         "ios/MilesWrite.xcodeproj/project.pbxproj"]:
+                self.assertIn("simulator", route.checked_scope(diff + [("M", path)], "", head, main_push=push)[0])
+
+    def test_lookup_changes_cannot_relax_inventory_or_promotion(self):
+        source = (route.ROOT / route.RECEIPT).read_bytes()
+        diff = [("M", route.RECEIPT), ("M", "ios/ci/test_offline_batch.py")]
+        edits = [(b"candidate", True), (b"fetch", True), (b"verify_empty_wakes", True),
+                 (b"validate", False), (b"promotion", False), (b"record", False), (b"inventory", False)]
+        for name, lookup in edits:
+            start = source.index(b"\n", source.index(b"def " + name + b"("))
+            edited = source[:start] + b"\n    pass" + source[start:]
+            for push in (False, True):
+                with self.subTest(name=name, push=push), patch.object(route, "git", side_effect=[source, edited]):
+                    lanes, proof = route.checked_scope(diff, "a"*40, "b"*40, main_push=push)
+                    self.assertEqual((lanes, proof), ({"ci"}, True) if lookup else (route.ALL, False))
+        for edit in (b"invalid python!", source + b"\nOUTSIDE = True", source.replace(b"def fetch()", b"def fetch(x)")):
+            with patch.object(route, "git", side_effect=[source, edit]):
+                self.assertEqual(route.checked_scope(diff, "", ""), (route.ALL, False))
+        with patch.object(route, "git", side_effect=OSError()):
+            self.assertEqual(route.checked_scope(diff, "", ""), (route.ALL, False))
+
+    def test_device_and_shared_validation_survive_without_simulator(self):
+        for path in sorted(route.DEVICE_FILES | route.DEVICE_FIXTURES):
+            for push in (False, True):
+                with self.subTest(path=path, push=push):
+                    diff = [("M", path), ("M", "ios/ci/test_device_workspace.py"), ("M", ".github/workflows/ios.yml")]
+                    lanes, proof = route.checked_scope(diff, "", "", main_push=push)
+                    self.assertEqual(lanes & route.NATIVE, {"device"})
+                    self.assertIn("ci", lanes)
+                    self.assertFalse(proof)
+        for path in [*route.STATIC_IOS, "ios/MilesWrite/Assets.xcassets/AppIcon.appiconset/AppIcon.png"]:
+            for push in (False, True):
+                lanes, _ = route.checked_scope([("M", path), ("M", "ios/ci/recheck.py")], "", "", main_push=push)
+                self.assertIn("shared", lanes)
+                self.assertNotIn("simulator", lanes)
+                self.assertEqual("device" in lanes, "Assets.xcassets" in path)
+        for path, web in [("src/app.ts", route.BROWSER), ("server/data.ts", route.SERVER),
+                          ("shared/example.json", route.WEB_CHECKS)]:
+            diff = [("M", "ios/ci/package.sh"), ("M", "ios/ci/recheck.py"), ("M", path)]
+            self.assertEqual(route.checked_scope(diff, "", "")[0], {"ci", "device"} | web)
+
+    def test_mixed_product_proof_or_unidentified_input_cannot_hide_behind_ci(self):
+        scripts = [("M", "ios/ci/failure_summary.py"), ("M", ".github/workflows/ios.yml")]
+        for path in ["ios/MilesWrite/Storage/Board.swift", "ios/MilesWrite/Settings.xcstrings",
+                     "ios/StudyWidget/StudyWidget.swift", "ios/NoteOCR/Package.swift", "ios/ci/smoke-tests.txt",
+                     "ios/MilesWriteTests/BoardTests.swift", "ios/MilesWriteUITests/HomeTests.swift",
+                     "ios/TestPlans/CoreTests.xctestplan", "ios/ci/full-test-evidence.py", "ios/ci/main-test-proof.sh",
+                     "ios/ci/test_shards.py", "ios/ci/unregistered.py", "tools/ci/unknown.py",
+                     "shared/tutor-prompts.json", *route.TEST_TARGET_FILES]:
+            for push in (False, True):
+                with self.subTest(path=path, push=push):
+                    lanes, proof = route.checked_scope(scripts + [("M", path)], "", "", main_push=push)
+                    self.assertIn("simulator", lanes)
+                    self.assertFalse(proof)
+        for status in ("D", "R", "T"):
+            self.assertIsNone(route.non_simulator_scope(scripts + [(status, "ios/ci/mac_slots.py")]))
+
     def test_docs_cannot_hide_resources_or_product_changes(self):
         head = route.git("rev-parse", "HEAD").decode().strip()
         guide = ("M", "ios/MilesWrite/Canvas/AGENTS.md")
