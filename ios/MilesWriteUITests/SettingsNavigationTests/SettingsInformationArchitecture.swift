@@ -84,13 +84,28 @@ extension SettingsNavigationTests {
         let originalScreenshot = try XCTUnwrap(screenshot.value as? String)
         XCTAssertTrue(["0","1"].contains(originalSummon))
         XCTAssertTrue(["0","1"].contains(originalScreenshot))
-        func setSwitch(_ control:XCUIElement,to value:String) {
+        func setSwitch(_ control:XCUIElement,to value:String) throws {
             reveal(control,in:tutorList)
+            let row = control.frame
+            // SwiftUI exposes both the full labelled row and the actual native
+            // switch. On iPad, 90% of a wide row can still be outside the latter.
+            let visibleList = tutorList.frame
+            let native = app.switches.allElementsBoundByIndex.filter { candidate in
+                let frame = candidate.frame
+                let center = CGPoint(x:frame.midX,y:frame.midY)
+                return candidate.identifier.isEmpty && !frame.isEmpty && visibleList.contains(center) &&
+                    frame.width < row.width && abs(frame.midY - row.midY) <= 2 &&
+                    row.contains(center) && frame.midX > row.midX
+            }
+            XCTAssertEqual(native.count,1,"Expected the one native switch in the labelled row")
+            let toggle = try XCTUnwrap(native.first)
+            XCTAssertEqual(toggle.value as? String,control.value as? String)
             if control.value as? String != value {
                 XCTAssertTrue(control.isEnabled)
-                control.coordinate(withNormalizedOffset:CGVector(dx:0.9,dy:0.5)).tap()
+                tap(toggle)
             }
             XCTAssertTrue(control.hasValue(value,within:8))
+            XCTAssertTrue(toggle.hasValue(value,within:8))
         }
         func returnToTutorFromBoard() {
             openBoardPage()
@@ -98,25 +113,25 @@ extension SettingsNavigationTests {
             tap(shortcut)
             XCTAssertTrue(tutorList.appears(within:8))
         }
-        setSwitch(summon,to:"1")
-        setSwitch(screenshot,to:"1")
+        try setSwitch(summon,to:"1")
+        try setSwitch(screenshot,to:"1")
         returnToTutorFromBoard()
         reveal(summon,in:tutorList)
         XCTAssertTrue(summon.hasValue("1",within:8))
         XCTAssertTrue(screenshot.hasValue("1",within:8))
-        setSwitch(summon,to:"0")
+        try setSwitch(summon,to:"0")
         XCTAssertTrue(screenshot.hasValue("0",within:8))
         XCTAssertFalse(screenshot.isEnabled)
         returnToTutorFromBoard()
-        setSwitch(summon,to:"1")
+        try setSwitch(summon,to:"1")
         XCTAssertTrue(screenshot.hasValue("0",within:8))
         XCTAssertTrue(screenshot.isEnabled)
         if originalSummon == "1" {
-            setSwitch(screenshot,to:originalScreenshot)
+            try setSwitch(screenshot,to:originalScreenshot)
         } else {
             // A disabled summon must never restore an inconsistent enabled
             // screenshot preference from an older test.
-            setSwitch(summon,to:"0")
+            try setSwitch(summon,to:"0")
             XCTAssertTrue(screenshot.hasValue("0",within:8))
         }
         openBoardPage()
