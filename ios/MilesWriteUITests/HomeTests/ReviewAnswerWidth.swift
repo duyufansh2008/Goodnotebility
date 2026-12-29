@@ -102,6 +102,60 @@ extension HomeTests {
                 }
             } while true
         }
+        // XCTest may publish a sheet's final AX coordinates, and call them
+        // hittable, while UIKit is still moving the actual presentation.
+        // Require the visible grid and its real pixels to have settled; do
+        // not replace the original click with a retry or a longer blind wait.
+        func gridPixels(around card: CGRect, in windowFrame: CGRect) -> Data? {
+            let bounds = CGRect(origin: .zero, size: windowFrame.size)
+            let region = card.offsetBy(dx: -windowFrame.minX, dy: -windowFrame.minY)
+                .insetBy(dx: -8, dy: -8).intersection(bounds).integral
+            guard !region.isEmpty, !region.isNull else { return nil }
+            // Capture the actual displayed window, not an isolated view
+            // rendering. Crop the card and a little neighboring grid to
+            // avoid unrelated status bar or system clock changes.
+            let image = window.screenshot().image
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let sample = UIGraphicsImageRenderer(size: region.size, format: format).image { _ in
+                let destination = CGRect(origin: CGPoint(x: -region.minX, y: -region.minY), size: bounds.size)
+                if bounds.width > bounds.height, image.size.width < image.size.height,
+                   let raw = image.cgImage, raw.width < raw.height {
+                    // Same native portrait bitmap correction as the real pad check.
+                    UIImage(cgImage: raw, scale: image.scale, orientation: .left).draw(in: destination)
+                } else { image.draw(in: destination) }
+            }
+            guard let bytes = sample.cgImage?.dataProvider?.data else { return nil }
+            return bytes as Data
+        }
+        func settledGrid(_ card: XCUIElement) -> Bool {
+            let navigation = app.navigationBars["题目本"].firstMatch
+            let back = button("questions-close")
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(8)
+            var prior: (card: CGRect, navigation: CGRect, pixels: Data, since: ContinuousClock.Instant)?
+            repeat {
+                if navigation.exists, back.exists, back.isHittable,
+                   card.exists, card.isHittable, card.isEnabled {
+                    let cardFrame = card.frame
+                    let barFrame = navigation.frame
+                    let windowFrame = window.frame
+                    if windowFrame.contains(cardFrame), windowFrame.contains(barFrame),
+                       cardFrame.minY >= barFrame.maxY,
+                       barFrame.minY - windowFrame.minY <= barFrame.height,
+                       let pixels = gridPixels(around: cardFrame, in: windowFrame) {
+                        if let previous = prior, previous.card == cardFrame,
+                           previous.navigation == barFrame, previous.pixels == pixels {
+                            if previous.since.duration(to: clock.now) >= .milliseconds(500) { return true }
+                        } else {
+                            prior = (cardFrame, barFrame, pixels, clock.now)
+                        }
+                    } else { prior = nil }
+                } else { prior = nil }
+            } while clock.now < deadline
+            return false
+        }
         func open(_ strokes: Int, narrow: Bool = false) {
             app.launchEnvironment["MW_UI_OPENING_MODE"] = strokes == 0 ? "hold" : "reopen"
             app.launchEnvironment["MW_UI_NARROW_ANSWER"] = narrow ? question : nil
@@ -122,7 +176,9 @@ extension HomeTests {
                 prompt.typeText(question)
                 tap(button("questions-save"))
             }
-            tap(button(question))
+            let card = button(question)
+            XCTAssertTrue(settledGrid(card), "The actual question grid must settle before the one review tap.")
+            tap(card)
             XCTAssertTrue(close.becomesHittable(within: 8))
             let identity = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "question-delete-")).firstMatch
             XCTAssertTrue(identity.hasValue(question, within: 6))
