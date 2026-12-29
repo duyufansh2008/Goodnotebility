@@ -6,6 +6,10 @@ import { preview, enter } from '../fixtures/accounts.mjs';
 
 // WebKitGTK's offline emulation can reject a reload before the service worker
 // responds. Disconnect the local origin instead and prove the session API is down.
+const includeHome=process.env.WRITE_CI_INCLUDE_HOME==='1';
+if(includeHome && (process.env.WRITE_BROWSER || process.env.WRITE_ENGINES || process.env.WRITE_URL || process.env.WRITE_PUBLIC_URL)){
+  throw Error('The combined CI check requires both engines and isolated origins');
+}
 let disconnected=false;
 const server=process.env.WRITE_URL ? null : await preview({
   preview:{host:'127.0.0.1',port:0},
@@ -17,7 +21,23 @@ const url=process.env.WRITE_URL || 'http://127.0.0.1:'+server.httpServer.address
 const engines=process.env.WRITE_BROWSER ? [process.env.WRITE_BROWSER] : ['chromium','webkit'];
 
 async function test(name) {
+  const start=performance.now();
   const browser=await ({chromium,webkit})[name].launch(name==='webkit' && process.env.WRITE_WEBKIT ? {executablePath:process.env.WRITE_WEBKIT} : {});
+  const launched=performance.now();
+  console.log(name,'launch elapsed ms',Math.round(launched-start));
+  try{
+    await smoke(name,browser);
+    console.log(name,'smoke elapsed ms',Math.round(performance.now()-launched));
+    if(includeHome){
+      assert.equal(browser.contexts().length,0,'Smoke context not closed');
+      const {checkHome}=await import('../ui/board-home.mjs');
+      await checkHome(name,browser);
+      assert.equal(browser.contexts().length,0,'Home context not closed');
+    }
+  }finally{await browser.close();}
+}
+
+async function smoke(name,browser){
   const ctx=await browser.newContext({locale:'zh-CN',viewport:{width:1024,height:768},acceptDownloads:true});
   const page=await ctx.newPage(); page.setDefaultTimeout(12000);
   const errors=[]; page.on('pageerror',e=>errors.push(e.message));
@@ -42,6 +62,7 @@ async function test(name) {
   const pen=(type,x,y)=>penEvent(type,{clientX:x,clientY:y,...(type==='pointerup'?{buttons:0,pressure:0}:{})});
   const draw=async(x1,y1,x2,y2)=>{await pen('pointerdown',x1,y1);await pen('pointermove',x2,y2);await pen('pointerup',x2,y2);await idle();};
   try {
+    console.log(name,'smoke: waiting for session, canvas and first local save');
     await enter(page,url);await page.locator('canvas.ready').waitFor();await waitSaved();
     assert.equal(await btn('铅笔').getAttribute('aria-pressed'),'true');
     await draw(155,150,365,150);assert.ok((await px(250,150))[3]>150);
@@ -107,6 +128,7 @@ async function test(name) {
     await page.locator('input[aria-label="导入本机文件"]').setInputFiles({name:'bad.json',mimeType:'application/json',buffer:Buffer.from('{"format":"bad"}')});
     await page.getByRole('status').filter({hasText:'文件格式不受支持'}).waitFor();assert.equal((await rows()).length,before+1);
     await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL===new URL(document.querySelector('meta[name="write-worker"]').content,document.baseURI).href);
+    console.log(name,'smoke: disconnecting origin and testing offline reload');
     if(server && name==='webkit')disconnected=true;
     else await ctx.setOffline(true);
     assert.equal(await page.evaluate(()=>fetch('./api/session',{cache:'no-store'}).then(()=>true,()=>false)),false);
@@ -115,6 +137,6 @@ async function test(name) {
     await ctx.setOffline(false);
     assert.deepEqual(errors,[]);
     console.log(name,browser.version(),'PASS: tools, persistence, undo/redo, synthetic pressure/roll/hover, coalescing/prediction, barrel shadow, 64 rapid strokes, touch/pen deduplication, touch navigation, backup import/export, offline reload and editing');
-  } finally {disconnected=false;await browser.close();}
+  } finally {disconnected=false;await ctx.close();}
 }
 try {for(const name of engines)await test(name);} finally {if(server) await server.close();}

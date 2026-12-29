@@ -13,6 +13,9 @@ const files = (group === 'all' ? dirs : [group]).flatMap(dir =>
   readdirSync('tests/' + dir).filter(name => /\.(mjs|ts)$/.test(name)).sort()
     .map(name => 'tests/' + dir + '/' + name));
 if (!files.length) throw Error('Empty test group ' + group);
+if (process.env.WRITE_CI_INCLUDE_HOME==='1' && (group!=='smoke' || !files.includes('tests/smoke/browser.mjs'))) {
+  throw Error('Missing browser entry for combined home coverage');
+}
 if (process.argv.includes('--list')) {
   console.log(files.join('\n'));
   process.exit(0);

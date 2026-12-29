@@ -128,14 +128,16 @@ class AutoMergeTests(unittest.TestCase):
     def test_native_evidence_must_come_from_the_native_workflow(self):
         repository = dict(id=m.REPO_ID, full_name=m.REPO)
         owner = dict(login=m.OWNER)
-        run = dict(actor=owner, triggering_actor=owner, repository=repository, head_repository=repository,
+        run = dict(id=2, run_attempt=1, actor=owner, triggering_actor=owner, repository=repository, head_repository=repository,
                    path=".github/workflows/ios.yml", event="pull_request", head_sha=HEAD,
                    pull_requests=[dict(number=1, base=dict(ref="main"), head=dict(sha=HEAD))],
                    status="completed", conclusion="success")
         runs = {IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS"))}
-        with patch.object(m, "api", return_value=run):
+        jobs = [dict(name=name, run_id=2, run_attempt=1, head_sha=HEAD, status="completed", conclusion="success")
+                for name in ("plan", "simulator")]
+        diagnostic = dict(run, path=".github/workflows/ios-recheck.yml")
+        with patch.object(m, "api", side_effect=[run, dict(total_count=2, jobs=jobs), diagnostic]):
             self.assertTrue(m.verified_runs(pr(), runs))
-            run["path"] = ".github/workflows/ios-recheck.yml"
             self.assertFalse(m.verified_runs(pr(), runs))
 
     def test_registration_cannot_substitute_for_a_full_route(self):
@@ -194,7 +196,7 @@ class AutoMergeTests(unittest.TestCase):
         q["batch"]["result"]["passed"] = [2]
         self.assertIsNone(m.choose(q, BASE, rows, ready, START + 301))
 
-    def test_no_early_write_or_queue_jump_and_recheck_after_activity(self):
+    def test_single_pass_keeps_delay_and_rechecks_queue_and_activity(self):
         original = pr(check())
         for age, state, final in [(299, "completed", original), (301, "testing", original),
                                   (301, "completed", dict(original, updatedAt="2026-12-20T12:04:55Z")),
@@ -218,3 +220,122 @@ class AutoMergeTests(unittest.TestCase):
                     path.return_value.unlink.assert_called_once()
                 else:
                     api.assert_not_called()
+
+
+class CoordinatorTests(unittest.TestCase):
+    def test_only_own_pending_gate_is_excluded_from_quiet_clock(self):
+        gate = dict(status(m.GATE), creator=dict(login=m.OWNER), state="PENDING",
+                    description="等待", createdAt="2026-12-20T13:00:00Z")
+        item = dict(pr(check(), gate), mergeStateStatus="BLOCKED")
+        item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "PENDING"
+        self.assertEqual(m.green(item, preparing=True)[0], START)
+        self.assertIsNone(m.green(item))
+        self.assertIsNone(m.green(pr(check(), gate, dict(status(m.BATCH), state="PENDING")), preparing=True))
+        self.assertIsNone(m.green(pr(check(), dict(gate, creator=dict(login="outsider"))), preparing=True))
+        self.assertIsNone(m.green(pr(check(), check(m.GATE)), preparing=True))
+        self.assertTrue(m.need_guides([("M", "changes/development/a.md")]))
+        self.assertTrue(m.need_guides([("M", "ios/MilesWrite/Desk.swift")]))
+        self.assertFalse(m.need_guides([("M", "ios/ci/mac_slots.py")]))
+
+    def test_delay_is_bounded_and_invalidated_by_candidate_change(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "snapshot.json"
+            now = START
+            for seconds in [60, 120, 300, 600, 600]:
+                delay = m.InspectionDelay(path, "same")
+                self.assertFalse(delay.waiting(now))
+                with patch.object(m.time, "time", return_value=now):
+                    delay.defer("no progress")
+                self.assertTrue(m.InspectionDelay(path, "same").waiting(now + seconds - 1))
+                self.assertFalse(m.InspectionDelay(path, "changed").waiting(now + 1))
+                now += seconds
+            path.write_text("incomplete")
+            self.assertFalse(m.InspectionDelay(path, "same").waiting(now))
+
+    def test_publish_separately_verify_before_merge_and_revoke_on_base_change(self):
+        item = dict(pr(check()), mergeStateStatus="BLOCKED")
+        q = dict(queue(), observed_at=START, inspection=42)
+        with (patch.object(m, "snapshot", return_value=(BASE, {1: item})),
+              patch.object(m, "inspect_queue", return_value=q), patch.object(m, "enabled", return_value=True),
+              patch.object(m, "files", return_value=[("M", "tools/ci/auto_merge.py")]),
+              patch.object(m, "verified_runs", return_value=True), patch.object(m.time, "sleep") as sleep,
+              patch.object(m.time, "time", return_value=START+1), patch.object(m, "Path") as path,
+              patch.object(m, "publish_status") as publish, patch.object(m, "api") as api):
+            path.return_value.exists.return_value = False
+            m.main(publish=True, observe=True)
+            publish.assert_not_called()
+            m.main(publish=True)
+            msg = m.gate_message(1, BASE, TREE, item, m.green(item, preparing=True))
+            publish.assert_called_once_with(item, "success", msg, m.RUNS + "42")
+            api.assert_not_called()
+            gate = dict(status(m.GATE), creator=dict(login=m.OWNER), description=msg, targetUrl=m.RUNS + "42")
+            item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"].append(gate)
+            item["mergeStateStatus"] = "CLEAN"
+            with self.assertRaisesRegex(ValueError, "new inspection"):
+                m.main(publish=True)
+            api.assert_not_called()
+            q["inspection"] = 43
+            item["mergeStateStatus"] = "BLOCKED"
+            m.main(publish=True)
+            api.assert_not_called()
+            item["mergeStateStatus"] = "CLEAN"
+            api.side_effect = [dict(merged=True, sha=HEAD), dict(sha=HEAD, tree=dict(sha=TREE), parents=[dict(sha=BASE)])]
+            m.main(publish=True)
+            self.assertEqual(api.call_args_list[0].args[0], "pulls/1/merge")
+            sleep.assert_not_called()
+            m.revoke_stale(TREE, {1: item}, {1: m.green(item)})
+            self.assertEqual(publish.call_args.args[1], "pending")
+
+    def test_new_activity_during_second_inspection_stops_merge(self):
+        item = pr(check())
+        msg = m.gate_message(1, BASE, TREE, item, m.green(item))
+        gate = dict(status(m.GATE), creator=dict(login=m.OWNER), description=msg, targetUrl=m.RUNS + "42")
+        for change in (dict(updatedAt="2026-12-20T12:00:01Z"), dict(reviewDecision="CHANGES_REQUESTED"),
+                       dict(isDraft=True), dict(headRefOid=TREE)):
+            final = dict(pr(check(), gate), **change)
+            with (self.subTest(change=change),
+                  patch.object(m, "snapshot", side_effect=[(BASE, {1: pr(check(), gate)}), (BASE, {1: final})]),
+                  patch.object(m, "inspect_queue", return_value=dict(queue(), observed_at=START, inspection=43)),
+                  patch.object(m, "verify_candidate", return_value=True), patch.object(m, "verified_runs", return_value=True),
+                  patch.object(m.time, "time", return_value=START+2), patch.object(m, "Path") as path,
+                  patch.object(m, "enabled", return_value=True), patch.object(m, "api") as api):
+                path.return_value.exists.return_value = False
+                m.main(publish=True)
+                api.assert_not_called()
+
+    def test_run_provenance_and_base(self):
+        repo = dict(id=m.REPO_ID, full_name=m.REPO)
+        owner = dict(login=m.OWNER)
+        run = dict(id=2, run_attempt=3, actor=owner, triggering_actor=owner, repository=repo, head_repository=repo,
+                   path=".github/workflows/checks.yml", event="pull_request", head_sha=HEAD,
+                   pull_requests=[dict(number=1, base=dict(ref="main", sha=BASE), head=dict(sha=HEAD))],
+                   status="completed", conclusion="success")
+        job = dict(name="static", status="completed", conclusion="success", run_id=2, run_attempt=3, head_sha=HEAD)
+        runs = {WEB: (2, {"static": "SUCCESS"})}
+        with patch.object(m, "api", side_effect=[run, dict(total_count=1, jobs=[job]), run, run]) as api:
+            self.assertTrue(m.verified_runs(pr(), runs, BASE))
+            self.assertEqual(api.call_args_list[1].args[0], "actions/runs/2/attempts/3/jobs?per_page=100")
+            self.assertFalse(m.verified_runs(pr(), runs, TREE))
+            self.assertFalse(m.verified_runs(pr(), {IOS: (2, {})}, BASE))
+        for edit in (dict(run_attempt=2), dict(head_sha=BASE), dict(conclusion="skipped"), dict(name="verify")):
+            with patch.object(m, "api", side_effect=[run, dict(total_count=1, jobs=[dict(job, **edit)])]):
+                self.assertFalse(m.verified_runs(pr(), runs, BASE))
+
+    def test_supplementary_diagnosis_never_supplies_formal_jobs(self):
+        diagnostic = "iPad focused diagnostics"
+        self.assertIsNone(m.green(pr(check("plan", diagnostic))))
+        result = m.green(pr(check(), check("plan", diagnostic), check("overlap", diagnostic, "SKIPPED")))
+        self.assertEqual(set(result[2]), {WEB})
+        self.assertIsNone(m.green(pr(check(), check("plan", diagnostic, "FAILURE"))))
+
+    def test_storage_requires_its_full_active_matrix(self):
+        with patch.object(m, "files", return_value=[("M", "tools/ci/mac_storage.py")]), \
+                patch.object(m, "verified_runs", return_value=True):
+            runs = {WEB: (1, {"static": "SUCCESS"})}
+            self.assertFalse(m.verify_candidate(1, BASE, pr(), (START, None, runs)))
+            jobs = {"storage (1)": "SUCCESS"}
+            runs["原生评审缓存盘点"] = (2, jobs)
+            self.assertFalse(m.verify_candidate(1, BASE, pr(), (START, None, runs)))
+            jobs["storage (2)"] = "SUCCESS"
+            self.assertTrue(m.verify_candidate(1, BASE, pr(), (START, None, runs)))
