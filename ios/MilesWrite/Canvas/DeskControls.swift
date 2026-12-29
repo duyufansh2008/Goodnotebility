@@ -353,18 +353,17 @@ extension WritingDesk {
               !showSettings, !showQuestions, !reading, !pickingPhoto, !rename,
               sharing == nil, graphLaunch == nil, sheetInPlace == nil,
               staged == nil, imports.choice == nil, imports.pages == nil, !busy,
-              live?.active != true, !board.inkBusy, !board.committingNotebookEdit
+              live?.active != true, !board.tutorWriting.presented, !board.inkBusy,
+              !board.committingNotebookEdit, !board.typingOnCanvas, !board.palette,
+              !filesOpen, board.pencilMenu == nil
         else { return nil }
         return openingOwner()
     }
 
     private func boardPicker(width: CGFloat) -> some View {
         NotebookSwitchMenu(books: library.books, current: book, width: width, open: { openFromNotebookPicker($0) },
-                           lookupOwner: notebookLookupOwner, beginLookup: {
-            guard let owner = notebookLookupOwner else { return nil }
-            closePopups()
-            return owner
-        }, openLookup: { candidate, owner in
+                           lookupOwner: notebookLookupOwner, beginLookup: { notebookLookupOwner },
+                           openLookup: { candidate, owner in
             guard notebookLookupOwner == owner,
                   candidate.directory == book.directory,
                   let other = NotebookSwitchEntry.destination(candidate, in: library.books) else { return }

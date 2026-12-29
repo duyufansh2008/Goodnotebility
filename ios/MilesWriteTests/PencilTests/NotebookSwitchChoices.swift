@@ -16,8 +16,9 @@ extension PencilTests {
         let books = [math, physics, unique, archived] + older
         let choices = NotebookSwitchEntry.choices(books, copy: .english, locale: Locale(identifier: "en_US"))
         XCTAssertEqual(choices.count, 100)
-        XCTAssertFalse(NotebookSwitchEntry.needsLookup(8))
-        XCTAssertTrue(NotebookSwitchEntry.needsLookup(9))
+        XCTAssertFalse(NotebookSwitchEntry.needsLookup(8, owner: 1))
+        XCTAssertTrue(NotebookSwitchEntry.needsLookup(9, owner: 1))
+        XCTAssertFalse(NotebookSwitchEntry.needsLookup(100, owner: nil), "Active text input or other conflicting surface keeps the old direct menu.")
         XCTAssertEqual(choices.prefix(3).map(\.id), [math.id, physics.id, unique.id])
         XCTAssertEqual(NotebookSwitchEntry.matching(choices, query: "Physics Lecture").map(\.id), [physics.id])
         XCTAssertEqual(NotebookSwitchEntry.matching(choices, query: "physics").map(\.id), [physics.id, unique.id])

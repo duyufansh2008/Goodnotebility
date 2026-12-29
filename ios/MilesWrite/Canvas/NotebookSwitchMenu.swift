@@ -28,7 +28,7 @@ struct NotebookSwitchMenu<Actions: View>: View {
             actions()
             if entries.count > 3 {
                 Divider()
-                if NotebookSwitchEntry.needsLookup(entries.count), lookupOwner != nil {
+                if NotebookSwitchEntry.needsLookup(entries.count, owner: lookupOwner) {
                     Button("切换笔记本", systemImage: "magnifyingglass") {
                         guard let owner = beginLookup() else { return }
                         chosen = nil
@@ -133,7 +133,7 @@ struct NotebookSwitchEntry: Identifiable {
     var title: String
     var id: UUID { book.id }
 
-    static func needsLookup(_ count: Int) -> Bool { count > 8 }
+    static func needsLookup(_ count: Int, owner: UInt64?) -> Bool { count > 8 && owner != nil }
 
     static func matching(_ entries: [Self], query: String) -> [Self] {
         let words = query.split(whereSeparator: \.isWhitespace).map { String($0) }
