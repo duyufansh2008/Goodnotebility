@@ -23,6 +23,18 @@ struct LiveNarrationPicker: View {
     }
 }
 
+struct LiveListeningPicker: View {
+    @AppStorage(LiveNarration.inputKey) private var input = LiveNarration.automatic
+    var body: some View {
+        Picker(selection:$input) {
+            Text("跟随讲解语言",tableName:"Assistant").tag(LiveNarration.automatic)
+            ForEach([LiveNarration.yue,.zh,.en],id:\.self) { value in
+                Text(verbatim:value.title).tag(value)
+            }
+        } label: { Text("Live 听写语言",tableName:"Assistant") }
+    }
+}
+
 /// One installation continues across settings navigation and windows.
 @MainActor
 private final class LiveVoiceLibrary: ObservableObject {
@@ -32,11 +44,11 @@ private final class LiveVoiceLibrary: ObservableObject {
     @Published var previewError: LiveVoicePack?
     var owner: UUID?
 
-    func preview(_ language: LiveNarration,text: String,window: UUID) {
+    func preview(_ language: LiveNarration,text: String,window: UUID,style: LiveVoicePreview) {
         owner = window
         example = language
         previewError = nil
-        sample.read(text,id:UUID(),live:language) { [weak self] in self?.previewError = language.pack }
+        sample.read(text,id:UUID(),live:language,preview:style) { [weak self] in self?.previewError = language.pack }
     }
     func leave(_ window: UUID) {
         guard window == owner else { return }
@@ -90,13 +102,24 @@ struct LiveVoiceSettings: View {
     @State private var window = UUID()
     @Environment(\.scenePhase) private var phase
     @State private var removal: LiveVoicePack?
+    @State private var style = LiveVoicePreview.lesson
 
     var body: some View {
         SettingsCard {
             Text("Live 讲解语音",tableName:"Assistant").font(.headline).accessibilityAddTraits(.isHeader)
             LiveNarrationPicker().pickerStyle(.menu).frame(minHeight:44)
+            LiveListeningPicker().pickerStyle(.menu).frame(minHeight:44)
             Text("按需从 GitHub 下载，合成语音在本机完成。未下载时使用系统声音。",tableName:"Assistant")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if !library.installed.isEmpty {
+                Picker(selection:$style) {
+                    Text("讲解读法",tableName:"Assistant").tag(LiveVoicePreview.lesson)
+                    Text("原文直读",tableName:"Assistant").tag(LiveVoicePreview.original)
+                    Text("系统声音",tableName:"Assistant").tag(LiveVoicePreview.system)
+                } label: { Text("对比试听",tableName:"Assistant") }
+                    .pickerStyle(.menu).frame(minHeight:44)
+                    .onChange(of:style) { _,_ in library.leave(window) }
+            }
             ForEach(LiveVoicePack.allCases,id:\.self) { pack in
                 Divider()
                 row(pack)
@@ -158,7 +181,9 @@ struct LiveVoiceSettings: View {
                     let rate = transfer.speed(at:ProcessInfo.processInfo.systemUptime)
                     let received = SearchTransfer.size(Double(transfer.received))
                     let total = SearchTransfer.size(Double(transfer.total))
+                    let left = SearchTransfer.size(Double(max(0,transfer.total-transfer.received)))
                     Text(verbatim:"\(received) / \(total) · \(Int(transfer.fraction*100))% · \(SearchTransfer.size(rate))/s")
+                    Text(String(localized:"剩余 \(left)",table:"Assistant"))
                         .monospacedDigit()
                 }
             }.font(.footnote).foregroundStyle(.secondary)
@@ -173,10 +198,10 @@ struct LiveVoiceSettings: View {
         }
         if ready && !busy {
             HStack {
-                if pack == .yue { preview(.yue,"我哋先睇吓題目，邊個數字最重要？") }
+                if pack == .yue { preview(.yue,"睇吓 2020年 P1 嘅 5(B)。Returns inwards 寫住 (4,000)，點解 Net sales 係 786,000 呢？") }
                 else {
-                    preview(.zh,"我们先看题目，哪个数字最重要？")
-                    preview(.en,"Let's look at the question. Which number matters most?")
+                    preview(.zh,"看一下 2020年 P1 的 5(B)。销售退回是 (4,000)，为什么销售净额是 786,000？")
+                    preview(.en,"Look at 2020 P1, 5(B). Returns inwards are (4,000). Why are net sales 786,000?")
                 }
             }.disabled(scheduler.speechCount > 0)
         }
@@ -186,7 +211,7 @@ struct LiveVoiceSettings: View {
         let playing = sample.current != nil && library.example == language
         return Button {
             if playing { sample.stop() }
-            else { library.preview(language,text:text,window:window) }
+            else { library.preview(language,text:text,window:window,style:style) }
         } label: {
             Label((playing ? String(localized:"停止试听",table:"Assistant") : String(localized:"试听",table:"Assistant"))
                   + " " + language.title,systemImage:playing ? "stop.fill" : "play.fill")

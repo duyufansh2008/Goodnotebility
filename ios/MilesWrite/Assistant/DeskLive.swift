@@ -6,12 +6,17 @@ extension WritingDesk {
         if let live, !account.workspaceLocked, !showingIntro {
             ZStack(alignment:.bottomTrailing) {
                 if live.active {
-                    LiveSurface(session:live, approve:{ approveLive(live) }, apply:{ liveApply(live,undo:$0) },
+                    LiveSurface(board:board,session:live, approve:{ approveLive(live) }, apply:{ liveApply(live,undo:$0) },
                                 erase:{ liveErase(live) }, pin:{ livePin($0,in:live) })
                         .transition(.opacity)
                 } else if (showLibrary || (!focusMode && (!tutorUI.visible || tutorUI.collapsed) && !board.tutorWriting.presented &&
                                            !board.palette && !board.typingOnCanvas && !board.voice.expanded)) &&
                             !showSettings && !showQuestions && !reading {
+                    if !showLibrary && board.ready && library.workspaceIsReadable && phase == .active {
+                        let page = liveDraftPage
+                        LiveDraftButton(page:page) { restoreLiveDrafts($0,page:$1,live:live) }
+                            .id(page).padding(.bottom,76).padding(.trailing,80)
+                    }
                     LiveLaunch(start:{ point, typing in startLive(at:point,typing:typing) })
                         .padding(.trailing,showLibrary ? 24:80)
                         .padding(.bottom,showLibrary ? 24:16)
@@ -26,7 +31,13 @@ extension WritingDesk {
                 guard live.active else { return }
                 if live.plannedBook == nil {
                     live.interrupt()
+                    if shown { live.destination = nil }
                     live.previous = []
+                    live.checkpoints = []
+                    live.detail = nil
+                    live.continuationQuestion = nil
+                    live.includeNext = false
+                    live.practice = false
                     live.history = []
                     live.showingHistory = false
                     live.retry = nil
@@ -48,6 +59,13 @@ extension WritingDesk {
             .onChange(of: board.ready && !showLibrary && live.pendingAttachment != nil, initial: true) { _, ready in
                 if ready { revealLiveAttachment(live) }
             }
+            .onChange(of:board.ready && !showLibrary && live.turn == nil && live.pendingAttachment == nil &&
+                      live.scope == tutorCanvasScope && live.destination?.book == book.id,initial:true) { _,ready in
+                guard ready, live.active, let plan = live.destination, library.current.id == plan.book else { return }
+                live.destination = nil
+                live.submit(plan.question)
+            }
+            .onChange(of:live.pinDraft) { _,id in if let id { retryLiveDraft(live,id:id) } }
             .task(id:live.turn?.id) {
                 if let turn = live.turn, live.active { await performLive(turn,live) }
             }
@@ -128,9 +146,25 @@ extension WritingDesk {
             try valid()
             if let id = turn.pinID {
                 guard let memo = session.memos.first(where:{ $0.id == id }), !showLibrary else { throw TutorError() }
-                try await liveWritePages([.init(say:memo.text,text:memo.text,equation:memo.equation,table:memo.table)],
-                                         count:1,session:session,check:valid)
-                session.memos.removeAll { $0.id == memo.id }
+                guard !session.partialPins.contains(id) else {
+                    throw TutorError("新页已有部分内容，请先核对本次书写。",table:"Assistant")
+                }
+                if let records = session.pinnedReceipts[id] {
+                    guard !records.isEmpty, records.allSatisfy({ $0.intact(in:board.scene) }) else {
+                        throw TutorError("批注已更改，请核对",table:"Assistant")
+                    }
+                } else {
+                    let first = session.receipts.count
+                    try await liveWritePages([.init(say:memo.text,text:memo.text,equation:memo.equation,table:memo.table)],
+                                             count:1,session:session,check:valid)
+                    try valid()
+                    session.pinnedReceipts[id] = Array(session.receipts.dropFirst(first))
+                    session.partialPins.remove(id)
+                }
+                board.save()
+                guard board.status == .saved else { throw CocoaError(.fileWriteUnknown) }
+                try session.discard(memo)
+                session.pinnedReceipts[id] = nil
                 session.caption = String(localized:"已写入新页",table:"Assistant")
                 session.turn = nil
                 session.resumeSoon()
@@ -142,10 +176,29 @@ extension WritingDesk {
                 if session.plannedBook == nil { session.resumeSoon() }
                 return
             }
+            let action = LiveIntent.compact(turn.text)
+            if !showLibrary && !turn.text.contains(where:{ "？?「」“”".contains($0) }) {
+                if ["我来算","我來算","让我试试","等我寫","等我計","letmetry","illtry"].contains(action) {
+                    session.leaveForPractice()
+                    return
+                }
+                let undo = ["撤回上一步","撤销上一步","撤回本题","撤回本題","刚才那条线撤掉","undolaststep","undothisquestion"]
+                if undo.contains(action) {
+                    try retractStep(session,topic:action.hasSuffix("本题") || action.hasSuffix("本題") || action.hasSuffix("question"),
+                                    inkOnly:action.contains("线"))
+                    session.turn = nil
+                    session.resumeSoon()
+                    return
+                }
+            }
             let command = LiveIntent.parse(turn.text,onShelf:showLibrary)
             if command != .remove { session.memoOpen = false }
+            if command != .lesson { session.includeNext = false; session.continuationQuestion = nil }
             switch command {
-            case .finish: session.end(); return
+            case .finish:
+                if !session.unprotectedMemos.isEmpty { session.interrupt(); session.closeWarning = true }
+                else { session.end() }
+                return
             case .shelf:
                 try checkLiveDeparture()
                 guard showLibrary || saveCurrentBeforeNotebookDeparture() else { throw CocoaError(.fileWriteUnknown) }
@@ -176,7 +229,7 @@ extension WritingDesk {
                 showLibrary = false
                 session.narrate(title + " · \(entries.count)")
             case .pinMemo:
-                guard !showLibrary, let memo = session.memos.last else { throw TutorError("没有可写入的便签",table:"Assistant") }
+                guard !showLibrary, let memo = session.currentMemo else { throw TutorError("没有可写入的便签",table:"Assistant") }
                 livePin(memo,in:session)
                 return
             case .remove:

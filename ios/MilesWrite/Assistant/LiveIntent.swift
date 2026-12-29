@@ -12,9 +12,11 @@ enum LiveIntent: Equatable {
 
     static func parse(_ raw: String, onShelf: Bool = false) -> Self {
         let value = compact(raw)
+        if ["唔好開","唔使開","唔好打開","唔好搵","唔好翻","唔好整理","dontopen","donotopen","dontfind","dontturn","不要開","別開"].contains(where:value.contains) { return .lesson }
         func has(_ words: String...) -> Bool { words.contains { value.contains($0) } }
         if raw.contains("「") || raw.contains("“") || raw.contains("\"") || has("别帮我打开", "不要帮我打开", "不要帮我找", "怎么找", "如何打开") { return .lesson }
         if has("不用退出","不要翻","别翻","不要打开","不用打开","别打开","不用找","别找","不要找","不要删除","别擦","怎么打开","如何整理","怎么整理","不要整理","别整理","不用整理","别分类","不用分类","不要分类") { return .lesson }
+        if LiveStudyCommand.split(raw) != nil { return .find(raw) }
         if has("退出live","结束live","结束对话","退出语音","先到这里","停止对话","endlive") { return .finish }
         if value.wholeMatch(of: /(?:好|好的|可以|那|现在|请|帮我|给我|麻烦|请你|把|把你|你|把刚才的|把刚刚的|本次|刚才的|这些)*(?:全部擦掉|全部撤回|擦掉全部|擦掉刚才的批注|撤回本次(?:书写|批注)?|清除批注|撤回全部|清空本次(?:书写|批注)?|undoall)(?:吧|了|一下)?/) != nil,
            !raw.contains("?"), !raw.contains("？"), !raw.contains("“"), !raw.contains("\"") { return .remove }
@@ -28,7 +30,7 @@ enum LiveIntent: Equatable {
            !has("总结","内容","这页","这本","课件","一下笔记的","成笔记") { return .organize }
         if has("另一本","另外一份","换一本","另一个","另外一个","下一本","不是这个","换一个笔记","anotherone"),
            !has("题目","道题","画个") { return .another }
-        if has("找","打开","搜","open","find","切换到"), !has("上一页","下一页","便签","新页","错题","新开一页","打开网页","搜索网页","搜一下网上","搜一下资料"),
+        if has("找","打开","打開","搵","搜","open","find","切换到"), !has("上一页","下一页","便签","新页","错题","新开一页","打开网页","搜索网页","搜一下网上","搜一下资料"),
            has("笔记","卷","pdf","本子","练习册","文件","notebook","课件") || value.range(of:#"(19|20)\d{2}"#,options:.regularExpression) != nil {
             return .find(raw)
         }
@@ -37,7 +39,7 @@ enum LiveIntent: Equatable {
         if has("下一页","后面一页","往后翻","nextpage"), !has("新开","新建","插入","新加") { return .page(1,teach:teach) }
         if onShelf {
             if has("整理") && !has("总结") { return .organize }
-            if has("打开","找一下","试卷","卷子","考卷","真题","paper","exam") { return .find(raw) }
+            if has("開","搵","打开","找一下","试卷","卷子","考卷","真题","paper","exam") { return .find(raw) }
         }
         return .lesson
     }
@@ -49,7 +51,7 @@ enum LiveIntent: Equatable {
 
     static func wantsExam(_ query: String) -> Bool {
         let value = compact(query)
-        return ["卷", "真题", "考题", "考試", "考试", "exam", "paper", "mock"].contains(where: value.contains)
+        return value.firstMatch(of: /p[1-9](?:$|答案|試題|试题|ms|qp)/) != nil || ["卷", "真题", "考题", "考試", "考试", "exam", "paper", "mock"].contains(where: value.contains)
     }
 
     static func choice(_ answer: String) -> Int? {
@@ -62,6 +64,11 @@ enum LiveIntent: Equatable {
     static func searchKey(_ query: String) -> (key: String, volume: Int?) {
         let numerals: [Character:Character] = ["零":"0","〇":"0","一":"1","二":"2","三":"3","四":"4","五":"5","六":"6","七":"7","八":"8","九":"9"]
         var key = compact(query)
+        for (i,word) in ["one","two","three","four","five","six","seven","eight","nine"].enumerated() {
+            key = key.replacingOccurrences(of:"paper"+word,with:"paper"+String(i+1))
+        }
+        key = key.replacingOccurrences(of:"打開",with:"打开").replacingOccurrences(of:"幫我",with:"帮我")
+        if key.hasPrefix("開") || key.hasPrefix("搵") { key.removeFirst() }
         // Strip conversational lead-ins only at a search verb. Keep a title like “你的名字”.
         if let lead = key.firstMatch(of: /^(?:嗯|好|啊|哦|那|我说|麻烦|请|能不能|可以|你|再)*(?:帮我|给我|替我)?(?:找一下啊|找一下|搜一下|打开一下|打开|查找|找|搜)/) {
             key.removeSubrange(lead.range)
@@ -71,11 +78,11 @@ enum LiveIntent: Equatable {
             key.replaceSubrange(year.range,with:digits)
         }
         var volume: Int?
-        if let match = key.firstMatch(of: /(?:第([1-9一二三四五六七八九])卷|(?:卷|paper)([1-9一二三四五六七八九]))/) {
+        if let match = key.firstMatch(of: /(?:第([1-9一二三四五六七八九])卷|(?:卷|paper|p)([1-9一二三四五六七八九])(?![0-9]))/) {
             if let number = match.1 ?? match.2 { volume = pageNumber(number) }
             key.removeSubrange(match.range)
         }
-        for filler in ["有一份","那一份","一个","一份","一张","一套","这份","这张","最近的","上次的","学科","考卷","真题","试题","试卷","試卷","paper","exam","帮我","给我","我记得","上次","麻烦","一下啊","帮忙","之前","我想","那张","那份","一下","有一份","有一本","有一道","有个","请","查找","找","打开","搜索","搜","切换到","那本","啊","呀","这个","那个","年的","的","吧","笔记本","笔记","卷子","试卷","卷","pdf","notebook","open","find"] {
+        for filler in ["please","幫我","有一份","那一份","一个","一份","一张","一套","这份","这张","最近的","上次的","学科","考卷","真题","试题","试卷","試卷","paper","exam","帮我","给我","我记得","上次","麻烦","一下啊","帮忙","之前","我想","那张","那份","一下","有一份","有一本","有一道","有个","请","查找","找","打开","搜索","搜","切换到","那本","啊","呀","这个","那个","年的","的","吧","笔记本","笔记","卷子","试卷","卷","pdf","notebook","open","find"] {
             key = key.replacingOccurrences(of:filler,with:"")
         }
         if key.last == "年" { key.removeLast() }
@@ -90,12 +97,14 @@ enum LiveIntent: Equatable {
         let exam = wantsExam(query)
         guard !key.isEmpty || exam else { return [] }
         let terms = key.split(whereSeparator:\.isNumber).map(String.init)
-        let digits = key.filter(\.isNumber)
+        let digits = key.split(whereSeparator:{ !$0.isNumber }).map(String.init)
         return books.enumerated().compactMap { index, book -> (UUID,Int,Int)? in
             guard !book.archived else { return nil }
             let name = compact(book.name + " " + (book.category ?? ""))
-            if let volume, searchKey(book.name).volume != volume { return nil }
-            if !digits.isEmpty && !name.contains(digits) { return nil }
+            let parsed = searchKey(book.name)
+            if compact(query) == compact(book.name) { return (book.id,250,index) }
+            if let volume, parsed.volume != volume { return nil }
+            if digits.contains(where:{ !name.contains($0) && !parsed.key.contains($0) }) { return nil }
             if key.isEmpty { return wantsExam(book.name) ? (book.id, 1, index) : nil }
             var score = name.contains(key) ? 100 : 0
             for term in terms {
@@ -134,7 +143,7 @@ enum LiveIntent: Equatable {
         }
     }
 
-    private static func pageNumber(_ value:Substring) -> Int? {
+    static func pageNumber(_ value:Substring) -> Int? {
         let digit = ["一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9]
         if let n = Int(value) { return n > 0 ? n : nil }
         if let i = value.firstIndex(of:"十") {

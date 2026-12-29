@@ -26,7 +26,11 @@ struct LiveBookChoice: Identifiable {
 
 extension WritingDesk {
     func findLiveBook(_ query: String, in session: LiveSession, check: TutorWeb.DispatchCheck) async throws {
+        let pending = session.awaitingExam || session.choosingBook ? session.requestedLesson : nil
+        let compound = LiveStudyCommand.split(query)
+        let query = compound?.book ?? query
         session.resetChoices()
+        session.requestedLesson = compound?.lesson ?? pending
         let books = library.books.filter { !$0.archived }
         let course = showLibrary ? liveShelfNavigation.filter(in: .init(workspace:library.workspace, generation:account.generation)) : nil
         let ordered = course.map { selected in
@@ -42,8 +46,9 @@ extension WritingDesk {
         let exam = LiveIntent.wantsExam(query)
         let weak = exam ? results.filter { !LiveIntent.wantsExam($0.book.name) } : []
         if exam { results.removeAll { !LiveIntent.wantsExam($0.book.name) } }
-        if results.isEmpty {
-            let token = BoardSearchIndex.fold(key.isEmpty ? "卷" : key)
+        if results.isEmpty || (exam && results.count == 1 && !key.isEmpty) {
+            let year = key.firstMatch(of: /(?:19|20)[0-9]{2}/).map { String($0.output) }
+            let token = BoardSearchIndex.fold(year ?? (key.isEmpty ? "卷" : key))
             if !token.isEmpty {
                 for item in ordered.prefix(32) {
                     try check()
@@ -52,6 +57,9 @@ extension WritingDesk {
                     try check()
                     for hit in hits ?? [] where hit.isBlockTitle && (!exam || LiveIntent.wantsExam(hit.snippet)) {
                         guard let block = hit.block, !results.contains(where:{ $0.book.id == item.id && $0.attachment == block }) else { continue }
+                        var candidate = item
+                        candidate.name = hit.snippet
+                        guard !LiveIntent.matches(query,[candidate]).isEmpty else { continue }
                         results.append(LiveBookChoice(book:item,attachment:block,title:hit.snippet))
                     }
                     if results.count >= 6 { break }
@@ -60,23 +68,31 @@ extension WritingDesk {
         }
         try check()
         if results.isEmpty { results = weak }
+        // Never silently substitute a marking scheme for a question paper.
+        if LiveStudyCommand.isKey(query) { results = results.filter { LiveStudyCommand.isKey($0.label) } }
         results = results.filter { $0.current(in:library.books) }
         session.choices = results
         session.candidates = results.map(\.book.id)
         session.awaitingExam = exam
         guard !results.isEmpty else {
-            session.narrate(String(localized:"没找到匹配的笔记。请说出科目、年份或文件名。",table:"Assistant"))
+            session.narrate(String(localized:"在笔记标题和已索引的附件中没找到。请补充年份或科目。",table:"Assistant"))
             return
         }
         let first = results[0]
         let name = LiveIntent.compact(first.book.name)
         let precise = !key.isEmpty && (name.contains(key) || LiveIntent.searchKey(name).key == key)
-        if first.attachment == nil && (!exam || LiveIntent.wantsExam(name)) && ((results.count == 1 && (precise || key.isEmpty)) ||
-            (!key.isEmpty && name == key && !results.dropFirst().contains(where: { LiveIntent.compact($0.book.name) == key }))) {
+        let unique = results.count == 1
+        let exact = !key.isEmpty && name == key && !results.dropFirst().contains { LiveIntent.compact($0.book.name) == key }
+        let safeExam = !exam || (unique && LiveIntent.wantsExam(name) &&
+            (!LiveStudyCommand.isKey(first.label) || LiveStudyCommand.isKey(query)))
+        if first.attachment == nil && safeExam && ((unique && (precise || key.isEmpty)) || exact) {
             try openLiveBook(0,in:session)
         } else {
             session.choosingBook = true
-            session.narrate(String(localized:"要打开哪一份？可以说序号或点选。",table:"Assistant"))
+            let hasKey = results.contains { LiveStudyCommand.isKey($0.label) }
+            let paper = results.contains { !LiveStudyCommand.isKey($0.label) }
+            session.narrate(hasKey && paper ? String(localized:"要打开试题还是答案？",table:"Assistant")
+                                         : String(localized:"要打开哪一份？可以说序号或点选。",table:"Assistant"))
         }
     }
 
@@ -90,7 +106,7 @@ extension WritingDesk {
             return true
         }
         guard session.choosingBook || session.awaitingExam else { return false }
-        if ["不要","不用","别","怎么打开","如何打开"].contains(where:value.contains) ||
+        if ["不要","不用","别","怎么打开","如何打开","唔好","唔使","dont","donot"].contains(where:value.contains) ||
             words.contains(where:{ "“”「」\"?？".contains($0) }) ||
             ["取消","算了","不用了","都不是","别打开","不要打开","cancel"].contains(value) {
             session.resetChoices()
@@ -116,7 +132,12 @@ extension WritingDesk {
             session.resetChoices()
             return false
         }
-        let matches = LiveBookChoice.narrowed(session.choices, by: words)
+        let matches: [LiveBookChoice]
+        if ["试题","試題","题目","題目","questionpaper","qp"].contains(value) {
+            matches = session.choices.filter { !LiveStudyCommand.isKey($0.label) }
+        } else if LiveStudyCommand.isKey(words) {
+            matches = session.choices.filter { LiveStudyCommand.isKey($0.label) }
+        } else { matches = LiveBookChoice.narrowed(session.choices, by: words) }
         if !matches.isEmpty {
             session.choices = matches
             session.candidates = matches.map(\.book.id)
@@ -151,7 +172,11 @@ extension WritingDesk {
         session.lastOpened = item.id
         session.pendingAttachment = choice.attachment == nil ? nil : choice
         withAnimation(.smooth(duration:0.32)) { showLibrary = false }
-        session.narrate(item.name)
+        if let question = session.requestedLesson {
+            session.destination = .init(book:item.id,question:question)
+            session.requestedLesson = nil
+            session.caption = item.name
+        } else { session.narrate(item.name) }
         if item.id == book.id { revealLiveAttachment(session) }
     }
 
@@ -162,6 +187,7 @@ extension WritingDesk {
         guard let id = choice.attachment, let item = board.blocks.first(where: { $0.id == id }),
               item.kind != .recording, !item.title.isEmpty, let title = choice.title,
               LiveIntent.compact(item.title).contains(LiveIntent.compact(title)) else {
+            session.destination = nil
             session.caption = String(localized:"已打开笔记，附件有变化，请重新查找。",table:"Assistant")
             return
         }

@@ -80,12 +80,13 @@ extension LiveSession {
         receipts.append(contentsOf:parts)
     }
 
-    func removingWriting(from board:Board) throws -> (Board,Int) {
+    func removingWriting(from board:Board,only ids:Set<String>? = nil) throws -> (Board,Int) {
+        let receipts = self.receipts.filter { ids?.contains($0.id) ?? true }
         let (stripped,removed) = TutorWritingReceipt.removing(receipts,from:board)
         let handled = Set(removed.map(\.id))
         var next = stripped
         var count = removed.count
-        for (id,projected) in paperInk where !handled.contains(id) {
+        for (id,projected) in paperInk where !handled.contains(id) && (ids?.contains(id) ?? true) {
             if try projected.remove(from:&next) { count += 1 }
         }
         return (next,count)

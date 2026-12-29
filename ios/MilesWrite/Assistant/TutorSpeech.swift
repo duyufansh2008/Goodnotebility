@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import os
 
 /// Speech is local and opt-in. Only the view's actor owns playback and UI state.
 @MainActor
@@ -12,6 +13,9 @@ final class TutorSpeech: ObservableObject {
     }
 
     @Published private(set) var current: UUID?
+    var onSystemVoice: (@MainActor () -> Void)?
+    var onFinished: (@MainActor () -> Void)?
+    private(set) var deliveredParts = [String]()
     private var synthesizer: AVSpeechSynthesizer?
     private var active: Playback?
     private var narration: Task<Void,Never>?
@@ -27,16 +31,23 @@ final class TutorSpeech: ObservableObject {
     #endif
 
     func read(_ text: String, id: UUID, live: LiveNarration? = nil,
+              preview: LiveVoicePreview = .lesson,
               previewFailure: (@MainActor () -> Void)? = nil) {
         stop()
+        deliveredParts = []
         current = id
         let selected = live?.resolved(text)
-        guard let selected, selected.pack.installed else {
-            if let previewFailure { resetPlayback(); previewFailure(); return }
-            system(text,id:id,language:selected?.locale)
+        if preview == .system, let selected {
+            system(LiveNarration.spokenText(text,language:selected),id:id,language:selected.locale)
             return
         }
-        let parts = selected.clauses(text)
+        guard let selected, selected.pack.installed else {
+            if let previewFailure { resetPlayback(); previewFailure(); return }
+            system(selected.map { LiveNarration.spokenText(text,language:$0) } ?? text,id:id,language:selected?.locale)
+            return
+        }
+        let original = selected.clauses(text)
+        let parts = preview == .original ? original : original.map { LiveNarration.spokenText($0,language:selected) }
         guard !parts.isEmpty else { resetPlayback(); return }
         narration = Task { [weak self] in
             var pending = Task { await LiveVoiceEngine.shared.render(parts[0],language:selected) }
@@ -55,6 +66,7 @@ final class TutorSpeech: ObservableObject {
                     self.system(parts[i...].joined(separator:" "),id:id,language:selected.locale)
                     return
                 }
+                if i == 0 { BoardSignposts.work.emitEvent("Live pack playback started") }
                 self.player = player
                 if i + 1 < parts.count {
                     let next = parts[i+1]
@@ -64,6 +76,7 @@ final class TutorSpeech: ObservableObject {
                     do { try await Task.sleep(for:.milliseconds(35)) } catch { return }
                 }
                 guard !Task.isCancelled, self.current == id else { return }
+                self.deliveredParts.append(original[i])
                 self.player = nil
             }
             guard !Task.isCancelled, let self, self.current == id else { return }
@@ -72,6 +85,7 @@ final class TutorSpeech: ObservableObject {
     }
 
     private func system(_ text: String,id: UUID,language locale: String?) {
+        onSystemVoice?()
         let voice = synthesizer ?? AVSpeechSynthesizer()
         synthesizer = voice
         let utterance = AVSpeechUtterance(string: text)
@@ -141,7 +155,9 @@ final class TutorSpeech: ObservableObject {
         resumePlayer = false
         synthesizer?.delegate = nil
         active = nil
+        let finished = current != nil
         current = nil
+        if finished { onFinished?() }
     }
 }
 
@@ -155,6 +171,11 @@ private final class TutorSpeechDelegate: NSObject, AVSpeechSynthesizerDelegate {
     init(utterance: ObjectIdentifier, completion: @escaping @MainActor @Sendable () -> Void) {
         self.utterance = utterance
         self.completion = completion
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        guard ObjectIdentifier(utterance) == self.utterance else { return }
+        BoardSignposts.work.emitEvent("Tutor system playback started")
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

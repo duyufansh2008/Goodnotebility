@@ -5,6 +5,24 @@ import SwiftUI
 /// the ink drawing, object list, screenshot or PDF export.
 @MainActor final class TutorWritingPlayback {
     private var overlay: UIView?
+    private var pointer: UIView?
+
+    func point(at target:CGRect,on board:CanvasController) {
+        pointer?.removeFromSuperview()
+        let visible = board.visible
+        let z = board.canvas.zoomScale
+        let box = CGRect(x:(target.minX-visible.minX)*z,y:(target.minY-visible.minY)*z,
+                         width:target.width*z,height:target.height*z)
+        let ring = UIView(frame:box.insetBy(dx:-4,dy:-3))
+        ring.layer.cornerRadius = 6
+        ring.layer.borderWidth = 2
+        ring.layer.borderColor = UIColor.systemTeal.cgColor
+        ring.backgroundColor = UIColor.systemTeal.withAlphaComponent(0.09)
+        ring.isUserInteractionEnabled = false
+        ring.accessibilityElementsHidden = true
+        board.view.addSubview(ring)
+        pointer = ring
+    }
     private var previews = [UIViewController]()
 
     private var pauseStart: CFTimeInterval?
@@ -34,6 +52,8 @@ import SwiftUI
     }
 
     func clear() {
+        pointer?.removeFromSuperview()
+        pointer = nil
         overlay?.layer.removeAllAnimations()
         overlay?.removeFromSuperview()
         overlay = nil
@@ -61,7 +81,7 @@ import SwiftUI
         let scale = max(board.canvas.minimumZoomScale,min(preferred,fit))
         // At normal speed follow the next question even when it just fits
         // at the bottom of the viewport. Keep the column stable if possible.
-        let follow = !fast && abs(projected.midY-safe.midY) > min(95,safe.height*0.15)
+        let follow = !fast && pointer == nil && abs(projected.midY-safe.midY) > min(95,safe.height*0.15)
         guard follow || !safe.contains(projected) || scale > z+0.1 else { return }
         let from = board.boardCenter
         let keepColumn = abs(z-scale) < 0.001 && projected.minX >= safe.minX && projected.maxX <= safe.maxX

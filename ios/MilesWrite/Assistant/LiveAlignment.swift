@@ -10,45 +10,23 @@ enum LiveAlignment {
     }
 
     static func read(_ image: CGImage, steps: [LiveStep]) async throws -> [LiveStep] {
-        let phrases = Set(steps.map(\.quote).filter { !$0.isEmpty })
-        guard !phrases.isEmpty else { return steps.map { align($0,with:[]) } }
-        let job = Task.detached(priority: .userInitiated) { () -> [Line] in
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["en-US", "zh-Hant", "zh-Hans"]
-            request.usesLanguageCorrection = false
-            guard !Task.isCancelled else { return [] }
-            do { try VNImageRequestHandler(cgImage:image,options:[:]).perform([request]) }
-            catch { return [] }
-            var matches = [Line]()
-            for line in (request.results ?? []).prefix(260) {
-                guard !Task.isCancelled, let top = line.topCandidates(1).first else { continue }
-                let text = top.string
-                for phrase in phrases.prefix(64) {
-                    guard let range = text.range(of:phrase,options:[.caseInsensitive,.widthInsensitive]),
-                          text[range.upperBound...].range(of:phrase,options:.caseInsensitive) == nil,
-                          let box = try? top.boundingBox(for:range) else { continue }
-                    let r = box.boundingBox
-                    matches.append(Line(text:phrase,rect:CGRect(x:r.minX*1000,y:(1-r.maxY)*1000,
-                                                                 width:r.width*1000,height:r.height*1000)))
-                }
-            }
-            return matches
-        }
-        let lines = await withTaskCancellationHandler(operation:{ await job.value },onCancel:{ job.cancel() })
-        try Task.checkCancellation()
-        return steps.map { align($0, with: lines) }
+        let index = LivePageIndex()
+        try await index.load(image)
+        return try await index.align(steps)
     }
 
     /// A sequence of unanchored calculations belongs in one readable note.
     /// Keep narration and every distinct diagram/table intact.
-    static func groupNotes(_ steps: [LiveStep]) -> [LiveStep] {
+    static func groupNotes(_ steps: [LiveStep],separateParts:Bool = false) -> [LiveStep] {
         var result: [LiveStep] = []
+        func label(_ step:LiveStep) -> String? {
+            step.text.firstMatch(of: /^\s*(?:[0-9]{1,3}[.、]|\([a-zA-Z0-9]+\))/).map { String($0.output) }
+        }
         func plain(_ step: LiveStep) -> Bool {
             step.target == nil && step.table == nil && step.equation.isEmpty && !step.text.isEmpty
         }
         for step in steps {
-            if let last = result.last, plain(last), plain(step),
+            if let last = result.last, plain(last), plain(step), !separateParts || label(step) == nil || label(last) == label(step),
                last.text.utf16.count + step.text.utf16.count < 1200,
                last.say.count + step.say.count < 480 {
                 var joined = result.removeLast()

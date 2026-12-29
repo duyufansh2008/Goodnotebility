@@ -1,11 +1,20 @@
 import Foundation
 import NoteOCR
 
+enum LiveVoicePreview: Hashable { case lesson, original, system }
+
 enum LiveNarration: String, CaseIterable, Sendable {
     case automatic, yue, en, zh
     static let key = "live.narration.language"
     static var preference: Self {
         Self(rawValue: UserDefaults.standard.string(forKey:key) ?? "") ?? .automatic
+    }
+
+    static let inputKey = "live.dictation.language"
+    static var inputLocale: Locale? {
+        let override = Self(rawValue:UserDefaults.standard.string(forKey:inputKey) ?? "") ?? .automatic
+        let language = override == .automatic ? preference : override
+        return language == .automatic ? nil : Locale(identifier:language.locale)
     }
 
     var pack: LiveVoicePack { self == .yue ? .yue : .base }
@@ -51,6 +60,36 @@ enum LiveNarration: String, CaseIterable, Sendable {
         Read mathematical expressions as words. Do not recite the table, labels or Markdown. Keep written
         answers in the exam language unless asked otherwise.
         """
+    }
+
+    // Spoken forms only. Keep the transcript, formulas and source amounts unchanged.
+    static func spokenText(_ input:String,language:Self) -> String {
+        let english = language == .en
+        let negative = english ? "negative " : "負"
+        let accounting = ["returns","sales","less","expense","profit","loss","balance","退货","退貨","退回","支出","利润","利潤","餘額","余额","$"]
+        var text = input
+        if accounting.contains(where:input.lowercased().contains) {
+            // Never turn question labels such as (4) into negative amounts.
+            text = text.replacing(/[（(](\$?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?)[)）]/) { negative + String($0.1) }
+        }
+        text = text.replacing(/(^|[=：:（(])\s*[-−]([0-9])/) { String($0.1) + negative + String($0.2) }
+        text = text.replacing(/([0-9]) +- +([0-9])/) { String($0.1) + (english ? " minus " : " 減 ") + String($0.2) }
+        text = text.replacingOccurrences(of:"−",with:english ? " minus " : " 減 ")
+            .replacingOccurrences(of:"×",with:english ? " times " : " 乘以 ")
+            .replacingOccurrences(of:"÷",with:english ? " divided by " : " 除以 ")
+            .replacingOccurrences(of:"=",with:english ? " equals " : " 等於 ")
+            .replacingOccurrences(of:"²",with:english ? " squared " : " 的平方 ")
+        text = text.replacing(/(?i)\bp([1-9])\b/) { english ? "Paper \($0.1)" : "卷\($0.1)" }
+        text = text.replacing(/([0-9]+)\(([A-Ha-h])\)/) {
+            english ? "question \($0.1), part \($0.2)" : "第\($0.1)題 \($0.2)"
+        }
+        if !english {
+            let digits = Array("零一二三四五六七八九")
+            text = text.replacing(/(?:19|20)[0-9]{2}(?=年)/) { match in
+                String(match.output.compactMap { $0.wholeNumberValue.map { digits[$0] } })
+            }
+        }
+        return text
     }
 
     func clauses(_ input: String) -> [String] {
