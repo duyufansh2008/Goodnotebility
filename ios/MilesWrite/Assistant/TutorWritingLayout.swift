@@ -119,21 +119,21 @@ struct TutorWritingLayout {
         throw TutorError("题旁空间不足",table:"Assistant")
     }
 
-    private mutating func strokes(_ lines:[[CGPoint]], using nib:TutorNib) throws -> [PKStroke] {
+    private mutating func strokes(_ lines:[[CGPoint]], using nib:TutorNib, markerOpacity:CGFloat = 1) throws -> [PKStroke] {
         var result = [PKStroke]()
         for line in lines {
             serial += 1
             guard serial <= 400 else { throw TutorError() }
             // Match StrokeAssist: the native marker supplies translucency.
             // The preview layer's alpha must not also attenuate its samples.
-            let stroke = try nib.stroke(line,date:epoch.addingTimeInterval(Double(serial)/100000),markerOpacity:1)
+            let stroke = try nib.stroke(line,date:epoch.addingTimeInterval(Double(serial)/100000),markerOpacity:markerOpacity)
             guard page.contains(stroke.renderBounds) else { throw TutorError() }
             result.append(stroke)
         }
         return result
     }
 
-    private mutating func mark(_ action:String, target:CGRect, edit:inout TutorWritingEdit, accent:String? = nil) throws {
+    private mutating func mark(_ action:String, target:CGRect, edit:inout TutorWritingEdit, accent:String? = nil, design:LivePageDesign? = nil) throws {
         guard ["circle","check","highlight","underline"].contains(action),
               target.height < page.height*0.15, target.width < page.width*0.9 else { return }
         let alreadyMarked = handwriting.contains { $0.intersects(target.insetBy(dx:-2,dy:-2)) }
@@ -157,8 +157,10 @@ struct TutorWritingLayout {
         // A small option ring needs a uniform line in the saved drawing,
         // not the pressure taper of a fountain pen.
         let width = type == .circle ? max(2.1,min(3,page.width/325)) : max(1,min(2.6,page.width/440))
-        let step = TutorStep(action:type,target:"new",brush:type == .circle ? "monoline":"auto",
-                             width:type == .highlight ? 0 : Double(width))
+        let brush = design?.pen == .text ? "monoline" : design?.pen.rawValue
+        let step = TutorStep(action:type,target:"new",brush:brush ?? (type == .circle ? "monoline":"auto"),
+                             color:design?.markColor ?? "auto",
+                             width:type == .highlight ? 0 : (design?.width ?? Double(width)))
         let nib = try TutorNib(step,height:target.height,accent:accent ?? style.accent)
         let lines: [[CGPoint]]
         if type == .path {
@@ -178,7 +180,7 @@ struct TutorWritingLayout {
             let box = type == .circle ? target.insetBy(dx:-2,dy:-2) : target
             lines = try nib.lines(box,alphabet:style.alphabet)
         }
-        let made = try strokes(lines,using:nib)
+        let made = try strokes(lines,using:nib,markerOpacity:design?.opacity ?? 1)
         if made.contains(where:{ stroke in occupied.contains { $0.intersects(stroke.renderBounds) } }) { return }
         occupied += made.map(\.renderBounds)
         edit.ink += made
@@ -489,6 +491,78 @@ struct TutorWritingLayout {
         return BoardBlock(id:memo.id.uuidString,kind:.text,title:"文字",frame:frame,text:content,size:15,liveMemo:tag)
     }
 
+    /// Work in a copy until every glyph fits. Unsupported characters stay
+    /// editable in the same area instead of producing partial handwriting.
+    private mutating func writePlan(_ step:LiveStep,in box:CGRect,edit:inout TutorWritingEdit) throws {
+        guard let plan = step.layout, clear(box), box.width >= 34, box.height >= 18,
+              !step.text.isEmpty, step.text.utf16.count <= 1500 else { throw TutorError() }
+        let content = plan.rule == nil ? box : box.insetBy(dx:5,dy:5)
+        let font = plan.size ?? min(20,max(13,page.width/54))
+        var added = [PKStroke]()
+        if plan.pen != .text, step.text.count <= 180 {
+            let lines = step.text.split(separator:"\n",omittingEmptySubsequences:false)
+            let longest = lines.map(\.count).max() ?? 0
+            let height = min(font,(content.width-6)*1.5/CGFloat(max(1,longest)),
+                             (content.height-4)/(CGFloat(lines.count)*1.28-0.28))
+            if height >= 13.5 {
+                let pen = TutorStep(action:.handwriting,target:"new",brush:plan.pen.rawValue,
+                                    color:step.inkColor,width:plan.width ?? 1.7)
+                let nib = try TutorNib(pen,height:height,accent:style.accent)
+                var paths = [[CGPoint]]()
+                for (i,line) in lines.enumerated() where !line.isEmpty {
+                    let rect = CGRect(x:content.minX+3,y:content.minY+2+CGFloat(i)*height*1.28,
+                                      width:content.width-6,height:height)
+                    guard let glyphs = try? TutorNib.write(String(line),in:rect,alphabet:style.alphabet) else {
+                        paths.removeAll()
+                        break
+                    }
+                    paths += glyphs
+                }
+                if !paths.isEmpty, paths.count <= 300,
+                   let ink = try? strokes(paths,using:nib), ink.allSatisfy({ box.contains($0.renderBounds) }) {
+                    added = ink
+                }
+            }
+        }
+        var label:BoardBlock?
+        if added.isEmpty {
+            var block = try Tutor.textBlock(step.text)
+            for size in [font,max(12,font*0.88),CGFloat(12)] {
+                let measured = (step.text as NSString).boundingRect(with:CGSize(width:content.width-18,height:32768),
+                    options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:UIFont.systemFont(ofSize:size)],context:nil)
+                guard ceil(measured.height*1.12)+14 <= content.height, measured.width <= content.width-12 else { continue }
+                block.frame = content
+                block.size = size
+                block.color = step.inkColor
+                if block.valid { label = block; break }
+            }
+            guard label != nil else { throw TutorError() }
+        }
+        if let rule = plan.rule {
+            let edge = box.insetBy(dx:2,dy:2)
+            let origin = edge.origin
+            let right = CGPoint(x:edge.maxX,y:edge.minY)
+            let bottom = CGPoint(x:edge.minX,y:edge.maxY)
+            let end = CGPoint(x:edge.maxX,y:edge.maxY)
+            let line:[CGPoint]
+            switch rule {
+            case .top: line = [origin,right]
+            case .left: line = [origin,bottom]
+            case .bottom: line = [bottom,end]
+            case .box: line = [origin,right,end,bottom,origin]
+            }
+            let pen = TutorStep(action:.line,target:"new",brush:plan.rulePen.rawValue,
+                                color:plan.ruleColor ?? step.inkColor,width:plan.width ?? 1.3)
+            let nib = try TutorNib(pen,height:box.height,accent:style.accent)
+            if let frame = try? strokes([line],using:nib), frame.allSatisfy({ clear($0.renderBounds) }) {
+                added.insert(contentsOf:frame,at:0)
+            }
+        }
+        if let label { edit.blocks.append(label) }
+        edit.ink += added
+        occupied.append(box)
+    }
+
     /// A free rectangle elsewhere in the exercise is not an answer slot.
     /// Check the entire strip between the quoted line and its note, including
     /// the gaps on either side. Never hunt between columns or below another row.
@@ -527,15 +601,26 @@ struct TutorWritingLayout {
             anchor.height < page.height*0.065 && paper.mask.occupied(anchor,on:page) &&
             !scene.blocks.contains { $0.kind == .recording && $0.canvasBounds.intersects(anchor) }
         if printed, allowEmphasis, scene.pages.map({ $0.frame($0.index(anchor.midY)).contains(anchor.insetBy(dx:-5,dy:-5)) }) ?? true {
-            let automatic = step.mark.isEmpty && !step.quote.isEmpty && step.role != "correction"
+            let automatic = step.layout == nil && step.mark.isEmpty && !step.quote.isEmpty && step.role != "correction"
             let action = automatic ? "highlight" : step.mark
             if action != "highlight" || (anchor.height < page.height*0.04 && anchor.width < page.width*0.48) {
-                try? mark(action,target:anchor,edit:&edit,accent:step.inkColor)
+                try? mark(action,target:anchor,edit:&edit,accent:step.inkColor,design:step.layout)
             }
         }
         let plot = step.figure()
         guard step.memo || !step.text.isEmpty || !step.equation.isEmpty || step.table?.isEmpty == false else {
             return (edit,nil)
+        }
+        if !step.memo, let plan = step.layout, step.equation.isEmpty, step.table?.isEmpty != false {
+            for coordinates in plan.boxes {
+                guard let rect = item.rect(coordinates,in:page) else { continue }
+                var draft = self
+                var output = edit
+                if (try? draft.writePlan(step,in:rect,edit:&output)) != nil {
+                    self = draft
+                    return (output,nil)
+                }
+            }
         }
         let blank = hint == nil && !paper.mask.occupied(page,on:page) && occupied.isEmpty
         if !step.memo, printed || blank, step.equation.isEmpty, step.table?.isEmpty != false,

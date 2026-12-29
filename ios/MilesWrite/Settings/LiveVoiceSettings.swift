@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 extension LiveNarration {
     var title: String {
@@ -103,11 +104,51 @@ struct LiveVoiceSettings: View {
     @Environment(\.scenePhase) private var phase
     @State private var removal: LiveVoicePack?
     @State private var style = LiveVoicePreview.lesson
+    @AppStorage(LiveNarration.mandarinKey) private var mandarin = ""
+    @State private var voices = [AVSpeechSynthesisVoice]()
+
+    private func loadVoices() {
+        voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "zh-CN" }
+            .sorted { $0.quality.rawValue > $1.quality.rawValue }
+    }
+
+    private func voiceLabel(_ voice:AVSpeechSynthesisVoice) -> String {
+        switch voice.quality {
+        case .premium: return voice.name + " · " + String(localized:"高品质",table:"Assistant")
+        case .enhanced: return voice.name + " · " + String(localized:"增强",table:"Assistant")
+        default: return voice.name
+        }
+    }
+
+    private var mandarinPicker: some View {
+        VStack(alignment:.leading,spacing:4) {
+            Picker(selection:$mandarin) {
+                Text("优先使用下载的语音包",tableName:"Assistant").tag("")
+                Text("系统声音",tableName:"Assistant").tag("system")
+                ForEach(voices,id:\.identifier) { voice in
+                    Text(verbatim:voiceLabel(voice)).tag(voice.identifier)
+                }
+                if !mandarin.isEmpty && mandarin != "system" && !voices.contains(where:{ $0.identifier == mandarin }) {
+                    Text("所选音色不可用，改用系统声音",tableName:"Assistant").tag(mandarin)
+                }
+            } label: { Text("普通话音色",tableName:"Assistant") }
+                .pickerStyle(.menu).frame(minHeight:44)
+                .accessibilityIdentifier("live-mandarin-voice")
+                .onChange(of:mandarin) { _,_ in library.leave(window) }
+            Text("可在系统辅助功能中下载更多普通话音色。选好后点试听，下一次讲解就会使用。",tableName:"Assistant")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            preview(.zh,"先看这两行。你发现了吗？这里要用平均存货，所以，先把年初和年末的数加起来，再除以二。",
+                    sampleStyle:mandarin.isEmpty && library.installed.contains(.base) ? .lesson : .system)
+                .disabled(scheduler.speechCount > 0)
+        }.onAppear { loadVoices() }
+            .onChange(of:phase) { _,state in if state == .active { loadVoices() } }
+    }
 
     var body: some View {
         SettingsCard {
             Text("Live 讲解语音",tableName:"Assistant").font(.headline).accessibilityAddTraits(.isHeader)
             LiveNarrationPicker().pickerStyle(.menu).frame(minHeight:44)
+            mandarinPicker
             LiveListeningPicker().pickerStyle(.menu).frame(minHeight:44)
             Text("按需从 GitHub 下载，合成语音在本机完成。未下载时使用系统声音。",tableName:"Assistant")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
@@ -207,11 +248,11 @@ struct LiveVoiceSettings: View {
         }
     }
 
-    private func preview(_ language: LiveNarration,_ text: String) -> some View {
+    private func preview(_ language: LiveNarration,_ text: String,sampleStyle:LiveVoicePreview? = nil) -> some View {
         let playing = sample.current != nil && library.example == language
         return Button {
             if playing { sample.stop() }
-            else { library.preview(language,text:text,window:window,style:style) }
+            else { library.preview(language,text:text,window:window,style:sampleStyle ?? style) }
         } label: {
             Label((playing ? String(localized:"停止试听",table:"Assistant") : String(localized:"试听",table:"Assistant"))
                   + " " + language.title,systemImage:playing ? "stop.fill" : "play.fill")

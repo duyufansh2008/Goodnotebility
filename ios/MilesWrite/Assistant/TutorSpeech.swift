@@ -13,6 +13,7 @@ final class TutorSpeech: ObservableObject {
     }
 
     @Published private(set) var current: UUID?
+    var onMeter: (@MainActor (Double) -> Void)?
     var onSystemVoice: (@MainActor () -> Void)?
     var onFinished: (@MainActor () -> Void)?
     private(set) var deliveredParts = [String]()
@@ -37,7 +38,9 @@ final class TutorSpeech: ObservableObject {
         deliveredParts = []
         current = id
         let selected = live?.resolved(text)
-        if preview == .system, let selected {
+        let choice = UserDefaults.standard.string(forKey:LiveNarration.mandarinKey) ?? ""
+        let useSystem = selected == .zh && !choice.isEmpty && previewFailure == nil
+        if let selected, preview == .system || useSystem {
             system(LiveNarration.spokenText(text,language:selected),id:id,language:selected.locale)
             return
         }
@@ -67,21 +70,39 @@ final class TutorSpeech: ObservableObject {
                     return
                 }
                 if i == 0 { BoardSignposts.work.emitEvent("Live pack playback started") }
+                player.isMeteringEnabled = self.onMeter != nil
                 self.player = player
                 if i + 1 < parts.count {
                     let next = parts[i+1]
                     pending = Task { await LiveVoiceEngine.shared.render(next,language:selected) }
                 }
                 while player.isPlaying || self.paused {
+                    if player.isPlaying, let report = self.onMeter {
+                        player.updateMeters()
+                        report(Self.amplitude(player.averagePower(forChannel:0)))
+                    }
                     do { try await Task.sleep(for:.milliseconds(35)) } catch { return }
                 }
                 guard !Task.isCancelled, self.current == id else { return }
+                self.onMeter?(0)
                 self.deliveredParts.append(original[i])
                 self.player = nil
             }
             guard !Task.isCancelled, let self, self.current == id else { return }
             self.resetPlayback()
         }
+    }
+
+    static func amplitude(_ decibels:Float) -> Double {
+        min(1,max(0,(Double(decibels)+54)/48))
+    }
+
+    static func systemVoice(locale:String) -> AVSpeechSynthesisVoice? {
+        let choices = locale == "zh-HK" ? ["zh-HK","yue-HK"] : [locale]
+        let installed = AVSpeechSynthesisVoice.speechVoices().filter { choices.contains($0.language) }
+        if locale == "zh-CN", let id = UserDefaults.standard.string(forKey:LiveNarration.mandarinKey),
+           let voice = installed.first(where:{ $0.identifier == id }) { return voice }
+        return installed.max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language:locale)
     }
 
     private func system(_ text: String,id: UUID,language locale: String?) {
@@ -91,9 +112,7 @@ final class TutorSpeech: ObservableObject {
         let utterance = AVSpeechUtterance(string: text)
         let language = Tutor.language == "en" ? "en-US" : (Tutor.language == "zh-Hant" ? "zh-TW" : "zh-CN")
         if let locale {
-            let choices = locale == "zh-HK" ? ["zh-HK","yue-HK"] : [locale]
-            utterance.voice = AVSpeechSynthesisVoice.speechVoices().filter { choices.contains($0.language) }
-                .max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language:locale)
+            utterance.voice = Self.systemVoice(locale:locale)
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96
         } else { utterance.voice = AVSpeechSynthesisVoice(language:language) }
         let token = UUID()

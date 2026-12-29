@@ -1,35 +1,38 @@
 import SwiftUI
 
-/// The only continuously animated view is the orb. Sound levels are local
-/// to this subtree; neither the transcript nor the notebook observes them.
+/// Only this subtree observes the recent audio envelope.
 struct LiveOrb: View {
     let phase: LivePhase
     let level: Double
+    var samples: [Double] = []
     @Environment(\.accessibilityReduceMotion) private var reduced
+
     var body: some View {
-        let quiet = reduced || phase == .paused || phase == .idle
-        TimelineView(.animation(minimumInterval:ProcessInfo.processInfo.isLowPowerModeEnabled ? 1/30 : nil,paused:quiet)) { clock in
-            let t = quiet ? 0 : clock.date.timeIntervalSinceReferenceDate
-            let speed = phase == .working ? 2.8 : 1.15
-            let voice = phase == .speaking ? 0.45+0.2*sin(t*5) : level
-            let energy = quiet ? 0 : max(voice,0.1+0.09*sin(t*speed))
-            ZStack {
-                Circle().fill(Color.cyan.opacity(quiet ? 0.08 : 0.19)).blur(radius:7).scaleEffect(1.05+energy*0.23)
-                Circle().fill(RadialGradient(colors:[Color(red:0.83,green:0.98,blue:1),.cyan,
-                    Color(red:0.12,green:0.32,blue:0.94),Color(red:0.11,green:0.12,blue:0.37)],
-                    center:UnitPoint(x:0.43+0.23*cos(t*speed),y:0.25+0.13*sin(t*speed)), startRadius:0,endRadius:33))
-                Circle().stroke(.white.opacity(0.26),lineWidth:1)
-                if phase == .listening || phase == .speaking {
-                    HStack(spacing:2.5) {
-                        ForEach(0..<5,id:\.self) { i in
-                            let wave = abs(cos(t*7+Double(i)*0.84))
-                            Capsule().fill(.white).frame(width:2.6,height:4+19*energy*wave)
-                        }
+        let sounding = phase == .listening || phase == .speaking
+        let energy = reduced || !sounding ? 0 : level
+        let tint = phase == .speaking ? Color.indigo : Color.blue
+        ZStack {
+            Circle().fill(tint.opacity(0.15 + energy*0.18)).blur(radius:5)
+                .scaleEffect(1 + energy*0.22)
+            Circle().fill(LinearGradient(colors:phase == .paused ? [.gray,.secondary] : [.cyan,tint,.indigo],
+                                         startPoint:.topLeading,endPoint:.bottomTrailing))
+            if sounding && !reduced && !samples.isEmpty {
+                HStack(spacing:1.6) {
+                    ForEach(0..<7,id:\.self) { i in
+                        let j = samples.count - 7 + i
+                        let amplitude = j < 0 ? 0 : samples[j]
+                        Capsule().frame(width:2.3,height:3 + 17*amplitude)
                     }
-                } else if phase == .paused { Image(systemName:"pause.fill").foregroundStyle(.white) }
+                }
+            } else if phase == .working || phase == .preparing {
+                ProgressView().controlSize(.small).tint(.white)
+            } else {
+                Image(systemName:phase == .paused ? "pause.fill" : phase == .speaking ? "speaker.wave.2.fill" : "mic.fill")
+                    .font(.footnote.weight(.semibold))
             }
-            .scaleEffect(0.92+energy*0.1)
-        }.accessibilityHidden(true)
+        }.foregroundStyle(.white)
+            .animation(reduced ? nil : .easeOut(duration:0.085),value:samples)
+            .accessibilityHidden(true)
     }
 }
 
@@ -77,7 +80,8 @@ struct LiveSurface: View {
             let point = session.origin.map { CGPoint(x:$0.x-frame.minX,y:$0.y-frame.minY) } ?? center
             let compact = raised || session.keyboard || geo.size.height < 400
             let sideTitle = min(294,max(110,geo.size.width-155))
-            let x = compact || geo.size.width < 640 ? center.x : center.x+(sideTitle+10)/2
+            let brief = session.caption.isEmpty && session.transcript.isEmpty && !session.monitoring && session.readingLabel == nil
+            let x = compact || brief || geo.size.width < 640 ? center.x : center.x+(sideTitle+10)/2
             let y = compact ? max(42,geo.size.height-(session.keyboard ? 198:139)) : center.y
             ZStack {
                 if session.choosingBook {
@@ -96,24 +100,11 @@ struct LiveSurface: View {
                     VStack(spacing:9) {
                         if !session.proposals.isEmpty { categories }
                         else if let name = session.permission {
-                            ScrollView {
-                                VStack(alignment:.leading,spacing:8) {
-                                    Text(verbatim:name).font(.footnote).fixedSize(horizontal:false,vertical:true)
-                                    Button(String(localized:"允许本轮 Live",table:"Assistant"),action:approve)
-                                        .buttonStyle(.borderedProminent).accessibilityIdentifier("live-approve")
-                                    if session.pendingExpansion {
-                                        Button(String(localized:"仅当前画面",table:"Assistant")) {
-                                            guard let retry = session.retry else { return }
-                                            session.screenOnly = true
-                                            session.pendingKey = nil
-                                            session.accessKey = nil
-                                            session.submit(retry)
-                                        }
-                                    }
-                                    Button("取消",role:.cancel) { session.interrupt(); session.pendingKey = nil; session.retry = nil }
-                                }.padding(12)
-                            }.frame(maxHeight:min(220,geo.size.height * 0.52)).scrollBounceBehavior(.basedOnSize)
-                                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
+                            ViewThatFits(in:.vertical) {
+                                permissionCard(name).fixedSize(horizontal:false,vertical:true)
+                                ScrollView { permissionCard(name) }
+                            }
+                            .frame(maxHeight:geo.size.height * 0.64,alignment:.bottom)
                         } else if session.keyboard {
                             HStack {
                                 TextField(String(localized:"输入问题",table:"Assistant"),text:$session.draft,axis:.vertical).lineLimit(1...3)
@@ -139,7 +130,7 @@ struct LiveSurface: View {
                         .disabled(session.phase.press == .wait)
                         .accessibilityLabel(Text(verbatim: session.phase.buttonLabel))
                     if landed {
-                        LiveCaptions(session:session).frame(width:sideTitle,alignment:.leading)
+                        LiveCaptions(session:session).frame(width:brief ? nil : sideTitle,alignment:.leading)
                             .transition(.opacity.combined(with:.scale(scale:0.92,anchor:.leading)))
                     }
                 }.padding(landed ? 9:0)
@@ -211,6 +202,57 @@ struct LiveSurface: View {
                 Button(String(localized:"确认分类",table:"Assistant")) { apply(false) }.buttonStyle(.borderedProminent)
             }
         }.font(.callout).padding(16).background(.regularMaterial,in:RoundedRectangle(cornerRadius:23))
+    }
+
+    private func permissionCard(_ name:String) -> some View {
+        VStack(alignment:.leading,spacing:13) {
+            HStack(spacing:10) {
+                Image(systemName:"lock.shield.fill").foregroundStyle(Color.accentColor).font(.title2)
+                Text("允许发送给外部 AI？",tableName:"Assistant").font(.headline)
+                Spacer(minLength:0)
+                Button(role:.cancel) {
+                    session.interrupt()
+                    session.pendingKey = nil
+                    session.retry = nil
+                } label: {
+                    Image(systemName:"xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                }.accessibilityLabel(Text("取消",tableName:"Assistant"))
+            }
+            let details = name.split(separator:"\n",maxSplits:1)
+            VStack(alignment:.leading,spacing:6) {
+                if let provider = details.first {
+                    Text(verbatim:String(provider)).font(.subheadline.weight(.semibold))
+                }
+                if details.count == 2 {
+                    Text(verbatim:String(details[1])).font(.subheadline).foregroundStyle(.secondary)
+                }
+            }.fixedSize(horizontal:false,vertical:true)
+            ViewThatFits(in:.horizontal) {
+                HStack { permissionActions.fixedSize(horizontal:true,vertical:false) }
+                VStack { permissionActions }
+            }.frame(maxWidth:.infinity,alignment:.trailing)
+        }.padding(18)
+            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:24,style:.continuous))
+            .overlay { RoundedRectangle(cornerRadius:24).stroke(.primary.opacity(0.09)) }
+            .shadow(color:.black.opacity(0.09),radius:14,y:5)
+    }
+
+    @ViewBuilder private var permissionActions: some View {
+        if session.pendingExpansion {
+            Button {
+                guard let retry = session.retry else { return }
+                session.screenOnly = true
+                session.pendingKey = nil
+                session.accessKey = nil
+                session.submit(retry)
+            } label: {
+                Text("仅当前画面",tableName:"Assistant").frame(maxWidth:.infinity,minHeight:34)
+            }.buttonStyle(.bordered)
+        }
+        Button(action:approve) {
+            Text("允许本轮 Live",tableName:"Assistant").fontWeight(.semibold).frame(maxWidth:.infinity,minHeight:34)
+        }.buttonStyle(.borderedProminent).accessibilityIdentifier("live-approve")
     }
 
     private var controls: some View {
@@ -307,7 +349,7 @@ struct LiveSurface: View {
 private struct LivePulse: View {
     let session: LiveSession
     var body: some View {
-        LiveOrb(phase:session.displayedPhase,level:session.level)
+        LiveOrb(phase:session.displayedPhase,level:session.level,samples:session.samples)
     }
 }
 

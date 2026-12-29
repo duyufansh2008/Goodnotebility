@@ -1,6 +1,108 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "高品质": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Premium"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高品質"
+          }
+        }
+      }
+    },
+    "增强": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enhanced"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "增強"
+          }
+        }
+      }
+    },
+    "优先使用下载的语音包": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prefer downloaded voice pack"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "優先使用下載的語音包"
+          }
+        }
+      }
+    },
+    "所选音色不可用，改用系统声音": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected voice unavailable. Using system voice."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選聲音無法使用，改用系統聲音"
+          }
+        }
+      }
+    },
+    "普通话音色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mandarin voice"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "普通話聲音"
+          }
+        }
+      }
+    },
+    "可在系统辅助功能中下载更多普通话音色。选好后点试听，下一次讲解就会使用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find more Mandarin voices in Accessibility settings. Preview your choice here. It applies to the next explanation."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可在系統輔助使用中下載更多普通話聲音。選好後點試聽，下次講解便會使用。"
+          }
+        }
+      }
+    },
     "未找到指定的原文页": {
       "extractionState": "manual",
       "localizations": {
