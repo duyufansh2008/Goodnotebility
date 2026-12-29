@@ -7,8 +7,17 @@ struct NotebookSwitchMenu<Actions: View>: View {
     let current: Notebook
     let width: CGFloat
     let open: (Notebook) -> Void
+    let lookupOwner: UInt64?
+    let beginLookup: () -> UInt64?
+    let openLookup: (Notebook, UInt64) -> Void
     @ViewBuilder let actions: () -> Actions
     @Environment(\.locale) private var locale
+    private struct Lookup: Identifiable {
+        let id = UUID()
+        let owner: UInt64
+    }
+    @State private var lookup: Lookup?
+    @State private var chosen: (book: Notebook, owner: UInt64)?
 
     var body: some View {
         let entries = NotebookSwitchEntry.choices(books, copy: .active, locale: locale)
@@ -19,7 +28,18 @@ struct NotebookSwitchMenu<Actions: View>: View {
             actions()
             if entries.count > 3 {
                 Divider()
-                rows(entries.dropFirst(3))
+                if NotebookSwitchEntry.needsLookup(entries.count), lookupOwner != nil {
+                    Button("切换笔记本", systemImage: "magnifyingglass") {
+                        guard let owner = beginLookup() else { return }
+                        chosen = nil
+                        lookup = Lookup(owner: owner)
+                    }
+                    .accessibilityIdentifier("notebook-switch-others")
+                } else {
+                    // When presenting a second surface is unsafe (e.g. a Live
+                    // session), preserve the existing direct menu path.
+                    rows(entries.dropFirst(3))
+                }
             }
         } label: {
             HStack(spacing: 5) {
@@ -36,6 +56,26 @@ struct NotebookSwitchMenu<Actions: View>: View {
             .contentShape(Capsule()).deskMaterial()
         }.help(Text(verbatim: active)).accessibilityLabel("切换笔记本")
          .accessibilityValue(Text(verbatim: active)).accessibilityIdentifier("board-picker")
+        .sheet(item: $lookup, onDismiss: {
+            let selection = chosen
+            chosen = nil
+            if let selection, lookupOwner == selection.owner {
+                openLookup(selection.book, selection.owner)
+            }
+        }) { request in
+            NotebookSwitchLookup(entries: Array(entries.dropFirst(3))) { item in
+                guard lookupOwner == request.owner else { lookup = nil; return }
+                // Dismiss the search surface before any recording confirmation
+                // or editor change from the existing departure path.
+                chosen = (item.book, request.owner)
+                lookup = nil
+            }
+            .privacySensitive()
+        }
+        .onChange(of: lookupOwner) { _, next in
+            if let request = lookup, request.owner != next { lookup = nil; chosen = nil }
+            if let selection = chosen, selection.owner != next { chosen = nil }
+        }
     }
 
     private func rows(_ items: ArraySlice<NotebookSwitchEntry>) -> some View {
@@ -51,10 +91,70 @@ struct NotebookSwitchMenu<Actions: View>: View {
     }
 }
 
+private struct NotebookSwitchLookup: View {
+    let entries: [NotebookSwitchEntry]
+    let choose: (NotebookSwitchEntry) -> Void
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let matches = NotebookSwitchEntry.matching(entries, query: query)
+        NavigationStack {
+            List(matches) { item in
+                Button { choose(item) } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: item.title).foregroundStyle(.primary)
+                        if item.title == item.book.name, let category = item.book.category {
+                            Text(verbatim: category).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("notebook-lookup-" + item.id.uuidString)
+            }
+            .overlay {
+                if matches.isEmpty { ContentUnavailableView.search(text: query) }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("搜索"))
+            .navigationTitle("切换笔记本")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }.accessibilityIdentifier("notebook-lookup-cancel")
+                }
+            }
+        }
+    }
+}
+
 struct NotebookSwitchEntry: Identifiable {
     let book: Notebook
     var title: String
     var id: UUID { book.id }
+
+    static func needsLookup(_ count: Int) -> Bool { count > 8 }
+
+    static func matching(_ entries: [Self], query: String) -> [Self] {
+        let words = query.split(whereSeparator: \.isWhitespace).map { String($0) }
+        guard !words.isEmpty else { return entries }
+        return entries.filter { item in
+            words.allSatisfy { word in
+                item.title.localizedStandardContains(word) ||
+                item.book.name.localizedStandardContains(word) ||
+                item.book.category?.localizedStandardContains(word) == true
+            }
+        }
+    }
+
+    static func destination(_ selected: Notebook, in books: [Notebook]) -> Notebook? {
+        // The searchable snapshot is not authority to reopen an archived
+        // or replaced notebook, even if it still has the same visible title.
+        books.first {
+            $0.id == selected.id && $0.filename == selected.filename &&
+            $0.directory == selected.directory && !$0.archived
+        }
+    }
 
     static func choices(_ books: [Notebook], copy: HomeCopy, locale: Locale) -> [Self] {
         var items = books.filter { !$0.archived }.map { Self(book: $0, title: $0.name) }

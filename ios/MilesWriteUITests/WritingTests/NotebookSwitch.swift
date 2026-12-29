@@ -63,5 +63,42 @@ extension WritingTests {
         XCTAssertTrue(math.becomesHittable(within: 6))
         math.tap()
         verify(b, strokes: "0")
+
+        // The large library has a native searchable chooser for older books;
+        // the recently used pair still follows the original two-tap menu path.
+        let others = button("notebook-switch-others")
+        picker.tap()
+        XCTAssertTrue(others.becomesHittable(within: 6))
+        others.tap()
+        var search = app.searchFields.firstMatch
+        XCTAssertTrue(search.becomesHittable(within: 8))
+        search.tap()
+        search.typeText("3")
+        let older = app.buttons.matching(NSPredicate(format: "label == %@", "自习 3")).firstMatch
+        XCTAssertTrue(older.becomesHittable(within: 8))
+        XCTAssertFalse(button("自习 1").exists)
+        let cancel = button("notebook-lookup-cancel")
+        XCTAssertTrue(cancel.becomesHittable(within: 6))
+        cancel.tap()
+        XCTAssertTrue(search.disappearsAfterInteraction(within: 8))
+        verify(b, strokes: "0")
+        picker.tap()
+        XCTAssertTrue(others.becomesHittable(within: 6))
+        others.tap()
+        search = app.searchFields.firstMatch
+        XCTAssertTrue(search.becomesHittable(within: 8))
+        search.tap()
+        search.typeText("3")
+        XCTAssertTrue(older.becomesHittable(within: 8))
+        older.tap()
+        XCTAssertTrue(search.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(picker.hasValue("自习 3", within: 10))
+        XCTAssertTrue(picker.becomesHittable(within: 6))
+        XCTAssertTrue(surface.hasValue("0", within: 10))
+        XCTAssertNotEqual(home.value as? String, b)
+        picker.tap()
+        XCTAssertTrue(math.becomesHittable(within: 6))
+        math.tap()
+        verify(b, strokes: "0")
     }
 }

@@ -337,14 +337,38 @@ extension WritingDesk {
         }
     }
 
+    private func openFromNotebookPicker(_ other: Notebook) {
+        let leavesNotebook = other.id != book.id || other.directory != book.directory
+        if leavesNotebook {
+            requestNotebookDeparture(to: other)
+        } else if !board.voice.capturing && saveCurrent() {
+            perform { try library.open(other) }
+        }
+    }
+
+    private var notebookLookupOwner: UInt64? {
+        // The long-list search is a local modal, not permission to leave.
+        // In particular, keep a recording alive until the normal confirmation.
+        guard activeRecordingScene, !showLibrary, !account.working, panel == nil,
+              !showSettings, !showQuestions, !reading, !pickingPhoto, !rename,
+              sharing == nil, graphLaunch == nil, sheetInPlace == nil,
+              staged == nil, imports.choice == nil, imports.pages == nil, !busy,
+              live?.active != true, !board.inkBusy, !board.committingNotebookEdit
+        else { return nil }
+        return openingOwner()
+    }
+
     private func boardPicker(width: CGFloat) -> some View {
-        NotebookSwitchMenu(books: library.books, current: book, width: width, open: { other in
-            let leavesNotebook = other.id != book.id || other.directory != book.directory
-            if leavesNotebook {
-                requestNotebookDeparture(to: other)
-            } else if !board.voice.capturing && saveCurrent() {
-                perform { try library.open(other) }
-            }
+        NotebookSwitchMenu(books: library.books, current: book, width: width, open: { openFromNotebookPicker($0) },
+                           lookupOwner: notebookLookupOwner, beginLookup: {
+            guard let owner = notebookLookupOwner else { return nil }
+            closePopups()
+            return owner
+        }, openLookup: { candidate, owner in
+            guard notebookLookupOwner == owner,
+                  candidate.directory == book.directory,
+                  let other = NotebookSwitchEntry.destination(candidate, in: library.books) else { return }
+            openFromNotebookPicker(other)
         }) {
             if board.pages != nil {
                 Button("居中到第一笔", systemImage: "scope") { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) }
