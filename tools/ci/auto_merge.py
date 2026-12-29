@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import time
 import zipfile
@@ -158,16 +159,36 @@ def files(number):
     raise ValueError("incomplete file list")
 
 
-def simulator_only(run_id, head):
-    """Read the actual plan for this run, never infer a Release exemption from Swift filenames."""
+def plan_step(run_id, head, label):
+    """Require affirmative checkout evidence in the same plan, never infer it from a skip."""
     jobs = api(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
     plans = [job for job in jobs["jobs"] if job["name"] == "plan"]
     if len(plans) != 1 or jobs["total_count"] != len(jobs["jobs"]):
         return False
     plan = plans[0]
     return (plan["head_sha"] == head and plan["run_id"] == run_id and plan["conclusion"] == "success"
-            and any(step["name"] == "确认独立选测无需重复设备构建" and step["conclusion"] == "success"
+            and any(step["name"] == label and step["conclusion"] == "success"
                     for step in plan["steps"]))
+
+
+def simulator_only(run_id, head):
+    return plan_step(run_id, head, "确认独立选测无需重复设备构建")
+
+
+def triggers_plan(path):
+    # Mirror ios.yml. AGENTS.md inside synchronized targets is intentionally included.
+    if path.startswith("ios/"):
+        return not re.fullmatch(r"ios/(?:(?:ci/)?[^/]+|NoteOCR/.+)\.md", path)
+    return path in {"shared/tutor-prompts.json", ".github/workflows/ios.yml", "tools/ci/pr_scope.py",
+                    "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py"}
+
+
+def only_test_target_guides(paths):
+    # checks.yml excludes both test directories. Their verified guides still need plan and guides.
+    return (any(pr_scope.TARGET_GUIDE.fullmatch(p) for p in paths)
+            and all(re.fullmatch(r"ios/MilesWrite(?:UI)?Tests/AGENTS\.md", p)
+                    or p.startswith(("docs/", ".agents/", "changes/"))
+                    or re.fullmatch(r"(?:ios/|ios/ci/)?[^/]+\.md", p) for p in paths))
 
 
 def coverage(diff, ticket, runs, pr):
@@ -175,11 +196,23 @@ def coverage(diff, ticket, runs, pr):
     if not diff:
         return False
     paths = {p for _, p in diff}
-    lanes = {"ci"} if pr_scope.maintenance_only(diff) else pr_scope.scope(diff)
     jobs = {name: {job for job, state in checks.items() if state == "SUCCESS"}
             for name, (_, checks) in runs.items()}
     ios = jobs.get("Goodnotebility iOS", set())
     web = jobs.get("Web, server and shared resources", set())
+    native = any(map(triggers_plan, paths))
+    if (native or ios or ticket) and "plan" not in ios:
+        return False
+    candidate = pr_scope.non_simulator_scope(diff)
+    lanes, proof = candidate or (pr_scope.scope(diff), False)
+    if proof:
+        if not plan_step(runs["Goodnotebility iOS"][0], pr["headRefOid"], "确认工程排除项或回执查询无需模拟器"):
+            # A failed exclusion check asks Actions for full validation.
+            lanes = pr_scope.ALL
+        if only_test_target_guides(paths):
+            if "guides" not in jobs.get("开发文档与源码入口", set()):
+                return False
+            lanes = lanes & pr_scope.NATIVE
     if not (ios | web | jobs.get("开发文档与源码入口", set()) | jobs.get("更新日志", set())):
         return False
     notes = {"CHANGELOG.md", "ios/CHANGELOG.md", "ios/MilesWrite/JournalReleases.json",
@@ -191,11 +224,6 @@ def coverage(diff, ticket, runs, pr):
     if lanes & pr_scope.WEB_CHECKS and "verify" not in web:
         return False
     if (lanes & (pr_scope.WEB_CHECKS | {"ci"}) or web) and "static" not in web:
-        return False
-    native = any(p.startswith("ios/") and not p.endswith(".md") or p in {
-        "shared/tutor-prompts.json", ".github/workflows/ios.yml", "tools/ci/pr_scope.py",
-        "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py"} for p in paths)
-    if (native or ios or ticket) and "plan" not in ios:
         return False
     if ticket or "enqueue" in ios:
         # A label added after registration can make an ordinary batch a

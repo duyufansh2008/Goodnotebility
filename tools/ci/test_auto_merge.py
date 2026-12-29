@@ -150,6 +150,58 @@ class AutoMergeTests(unittest.TestCase):
         # An urgent label after registration still uses the verified singleton order.
         self.assertTrue(m.coverage([("M", ordinary)], ticket, ios, dict(pr(), title="【紧急】修正按钮")))
 
+    def test_checked_exclusions_require_the_exact_plan_and_static_evidence(self):
+        label = "确认工程排除项或回执查询无需模拟器"
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ios.yml").read_text()
+        condition = workflow.split("- name: " + label + "\n", 1)[1].splitlines()[0]
+        self.assertEqual(condition.strip(), "if: steps.route.outputs.checkout_proof == 'true' && "
+                         "steps.route.outputs.simulator == 'false'")
+        runs = {IOS: (2, dict(plan="SUCCESS", simulator="SKIPPED", build="SKIPPED")),
+                WEB: (1, dict(static="SUCCESS", verify="SKIPPED"))}
+        plan = dict(name="plan", head_sha=HEAD, run_id=2, conclusion="success",
+                    steps=[dict(name=label, conclusion="success")])
+        docs = ("M", "ios/MilesWriteUITests/AGENTS.md")
+        for diff in [[docs, ("M", "ios/ci/failure_summary.py")], [("M", "ios/ci/offline_gate.py")],
+                     [("M", "ios/MilesWrite/Canvas/AGENTS.md")]]:
+            with self.subTest(diff=diff), patch.object(m, "api", return_value=dict(total_count=1, jobs=[plan])):
+                self.assertTrue(m.coverage(diff, None, runs, pr()))
+                self.assertFalse(m.coverage(diff, None, {WEB: runs[WEB]}, pr()))
+                self.assertFalse(m.coverage(diff, None, {IOS: runs[IOS]}, pr()))
+                self.assertFalse(m.coverage(diff + [("M", "ios/MilesWrite/App/HomeView.swift")], None, runs, pr()))
+            for invalid in [dict(plan, run_id=3), dict(plan, head_sha=BASE), dict(plan, steps=[]),
+                            dict(plan, steps=[dict(name=label, conclusion="skipped")])]:
+                with patch.object(m, "api", return_value=dict(total_count=1, jobs=[invalid])):
+                    self.assertFalse(m.coverage(diff, None, runs, pr()))
+        guides = {"开发文档与源码入口": (1, dict(guides="SUCCESS"))}
+        with patch.object(m, "api", return_value=dict(total_count=1, jobs=[plan])):
+            self.assertTrue(m.coverage([docs], None, {IOS: runs[IOS], **guides}, pr()))
+            self.assertFalse(m.coverage([docs], None, guides, pr()))
+            self.assertFalse(m.coverage([docs], None, {IOS: runs[IOS]}, pr()))
+        with patch.object(m, "api", return_value=dict(total_count=1, jobs=[dict(plan, steps=[])])):
+            full = {IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS", build="SUCCESS")),
+                    WEB: (1, dict(static="SUCCESS", verify="SUCCESS"))}
+            self.assertTrue(m.coverage([("M", "ios/ci/offline_gate.py")], None, full, pr()))
+
+    def test_non_simulator_routes_keep_device_and_web_jobs(self):
+        runs = {IOS: (2, dict(plan="SUCCESS", simulator="SKIPPED")),
+                WEB: (1, dict(static="SUCCESS", verify="SKIPPED"))}
+        mixed = [("M", ".github/workflows/ios.yml"), ("M", "tools/ci/unsigned_manifest.py")]
+        self.assertTrue(m.coverage(mixed, None, runs, pr()))
+        self.assertFalse(m.coverage(mixed, m.RUNS + "8", runs, pr()))
+        self.assertFalse(m.coverage(mixed, None, {IOS: runs[IOS]}, pr()))
+        self.assertFalse(m.coverage(mixed, None, {WEB: runs[WEB]}, pr()))
+        device = mixed + [("M", "ios/ci/device_inputs.py")]
+        self.assertFalse(m.coverage(device, None, runs, pr()))
+        runs[IOS][1]["build"] = "SUCCESS"
+        self.assertTrue(m.coverage(device, None, runs, pr()))
+        for extra in ("server/access.mjs", "ios/MilesWrite/Assets.xcassets/icon.png", "ios/ci/icons.mjs"):
+            with self.subTest(extra=extra):
+                diff = device + [("M", extra)]
+                self.assertFalse(m.coverage(diff, None, runs, pr()))
+                verified = {**runs, WEB: (1, dict(static="SUCCESS", verify="SUCCESS"))}
+                self.assertTrue(m.coverage(diff, None, verified, pr()))
+                self.assertFalse(m.coverage(diff + [("M", "shared/tutor-prompts.json")], None, verified, pr()))
+
     def test_packaging_script_requires_device_build_before_merge(self):
         diff = [("M", "ios/ci/package.sh")]
         web = {WEB: (1, dict(static="SUCCESS", verify="SKIPPED"))}
