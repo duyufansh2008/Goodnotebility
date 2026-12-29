@@ -256,8 +256,10 @@ struct LiveSurface: View {
     }
 
     private var controls: some View {
-        HStack(spacing:0) {
-            action(session.spoken ? "speaker.wave.2.fill":"speaker.slash","朗读") {
+        let reading = LiveControlPresentation.readAloud(enabled: session.spoken)
+        let input = LiveControlPresentation.input(keyboardShown: session.keyboard)
+        return HStack(spacing:0) {
+            action(reading.icon, reading.action) {
                 session.spoken.toggle()
                 UserDefaults.standard.set(session.spoken,forKey:"live.spoken")
                 if !session.spoken {
@@ -267,10 +269,14 @@ struct LiveSurface: View {
                 }
                 else if !session.paused && !session.caption.isEmpty && session.phase == .answering { session.narrate(session.caption) }
             }
-            action(session.keyboard ? "mic.fill":"keyboard","切换输入") {
+            .accessibilityValue(Text(LocalizedStringKey(reading.state),tableName:"Assistant"))
+            .accessibilityIdentifier(reading.identifier)
+            action(input.icon, input.action) {
                 if session.keyboard { session.microphone() }
                 else { session.interrupt(); session.proposals = []; session.keyboard = true; session.wantsVoice = false }
             }
+            .accessibilityValue(Text(LocalizedStringKey(input.state),tableName:"Assistant"))
+            .accessibilityIdentifier(input.identifier)
             .disabled(session.phase == .finalizing)
             if session.paused || session.turn != nil || session.phase == .speaking {
                 action(session.paused ? "play.fill":"pause.fill",session.paused ? "继续":"暂停") {
