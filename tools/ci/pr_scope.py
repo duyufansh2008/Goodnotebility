@@ -34,6 +34,7 @@ STATIC_IOS = {"ios/ci/icons.mjs", "ios/ci/tutor.mjs", "ios/ci/journal.mjs", "ios
 CI_TEST = re.compile(r"ios/ci/test_[a-z_]+\.py$")
 NATIVE_NOTE = re.compile(r"changes/(ios|development)/[a-f0-9]{32}\.md")
 MAINTENANCE = {
+    ".github/workflows/mac-storage.yml", "tools/ci/mac_storage.py",
     "tools/agents/parallel.py", "tools/agents/health.py", "tools/agents/sources.py",
     "tools/ci/changelog.py", ".github/workflows/changelog.yml",
     ".github/workflows/guides.yml", ".github/workflows/engineering-health.yml",
