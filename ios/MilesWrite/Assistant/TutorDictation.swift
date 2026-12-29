@@ -14,6 +14,8 @@ final class TutorDictation: ObservableObject {
     private var hasAudioSession = false
 
     func begin(_ voice: RecordingSession,
+               liveLocale: Locale? = nil,
+               requireHeadset: Bool = false,
                started: (@MainActor @Sendable () -> Void)? = nil,
                liveMeter: (@MainActor @Sendable (Double, UInt8) -> Void)? = nil,
                preparation: (@MainActor @Sendable (String) -> Void)? = nil,
@@ -30,7 +32,7 @@ final class TutorDictation: ObservableObject {
         session = voice
         voice.dictating = true
         let engine = VoiceEngine.current
-        let locale = voice.language
+        let locale = liveLocale ?? voice.language
         recognition = Task { [weak self] in
             guard let self else { return }
             do {
@@ -59,13 +61,19 @@ final class TutorDictation: ObservableObject {
                     }
                 }
                 audio = capture
-                try capture.start()
-                listening = true
-                started?()
                 let rows = try await SpeechNotes.recognize(.microphone(samples),engine:engine,locale:locale,
+                    ready: { [weak self] in
+                        try Task.checkCancellation()
+                        guard let self, self.token == id, UIApplication.shared.applicationState == .active,
+                              !requireHeadset || LiveSession.hasHeadset else { throw CancellationError() }
+                        try capture.start()
+                        self.listening = true
+                        started?()
+                    },
                     preparing:{ [weak self] message in
                         Task { @MainActor in
                             guard let self, self.token == id else { return }
+                            guard !self.listening else { return }
                             self.caption = message
                             preparation?(message)
                         }

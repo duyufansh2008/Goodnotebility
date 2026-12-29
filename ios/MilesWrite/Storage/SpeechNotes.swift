@@ -168,7 +168,7 @@ enum XASR {
         }
     }
 
-    static func recognize(_ source: SpeechSamples, caption: @escaping @Sendable (String) -> Void) async throws -> [Recording.Cue] {
+    static func recognize(_ source: SpeechSamples, ready: (@MainActor @Sendable () throws -> Void)? = nil, caption: @escaping @Sendable (String) -> Void) async throws -> [Recording.Cue] {
         let invalidPack = RecordingError("请前往「设置 → 性能」下载 X-ASR INT8 语音包。")
         var proofs: [(XASRModelFile, XASRModelFile.Version)] = []
         for (name, bytes, digest) in files {
@@ -206,6 +206,7 @@ enum XASR {
                 if !final { decoder.reset() }
             }
         }
+        try await ready?()
         try await source.consume { samples in
             decoder.acceptWaveform(samples: samples)
             frames += samples.count
@@ -252,6 +253,7 @@ enum SpeechSamples: Sendable {
 
 enum SpeechNotes {
     static func recognize(_ source: SpeechSamples, engine: VoiceEngine, locale: Locale,
+                          ready: (@MainActor @Sendable () throws -> Void)? = nil,
                           preparing: (@Sendable (String) -> Void)? = nil,
                           caption: @escaping @Sendable (String) -> Void) async throws -> [Recording.Cue] {
         if #available(iOS 26, *), engine != .xasr, SpeechTranscriber.isAvailable,
@@ -261,13 +263,13 @@ enum SpeechNotes {
                 try await installSystem(module, caption: preparing ?? caption)
             } catch {
                 try Task.checkCancellation()
-                if engine == .automatic && XASR.installed { return try await XASR.recognize(source, caption: caption) }
+                if engine == .automatic && XASR.installed { return try await XASR.recognize(source, ready:ready, caption: caption) }
                 throw error
             }
-            return try await apple(source, transcriber: module, caption: caption)
+            return try await apple(source, transcriber: module, ready:ready, caption: caption)
         }
         if engine == .apple { throw RecordingError("当前设备或语言不支持系统转写，请在「设置 → 性能」中选择 X-ASR INT8。") }
-        return try await XASR.recognize(source, caption: caption)
+        return try await XASR.recognize(source, ready:ready, caption: caption)
     }
 
     @available(iOS 26, *)
@@ -287,6 +289,7 @@ enum SpeechNotes {
 
     @available(iOS 26, *)
     static func apple(_ source: SpeechSamples, transcriber: SpeechTranscriber,
+                      ready: (@MainActor @Sendable () throws -> Void)? = nil,
                       caption: @escaping @Sendable (String) -> Void) async throws -> [Recording.Cue] {
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]),
@@ -305,6 +308,7 @@ enum SpeechNotes {
         }
         do {
             try await analyzer.start(inputSequence: stream)
+            try await ready?()
             try await source.consume { samples in
                 guard let input = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(samples.count)),
                       let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(Double(samples.count) * format.sampleRate / AudioCapture.rate) + 64)

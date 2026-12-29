@@ -8,6 +8,13 @@ enum LiveNarration: String, CaseIterable, Sendable {
         Self(rawValue: UserDefaults.standard.string(forKey:key) ?? "") ?? .automatic
     }
 
+    static let inputKey = "live.dictation.language"
+    static var inputLocale: Locale? {
+        let override = Self(rawValue:UserDefaults.standard.string(forKey:inputKey) ?? "") ?? .automatic
+        let language = override == .automatic ? preference : override
+        return language == .automatic ? nil : Locale(identifier:language.locale)
+    }
+
     var pack: LiveVoicePack { self == .yue ? .yue : .base }
     var locale: String {
         switch self {
@@ -53,8 +60,29 @@ enum LiveNarration: String, CaseIterable, Sendable {
         """
     }
 
+    // Spoken forms only. Keep the transcript, formulas and source amounts unchanged.
+    static func spokenText(_ input:String,language:Self) -> String {
+        let english = language == .en
+        var text = input.replacingOccurrences(of:"−",with:english ? " minus " : " 減 ")
+            .replacingOccurrences(of:"×",with:english ? " times " : " 乘以 ")
+            .replacingOccurrences(of:"÷",with:english ? " divided by " : " 除以 ")
+            .replacingOccurrences(of:"=",with:english ? " equals " : " 等於 ")
+            .replacingOccurrences(of:"²",with:english ? " squared " : " 的平方 ")
+        text = text.replacing(/(?i)\bp([1-9])\b/) { english ? "Paper \($0.1)" : "卷\($0.1)" }
+        text = text.replacing(/([0-9]+)\(([A-Ha-h])\)/) {
+            english ? "question \($0.1), part \($0.2)" : "第\($0.1)題 \($0.2)"
+        }
+        if !english {
+            let digits = Array("零一二三四五六七八九")
+            text = text.replacing(/(?:19|20)[0-9]{2}(?=年)/) { match in
+                String(match.output.compactMap { $0.wholeNumberValue.map { digits[$0] } })
+            }
+        }
+        return text
+    }
+
     func clauses(_ input: String) -> [String] {
-        let text = input.replacingOccurrences(of:"**",with:"").replacingOccurrences(of:"\u{60}",with:"")
+        let text = Self.spokenText(input,language:self).replacingOccurrences(of:"**",with:"").replacingOccurrences(of:"\u{60}",with:"")
         var result = [String]()
         var line = ""
         var units = 0

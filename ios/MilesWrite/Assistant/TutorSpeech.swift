@@ -12,6 +12,8 @@ final class TutorSpeech: ObservableObject {
     }
 
     @Published private(set) var current: UUID?
+    var onSystemVoice: (@MainActor () -> Void)?
+    private(set) var deliveredParts = [String]()
     private var synthesizer: AVSpeechSynthesizer?
     private var active: Playback?
     private var narration: Task<Void,Never>?
@@ -29,6 +31,7 @@ final class TutorSpeech: ObservableObject {
     func read(_ text: String, id: UUID, live: LiveNarration? = nil,
               previewFailure: (@MainActor () -> Void)? = nil) {
         stop()
+        deliveredParts = []
         current = id
         let selected = live?.resolved(text)
         guard let selected, selected.pack.installed else {
@@ -64,6 +67,7 @@ final class TutorSpeech: ObservableObject {
                     do { try await Task.sleep(for:.milliseconds(35)) } catch { return }
                 }
                 guard !Task.isCancelled, self.current == id else { return }
+                self.deliveredParts.append(parts[i])
                 self.player = nil
             }
             guard !Task.isCancelled, let self, self.current == id else { return }
@@ -72,6 +76,7 @@ final class TutorSpeech: ObservableObject {
     }
 
     private func system(_ text: String,id: UUID,language locale: String?) {
+        onSystemVoice?()
         let voice = synthesizer ?? AVSpeechSynthesizer()
         synthesizer = voice
         let utterance = AVSpeechUtterance(string: text)

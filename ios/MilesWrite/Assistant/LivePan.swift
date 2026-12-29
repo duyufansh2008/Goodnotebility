@@ -58,7 +58,7 @@ import UIKit
     }
 
     private func apply(_ f: CGFloat) throws {
-        guard let board, board.acceptsTutorWriting, board.view.window != nil else { throw CancellationError() }
+        guard let board, board.acceptsTutorWriting, !board.canvas.isZooming, board.view.window != nil else { throw CancellationError() }
         let center = CGPoint(x:from.x+(to.x-from.x)*f,y:from.y+(to.y-from.y)*f)
         if abs(z-scale) < 0.001 { board.go(to:center,animated:false) }
         else { board.applyZoom(z+(scale-z)*f,anchor:center,at:CGPoint(x:board.view.bounds.midX,y:board.view.bounds.midY)) }

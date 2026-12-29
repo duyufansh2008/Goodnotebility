@@ -35,6 +35,9 @@ struct LiveStep: Equatable {
     circle, highlight, underline, plot a function (equation), add a table (table: string[][]),
     or give a new exercise on a memo. Target a small printed phrase on the current image only,
     units 0..1000, top left. No invented coordinates. Use page numbers only for requested new pages.
+    For a multi-step explanation start with a standalone short observation in the form
+    {"role":"observe","say":"..."} without conclusions, actions or references to later steps.
+    Skip this observation for hint-only and single-step replies.
     Teach in reading order. Use one short written note per subquestion, starting with its
     printed number. Keep a calculation and its conclusion together. Use role "working",
     "answer", "reason" or "correction". Put a complete statement of accounts in ONE
@@ -257,6 +260,7 @@ struct LiveStep: Equatable {
         if removed > 0 || next.pages != before.pages { board.installPages(next,replacing:before); board.save() }
         guard board.status != .failed else { throw CocoaError(.fileWriteUnknown) }
         let preserved = removed != session.receipts.count
+        for memo in session.memos where !memo.restored { try memo.draftPage?.remove(memo.id) }
         session.clearPaper()
         session.caption = preserved ? String(localized:"已保留手动修改过的内容",table:"Assistant") : String(localized:"已撤回本次书写",table:"Assistant")
     }

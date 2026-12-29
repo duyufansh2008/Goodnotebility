@@ -58,6 +58,7 @@ struct LiveLaunch: View {
 }
 
 struct LiveSurface: View {
+    let board:CanvasController
     @Bindable var session: LiveSession
     let approve: () -> Void
     let apply: (Bool) -> Void
@@ -84,7 +85,7 @@ struct LiveSurface: View {
                         .padding(.horizontal,12).frame(maxHeight:.infinity, alignment:.top).padding(.top,8)
                 }
                 if session.memoOpen && !session.memos.isEmpty && !session.choosingBook {
-                    LiveMemoPad(session:session,pin:pin)
+                    LiveMemoPad(board:board,session:session,pin:pin)
                         .frame(width:max(0,min(362,geo.size.width-28)),height:min(440,max(145,geo.size.height-230)))
                         .position(x:max(center.x,geo.size.width-204),y:max(90,(geo.size.height-185)/2))
                         .transition(.asymmetric(insertion:.scale(scale:0.45,anchor:.bottomTrailing).combined(with:.opacity),
@@ -119,6 +120,9 @@ struct LiveSurface: View {
                                 Button(action:send) { Image(systemName:"arrow.up.circle.fill").font(.title2).frame(width:44,height:44) }
                                     .disabled(session.draft.tutorTrim.isEmpty).accessibilityIdentifier("live-send")
                             }.padding(.leading,16).background(.regularMaterial,in:RoundedRectangle(cornerRadius:24))
+                        }
+                        if session.proposals.isEmpty && session.permission == nil && !session.keyboard {
+                            LiveClassroomBar(session:session)
                         }
                         controls
                     }
@@ -167,7 +171,18 @@ struct LiveSurface: View {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:18) {
                         ForEach(Array(session.history.enumerated()),id:\.offset) { _,text in
-                            Text(verbatim:text).textSelection(.enabled)
+                            HStack(alignment:.top) {
+                                Text(verbatim:text).textSelection(.enabled)
+                                    .frame(maxWidth:.infinity,alignment:.leading)
+                                Button {
+                                    session.resumeAfterHistory = false
+                                    session.showingHistory = false
+                                    session.spoken = true
+                                    session.narrate(text)
+                                    session.resumeSoon()
+                                } label: { Image(systemName:"speaker.wave.2").frame(width:44,height:44) }
+                                    .accessibilityLabel(Text("重听这一步",tableName:"Assistant"))
+                            }
                                 .frame(maxWidth:.infinity,alignment:.leading)
                         }
                     }.padding()
@@ -202,6 +217,7 @@ struct LiveSurface: View {
                 session.spoken.toggle()
                 UserDefaults.standard.set(session.spoken,forKey:"live.spoken")
                 if !session.spoken {
+                    session.stopMonitoring()
                     session.speech.stop()
                     if session.phase == .speaking { session.phase = .answering }
                 }
@@ -221,6 +237,8 @@ struct LiveSurface: View {
             if !session.memos.isEmpty { action("note.text","便签") { session.memoOpen.toggle() }.accessibilityIdentifier("live-memos") }
             Menu {
                 LiveNarrationPicker().pickerStyle(.menu)
+                LiveListeningPicker().pickerStyle(.menu)
+                Toggle(String(localized:"耳机讲解时开麦听「等一下」",table:"Assistant"),isOn:$session.handsFree)
                 Toggle(String(localized:"联网",table:"Assistant"),isOn:Binding(get:{session.online},set:{ value in
                     session.online = value
                     UserDefaults.standard.set(value,forKey:"live.online")
@@ -240,6 +258,15 @@ struct LiveSurface: View {
                         session.showingHistory = true
                     }.disabled(session.phase == .finalizing || session.turn != nil || session.phase == .speaking)
                 }
+                if !session.batches.isEmpty {
+                    Button(String(localized:"撤回上一步",table:"Assistant")) { session.submit("撤回上一步") }
+                    Button(String(localized:"撤回本题",table:"Assistant")) { session.submit("撤回本题") }
+                }
+                if session.readingLabel != nil && session.permission == nil {
+                    Button(String(localized:"给我一点提示",table:"Assistant")) { session.submit(String(localized:"给我一点提示",table:"Assistant")) }
+                    Button(String(localized:"完整解答",table:"Assistant")) { session.submit(String(localized:"完整解答",table:"Assistant")) }
+                    Button(String(localized:"我来算",table:"Assistant")) { session.leaveForPractice() }
+                }
                 if !session.applied.isEmpty { Button(String(localized:"撤回分类",table:"Assistant")) { apply(true) } }
                 if let query = session.retry { Button(String(localized:"重试",table:"Assistant")) { session.submit(query) } }
                 Button(session.phase.buttonLabel, action:session.microphone)
@@ -248,7 +275,21 @@ struct LiveSurface: View {
             if session.hasWriting {
                 action("eraser","撤回本次书写",erase).accessibilityIdentifier("live-erase")
             }
-            action("xmark","结束") { session.end() }.accessibilityIdentifier("live-close")
+            action("xmark","结束") {
+                if session.unprotectedMemos.isEmpty { session.end() }
+                else { session.interrupt(); session.closeWarning = true }
+            }.accessibilityIdentifier("live-close")
+                .confirmationDialog(String(localized:"便签尚未保存",table:"Assistant"),isPresented:$session.closeWarning,
+                                    titleVisibility:.visible) {
+                    Button(String(localized:"复制并结束",table:"Assistant")) {
+                        let text = session.unprotectedMemos.map {
+                            ([$0.text,$0.equation] + ($0.table ?? []).map { $0.joined(separator:" · ") }).joined(separator:"\n")
+                        }.joined(separator:"\n\n")
+                        UIPasteboard.general.setItems([["public.utf8-plain-text":text]],options:[.localOnly:true])
+                        session.end()
+                    }
+                    Button(String(localized:"留在这里",table:"Assistant"),role:.cancel) { session.memoOpen = true }
+                }
         }.font(.system(size:17,weight:.medium))
             .animation(reduced ? nil:.smooth(duration:0.24),value:session.hasWriting)
             .animation(reduced ? nil:.smooth(duration:0.24),value:session.memos.isEmpty).buttonStyle(LivePressStyle())
@@ -272,7 +313,16 @@ private struct LiveCaptions: View {
     let session: LiveSession
     var body: some View {
         VStack(alignment:.leading,spacing:2) {
-            Text(verbatim:session.displayedPhase.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(verbatim:session.phase == .listening && session.settling
+                 ? String(localized:"说完了？继续说或点按发送",table:"Assistant") : session.displayedPhase.label)
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if session.monitoring {
+                Label(String(localized:"麦克风开启 · 说「等一下」可打断",table:"Assistant"),systemImage:"mic.fill")
+                    .font(.caption2).foregroundStyle(.orange)
+            }
+            if session.systemVoice && session.phase == .speaking {
+                Text("本次使用系统声音",tableName:"Assistant").font(.caption2).foregroundStyle(.secondary)
+            }
             if let label = session.readingLabel {
                 Text(verbatim:label).font(.caption2).lineLimit(2).foregroundStyle(.secondary)
             }
@@ -313,17 +363,17 @@ extension LivePhase {
 }
 
 private struct LiveMemoPad: View {
+    let board:CanvasController
     @Bindable var session: LiveSession
     let pin: (LiveSession.Memo) -> Void
-    @State private var selected: UUID?
     var body: some View {
-        let current = session.memos.first { $0.id == selected } ?? session.memos.last
+        let current = session.currentMemo
         VStack {
             HStack {
                 Image(systemName:"note.text")
                 Menu(String(localized:"便签",table:"Assistant")) {
                     ForEach(session.memos) { memo in
-                        Button { selected = memo.id } label: { Text(verbatim:String(memo.text.prefix(22))) }
+                        Button { session.selectedMemo = memo.id } label: { Text(verbatim:String(memo.text.prefix(22))) }
                     }
                 }
                 Spacer()
@@ -334,13 +384,34 @@ private struct LiveMemoPad: View {
             Divider()
             if let current {
                 Text(verbatim:current.saved ? String(localized:"已留在纸上，点便签可展开",table:"Assistant")
+                    : current.draftPage != nil ? String(localized:"草稿已保存在本机，重开本页可找回",table:"Assistant")
                     : String(localized:"尚未保存，可写入新页",table:"Assistant"))
                     .font(.caption).foregroundStyle(.secondary)
+                if !current.saved {
+                    HStack {
+                        Button(String(localized:"重试保存",table:"Assistant")) {
+                            session.pinDraft = current.id
+                        }.disabled(session.turn != nil)
+                        Spacer()
+                        Button(String(localized:"删除草稿",table:"Assistant"),role:.destructive) {
+                            session.discardDraft = current.id
+                        }.disabled(session.turn != nil)
+                    }.font(.subheadline)
+                }
                 ScrollView {
-                    LiveMemoContent(content:.init(current),plot:current.plot).id(current.id)
+                    LiveMemoContent(content:.init(current),plot:current.plot,board:board,memoID:current.saved ? current.id.uuidString : nil).id(current.id)
                 }
             }
-        }.modifier(LiveMemoPaper()).onChange(of:session.memos.last?.id) { _,id in selected = id }
+        }.modifier(LiveMemoPaper())
+            .confirmationDialog(String(localized:"删除这张本机草稿？",table:"Assistant"),
+                isPresented:Binding(get:{ session.discardDraft != nil },set:{ if !$0 { session.discardDraft = nil } }),
+                titleVisibility:.visible,presenting:session.discardDraft) { id in
+                Button(String(localized:"删除草稿",table:"Assistant"),role:.destructive) {
+                    guard let memo = session.memos.first(where:{ $0.id == id }), !memo.saved else { return }
+                    do { try session.discard(memo) }
+                    catch { session.caption = error.localizedDescription }
+                }
+            }
     }
 }
 
@@ -369,5 +440,36 @@ private struct LiveBookPicker: View {
         }.scrollBounceBehavior(.basedOnSize)
             .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
             .disabled(session.turn != nil || session.phase == .finalizing)
+    }
+}
+
+private struct LiveClassroomBar: View {
+    let session: LiveSession
+    var body: some View {
+        HStack(spacing:10) {
+            if let words = session.pickRegion {
+                Button(String(localized:"讲当前画面",table:"Assistant")) {
+                    session.screenOnly = true
+                    session.accessKey = nil
+                    session.submit(words)
+                }
+            } else if session.practice {
+                Button(String(localized:"检查这一步",table:"Assistant")) {
+                    session.submit(String(localized:"检查这一步",table:"Assistant"))
+                }.buttonStyle(.borderedProminent)
+                Button(String(localized:"给我一点提示",table:"Assistant")) {
+                    session.submit(String(localized:"给我一点提示",table:"Assistant"))
+                }
+            } else if let words = session.continuationQuestion, session.turn == nil {
+                Button(String(localized:"补看下一页",table:"Assistant")) {
+                    session.includeNext = true
+                    session.accessKey = nil
+                    session.submit(words)
+                }
+            }
+            if session.canContinue && !session.practice && session.pickRegion == nil {
+                Button(String(localized:"接着讲",table:"Assistant")) { session.submit("继续") }
+            }
+        }.font(.subheadline.weight(.medium)).buttonStyle(.bordered).buttonBorderShape(.capsule)
     }
 }

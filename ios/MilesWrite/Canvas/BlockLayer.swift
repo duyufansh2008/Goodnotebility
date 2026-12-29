@@ -149,7 +149,7 @@ private struct LiveMemoReader: View {
             Divider()
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
-                    LiveMemoContent(content:.init(item),plot:nil)
+                    LiveMemoContent(content:.init(item),plot:nil,board:board,memoID:item.id)
                     Text("导出纸页时只显示收起的便签。要分享全文，请复制文字。",tableName:"Assistant")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading)

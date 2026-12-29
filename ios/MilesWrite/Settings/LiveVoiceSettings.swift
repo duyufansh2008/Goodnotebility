@@ -23,6 +23,18 @@ struct LiveNarrationPicker: View {
     }
 }
 
+struct LiveListeningPicker: View {
+    @AppStorage(LiveNarration.inputKey) private var input = LiveNarration.automatic
+    var body: some View {
+        Picker(selection:$input) {
+            Text("跟随讲解语言",tableName:"Assistant").tag(LiveNarration.automatic)
+            ForEach([LiveNarration.yue,.zh,.en],id:\.self) { value in
+                Text(verbatim:value.title).tag(value)
+            }
+        } label: { Text("Live 听写语言",tableName:"Assistant") }
+    }
+}
+
 /// One installation continues across settings navigation and windows.
 @MainActor
 private final class LiveVoiceLibrary: ObservableObject {
@@ -95,6 +107,7 @@ struct LiveVoiceSettings: View {
         SettingsCard {
             Text("Live 讲解语音",tableName:"Assistant").font(.headline).accessibilityAddTraits(.isHeader)
             LiveNarrationPicker().pickerStyle(.menu).frame(minHeight:44)
+            LiveListeningPicker().pickerStyle(.menu).frame(minHeight:44)
             Text("按需从 GitHub 下载，合成语音在本机完成。未下载时使用系统声音。",tableName:"Assistant")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             ForEach(LiveVoicePack.allCases,id:\.self) { pack in
@@ -158,7 +171,9 @@ struct LiveVoiceSettings: View {
                     let rate = transfer.speed(at:ProcessInfo.processInfo.systemUptime)
                     let received = SearchTransfer.size(Double(transfer.received))
                     let total = SearchTransfer.size(Double(transfer.total))
+                    let left = SearchTransfer.size(Double(max(0,transfer.total-transfer.received)))
                     Text(verbatim:"\(received) / \(total) · \(Int(transfer.fraction*100))% · \(SearchTransfer.size(rate))/s")
+                    Text(String(localized:"剩余 \(left)",table:"Assistant"))
                         .monospacedDigit()
                 }
             }.font(.footnote).foregroundStyle(.secondary)
