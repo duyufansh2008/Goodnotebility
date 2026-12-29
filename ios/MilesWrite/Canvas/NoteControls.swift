@@ -286,7 +286,7 @@ struct NotePageList: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button("加一页同样的纸", systemImage: "plus") {
                         complete(board.applyPageListAction(.insertAfter(nil)))
-                    }
+                    }.accessibilityIdentifier("note-page-list-add")
                 }
             }
             .onAppear { if let pages = board.pages { renderer = NoteRenderer(board.scene, pages: pages) } }

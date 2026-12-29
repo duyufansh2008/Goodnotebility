@@ -47,8 +47,14 @@ extension WritingTests {
         // Keep the original reserve assertions above intact.
         for page in 2...3 {
             thumbnails.tap()
-            let add = app.buttons["加一页同样的纸"].firstMatch
+            // The canvas tray below the sheet has the same visible label.
+            // Select the page list's actual navigation-bar action, not the
+            // hidden underlying control exposed by XCTest.
+            let addQuery = app.buttons.matching(identifier: "note-page-list-add")
+            let add = addQuery.firstMatch
             XCTAssertTrue(add.becomesHittable(within: 8))
+            XCTAssertEqual(addQuery.count, 1)
+            XCTAssertEqual(add.label, "加一页同样的纸")
             add.tap()
             XCTAssertTrue(add.disappearsAfterInteraction(within: 8))
             XCTAssertTrue(number.hasValue("第 \(page) 页，共 \(page) 页", within: 8))
