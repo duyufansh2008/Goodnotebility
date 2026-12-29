@@ -153,6 +153,14 @@ class LightRoutingSourceContract(unittest.TestCase):
         for lane in ("shared", "server", "web"):
             self.assertIn("needs.static.outputs." + lane, tasks["verify"])
 
+    def test_minimal_web_is_exclusive_to_shared_prs(self):
+        verify = jobs("checks")["verify"]
+        self.assertIn("github.event_name == 'pull_request' && needs.static.outputs.web == 'false' && "
+                      "needs.static.outputs.server == 'false' && vars.MILES_DISABLE_MINIMAL_SHARED != 'true'", verify)
+        self.assertIn("MILES_SHARED_VERIFIED", verify)
+        self.assertIn("bun run check:shared", verify)
+        self.assertIn("inputs.extra_suite != 'shared-compare'", verify)
+
     def test_registration_is_separate_from_pr_and_verification(self):
         tasks = jobs("light-runners")
         install, verify = tasks["install"], tasks["verify"]
