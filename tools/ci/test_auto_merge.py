@@ -218,3 +218,73 @@ class AutoMergeTests(unittest.TestCase):
                     path.return_value.unlink.assert_called_once()
                 else:
                     api.assert_not_called()
+
+
+class CoordinatorTests(unittest.TestCase):
+    def test_only_own_pending_gate_is_excluded_from_quiet_clock(self):
+        gate = dict(status(m.GATE), creator=dict(login=m.OWNER), state="PENDING",
+                    description="等待", createdAt="2026-12-20T13:00:00Z")
+        item = dict(pr(check(), gate), mergeStateStatus="BLOCKED")
+        item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "PENDING"
+        self.assertEqual(m.green(item, preparing=True)[0], START)
+        self.assertIsNone(m.green(item))
+        self.assertIsNone(m.green(pr(check(), gate, dict(status(m.BATCH), state="PENDING")), preparing=True))
+        self.assertIsNone(m.green(pr(check(), dict(gate, creator=dict(login="outsider"))), preparing=True))
+        self.assertIsNone(m.green(pr(check(), check(m.GATE)), preparing=True))
+        self.assertTrue(m.need_guides([("M", "changes/development/a.md")]))
+        self.assertTrue(m.need_guides([("M", "ios/MilesWrite/Desk.swift")]))
+        self.assertFalse(m.need_guides([("M", "ios/ci/mac_slots.py")]))
+
+    def test_delay_is_bounded_and_invalidated_by_candidate_change(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "snapshot.json"
+            now = START
+            for seconds in [60, 120, 300, 600, 600]:
+                delay = m.InspectionDelay(path, "same")
+                self.assertFalse(delay.waiting(now))
+                with patch.object(m.time, "time", return_value=now):
+                    delay.defer("no progress")
+                self.assertTrue(m.InspectionDelay(path, "same").waiting(now + seconds - 1))
+                self.assertFalse(m.InspectionDelay(path, "changed").waiting(now + 1))
+                now += seconds
+            path.write_text("incomplete")
+            self.assertFalse(m.InspectionDelay(path, "same").waiting(now))
+
+    def test_publish_separately_verify_before_merge_and_revoke_on_base_change(self):
+        item = dict(pr(check()), mergeStateStatus="BLOCKED")
+        q = dict(queue(), inspection=42)
+        with (patch.object(m, "snapshot", return_value=(BASE, {1: item})),
+              patch.object(m, "inspect_queue", return_value=q), patch.object(m, "enabled", return_value=True),
+              patch.object(m, "files", return_value=[("M", "tools/ci/auto_merge.py")]),
+              patch.object(m, "verified_runs", return_value=True), patch.object(m.time, "sleep"),
+              patch.object(m.time, "time", return_value=START+301), patch.object(m, "Path") as path,
+              patch.object(m, "publish_status") as publish, patch.object(m, "api") as api):
+            path.return_value.exists.return_value = False
+            m.main(publish=True, observe=True)
+            publish.assert_not_called()
+            m.main(publish=True)
+            msg = m.gate_message(1, BASE, TREE, item, m.green(item, preparing=True))
+            publish.assert_called_once_with(item, "success", msg, m.RUNS + "42")
+            gate = dict(status(m.GATE), creator=dict(login=m.OWNER), description=msg)
+            item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"].append(gate)
+            m.main(publish=True)
+            api.assert_not_called()
+            item["mergeStateStatus"] = "CLEAN"
+            api.side_effect = [dict(merged=True, sha=HEAD), dict(tree=dict(sha=TREE), parents=[dict(sha=BASE)])]
+            m.main(publish=True)
+            self.assertEqual(api.call_args_list[0].args[0], "pulls/1/merge")
+            m.revoke_stale(TREE, {1: item}, {1: m.green(item)})
+            self.assertEqual(publish.call_args.args[1], "pending")
+
+    def test_run_provenance_and_base(self):
+        repo = dict(id=m.REPO_ID, full_name=m.REPO)
+        owner = dict(login=m.OWNER)
+        run = dict(actor=owner, triggering_actor=owner, repository=repo, head_repository=repo,
+                   path=".github/workflows/checks.yml", event="pull_request", head_sha=HEAD,
+                   pull_requests=[dict(number=1, base=dict(ref="main", sha=BASE), head=dict(sha=HEAD))],
+                   status="completed", conclusion="success")
+        with patch.object(m, "api", return_value=run):
+            self.assertTrue(m.verified_runs(pr(), {WEB: (2, {})}, BASE))
+            self.assertFalse(m.verified_runs(pr(), {WEB: (2, {})}, TREE))
+            self.assertFalse(m.verified_runs(pr(), {IOS: (2, {})}, BASE))
