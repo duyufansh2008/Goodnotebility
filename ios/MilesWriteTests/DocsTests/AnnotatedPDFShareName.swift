@@ -94,16 +94,6 @@ extension DocsTests {
         XCTAssertEqual(scene.blocks.first?.pageInk?[0], marked)
         XCTAssertEqual(scene.blocks.last?.data, originalB)
 
-        // The same directory and file protections are used for both routes.
-        for session in [a, b] {
-            let directory = try XCTUnwrap(session.ownedDirectory)
-            for url in [directory, session.url] {
-                let attributes = try fm.attributesOfItem(atPath: url.path)
-                let value = attributes[.protectionKey]
-                let protection = (value as? FileProtectionType)?.rawValue ?? (value as? String)
-                XCTAssertEqual(protection, FileProtectionType.completeUnlessOpen.rawValue)
-            }
-        }
         // Old native completion cannot remove the new identically named share.
         var active: DeskShareSession? = b
         XCTAssertFalse(DeskShareSession.finish(a, active: &active, nativeCompleted: true, temporaryRoot: root))
@@ -113,6 +103,51 @@ extension DocsTests {
         XCTAssertTrue(DeskShareSession.finish(b, active: &active, nativeCompleted: true, temporaryRoot: root))
         XCTAssertNil(active)
         XCTAssertTrue(try fm.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    @MainActor
+    func testAnnotatedAttachmentDirectoryProtectionOnCapableVolume() throws {
+        try checkAnnotatedAttachmentProtection(directory: true)
+    }
+
+    @MainActor
+    func testAnnotatedAttachmentFileProtectionOnCapableVolume() throws {
+        try checkAnnotatedAttachmentProtection(directory: false)
+    }
+
+    @MainActor
+    private func checkAnnotatedAttachmentProtection(directory: Bool) throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+
+        // Probe the volume independently of the production helper. A missing
+        // product attribute must fail, not turn into a capability skip.
+        let probeDirectory = root.appending(path: "probe", directoryHint: .isDirectory)
+        try fm.createDirectory(at: probeDirectory, withIntermediateDirectories: false,
+                               attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        let probeFile = probeDirectory.appending(path: "sample.pdf")
+        try Data([1]).write(to: probeFile, options: [.atomic, .completeFileProtectionUnlessOpen])
+        func isProtected(_ url: URL) throws -> Bool {
+            let value = try fm.attributesOfItem(atPath: url.path)[.protectionKey]
+            return value as? FileProtectionType == .completeUnlessOpen ||
+                value as? String == FileProtectionType.completeUnlessOpen.rawValue
+        }
+        let probe = directory ? probeDirectory : probeFile
+        let subject = directory ? "directory" : "file"
+        try XCTSkipUnless(try isProtected(probe),
+                          "Independent volume probe lacks complete-unless-open \(subject) protection")
+
+        let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
+        let source = UIGraphicsPDFRenderer(bounds: bounds).pdfData { $0.beginPage() }
+        let item = BoardBlock(kind: .pdf, title: "Protected.pdf", frame: bounds, data: source, pdfSizes: [bounds.size])
+        let session = try DeskShareSession.prepareAnnotatedPDF(item, in: Board(blocks: [item]), parent: root)
+        let target: URL
+        if directory { target = try XCTUnwrap(session.ownedDirectory) }
+        else { target = session.url }
+        XCTAssertTrue(try isProtected(target), "Actual exported \(subject) must retain complete-unless-open protection")
+        XCTAssertEqual(try Data(contentsOf: session.url), source)
     }
 
     @MainActor
