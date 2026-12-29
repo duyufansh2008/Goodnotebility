@@ -108,6 +108,8 @@ GitHub Actions 接收事件、调度、保存日志和必要产物。所有任�
 
 例如单改书架文案会验证画板、设置和首页，不跑全套书写操作。单改同步程序仍覆盖数据冲突和账户相关测试。搜索套件含联网用例，沿用完整离线选择以排除模型下载。规则和回归测试位于 `tools/ci/pr_scope.py`、`ios/ci/pr_tests.py` 及各自的测试文件中。
 
+仅共享资源的 PR 在 `miles-web` 检查锁文件、工具版本和命令。命中既有依赖缓存时先用 Node 与禁止自动安装的 Bun 核验四项资源。依赖缺失或输入变化时准备原有完整依赖，资源断言失败直接停止。设置 `MILES_DISABLE_MINIMAL_SHARED=true` 可禁用。手动运行 `checks.yml` 选择 `shared-compare` 会先验证最小环境，随后在同一检出执行完整 Web、服务端和共享资源检查。
+
 ## 预先下载原生依赖
 
 主线更新工程内的 `Package.resolved`、`ios/Podfile.lock` 或本地 NoteOCR 包清单时，`ios-recheck.yml` 自动在启用的原生运行器上按需预热主线依赖。输入与解析状态完整时跳过相应准备。低于 90 GiB 时跳过自动预热。模拟器按工程锁定版本解析，未签名设备工程用独立的工作区与 CocoaPods 安装清单。不要把模拟器的 GoogleSignIn 依赖图强加给设备工作区。

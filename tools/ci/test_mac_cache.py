@@ -51,6 +51,32 @@ echo "fixture 0 0 $((n * 1024 * 1024))"''',
             return None
         return dict(line.split("=", 1) for line in self.env_file.read_text().splitlines())
 
+    def test_minimal_shared_requires_exact_scripts_and_does_not_retry_assertions(self):
+        script = self.script.read_text()
+        function = script[script.index("minimal_shared()"):script.index("web_sample()")]
+        command = function.split("expected='", 1)[1].split("'")[0]
+        for tool in ("node", "bun"):
+            path = self.root / tool
+            path.write_text("""#!/bin/sh
+if [ "$1" = -p ]; then echo "$COMMAND"; exit; fi
+echo "$@" >> "$HOME/called"
+if [ "$1" = --no-install ] && [ -n "$FAIL" ]; then echo "$FAIL" >&2; exit 47; fi
+""")
+            path.chmod(0o700)
+        for cmd, failure, expected in ((command, "", 0), (command + " && extra", "", 1),
+                                       (command, "Cannot find package", 1), (command, "fixture mismatch", 47)):
+            record = self.root / "called"
+            record.unlink(missing_ok=True)
+            result = subprocess.run(["bash", "-c", function + "\nminimal_shared"], cwd=self.root,
+                                    env={**self.env, "COMMAND": cmd, "FAIL": failure}, capture_output=True)
+            self.assertEqual(result.returncode, expected, result.stderr)
+            if cmd == command:
+                self.assertEqual(record.read_text().splitlines(), [
+                    "ios/ci/icons.mjs --check", "ios/ci/journal.mjs --check", "ios/ci/tutor.mjs --check",
+                    "--no-install ios/ci/check-ink-model.ts"])
+            else:
+                self.assertFalse(record.exists())
+
     def test_reserves_and_physical_location(self):
         self.assertIsNotNone(self.prepare("device"))
         other = self.volume / "symlink"
