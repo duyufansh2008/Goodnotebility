@@ -146,12 +146,19 @@ extension SettingsNavigationTests {
         reveal(currentRemove,in:boardList)
         XCTAssertFalse(otherRemove.exists)
         XCTAssertFalse(otherOpen.exists)
-        let disclosure = app.buttons.matching(NSPredicate(format:"identifier == %@ OR label == %@",
-            "settings-other-boards","画板列表")).firstMatch
+        // The native disclosure has an exact visible title. Its children
+        // must retain their own notebook identifiers after it expands.
+        let disclosures = boardList.buttons.matching(NSPredicate(format:"label == %@", "画板列表"))
+        let disclosure = disclosures.firstMatch
         reveal(disclosure,in:boardList)
+        XCTAssertEqual(disclosures.count,1)
         tap(disclosure)
         reveal(otherRemove,in:boardList)
         XCTAssertTrue(otherOpen.exists)
+        XCTAssertEqual(disclosures.count,1)
+        XCTAssertEqual(boardList.buttons.matching(identifier:"settings-remove-" + b).count,1)
+        XCTAssertEqual(boardList.buttons.matching(identifier:"settings-remove-" + a).count,1)
+        XCTAssertEqual(boardList.buttons.matching(identifier:"settings-open-" + a).count,1)
         // Archive and restore only the selected other fixture; it must never open.
         tap(otherRemove)
         tap(app.alerts.buttons["移除"].firstMatch)
@@ -161,6 +168,13 @@ extension SettingsNavigationTests {
         tap(restore)
         XCTAssertTrue(restore.waitForNonExistence(timeout: 8))
         XCTAssertTrue(app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@", "已恢复到画板列表")).firstMatch.appears(within: 5))
+        // Verify the actual restored notebook is back in the expanded list,
+        // not just that the receipt appeared.
+        reveal(otherRemove,in:boardList,up:false)
+        XCTAssertTrue(otherOpen.exists)
+        XCTAssertEqual(boardList.buttons.matching(identifier:"settings-remove-" + a).count,1)
+        XCTAssertEqual(boardList.buttons.matching(identifier:"settings-open-" + a).count,1)
+        XCTAssertEqual(boardList.buttons.matching(identifier:"settings-remove-" + b).count,1)
         tap(button("settings-close"))
         XCTAssertTrue(button("go-home").hasValue(b,within: 10))
     }

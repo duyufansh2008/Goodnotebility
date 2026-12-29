@@ -578,7 +578,10 @@ private struct NativeSettings: View {
                             boardRow(item)
                         }
                     }
-                }.accessibilityIdentifier("settings-other-boards")
+                }
+                // Do not put an identifier on the whole DisclosureGroup:
+                // SwiftUI propagates it to the expanded board action buttons,
+                // replacing their individual notebook identifiers.
             }
         } else {
             card("画板列表") {
