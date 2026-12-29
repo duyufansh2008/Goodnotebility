@@ -8,7 +8,8 @@ extension HomeTests {
         // The case only needs ordinary local keyword search. Do not prepare or
         // download recognition/semantic resources just to reach an empty result.
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
-                               "-nativePrivacyNoticeSeen", "YES", "-localOCR", "NO", "-imageOCR", "NO", "-semanticSearch", "NO"]
+                               "-nativePrivacyNoticeSeen", "YES", "-localOCR", "NO", "-imageOCR", "NO", "-semanticSearch", "NO",
+                               "-fingerDrawing", "YES"]
         app.launch()
         // Own a fresh notebook; the search always has a valid current-book scope.
         let create = app.buttons["library-create"].firstMatch
@@ -16,11 +17,21 @@ extension HomeTests {
         create.tap()
         let home = app.buttons["go-home"].firstMatch
         XCTAssertTrue(home.becomesHittable(within: 12))
-        XCTAssertTrue(app.scrollViews["writing-surface"].firstMatch.hasValue("0", within: 10))
+        let paper = app.scrollViews["writing-surface"].firstMatch
+        XCTAssertTrue(paper.hasValue("0", within: 10))
+        let start = paper.coordinate(withNormalizedOffset: CGVector(dx: 0.38, dy: 0.42))
+        let end = paper.coordinate(withNormalizedOffset: CGVector(dx: 0.56, dy: 0.45))
+        start.press(forDuration: 0.08, thenDragTo: end)
+        XCTAssertTrue(paper.hasValue("1", within: 8))
         let book = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
+        XCTAssertTrue(home.becomesHittable(within: 8))
+        XCTAssertTrue(home.becomesEnabled(within: 8))
         home.tap()
+        // Returning to the shelf must retire the native PencilKit hit/AX
+        // surface under it, not merely draw the SwiftUI shelf over it.
+        XCTAssertTrue(paper.waitForNonExistence(timeout: 8), app.debugDescription)
         let card = app.buttons["library-board-" + book.uuidString].firstMatch
-        XCTAssertTrue(card.appears(within: 8))
+        XCTAssertTrue(card.becomesHittable(within: 8), app.debugDescription)
         let title = card.label
         XCTAssertFalse(title.isEmpty)
         // A new notebook title contains its creation date. Search an actual
@@ -28,7 +39,7 @@ extension HomeTests {
         let dateRange = try XCTUnwrap(title.range(of: "[0-9]+", options: .regularExpression))
         let titleNeedle = String(title[dateRange])
         let search = app.buttons["library-search"].firstMatch
-        XCTAssertTrue(search.becomesHittable(within: 8))
+        XCTAssertTrue(search.becomesHittable(within: 8), app.debugDescription)
         search.tap()
 
         let query = app.searchFields.firstMatch
@@ -107,5 +118,24 @@ extension HomeTests {
         XCTAssertFalse(empty.exists)
         XCTAssertTrue(area.hasValue("当前画板", within: 5))
         XCTAssertTrue(source.hasValue("正文", within: 5))
+        done.tap()
+        XCTAssertTrue(paper.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(card.becomesHittable(within: 8))
+        card.tap()
+        XCTAssertTrue(home.hasValue(book.uuidString, within: 10))
+        XCTAssertTrue(paper.hasValue("1", within: 10), "Returning through the shelf must not lose the original stroke.")
+        // A loaded editor can be reused by the shelf. Cold-open the same ID
+        // as well, so the preserved stroke is verified after a real disk read.
+        XCTAssertTrue(home.becomesHittable(within: 8))
+        XCTAssertTrue(home.becomesEnabled(within: 8))
+        home.tap()
+        XCTAssertTrue(paper.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(card.becomesHittable(within: 8))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(card.becomesHittable(within: 12))
+        card.tap()
+        XCTAssertTrue(home.hasValue(book.uuidString, within: 10))
+        XCTAssertTrue(paper.hasValue("1", within: 10), "The stroke must also survive closing the app.")
     }
 }
