@@ -1,0 +1,93 @@
+name: Goodnotebility iOS 1.8.17 device build
+on:
+  push:
+    branches: [engineering/ios-1817-device-only]
+    paths: [.github/workflows/ios-1817-device.yml]
+permissions:
+  contents: read
+env:
+  SOURCE: c1967f7601d0d0ee8465b80e9e24ab6425c78aed
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+  GIT_TERMINAL_PROMPT: '0'
+jobs:
+  build:
+    if: &owner >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/engineering/ios-1817-device-only' && github.event_name == 'push'
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ''
+          GIT_CONFIG_KEY_1: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_1: '!gh auth git-credential'
+          GH_TOKEN: ${{ github.token }}
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - name: Check device build environment
+        run: bash tools/ci/mac-cache.sh device
+      - name: Build unsigned iOS 1.8.17 (283) and archive its exact source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(bash ios/ci/source-revision.sh)" = "$SOURCE"
+          echo "Release source $SOURCE" | tee -a "$GITHUB_STEP_SUMMARY"
+          GITHUB_RUN_NUMBER=283 ios/ci/package.sh unsigned
+          git archive --format=tar.gz --prefix=Goodnotebility-1.8.17/ "$SOURCE" > ios/build/Goodnotebility-1.8.17-source.tar.gz
+          cd ios/build
+          unzip -p MilesWrite-unsigned.ipa "Payload/MilesWrite.app/LiveVoiceAssets.json" | cmp - ../MilesWrite/LiveVoiceAssets.json
+          if unzip -Z1 MilesWrite-unsigned.ipa | grep -E '/moss_(tts|audio_tokenizer)_'; then exit 1; fi
+          echo 'Verified embedded voice catalog and no bundled speech weights.'
+          for item in MilesWrite.app MilesWrite.app/PlugIns/StudyWidget.appex; do
+            unzip -p MilesWrite-unsigned.ipa "Payload/$item/Info.plist" > "$RUNNER_TEMP/product.plist"
+            test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/product.plist")" = 1.8.17
+            test "$(plutil -extract CFBundleVersion raw "$RUNNER_TEMP/product.plist")" = 283
+            if [[ "$item" == MilesWrite.app ]]; then
+              test "$(plutil -extract GoodnotebilitySourceRevision raw "$RUNNER_TEMP/product.plist")" = "$SOURCE"
+            fi
+            echo "$item 1.8.17 (283)"
+          done
+          shasum -a 256 Goodnotebility-1.8.17-source.tar.gz > Goodnotebility-1.8.17-source.tar.gz.sha256
+          shasum -a 256 -c *.sha256
+          cat MilesWrite-unsigned.ipa.sha256 Goodnotebility-1.8.17-source.tar.gz.sha256
+          printf '%s\n' "$SOURCE" > source.txt
+          awk '/^## / { section = $2; next } section == "1.8.17" {print}' ../CHANGELOG.md > changes.md
+          grep -q '^- ' changes.md
+          base="https://github.com/$GITHUB_REPOSITORY"
+          assets="$base/releases/download/ios-v1.8.17"
+          {
+            echo 'Goodnotebility 1.8.17（Build 283）支持 iOS / iPadOS 17 及以上。IPA 未签名，安装前需自行签名。'
+            echo
+            echo "[下载 IPA]($assets/MilesWrite-unsigned.ipa) · [完整源码]($assets/Goodnotebility-1.8.17-source.tar.gz) · [设备构建]($base/actions/runs/$GITHUB_RUN_ID)"
+            echo
+            echo "从「设置 → 助教与隐私 → Live 讲解语音」下载[语音包]($base/releases/tag/live-voices-v1)。两组语言共用解码器，下载完成后可分别试听。"
+            echo
+            echo "本版包含 [#523]($base/pull/523) 和 [#524]($base/pull/524)。[发布源码]($base/commit/$SOURCE)与 IPA 均附 SHA-256 校验文件。本次发布仅构建未签名设备包，未运行模拟器或真机测试。"
+            echo
+            echo "### 本版更新"
+            echo
+            cat changes.md
+            echo
+            echo "[更新日志]($base/blob/$SOURCE/ios/CHANGELOG.md) · [兼容性与使用说明]($base/blob/$SOURCE/ios/README.md)"
+          } > notes.md
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Goodnotebility-ios-1.8.17-device
+          path: |
+            ios/build/MilesWrite-unsigned.ipa
+            ios/build/MilesWrite-unsigned.ipa.sha256
+            ios/build/Goodnotebility-1.8.17-source.tar.gz
+            ios/build/Goodnotebility-1.8.17-source.tar.gz.sha256
+            ios/build/source.txt
+            ios/build/notes.md
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - if: always() && env.MILES_OUTPUT_LEDGER != ''
+        run: bash tools/ci/mac-cache.sh cleanup
