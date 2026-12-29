@@ -91,6 +91,10 @@ if [[ "$1" == simulator && ${MILES_SIM_POOL:-} == true ]]; then
 fi
 check_space "$HOME" "System volume" "$system_min"
 check_space "$volume" "CI volume" 20
+system_free=$(df -Pk "$HOME" | awk 'NR == 2 {print int($4/1024/1024)}')
+if [[ $system_free =~ ^[0-9]+$ && $system_free -lt 30 ]]; then
+  echo "::notice::系统卷剩余 $system_free GiB，低于 30 GiB 预警线，保留原启动与中止门槛。"
+fi
 case "$1" in
   device|simulator|web)
     (set -C; : > "$ledger")
@@ -138,6 +142,11 @@ case "$1" in
       echo "MILES_DEVICE_CACHE=$device_root/device" >> "$GITHUB_ENV"
     fi
     if [[ $1 == simulator ]]; then
+      if [[ $xcode == */review/Xcode-27C47/slot-[0-3] ]]; then
+        mkdir -p "$xcode/simulator"
+        [[ "$(cd "$xcode/simulator" && pwd -P)" == "$xcode/simulator" && ! -L "$xcode/simulator/.last-review-use" ]] || exit 1
+        touch "$xcode/simulator/.last-review-use"
+      fi
       echo "MILES_SIMULATOR_CACHE=$xcode/simulator" >> "$GITHUB_ENV"
     fi
     ;;
