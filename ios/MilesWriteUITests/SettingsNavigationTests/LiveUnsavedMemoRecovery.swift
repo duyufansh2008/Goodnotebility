@@ -26,6 +26,9 @@ extension SettingsNavigationTests {
         // The failure is a real rejected draft write on a temporary fixture
         // notebook. No remote model or microphone is involved.
         XCTAssertTrue(content.appears(within:10))
+        let unsaved = app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@","便签仅暂存在内存")).firstMatch
+        XCTAssertTrue(unsaved.appears(within:8))
+        XCTAssertEqual(button("live-pin").label,"写入新页")
         let close = button("live-close")
         XCTAssertTrue(close.becomesHittable(within:8))
         let offer = button("live-recover-unsaved")
@@ -37,13 +40,37 @@ extension SettingsNavigationTests {
         XCTAssertFalse(close.exists)
         tap("live-recover-unsaved")
         XCTAssertTrue(content.appears(within:12))
+        XCTAssertTrue(unsaved.appears(within:8))
+        XCTAssertEqual(button("live-pin").label,"写入新页")
         XCTAssertTrue(close.becomesHittable(within:8))
         XCTAssertFalse(offer.exists)
         tap("live-close")
-        let stay = app.buttons["留在这里"].firstMatch
-        XCTAssertTrue(stay.becomesHittable(within:8))
-        stay.tap()
+        let warning = app.sheets["便签尚未保存"].firstMatch
+        XCTAssertTrue(warning.appears(within:8))
+        let copy = warning.buttons["复制并结束"].firstMatch
+        XCTAssertTrue(copy.becomesHittable(within:8))
+        XCTAssertTrue(copy.isEnabled)
+        let stay = warning.buttons["留在这里"].firstMatch
+        if stay.exists {
+            XCTAssertTrue(stay.becomesHittable(within:8))
+            stay.tap()
+        } else {
+            // iPadOS displays this confirmation as a popover and omits the
+            // cancel-role button. The failed run's actual accessibility tree
+            // exposed the system dismiss region and the single Copy action.
+            let popover = app.popovers.firstMatch
+            XCTAssertTrue(popover.appears(within:8))
+            let dismissRegion = app.otherElements["PopoverDismissRegion"].firstMatch
+            XCTAssertTrue(dismissRegion.becomesHittable(within:8))
+            XCTAssertFalse(popover.frame.contains(CGPoint(x:dismissRegion.frame.midX,y:dismissRegion.frame.midY)))
+            dismissRegion.tap()
+        }
+        XCTAssertTrue(warning.waitForNonExistence(timeout:8))
         XCTAssertTrue(content.appears(within:8))
+        XCTAssertTrue(unsaved.appears(within:8))
+        XCTAssertEqual(button("live-pin").label,"写入新页")
+        XCTAssertTrue(close.becomesHittable(within:8))
+        XCTAssertFalse(offer.exists)
         attachPreview(app,"Recovered unsaved Live memo")
     }
 }
