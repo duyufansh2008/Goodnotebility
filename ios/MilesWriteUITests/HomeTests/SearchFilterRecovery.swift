@@ -111,14 +111,34 @@ extension HomeTests {
         XCTAssertTrue(query.becomesHittable(within: 5))
         query.tap()
         query.typeText(titleNeedle + "\n")
-        let hit = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        // The underlying shelf still exposes a card with this same title
+        // while the modal search is visible. Only the actual results list
+        // owns this match; a global firstMatch can select the blocked card.
+        let results = app.collectionViews.containing(.button, identifier: "search-area-picker").firstMatch
+        XCTAssertTrue(results.appears(within: 8), app.debugDescription)
+        XCTAssertTrue(results.staticTexts["找到 1 条"].firstMatch.appears(within: 12), app.debugDescription)
+        let matches = results.buttons.matching(NSPredicate(format: "label CONTAINS %@", title))
+        let hit = matches.firstMatch
         XCTAssertTrue(hit.becomesHittable(within: 12), app.debugDescription)
+        XCTAssertEqual(matches.count, 1)
+        XCTAssertFalse(hit.identifier.hasPrefix("library-board-"))
         XCTAssertFalse(expandArea.exists)
         XCTAssertFalse(expandSource.exists)
         XCTAssertFalse(empty.exists)
         XCTAssertTrue(area.hasValue("当前画板", within: 5))
         XCTAssertTrue(source.hasValue("正文", within: 5))
-        done.tap()
+        XCTAssertTrue(query.hasValue(titleNeedle, within: 5))
+
+        // The visible match must actually lead to the owned notebook and
+        // preserve the stroke. Then exercise the original shelf and cold
+        // reopen checks independently of search navigation.
+        hit.tap()
+        XCTAssertTrue(results.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(home.hasValue(book.uuidString, within: 10))
+        XCTAssertTrue(paper.hasValue("1", within: 10))
+        XCTAssertTrue(home.becomesHittable(within: 8))
+        XCTAssertTrue(home.becomesEnabled(within: 8))
+        home.tap()
         XCTAssertTrue(paper.waitForNonExistence(timeout: 8))
         XCTAssertTrue(card.becomesHittable(within: 8))
         card.tap()
