@@ -159,11 +159,13 @@ struct PersonalShelf: View {
             }
             .sheet(item: $grouping) { request in
                 if request.context == removalContext {
-                    ShelfGroupSelection(books: request.items, first: request.first, categories: library.categories) { items, name in
+                    ShelfGroupSelection(books: request.items, first: request.first, categories: library.categories) { items, target in
                         guard grouping?.id == request.id, request.context == removalContext, !account.working else {
                             throw CloudFailure.identity
                         }
-                        try library.categorizeTogether(items, as: name)
+                        // Reading a category in a picker does not authorize recreating it
+                        // after the last notebook in that category has been moved away.
+                        try library.categorizeTogether(items, as: target.resolve(in: library.categories))
                         moved = library.books.first { $0.id == items.first?.id }
                         grouping = nil
                     }
@@ -171,7 +173,8 @@ struct PersonalShelf: View {
             }
             .sheet(item: $choosingCategory) { book in
                 if let context = removalContext, currentRemovalItem(book, in: context, archived: false) == book {
-                    ShelfCategoryPicker(categories: library.categories, item: book) { target in
+                    ShelfCategoryPicker(categories: library.categories, title: Text(verbatim: book.name),
+                                        selected: book.category) { target in
                         choosingCategory = nil
                         guard currentRemovalItem(book, in: context, archived: false) == book,
                               library.categories.contains(target) else { return }
@@ -589,12 +592,12 @@ struct PersonalShelf: View {
             }
             Button("重命名", systemImage: "pencil") { proposedName = item.name; renaming = item }
             Divider()
-            if categories.count > 6 {
+            if ShelfCategoryDestination.needsSearch(categories) {
                 Button { choosingCategory = item } label: {
                     Label { Text("选择分类…", tableName: "Library") } icon: { Image(systemName: "folder") }
                 }
             }
-            ForEach(categories.count > 6 ? recentCategories : categories, id: \.self) { label in
+            ForEach(ShelfCategoryDestination.needsSearch(categories) ? recentCategories : categories, id: \.self) { label in
                 Button { assign(item, label) } label: {
                     if item.category == label { Label(label, systemImage: "checkmark") }
                     else { Text(verbatim: label) }
@@ -766,26 +769,69 @@ struct PersonalShelf: View {
     }
 }
 
+// A picker selection and a deliberately typed new category have different
+// meanings. Recheck the chosen existing category before the batch transaction.
+struct ShelfCategoryDestination {
+    private(set) var name = ""
+    private(set) var existing: String?
+
+    var target: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    static func needsSearch(_ categories: [String]) -> Bool { categories.count > 6 }
+    static func matching(_ categories: [String], query: String) -> [String] {
+        categories.filter { query.isEmpty || $0.localizedStandardContains(query) }
+    }
+
+    mutating func type(_ value: String) {
+        guard value != name else { return }
+        name = value
+        existing = nil
+    }
+
+    mutating func choose(_ value: String) {
+        name = value
+        existing = value
+    }
+
+    func resolve(in categories: [String]) throws -> String {
+        if let existing, !categories.contains(existing) {
+            throw StaleCategory()
+        }
+        guard !target.isEmpty, target.count <= 32, !target.contains(where: \.isNewline) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        return target
+    }
+
+    private struct StaleCategory: LocalizedError {
+        var errorDescription: String? {
+            String(localized: "所选分类已不存在，请重新选择或输入新分类。", table: "Library")
+        }
+    }
+}
+
 private struct ShelfCategoryPicker: View {
     let categories: [String]
-    let item: Notebook
+    let title: Text
+    let selected: String?
     let choose: (String) -> Void
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List(categories.filter { query.isEmpty || $0.localizedStandardContains(query) }, id: \.self) { name in
+            List(ShelfCategoryDestination.matching(categories, query: query), id: \.self) { name in
                 Button { choose(name) } label: {
                     HStack {
                         Text(verbatim: name)
-                        if name == item.category { Image(systemName: "checkmark") }
+                        if name == selected { Image(systemName: "checkmark") }
                     }
                 }
-                .accessibilityAddTraits(name == item.category ? .isSelected : [])
+                .accessibilityAddTraits(name == selected ? .isSelected : [])
+                .accessibilityIdentifier("shelf-category-choice")
             }
-            .searchable(text: $query)
-            .navigationTitle(Text(verbatim: item.name))
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
+            .navigationTitle(title)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
         }
     }
@@ -794,14 +840,15 @@ private struct ShelfCategoryPicker: View {
 private struct ShelfGroupSelection: View {
     let books: [Notebook]
     let categories: [String]
-    let apply: ([Notebook], String) throws -> Void
+    let apply: ([Notebook], ShelfCategoryDestination) throws -> Void
     @State private var selected: Set<UUID>
-    @State private var name = ""
+    @State private var target = ShelfCategoryDestination()
+    @State private var choosingTarget = false
     @State private var issue: String?
     @Environment(\.dismiss) private var dismiss
 
     init(books: [Notebook], first: Notebook, categories: [String],
-         apply: @escaping ([Notebook], String) throws -> Void) {
+         apply: @escaping ([Notebook], ShelfCategoryDestination) throws -> Void) {
         self.books = books
         self.categories = categories
         self.apply = apply
@@ -809,18 +856,30 @@ private struct ShelfGroupSelection: View {
     }
 
     var body: some View {
-        let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let changed = books.filter { selected.contains($0.id) && $0.category != target }
+        let name = target.target
+        let changed = books.filter { selected.contains($0.id) && $0.category != name }
         NavigationStack {
             List {
                 Section {
-                    TextField("输入学科或用途", text: $name)
-                    if !categories.isEmpty {
+                    TextField("输入学科或用途", text: Binding(get: { target.name }, set: {
+                        target.type($0)
+                        issue = nil
+                    })).accessibilityIdentifier("shelf-group-target")
+                    if ShelfCategoryDestination.needsSearch(categories) {
+                        Button {
+                            choosingTarget = true
+                        } label: { Text("选择分类…", tableName: "Library") }
+                        .accessibilityIdentifier("shelf-group-choose-category")
+                    } else if !categories.isEmpty {
                         Menu {
                             ForEach(categories, id: \.self) { category in
-                                Button { name = category } label: { Text(verbatim: category) }
+                                Button { target.choose(category); issue = nil } label: {
+                                    if target.target == category { Label(category, systemImage: "checkmark") }
+                                    else { Text(verbatim: category) }
+                                }
                             }
                         } label: { Text("选择分类…", tableName: "Library") }
+                        .accessibilityIdentifier("shelf-group-choose-category")
                     }
                     if let issue { Text(verbatim: issue).foregroundStyle(.red).font(.footnote) }
                 }
@@ -838,6 +897,7 @@ private struct ShelfGroupSelection: View {
                                 }
                             }.frame(minHeight: 44)
                         }.accessibilityAddTraits(marked ? .isSelected : [])
+                        .accessibilityIdentifier("shelf-group-book-" + book.id.uuidString)
                     }
                 } header: { Text("已选 \(selected.count) 本", tableName: "Library") }
             }
@@ -849,7 +909,16 @@ private struct ShelfGroupSelection: View {
                     Button {
                         do { try apply(changed, target) } catch { issue = error.localizedDescription }
                     } label: { Text("移动 \(changed.count) 本", tableName: "Library") }
-                    .disabled(changed.isEmpty || target.isEmpty || target.count > 32)
+                    .disabled(changed.isEmpty || name.isEmpty || name.count > 32 || name.contains(where: \.isNewline))
+                    .accessibilityIdentifier("shelf-group-apply")
+                }
+            }
+            .sheet(isPresented: $choosingTarget) {
+                ShelfCategoryPicker(categories: categories, title: Text("选择分类…", tableName: "Library"),
+                                    selected: target.target) { category in
+                    target.choose(category)
+                    issue = nil
+                    choosingTarget = false
                 }
             }
         }
