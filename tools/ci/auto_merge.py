@@ -20,7 +20,7 @@ DESCRIPTION = "简体中文说明检查"
 GATE = "合入验证"
 WORKFLOWS = {"Goodnotebility iOS": "ios", "Web, server and shared resources": "checks",
              "开发文档与源码入口": "guides", "更新日志": "changelog", "原生评审缓存盘点": "mac-storage"}
-QUIET = 300
+LEGACY_QUIET = 300  # The single-pass mode has no separate gate to recheck.
 OPTIONAL = {
     "Goodnotebility iOS": {"enqueue", "simulator", "verify-device", "build", "ui-ready", "ui-peer", "release"},
     "Web, server and shared resources": {"verify"},
@@ -107,7 +107,7 @@ def green(pr, *, preparing=False):
     statuses, runs = {}, {}
     for c in rollup["contexts"]["nodes"]:
         if c.get("context") == GATE:
-            # The coordinator's own status must not restart the five-minute clock.
+            # Publishing the gate must not change its own evidence.
             if ((c["creator"] or {}).get("login") != OWNER or
                     c["state"] not in (("SUCCESS", "PENDING") if preparing else ("SUCCESS",))):
                 return None
@@ -413,7 +413,10 @@ def main(*, publish=False, observe=False, state=None):
     print(f"main={base[:12]} open={len(rows)} green={sorted(active)}", flush=True)
     if publish and not observe:
         revoke_stale(base, rows, active)
-    possible = {n: data for n, data in active.items() if time.time() - data[0] >= QUIET - 55}
+    # In gated mode the first pass can only publish. A new queue inspection
+    # and matching evidence in a subsequent pass are required to merge.
+    quiet = 0 if publish or observe else LEGACY_QUIET
+    possible = {n: data for n, data in active.items() if time.time() - data[0] >= max(0, quiet - 55)}
     if not possible or not (publish or observe or enabled()):
         return
     # Include all open tickets, reviews and merge previews. Changes wake the next timer tick.
@@ -445,7 +448,8 @@ def main(*, publish=False, observe=False, state=None):
     if observe:
         print(f"Would validate #{n} on {base} tree={tree}", flush=True)
         return
-    time.sleep(max(0, last + QUIET + 1 - time.time()))
+    if quiet:
+        time.sleep(max(0, last + quiet + 1 - time.time()))
     if not publish and not enabled():
         return
     # End slow API lookups before the final read of reviews, checks and main.
@@ -453,7 +457,7 @@ def main(*, publish=False, observe=False, state=None):
         return
     current, fresh = snapshot()
     now = time.time()
-    ready = {k: data for k, data in possible.items() if k in fresh and now - data[0] >= QUIET
+    ready = {k: data for k, data in possible.items() if k in fresh and now - data[0] >= quiet
              and all(fresh[k][key] == rows[k][key]
                      for key in ("headRefOid", "title", "headRefName", "labels"))
              and green(fresh[k], preparing=publish) == data}
@@ -468,6 +472,14 @@ def main(*, publish=False, observe=False, state=None):
             publish_status(fresh[n], "success", message, RUNS + str(queue["inspection"]))
             print(f"Validated #{n} on {base} tree={tree}, recheck before merge", flush=True)
             return
+        # The published status must predate this dispatch and survive its final read.
+        if own_gate(rows[n]) != status:
+            return
+        prior = status.get("targetUrl") or ""
+        previous = prior.removeprefix(RUNS)
+        if (not prior.startswith(RUNS) or not previous.isdecimal()
+                or int(previous) in (0, queue["inspection"])):
+            raise ValueError("expected a new inspection after the published gate")
         # Never use a BLOCKED preview or a pending self-status to merge.
         if (not enabled() or green(fresh[n]) != ready[n]
                 or (queue["next"] and queue["next"]["action"] != "confirm_authorization")

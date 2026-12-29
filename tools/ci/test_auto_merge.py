@@ -196,7 +196,7 @@ class AutoMergeTests(unittest.TestCase):
         q["batch"]["result"]["passed"] = [2]
         self.assertIsNone(m.choose(q, BASE, rows, ready, START + 301))
 
-    def test_no_early_write_or_queue_jump_and_recheck_after_activity(self):
+    def test_single_pass_keeps_delay_and_rechecks_queue_and_activity(self):
         original = pr(check())
         for age, state, final in [(299, "completed", original), (301, "testing", original),
                                   (301, "completed", dict(original, updatedAt="2026-12-20T12:04:55Z")),
@@ -255,12 +255,12 @@ class CoordinatorTests(unittest.TestCase):
 
     def test_publish_separately_verify_before_merge_and_revoke_on_base_change(self):
         item = dict(pr(check()), mergeStateStatus="BLOCKED")
-        q = dict(queue(), inspection=42)
+        q = dict(queue(), observed_at=START, inspection=42)
         with (patch.object(m, "snapshot", return_value=(BASE, {1: item})),
               patch.object(m, "inspect_queue", return_value=q), patch.object(m, "enabled", return_value=True),
               patch.object(m, "files", return_value=[("M", "tools/ci/auto_merge.py")]),
-              patch.object(m, "verified_runs", return_value=True), patch.object(m.time, "sleep"),
-              patch.object(m.time, "time", return_value=START+301), patch.object(m, "Path") as path,
+              patch.object(m, "verified_runs", return_value=True), patch.object(m.time, "sleep") as sleep,
+              patch.object(m.time, "time", return_value=START+1), patch.object(m, "Path") as path,
               patch.object(m, "publish_status") as publish, patch.object(m, "api") as api):
             path.return_value.exists.return_value = False
             m.main(publish=True, observe=True)
@@ -268,16 +268,41 @@ class CoordinatorTests(unittest.TestCase):
             m.main(publish=True)
             msg = m.gate_message(1, BASE, TREE, item, m.green(item, preparing=True))
             publish.assert_called_once_with(item, "success", msg, m.RUNS + "42")
-            gate = dict(status(m.GATE), creator=dict(login=m.OWNER), description=msg)
+            api.assert_not_called()
+            gate = dict(status(m.GATE), creator=dict(login=m.OWNER), description=msg, targetUrl=m.RUNS + "42")
             item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"].append(gate)
+            item["mergeStateStatus"] = "CLEAN"
+            with self.assertRaisesRegex(ValueError, "new inspection"):
+                m.main(publish=True)
+            api.assert_not_called()
+            q["inspection"] = 43
+            item["mergeStateStatus"] = "BLOCKED"
             m.main(publish=True)
             api.assert_not_called()
             item["mergeStateStatus"] = "CLEAN"
             api.side_effect = [dict(merged=True, sha=HEAD), dict(sha=HEAD, tree=dict(sha=TREE), parents=[dict(sha=BASE)])]
             m.main(publish=True)
             self.assertEqual(api.call_args_list[0].args[0], "pulls/1/merge")
+            sleep.assert_not_called()
             m.revoke_stale(TREE, {1: item}, {1: m.green(item)})
             self.assertEqual(publish.call_args.args[1], "pending")
+
+    def test_new_activity_during_second_inspection_stops_merge(self):
+        item = pr(check())
+        msg = m.gate_message(1, BASE, TREE, item, m.green(item))
+        gate = dict(status(m.GATE), creator=dict(login=m.OWNER), description=msg, targetUrl=m.RUNS + "42")
+        for change in (dict(updatedAt="2026-12-20T12:00:01Z"), dict(reviewDecision="CHANGES_REQUESTED"),
+                       dict(isDraft=True), dict(headRefOid=TREE)):
+            final = dict(pr(check(), gate), **change)
+            with (self.subTest(change=change),
+                  patch.object(m, "snapshot", side_effect=[(BASE, {1: pr(check(), gate)}), (BASE, {1: final})]),
+                  patch.object(m, "inspect_queue", return_value=dict(queue(), observed_at=START, inspection=43)),
+                  patch.object(m, "verify_candidate", return_value=True), patch.object(m, "verified_runs", return_value=True),
+                  patch.object(m.time, "time", return_value=START+2), patch.object(m, "Path") as path,
+                  patch.object(m, "enabled", return_value=True), patch.object(m, "api") as api):
+                path.return_value.exists.return_value = False
+                m.main(publish=True)
+                api.assert_not_called()
 
     def test_run_provenance_and_base(self):
         repo = dict(id=m.REPO_ID, full_name=m.REPO)
