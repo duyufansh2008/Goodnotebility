@@ -92,7 +92,9 @@ gh workflow run engineering-health.yml --ref main -f baseline=5cbb1ede7c37341674
 
 ## 核对不同作业的并行时间
 
-在「工程健康与历史交叉回放」工作流的 `compare_jobs` 填入用空格分隔的原生作业编号（链接中 `/job/` 后的数字），结果保存在同一份产物的 `jobs.json`。也可以独立查询，不读取整个 PR 历史。
+在「工程健康与历史交叉回放」工作流的 `compare_jobs` 填入用空格分隔的原生或网页 `verify` 作业编号（链接中 `/job/` 后的数字），结果保存在同一份产物的 `jobs.json`。也可以独立查询，不读取整个 PR 历史。
+
+`metrics` 仅统计指定编号，按作业、范围、准备方式与浏览器模式分组。成功样本不足十个时不报 P90。只把同一运行、同一尝试的主模拟器与接手作业计入分片交集。已过期、缺少证据与真实执行分开统计。浏览器仅记录两种引擎的六个阶段数字，缺项或重复时不推断。
 
 ```sh
 python3 -B tools/agents/health.py --compare-jobs 156876573469 156805265164 --json
