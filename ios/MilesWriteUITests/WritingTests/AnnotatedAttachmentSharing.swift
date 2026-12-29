@@ -89,7 +89,13 @@ extension WritingTests {
         // More is a submenu of the notebook title, not the File Panel.
         // The real selected attachment remains owned by this desk.
         tap(app.buttons["board-picker"].firstMatch)
-        tap(app.buttons["更多操作"].firstMatch)
+        // Both the PDF selection footer and the open title menu expose this label.
+        // The native title menu's real cell has the ellipsis.circle identifier.
+        let more = app.collectionViews.cells.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                                            "ellipsis.circle", "更多操作"))
+        XCTAssertTrue(more.firstMatch.becomesHittable(within: 10))
+        XCTAssertEqual(more.count, 1)
+        tap(more.firstMatch)
         XCTAssertFalse(files.exists)
         let expectedLabel = "分享《\(title)》批注 PDF"
         let selectedQuery = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
