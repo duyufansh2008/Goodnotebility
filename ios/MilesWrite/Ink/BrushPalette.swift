@@ -207,7 +207,8 @@ struct InkPalette: View {
                 else if !continuous { angle }
             } else if tool == .eraser && supportsStrokeErase {
                 Toggle("整笔擦除", isOn: $settings.byStroke).font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
-                    .onChange(of: settings.byStroke) { _, _ in dismiss() }
+                    .accessibilityIdentifier("brush-eraser-by-stroke")
+                    .onChange(of: settings.byStroke) { _, _ in if !continuous { dismiss() } }
             }
         }
     }
