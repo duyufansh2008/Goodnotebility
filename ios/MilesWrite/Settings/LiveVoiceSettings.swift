@@ -98,6 +98,38 @@ private final class LiveVoiceLibrary: ObservableObject {
     func cancel() { job?.cancel() }
 }
 
+/// Two controls in the settings card can preview Mandarin; one follows the
+/// chosen voice and the other follows the comparison picker. Describe and
+/// identify the same role that actually owns the sample.
+struct LiveVoicePreviewControl {
+    let language: LiveNarration
+    let sampleStyle: LiveVoicePreview?
+
+    var comparing: Bool { sampleStyle == nil }
+    var identifier: String {
+        comparing ? "live-voice-compare-" + language.rawValue : "live-voice-selected-preview"
+    }
+
+    func matchesPlayback(active: Bool, example: LiveNarration?, comparing: Bool) -> Bool {
+        active && example == language && self.comparing == comparing
+    }
+
+    func playbackStyle(comparisonStyle: LiveVoicePreview) -> LiveVoicePreview {
+        sampleStyle ?? comparisonStyle
+    }
+
+    func title(playing: Bool) -> String {
+        if comparing {
+            return playing
+                ? String(localized: "停止读法试听 · \(language.title)", table: "Settings")
+                : String(localized: "试听读法 · \(language.title)", table: "Settings")
+        }
+        return playing
+            ? String(localized: "停止音色试听", table: "Settings")
+            : String(localized: "试听所选音色", table: "Settings")
+    }
+}
+
 struct LiveVoiceSettings: View {
     @ObservedObject private var scheduler = LocalWorkScheduler.shared
     @ObservedObject private var library = LiveVoiceLibrary.shared
@@ -240,25 +272,36 @@ struct LiveVoiceSettings: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         if ready && !busy {
-            HStack {
-                if pack == .yue { preview(.yue,"睇吓 2020年 P1 嘅 5(B)。Returns inwards 寫住 (4,000)，點解 Net sales 係 786,000 呢？") }
-                else {
-                    preview(.zh,"看一下 2020年 P1 的 5(B)。销售退回是 (4,000)，为什么销售净额是 786,000？")
-                    preview(.en,"Look at 2020 P1, 5(B). Returns inwards are (4,000). Why are net sales 786,000?")
+            Group {
+                if pack == .yue {
+                    preview(.yue,"睇吓 2020年 P1 嘅 5(B)。Returns inwards 寫住 (4,000)，點解 Net sales 係 786,000 呢？")
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack { baseComparisonButtons }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading) { baseComparisonButtons }
+                    }
                 }
             }.disabled(scheduler.speechCount > 0)
         }
     }
 
+    @ViewBuilder private var baseComparisonButtons: some View {
+        preview(.zh,"看一下 2020年 P1 的 5(B)。销售退回是 (4,000)，为什么销售净额是 786,000？")
+        preview(.en,"Look at 2020 P1, 5(B). Returns inwards are (4,000). Why are net sales 786,000?")
+    }
+
     private func preview(_ language: LiveNarration,_ text: String,sampleStyle:LiveVoicePreview? = nil) -> some View {
-        let playing = sample.current != nil && library.example == language && library.comparing == (sampleStyle == nil)
+        let control = LiveVoicePreviewControl(language: language, sampleStyle: sampleStyle)
+        let playing = control.matchesPlayback(active: sample.current != nil, example: library.example, comparing: library.comparing)
         return Button {
             if playing { sample.stop() }
-            else { library.preview(language,text:text,window:window,style:sampleStyle ?? style,comparing:sampleStyle == nil) }
+            else {
+                library.preview(language,text:text,window:window,style:control.playbackStyle(comparisonStyle: style),comparing:control.comparing)
+            }
         } label: {
-            Label((playing ? String(localized:"停止试听",table:"Assistant") : String(localized:"试听",table:"Assistant"))
-                  + " " + language.title,systemImage:playing ? "stop.fill" : "play.fill")
+            Label(control.title(playing: playing),systemImage:playing ? "stop.fill" : "play.fill")
                 .font(.subheadline).frame(minHeight:44)
         }
+        .accessibilityIdentifier(control.identifier)
     }
 }
