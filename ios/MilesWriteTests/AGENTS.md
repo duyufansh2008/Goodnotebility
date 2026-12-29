@@ -1,5 +1,7 @@
 # 原生单元、组件与集成测试
 
+仅修改本说明时，先查[选测摘要](../../docs/macos-runner.md#pr-按改动选测)和开发文档检查。Mac 会核对 Xcode 已将本文件排除在测试目标之外。同步修改测试源码或测试计划时，仍须核对所选 XCTest 的实际结果。
+
 测试 Target 通过 `@testable import MilesWrite` 访问应用。根目录的 `<类名>.swift` 定义唯一的 `final class <类名>: XCTestCase` 并持有每例夹具。新增独立主题时在同名目录写 `extension <类名>`，以 `func test功能条件和结果()` 声明无参数方法，可用 `@MainActor`、`async` 和 `throws`。目录只分一层，同一 Target 的 Swift 文件名须唯一。
 
 | 改动位置 | 应核对的输入和结果 |
