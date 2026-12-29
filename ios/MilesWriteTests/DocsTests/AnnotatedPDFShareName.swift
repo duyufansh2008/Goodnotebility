@@ -122,32 +122,71 @@ extension DocsTests {
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: root) }
 
-        // Probe the volume independently of the production helper. A missing
-        // product attribute must fail, not turn into a capability skip.
+        // Probe the volume independently of the production helper. This
+        // only decides whether the OS can report the actual protection class.
+        // Both tests must still execute the real export and verify its
+        // requested native protection contract even when the simulator
+        // cannot report the class.
         let probeDirectory = root.appending(path: "probe", directoryHint: .isDirectory)
         try fm.createDirectory(at: probeDirectory, withIntermediateDirectories: false,
                                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
         let probeFile = probeDirectory.appending(path: "sample.pdf")
         try Data([1]).write(to: probeFile, options: [.atomic, .completeFileProtectionUnlessOpen])
-        func isProtected(_ url: URL) throws -> Bool {
-            let value = try fm.attributesOfItem(atPath: url.path)[.protectionKey]
-            return value as? FileProtectionType == .completeUnlessOpen ||
-                value as? String == FileProtectionType.completeUnlessOpen.rawValue
+        func protectionClass(_ value: Any?) throws -> String? {
+            guard let value else { return nil }
+            if let typed = value as? FileProtectionType { return typed.rawValue }
+            return try XCTUnwrap(value as? String, "Unexpected protection-class attribute type")
         }
+        let expectedClass = FileProtectionType.completeUnlessOpen.rawValue
         let probe = directory ? probeDirectory : probeFile
         let subject = directory ? "directory" : "file"
-        try XCTSkipUnless(try isProtected(probe),
-                          "Independent volume probe lacks complete-unless-open \(subject) protection")
+        let probeClass = try protectionClass(fm.attributesOfItem(atPath: probe.path)[.protectionKey])
 
         let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
         let source = UIGraphicsPDFRenderer(bounds: bounds).pdfData { $0.beginPage() }
         let item = BoardBlock(kind: .pdf, title: "Protected.pdf", frame: bounds, data: source, pdfSizes: [bounds.size])
-        let session = try DeskShareSession.prepareAnnotatedPDF(item, in: Board(blocks: [item]), parent: root)
-        let target: URL
-        if directory { target = try XCTUnwrap(session.ownedDirectory) }
-        else { target = session.url }
-        XCTAssertTrue(try isProtected(target), "Actual exported \(subject) must retain complete-unless-open protection")
+        var requests = [DeskShareSession.ProtectionRequest]()
+        let session = try DeskShareSession.prepareAnnotatedPDF(item, in: Board(blocks: [item]), parent: root,
+                                                               observeProtection: { requests.append($0) })
+        let actualDirectory = try XCTUnwrap(session.ownedDirectory)
+        XCTAssertEqual(requests.count, 2)
+        guard requests.count == 2,
+              case let .directory(requestedRoot, intermediates, attributes) = requests[0],
+              case let .file(requestedFile, options) = requests[1] else {
+            return XCTFail("The actual directory creation and protected PDF write must both finish.")
+        }
+        XCTAssertEqual(requestedRoot, actualDirectory)
+        XCTAssertEqual(requestedFile, session.url)
+        XCTAssertFalse(intermediates)
+        XCTAssertEqual(try protectionClass(attributes[.protectionKey]), expectedClass,
+                       "Directory creation must request complete-unless-open protection")
+        XCTAssertEqual(options, [.atomic, .completeFileProtectionUnlessOpen],
+                       "The actual PDF write must request atomic complete-unless-open protection")
+
+        // Always read the real result. Where the independent probe can
+        // report the class, a missing product attribute is a hard failure.
+        let target = directory ? actualDirectory : session.url
+        let actualClass = try protectionClass(fm.attributesOfItem(atPath: target.path)[.protectionKey])
+        #if targetEnvironment(simulator)
+        if probeClass == expectedClass {
+            XCTAssertEqual(actualClass, expectedClass, "Actual exported \(subject) must retain complete-unless-open protection")
+        } else {
+            if actualClass != expectedClass {
+                XCTAssertEqual(actualClass, probeClass, "An exported \(subject) must not report a different protection class than the independent same-volume request")
+            }
+            print("Simulator independent \(subject) probe did not retain requested class: probe=\(String(describing: probeClass)), export=\(String(describing: actualClass)). Actual native protection request verified; physical data-protection enforcement still requires a supported device.")
+        }
+        #else
+        XCTAssertEqual(probeClass, expectedClass, "A physical-device \(subject) must report complete-unless-open protection")
+        XCTAssertEqual(actualClass, expectedClass, "Actual exported \(subject) must retain complete-unless-open protection")
+        #endif
         XCTAssertEqual(try Data(contentsOf: session.url), source)
+        XCTAssertEqual(try XCTUnwrap(PDFDocument(url: session.url)).pageCount, 1)
+        var active: DeskShareSession? = session
+        XCTAssertTrue(DeskShareSession.finish(session, active: &active, nativeCompleted: true, temporaryRoot: root))
+        XCTAssertNil(active)
+        XCTAssertFalse(fm.fileExists(atPath: actualDirectory.path))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), ["probe"])
     }
 
     @MainActor

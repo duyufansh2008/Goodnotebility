@@ -40,12 +40,25 @@ struct DeskShareSession: Equatable {
         return bounded + ".pdf"
     }
 
+    /// An optional, synchronous record of the actual native operations
+    /// after they succeed. It cannot provide an implementation or a result.
+    /// On simulators without data-protection metadata, this keeps the
+    /// requested contract testable independently of physical enforcement.
+    enum ProtectionRequest {
+        case directory(URL, withIntermediateDirectories: Bool, attributes: [FileAttributeKey: Any])
+        case file(URL, options: Data.WritingOptions)
+    }
+
     fileprivate static func prepare(filename: String,
                                     parent: URL = FileManager.default.temporaryDirectory,
+                                    observeProtection: ((ProtectionRequest) -> Void)? = nil,
                                     write: (URL) throws -> Void) throws -> Self {
         let root = parent.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        let withIntermediateDirectories = false
+        let attributes: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUnlessOpen]
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: withIntermediateDirectories,
+                                                attributes: attributes)
+        observeProtection?(.directory(root, withIntermediateDirectories: withIntermediateDirectories, attributes: attributes))
         let url = root.appending(path: filename)
         let session = Self(url: url, ownedDirectory: root)
         do {
@@ -59,11 +72,14 @@ struct DeskShareSession: Equatable {
 
     @MainActor
     static func prepareAnnotatedPDF(_ item: BoardBlock, in scene: Board,
-                                    parent: URL = FileManager.default.temporaryDirectory) throws -> Self {
-        try prepare(filename: annotatedPDFFileName(item.title), parent: parent) { url in
+                                    parent: URL = FileManager.default.temporaryDirectory,
+                                    observeProtection: ((ProtectionRequest) -> Void)? = nil) throws -> Self {
+        try prepare(filename: annotatedPDFFileName(item.title), parent: parent, observeProtection: observeProtection) { url in
             let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
                                                   above: Documents.blocksAbove(item.id, in: scene.blocks))
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            let options: Data.WritingOptions = [.atomic, .completeFileProtectionUnlessOpen]
+            try data.write(to: url, options: options)
+            observeProtection?(.file(url, options: options))
         }
     }
 
