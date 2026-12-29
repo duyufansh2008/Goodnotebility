@@ -62,8 +62,7 @@ extension WritingDesk {
             throw TutorError("未找到指定的原文页",table:"Assistant")
         }
         let newPages = LiveIntent.requestedPages(words) ?? (!summary || leaves.isEmpty ? nil : (sourcePages.isEmpty ? 3 : 1))
-        let onMemo = prompt.contains("便签") || prompt.contains("便利贴") ||
-            (newPages == nil && (prompt.contains("出一道") || prompt.contains("留一道") || prompt.contains("出题")))
+        let avoidMemo = ["不要便签","不用便签","别用便签","不要用便签","不要便利贴","不要用便利贴","不用便利贴","不用便箋","不要便箋","直接写在纸上","nostickynotes"].contains { prompt.contains($0) }
         let base = LiveReading.plan(view:board.visible,pages:board.pages,current:board.currentPage,
                                        blocks:board.blocks,selected:board.selected,
                                        screenOnly:shelf || !leaves.isEmpty || session.screenOnly)
@@ -102,7 +101,7 @@ extension WritingDesk {
                 content = String(localized:"原文第 \(numbers) 页 · 对话 · 书写",table:"Assistant")
             } else { content = String(localized:"全部 \(leaves.count) 页 · 对话 · 书写",table:"Assistant") }
             let name = source.map { TutorSources.displayName($0) + " · " } ?? ""
-            session.permission = "\(title)  ·  \(name)\(content)"
+            session.permission = "\(title)\n\(name)\(content)"
             session.readingLabel = nil
             session.pendingKey = grant
             session.retry = LiveIntent.parse(words) == .page(-1,teach:true) || LiveIntent.parse(words) == .page(1,teach:true)
@@ -149,7 +148,7 @@ extension WritingDesk {
                                       remaining:[],needsResponse:true,deliveredObservation:prior?.deliveredObservation)
         }
         let count = max(1,leaves.count)
-        let plan = newPages.map { "Organize the result into \($0) new pages. Cover different concepts on each page." } ?? ""
+        let plan = newPages.map { "Organize the result into \($0) new pages. Cover different concepts on each page. Place editable text on the NEW portrait sheet (768×1086 pt) using layout.box in 0..1000, layout.size and layout.color. Reserve space for headings, examples and figures." } ?? ""
         for index in 0..<(resume == nil ? count : 0) {
             try frozen()
             let page: TutorWritingPage?
@@ -162,19 +161,22 @@ extension WritingDesk {
             }
             try frozen()
             let skip = prior?.deliveredObservation == nil ? "" : " The opening observation was already delivered. Continue directly from it."
-            let instruction = LiveStep.format + "\n" + mode.direction + "\n" + session.narration.direction + "\n" + plan + skip +
+            let guidance = mode.direction + "\n" + session.narration.direction + "\n" + plan + skip +
                 (leaves.isEmpty ? "" : summary ? " Summarize this slide \(index+1)/\(count) concisely, without repeating other slides."
-                    : " Answer from original page \(leaves[index].number). Do not invent missing information.") +
-                "\nStudent: " + words
+                    : " Answer from original page \(leaves[index].number). Do not invent missing information.")
+            let spaces = newPages == nil && mode != .hint ? page?.mask.liveSpaces() ?? "" : ""
+            let hints = spaces.isEmpty ? "" : "\n可用留白参考，可自行划分或另选：" + spaces
+            let instruction = shelf ? session.narration.direction + "\nStudent: " + words
+                : try LiveStep.request(words,guidance:guidance,hints:hints,personal:route.personal != nil)
             var body: TutorJSON = ["nativeTutor":2,"intent":"explain","canvasActions":false,
                 "threadId":turn.id.uuidString.lowercased(),"protocol":"chatkit","question":instruction,
                 "language":session.narration.promptLanguage ?? Tutor.language,"history":Array(session.previous.suffix(6)),
                 "pages":page.map { [$0.image] } ?? [],"tutorMode":TutorIntent.Style.automatic.rawValue]
-            if page != nil && route.personal != nil { body["liveLesson"] = true }
-            if shelf {
-                body["textOnly"] = true
-                body["question"] = session.narration.direction + "\nStudent: " + words
+            if page != nil {
+                if route.personal != nil { body["liveLesson"] = true }
+                else { body["omitCapture"] = true }
             }
+            if shelf { body["textOnly"] = true }
             if route.personal == nil {
                 while let first = session.managedCalls.first, session.managedCalls.count >= 5 {
                     let remaining = 61+first.timeIntervalSinceNow
@@ -259,7 +261,7 @@ extension WritingDesk {
         if resume == nil {
             steps = LiveAlignment.groupNotes(steps,separateParts:true)
             for i in steps.indices where mode != .hint {
-                if onMemo { steps[i].memo = true }
+                if avoidMemo { steps[i].memo = false }
                 if steps[i].text.isEmpty && steps[i].equation.isEmpty && steps[i].mark.isEmpty && !steps[i].say.isEmpty &&
                     (summary || prompt.contains("写下") || prompt.contains("讲一下")) { steps[i].text = steps[i].say }
             }
@@ -278,6 +280,7 @@ extension WritingDesk {
                   reading.area.intersects(board.visible) else { throw CancellationError() }
         }
         let player = TutorWritingPlayback()
+        let notebook = TutorNotebookStyle.load((account.inAccountWorkspace ? account.subject : "") + ":" + book.id.uuidString)
         session.playback = player
         defer { player.clear() }
         for var step in steps {
@@ -293,7 +296,7 @@ extension WritingDesk {
             let alreadyWritten = session.checkpoints[position].written
             let alreadySpoken = session.checkpoints[position].spoken
             let receiptStart = session.receipts.count
-            var layout = TutorWritingLayout(leaf:leaf,paper:evidence,scene:board.scene,style:TutorNotebookStyle())
+            var layout = TutorWritingLayout(leaf:leaf,paper:evidence,scene:board.scene,style:notebook)
             let target = TutorWritingAnswer(id:"Live",target:[]).rect(step.target,in:leaf.area)
             let limit = target.flatMap { anchor in
                 targets.compactMap { $0 }.filter { $0.minY > anchor.maxY }.map(\.minY).min()
@@ -306,10 +309,10 @@ extension WritingDesk {
             } ?? false
             let result = alreadyWritten ? (TutorWritingEdit(target:target ?? .zero),nil as LiveSession.Memo?)
                 : layout.live(step,limit:limit,allowEmphasis:accents < 3 && !marked)
-            if !result.0.ink.isEmpty { accents += 1 }
+            if result.0.ink.contains(where:{ $0.renderBounds.intersects(result.0.target) }) { accents += 1 }
             var edit = result.0
             var memo = result.1
-            if let next = memo, edit.ink.isEmpty, try appendLiveFollowup(next,topic:topic,session:session) {
+            if !avoidMemo, let next = memo, edit.ink.isEmpty, try appendLiveFollowup(next,topic:topic,session:session) {
                 memo = nil
                 session.checkpoints[position].written = true
                 expected = board.contentRevision
@@ -317,7 +320,7 @@ extension WritingDesk {
                 for i in session.checkpoints.indices { session.checkpoints[i].revision = expected }
                 if session.continuationQuestion != nil { session.continuationRevision = expected }
             }
-            if let memo, let block = layout.memoBlock(memo,near:edit.target) { edit.blocks.append(block) }
+            if step.memo && !avoidMemo, let memo, let block = layout.memoBlock(memo,near:edit.target) { edit.blocks.append(block) }
             if let target, board.visible.intersects(target) {
                 player.point(at:target,on:board)
                 BoardSignposts.work.emitEvent("Live pointer shown")

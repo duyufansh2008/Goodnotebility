@@ -123,7 +123,13 @@ final class LiveSession {
     var phase = LivePhase.idle
     var caption = ""
     var transcript = ""
-    var level: Double = 0
+    private(set) var samples = [Double]()
+    var level: Double { samples.last ?? 0 }
+    func meter(_ input:Double) {
+        let weight = input > level ? 0.8 : 0.42
+        let next = level + weight * (min(1,max(0,input)) - level)
+        samples = Array(samples.suffix(6)) + [next]
+    }
     var settling = false
     var handsFree = UserDefaults.standard.bool(forKey:"live.handsFree") {
         didSet {
@@ -299,7 +305,7 @@ final class LiveSession {
         guard phase == .listening, input.listening else { return }
         BoardSignposts.work.emitEvent("Live end of input")
         phase = .finalizing
-        level = 0
+        samples.removeAll()
         input.finish()
     }
     var pendingView: CGRect?
@@ -364,7 +370,7 @@ final class LiveSession {
         input.cancel()
         let id = UUID()
         audioID = id
-        level = 0
+        samples.removeAll()
         gate = LiveGate()
         transcript = ""
         phase = .preparing
@@ -376,7 +382,7 @@ final class LiveSession {
             if self.history.isEmpty { self.caption = "" }
         }, liveMeter:{ [weak self] time,level in
             guard let self, self.audioID == id, self.input.listening else { return }
-            self.level = 0.62*self.level + 0.38*min(1,Double(level)/170)
+            self.meter(Double(level)/170)
             let done = self.gate.sample(level,at:time)
             self.settling = self.gate.settling
             if done || time >= 60 { self.finishListening() }
@@ -397,7 +403,7 @@ final class LiveSession {
             self.transcript = ""
             self.caption = error
             self.phase = .paused
-            self.level = 0
+            self.samples.removeAll()
         })
     }
 
@@ -439,7 +445,7 @@ final class LiveSession {
         playback.clear()
         turn = nil
         permission = nil
-        level = 0
+        samples.removeAll()
         paused = false
         phase = .paused
     }
@@ -516,8 +522,19 @@ final class LiveSession {
         transcript = ""
         if spoken, !value.isEmpty {
             systemVoice = false
-            speech.onFinished = { [weak self] in self?.stopMonitoring() }
-            speech.onSystemVoice = { [weak self] in self?.systemVoice = true }
+            samples.removeAll()
+            speech.onMeter = { [weak self] value in
+                guard let self, self.phase == .speaking else { return }
+                if let value { self.meter(value) } else { self.samples.removeAll() }
+            }
+            speech.onFinished = { [weak self] in
+                self?.samples.removeAll()
+                self?.stopMonitoring()
+            }
+            speech.onSystemVoice = { [weak self] in
+                self?.samples.removeAll()
+                self?.systemVoice = true
+            }
             speech.read(value,id:UUID(),live:narration)
             monitorSpeech(value)
         }

@@ -10,6 +10,7 @@ enum LiveNarration: String, CaseIterable, Sendable {
         Self(rawValue: UserDefaults.standard.string(forKey:key) ?? "") ?? .automatic
     }
 
+    static let mandarinKey = "live.narration.mandarinVoice"
     static let inputKey = "live.dictation.language"
     static var inputLocale: Locale? {
         let override = Self(rawValue:UserDefaults.standard.string(forKey:inputKey) ?? "") ?? .automatic
@@ -52,7 +53,7 @@ enum LiveNarration: String, CaseIterable, Sendable {
         case .automatic: language = "the language the student is speaking, including colloquial Cantonese"
         case .yue: language = "conversational Hong Kong Cantonese with natural spoken particles and familiar English terms"
         case .en: language = "conversational English"
-        case .zh: language = "spoken Mandarin"
+        case .zh: language = "natural conversational Mandarin. Address the student directly. Connect steps with short pauses, vary sentence length and avoid formal written transitions"
         }
         return """
         Speak in \(language). Sound like a tutor beside the student. Start with what to notice, then

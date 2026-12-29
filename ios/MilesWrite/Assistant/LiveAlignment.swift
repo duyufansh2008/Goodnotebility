@@ -23,14 +23,14 @@ enum LiveAlignment {
             step.text.firstMatch(of: /^\s*(?:[0-9]{1,3}[.、]|\([a-zA-Z0-9]+\))/).map { String($0.output) }
         }
         func plain(_ step: LiveStep) -> Bool {
-            step.target == nil && step.table == nil && step.equation.isEmpty && !step.text.isEmpty
+            step.layout == nil && step.target == nil && step.table == nil && step.equation.isEmpty && !step.text.isEmpty
         }
         for step in steps {
             if let last = result.last, plain(last), plain(step), !separateParts || label(step) == nil || label(last) == label(step),
                last.text.utf16.count + step.text.utf16.count < 1200,
                last.say.count + step.say.count < 480 {
                 var joined = result.removeLast()
-                joined.memo = true
+                joined.memo = last.memo || step.memo || !separateParts
                 joined.text += "\n\n" + step.text
                 joined.say += "\n" + step.say
                 result.append(joined)

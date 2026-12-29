@@ -160,7 +160,7 @@ import SwiftUI
             let shape = CAShapeLayer()
             shape.path = path.cgPath
             shape.strokeColor = stroke.ink.color.cgColor
-            shape.opacity = stroke.ink.inkType == .marker ? 0.4 : 1
+            shape.opacity = stroke.ink.inkType == .marker ? Float(stroke.path.first?.opacity ?? 1) * 0.4 : 1
             shape.fillColor = nil
             shape.lineCap = .round
             shape.lineJoin = .round
