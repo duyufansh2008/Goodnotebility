@@ -18,9 +18,32 @@ PAIR = [f"{UI}/HomeTests/testNativeDemoAndOpenLocalBoard",
         f"{UI}/WritingTests/testFingerDrawUndoAndReopen"]
 PERFORMANCE = [PAIR[0], f"{UNIT}/BoardTests/testPDFAndSearchFixturesPreserveTheRequestedPageAndText"]
 SCENARIOS = {"launch", "resume", "shelf", "switch", "raster", "pan", "frames", "search", "vision", "audioInk"}
-UI_GROUPS = {"writing": "WritingTests", "settings": "SettingsNavigationTests", "home": "HomeTests"}
+UI_GROUPS = {"writing": "WritingTests", "settings": "SettingsNavigationTests", "home": "HomeTests",
+             "tutor-ui": "TutorRevealDraftTests"}
+UI_CASES = {
+    "page-ui": [
+        f"{UI}/WritingTests/testBothPageControlsOpenThumbnailsAndJumpWithoutAddingPages",
+        f"{UI}/WritingTests/testLandscapeWritingToolsAndPageNavigationKeepTheSameNotebook",
+        f"{UI}/SettingsNavigationTests/testLandscapeTextToolLeavesTheLowerLineVisibleAboveTheKeyboard",
+    ],
+    "ink-ui": [
+        f"{UI}/HomeTests/testLandscapeAnswerRemainsWritableAcrossNarrowReopenAndClearUndo",
+        f"{UI}/WritingTests/testLandscapeLassoResizesAtTheActionBarAndUndoRestoresTheInk",
+    ],
+    "export-ui": [
+        f"{UI}/WritingTests/testWholeNotebookPDFProgressCancelsAndRetriesFromTheSameEditor",
+        f"{UI}/WritingTests/testDismissingExcelShareAllowsWholePDFAndBackupInTheSameNotebook",
+    ],
+}
 FEATURES = {"ink": "Ink", "assistant": "Assistant", "sync": "Sync", "documents": "Documents"}
 SMOKE = Path(__file__).with_name("smoke-tests.txt")
+
+
+def diagnostic(case):
+    for suite, methods in UI_CASES.items():
+        if case in methods:
+            return suite
+    return next((suite for suite, name in UI_GROUPS.items() if case.startswith(f"{UI}/{name}/")), None)
 
 
 def selection(suite, part="0"):
@@ -36,6 +59,8 @@ def selection(suite, part="0"):
         if part not in ("0", "1", "2"):
             raise ValueError("Unknown diagnostic part")
         filters = PAIR if part == "0" else [PAIR[int(part) - 1]]
+    elif suite in UI_CASES:
+        filters = UI_CASES[suite]
     elif suite in UI_GROUPS:
         filters = [f"{UI}/{UI_GROUPS[suite]}"]
     elif suite in FEATURES:
