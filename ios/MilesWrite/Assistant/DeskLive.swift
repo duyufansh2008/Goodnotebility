@@ -146,11 +146,25 @@ extension WritingDesk {
             try valid()
             if let id = turn.pinID {
                 guard let memo = session.memos.first(where:{ $0.id == id }), !showLibrary else { throw TutorError() }
-                try await liveWritePages([.init(say:memo.text,text:memo.text,equation:memo.equation,table:memo.table)],
-                                         count:1,session:session,check:valid)
+                guard !session.partialPins.contains(id) else {
+                    throw TutorError("新页已有部分内容，请先核对本次书写。",table:"Assistant")
+                }
+                if let records = session.pinnedReceipts[id] {
+                    guard !records.isEmpty, records.allSatisfy({ $0.intact(in:board.scene) }) else {
+                        throw TutorError("批注已更改，请核对",table:"Assistant")
+                    }
+                } else {
+                    let first = session.receipts.count
+                    try await liveWritePages([.init(say:memo.text,text:memo.text,equation:memo.equation,table:memo.table)],
+                                             count:1,session:session,check:valid)
+                    try valid()
+                    session.pinnedReceipts[id] = Array(session.receipts.dropFirst(first))
+                    session.partialPins.remove(id)
+                }
                 board.save()
                 guard board.status == .saved else { throw CocoaError(.fileWriteUnknown) }
                 try session.discard(memo)
+                session.pinnedReceipts[id] = nil
                 session.caption = String(localized:"已写入新页",table:"Assistant")
                 session.turn = nil
                 session.resumeSoon()

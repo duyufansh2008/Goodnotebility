@@ -66,17 +66,21 @@ actor LivePageIndex {
         for input in inputs {
             guard let split = input.range(of:"  ",options:.backwards) else { return [] }
             let label = LiveIntent.compact(String(input[..<split.lowerBound])).replacingOccurrences(of:"less",with:"")
-            let value = LiveIntent.compact(String(input[split.upperBound...]))
-            guard !label.isEmpty, !value.isEmpty else { return [] }
-            let names = lines.filter {
-                let key = LiveIntent.compact($0.text)
-                return key == label || key == label+value
+            guard let value = LiveCalculation.number(String(input[split.upperBound...])), !label.isEmpty else { return [] }
+            let names = lines.filter { line in
+                let fields = line.text.split(maxSplits:1,whereSeparator:\.isNumber)
+                return LiveIntent.compact(line.text.prefix(while:{ !$0.isNumber }).description) == label && !fields.isEmpty
             }
             guard names.count == 1, let row = names.first else { return [] }
-            if LiveIntent.compact(row.text) == label+value { result.append(row.rect); continue }
+            if let digit = row.text.firstIndex(where:\.isNumber) {
+                guard !row.text[..<digit].contains(where:{ "-−(".contains($0) }),
+                      LiveCalculation.number(String(row.text[digit...])) == value else { return [] }
+                result.append(row.rect)
+                continue
+            }
             let hits = lines.filter {
                 abs($0.rect.midY-row.rect.midY) < max(4,row.rect.height*0.65) &&
-                $0.rect.minX > row.rect.maxX && LiveIntent.compact($0.text) == value
+                $0.rect.minX > row.rect.maxX && LiveCalculation.number($0.text) == value
             }
             guard hits.count == 1, let amount = hits.first else { return [] }
             result.append(row.rect.union(amount.rect))
@@ -114,6 +118,11 @@ extension WritingDesk {
     /// in a request just because a question number could not be found.
     @MainActor func liveDetail(_ reading:LiveReading,words:String,session:LiveSession,
                                check:@escaping TutorWeb.DispatchCheck) async throws -> LiveReading {
+        if session.includeNext, session.continuationBase != reading.key || session.continuationRevision != board.contentRevision {
+            session.includeNext = false
+            session.continuationQuestion = nil
+            throw TutorError("资料已改变，请重新提问",table:"Assistant")
+        }
         guard reading.expanded else { session.detail = nil; return reading }
         let text = LiveIntent.compact(words)
         let revision = board.contentRevision
@@ -171,6 +180,7 @@ extension WritingDesk {
                 if plan.expanded && plan.area == leaf.area { candidates.append(plan) }
             }
         }
+        var found: (LiveReading,LiveReading)?
         for plan in candidates {
             try stable()
             guard let image = try plan.image(on:board).cgImage else { continue }
@@ -178,7 +188,14 @@ extension WritingDesk {
             try await index.load(image)
             guard let rect = await index.region(question) else { continue }
             try stable()
-            let result = plan.detail(rect,label:question.label)
+            guard found == nil else {
+                session.pickRegion = words
+                throw TutorError("找到多个同号题目。请放大其中一题，点「讲当前画面」。",table:"Assistant")
+            }
+            found = (plan,plan.detail(rect,label:question.label))
+        }
+        try stable()
+        if let (plan,result) = found {
             if let i = plan.sheet, let pages = board.pages, i != board.currentPage {
                 try await liveFocusPage(i,pages:pages)
             } else if !board.visible.intersects(result.area) {

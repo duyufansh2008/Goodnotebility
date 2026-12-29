@@ -134,6 +134,14 @@ final class LiveSession {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         return !outputs.isEmpty && outputs.allSatisfy { [.headphones,.bluetoothHFP,.bluetoothA2DP,.bluetoothLE].contains($0.portType) }
     }
+    var voiceOverride: LiveNarration?
+    var narration: LiveNarration { voiceOverride ?? .preference }
+    var listeningLocale: Locale? {
+        if let voiceOverride, (UserDefaults.standard.string(forKey:LiveNarration.inputKey) ?? "automatic") == "automatic" {
+            return Locale(identifier:voiceOverride.locale)
+        }
+        return LiveNarration.inputLocale
+    }
     var monitoring = false
     var systemVoice = false
     @ObservationIgnored private let monitor = TutorDictation()
@@ -149,7 +157,7 @@ final class LiveSession {
               Self.hasHeadset, !input.active, !monitor.active, speech.current != nil else { return }
         let token = UUID()
         monitorID = token
-        monitor.begin(voice,liveLocale:LiveNarration.inputLocale,requireHeadset:true,started:{ [weak self] in
+        monitor.begin(voice,liveLocale:listeningLocale,requireHeadset:true,started:{ [weak self] in
             guard let self, token == self.monitorID else { return }
             self.monitoring = true
         },partial:{ [weak self] words in
@@ -176,24 +184,33 @@ final class LiveSession {
     var spoken = UserDefaults.standard.bool(forKey:"live.spoken")
     var online = UserDefaults.standard.object(forKey:"live.online") as? Bool ?? true
     var checkpoints = [Checkpoint]()
+    var streaming: Checkpoint?
+    var observation: String?
     var batches = [Batch]()
     var detail: Detail?
     var pickRegion: String?
     var practice = false
     var includeNext = false
     var continuationQuestion: String?
+    var continuationBase: String?
+    var continuationRevision: Int?
     var proposals: [LiveCategory] = []
     var applied: [LiveCategory] = []
     var memos: [Memo] = []
     var pinDraft: UUID?
     var discardDraft: UUID?
+    var partialPins = Set<UUID>()
+    var pinnedReceipts = [UUID:[TutorWritingReceipt]]()
     var selectedMemo: UUID?
     var currentMemo: Memo? { memos.first { $0.id == selectedMemo } ?? memos.last }
     var unprotectedMemos:[Memo] { memos.filter { !$0.saved && $0.draftPage == nil } }
     var closeWarning = false
     func discard(_ memo:Memo) throws {
-        try memo.draftPage?.remove(memo.id)
-        memos.removeAll { $0.id == memo.id }
+        // Selection and confirmation closures can hold the value from before it was staged.
+        guard let i = memos.firstIndex(where:{ $0.id == memo.id }) else { return }
+        try memos[i].draftPage?.remove(memo.id)
+        memos.remove(at:i)
+        if selectedMemo == memo.id { selectedMemo = memos.last?.id }
         if memos.isEmpty { memoOpen = false }
     }
     func stage(_ memo:Memo,on page:LiveDraftPage) {
@@ -350,7 +367,7 @@ final class LiveSession {
         transcript = ""
         phase = .preparing
         if history.isEmpty { caption = "" }
-        input.begin(voice,liveLocale:LiveNarration.inputLocale, started: { [weak self] in
+        input.begin(voice,liveLocale:listeningLocale, started: { [weak self] in
             guard let self, self.audioID == id, self.active, self.phase == .preparing else { return }
             self.phase = .listening
             self.settling = false
@@ -389,15 +406,30 @@ final class LiveSession {
         audioID = UUID()
         stopMonitoring()
         input.cancel()
-        if phase == .speaking, let last = checkpoints.last, var first = last.remaining.first,
-           caption == first.say, !speech.deliveredParts.isEmpty {
-            var rest = first.say[...]
-            for part in speech.deliveredParts where rest.hasPrefix(part) { rest = rest.dropFirst(part.count) }
-            if rest.count < first.say.count && !rest.isEmpty {
-                let i = checkpoints.count-1
-                finishStep(String(first.say.dropLast(rest.count)),question:last.question)
-                first.say = String(rest).tutorTrim
-                checkpoints[i].remaining[0] = first
+        if var pending = streaming {
+            if let line = observation, caption == line,
+               phase == .answering || (phase == .speaking && speech.current == nil) {
+                finishStep(line,question:pending.question)
+                pending.deliveredObservation = line
+            }
+            checkpoints = Array(checkpoints.suffix(2)) + [pending]
+            streaming = nil
+            observation = nil
+        } else if phase == .speaking, let last = checkpoints.last, var first = last.remaining.first,
+           caption == first.say {
+            let i = checkpoints.count-1
+            let delivered = speech.deliveredParts
+            if speech.current == nil {
+                finishStep(first.say,question:last.question)
+                checkpoints[i].spoken = true
+            } else if !delivered.isEmpty {
+                let clauses = narration.resolved(first.say).clauses(first.say)
+                if clauses.starts(with:delivered) {
+                    finishStep(delivered.joined(separator:" "),question:last.question)
+                    first.say = clauses.dropFirst(delivered.count).joined(separator:" ")
+                    checkpoints[i].remaining[0] = first
+                    checkpoints[i].spoken = first.say.isEmpty
+                }
             }
         }
         speech.stop()
@@ -425,6 +457,8 @@ final class LiveSession {
     }
 
     func clearPaper() {
+        streaming = nil
+        observation = nil
         checkpoints = []
         batches = []
         detail = nil
@@ -433,6 +467,8 @@ final class LiveSession {
         includeNext = false
         continuationQuestion = nil
         memos = []
+        pinnedReceipts = [:]
+        partialPins = []
         selectedMemo = nil
         pinDraft = nil
         discardDraft = nil
@@ -457,6 +493,7 @@ final class LiveSession {
         screenOnly = false
         pendingExpansion = false
         destination = nil
+        voiceOverride = nil
         lastOpened = nil
         pendingAttachment = nil
         proposals = []
@@ -476,8 +513,9 @@ final class LiveSession {
         transcript = ""
         if spoken, !value.isEmpty {
             systemVoice = false
+            speech.onFinished = { [weak self] in self?.stopMonitoring() }
             speech.onSystemVoice = { [weak self] in self?.systemVoice = true }
-            speech.read(value,id:UUID(),live:.preference)
+            speech.read(value,id:UUID(),live:narration)
             monitorSpeech(value)
         }
     }

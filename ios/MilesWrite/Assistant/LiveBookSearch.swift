@@ -77,8 +77,11 @@ extension WritingDesk {
         let first = results[0]
         let name = LiveIntent.compact(first.book.name)
         let precise = !key.isEmpty && (name.contains(key) || LiveIntent.searchKey(name).key == key)
-        if first.attachment == nil && (!exam || (results.count == 1 && (!LiveStudyCommand.isKey(first.label) || LiveStudyCommand.isKey(query)))) && (!exam || LiveIntent.wantsExam(name)) && ((results.count == 1 && (precise || key.isEmpty)) ||
-            (!key.isEmpty && name == key && !results.dropFirst().contains(where: { LiveIntent.compact($0.book.name) == key }))) {
+        let unique = results.count == 1
+        let exact = !key.isEmpty && name == key && !results.dropFirst().contains { LiveIntent.compact($0.book.name) == key }
+        let safeExam = !exam || (unique && LiveIntent.wantsExam(name) &&
+            (!LiveStudyCommand.isKey(first.label) || LiveStudyCommand.isKey(query)))
+        if first.attachment == nil && safeExam && ((unique && (precise || key.isEmpty)) || exact) {
             try openLiveBook(0,in:session)
         } else {
             session.choosingBook = true

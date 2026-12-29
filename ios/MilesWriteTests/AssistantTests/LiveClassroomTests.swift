@@ -14,6 +14,11 @@ extension AssistantTests {
             XCTAssertEqual(LiveIntent.matches(parts.book,[other,second,first]),[first.id])
             XCTAssertEqual(LiveStudyCommand.question(parts.lesson)?.label,"5(B)")
         }
+        let sample = try XCTUnwrap(LiveStudyCommand.split("帮我打开 2020 年 BA Paper 1，找到第五题 B，用粤语讲解，先不要告诉我答案。"))
+        XCTAssertEqual(LiveIntent.matches(sample.book,[other,second,first]),[first.id])
+        XCTAssertEqual(LiveStudyCommand.question(sample.lesson)?.label,"5(B)")
+        XCTAssertEqual(LiveStudyCommand.narration(sample.lesson),.yue)
+        XCTAssertEqual(LiveTeachingMode(sample.lesson),.hint)
         XCTAssertTrue(LiveStudyCommand.isKey("2020 BA P1 MS"))
         XCTAssertNil(LiveStudyCommand.question("请读第5页"))
         for words in ["唔好開 2020 BA P1","不要打开2020 BA P1，讲第五题","Don’t open the 2020 paper"] {
@@ -103,6 +108,22 @@ extension AssistantTests {
         XCTAssertFalse(LiveVoiceFile.acceptsRange("bytes 4-7/8",offset:4,end:7,total:8,size:3))
     }
 
+    @MainActor func testLiveOpeningInterruptPreservesOnlyTheDeliveredObservation() throws {
+        let session = LiveSession()
+        session.active = true
+        session.spoken = false
+        session.streaming = .init(source:"a",area:.zero,question:"Why?",revision:1,remaining:[],needsResponse:true)
+        session.observation = "Compare the two rows"
+        session.narrate("Compare the two rows")
+        session.interrupt()
+        XCTAssertTrue(session.canContinue)
+        let checkpoint = try XCTUnwrap(session.resumePlan(continuing:true,source:"a",area:.zero,revision:1))
+        XCTAssertTrue(checkpoint.needsResponse)
+        XCTAssertEqual(checkpoint.deliveredObservation,"Compare the two rows")
+        XCTAssertEqual(session.previous.last?["content"],checkpoint.deliveredObservation)
+        XCTAssertThrowsError(try session.resumePlan(continuing:true,source:"a",area:.zero,revision:2))
+    }
+
     @MainActor func testLiveOnlyRetainsDeliveredSteps() {
         let session = LiveSession()
         session.active = true
@@ -113,6 +134,7 @@ extension AssistantTests {
         session.interrupt()
         XCTAssertEqual(session.previous.last?["content"],"Sales\nReturns")
         XCTAssertEqual(session.checkpoints.last?.written,true)
+        XCTAssertThrowsError(try session.resumePlan(continuing:true,source:"pageB",area:.zero,revision:9))
         _ = session.prepareReading(source:"pageB",revision:9)
         XCTAssertTrue(session.checkpoints.isEmpty)
         XCTAssertTrue(session.previous.isEmpty)

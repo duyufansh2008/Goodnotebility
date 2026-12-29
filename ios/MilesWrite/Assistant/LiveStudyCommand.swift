@@ -12,13 +12,25 @@ enum LiveStudyCommand {
         let text = raw.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !text.contains(where:{ "「」“”\"".contains($0) }),
               text.firstMatch(of: /(?i)打开|打開|開|搵|找|open\s+|find\s+/) != nil,
-              let action = text.firstMatch(of: /(?i)(?:然後|然后|再|順便|顺便|並|并|，|,|。| and | )*(?:講解|讲解|講下|讲下|講第|讲第|分析第|解釋第|解释第|explain |teach |go to question |show question |第[一二三四五六七八九十0-9]+[題题])/)
+              let action = text.firstMatch(of: /(?i)(?:然後|然后|再|順便|顺便|並|并|，|,|。| and | )*(?:找到第|搵到第|定位到第|跳到第|講解|讲解|講下|讲下|講第|讲第|分析第|解釋第|解释第|explain |teach |go to question |show question |第[一二三四五六七八九十0-9]+[題题])/)
         else { return nil }
         let title = String(text[..<action.range.lowerBound]).tutorTrim
         guard title.firstMatch(of: /(?i)打开|打開|開|搵|找|open\s+|find\s+/) != nil,
               !LiveIntent.searchKey(title).key.isEmpty || LiveIntent.wantsExam(title) else { return nil }
-        let lesson = String(text[action.range.lowerBound...]).trimmingCharacters(in:.whitespacesAndNewlines.union(.punctuationCharacters))
+        var lesson = String(text[action.range.lowerBound...]).trimmingCharacters(in:.whitespacesAndNewlines.union(.punctuationCharacters))
+        for lead in ["找到第","搵到第","定位到第","跳到第"] where lesson.hasPrefix(lead) {
+            lesson = "第" + lesson.dropFirst(lead.count)
+        }
         return (title,lesson)
+    }
+
+    static func narration(_ words:String) -> LiveNarration? {
+        let key = LiveIntent.compact(words)
+        if ["不要用","唔好用","不用","别用","dontuse","donotuse"].contains(where:key.contains) { return nil }
+        if ["用粤语","用粵語","用廣東話","用广东话","incantonese"].contains(where:key.contains) { return .yue }
+        if ["用普通话","用普通話","用国语","用國語","inmandarin"].contains(where:key.contains) { return .zh }
+        if ["用英语","用英文","用英語","inenglish"].contains(where:key.contains) { return .en }
+        return nil
     }
 
     struct Question: Equatable {

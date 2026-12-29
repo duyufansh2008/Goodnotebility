@@ -6815,6 +6815,38 @@
           }
         }
       }
+    },
+    "新页已有部分内容，请先核对本次书写。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some content is already on the new page. Check it before retrying."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新頁已有部分內容，請先核對本次書寫。"
+          }
+        }
+      }
+    },
+    "找到多个同号题目。请放大其中一题，点「讲当前画面」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More than one question has this number. Zoom in on one and tap “Explain current view”."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找到多個同號題目。請放大其中一題，點「講目前畫面」。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -5,18 +5,21 @@ extension WritingDesk {
     @MainActor func liveLesson(_ turn:LiveSession.Turn,_ session:LiveSession,
                                check:@escaping TutorWeb.DispatchCheck) async throws {
         try check()
-        let words = turn.text
+        let continuing = ["继续","繼續","继续讲","繼續講","continue","goon","resume"].contains(LiveIntent.compact(turn.text))
+        let pending = continuing ? session.checkpoints.last : nil
+        let words = pending?.needsResponse == true ? (pending?.question ?? turn.text) : turn.text
         let prompt = LiveIntent.compact(words)
         let shelf = showLibrary
+        if let language = LiveStudyCommand.narration(words) { session.voiceOverride = language }
         let mode = LiveTeachingMode(words)
-        let continuing = ["继续","繼續","继续讲","繼續講","continue","goon","resume"].contains(prompt)
         let generation = account.generation
         let scope = TutorVault.scope(subject:account.subject,personal:account.inAccountWorkspace)
         if !session.online || TutorModelChoice.read(scope) == .apple {
+            guard pending == nil else { throw TutorError("资料已改变，请重新提问",table:"Assistant") }
             session.readingLabel = String(localized:"本机模式 · 只读问题文字",table:"Assistant")
             session.previous = []
             session.accessKey = nil
-            let reply = try await OnDeviceTutor.askScoped(words,live:.preference,validate:check)
+            let reply = try await OnDeviceTutor.askScoped(words,live:session.narration,validate:check)
             try check()
             session.narrate(reply)
             return
@@ -29,7 +32,7 @@ extension WritingDesk {
             guard session.online, showLibrary == shelf, account.generation == generation,
                   TutorPermissions.shared.epoch(scope) == epoch else { throw CancellationError() }
         }
-        if let answer = try await liveWeb(words,route:route,validate:validate) {
+        if pending == nil, let answer = try await liveWeb(words,route:route,validate:validate) {
             try validate()
             session.narrate(answer)
             return
@@ -78,13 +81,10 @@ extension WritingDesk {
             scopeID = "screen|\(pages.sheets[board.currentPage].id)"
         } else { scopeID = "screen|\(board.currentPage)|\(reading.area)" }
         let lessonID = policy + "|" + scopeID
+        let prior = try session.resumePlan(continuing:continuing,source:lessonID,area:reading.area,revision:board.contentRevision)
+        let resume = prior?.needsResponse == true ? nil : prior
         let grant = session.prepareReading(source: lessonID,
                                            revision: expanded ? board.contentRevision : nil)
-        let resume = continuing ? session.checkpoints.last : nil
-        if let resume, resume.source != lessonID || resume.area != reading.area || resume.revision != board.contentRevision {
-            session.checkpoints = []
-            throw TutorError("资料已改变，请重新提问",table:"Assistant")
-        }
         if session.accessKey != grant && resume == nil {
             session.pendingExpansion = expanded
             session.pendingView = board.visible
@@ -105,7 +105,7 @@ extension WritingDesk {
             session.readingLabel = nil
             session.pendingKey = grant
             session.retry = LiveIntent.parse(words) == .page(-1,teach:true) || LiveIntent.parse(words) == .page(1,teach:true)
-                ? String(localized:"讲解当前画面里的类似题",table:"Assistant") : words
+                ? String(localized:"讲解当前画面里的类似题",table:"Assistant") : turn.text
             session.phase = .idle
             return
         }
@@ -142,6 +142,11 @@ extension WritingDesk {
         let topic = session.detail.map { $0.base + "|" + $0.question.label } ?? turn.id.uuidString
         session.continuationQuestion = nil
         session.includeNext = false
+        if resume == nil && leaves.isEmpty && !shelf && newPages == nil {
+            if prior?.needsResponse == true { session.checkpoints.removeLast() }
+            session.streaming = .init(source:lessonID,area:reading.area,question:words,revision:revision,
+                                      remaining:[],needsResponse:true,deliveredObservation:prior?.deliveredObservation)
+        }
         let count = max(1,leaves.count)
         let plan = newPages.map { "Organize the result into \($0) new pages. Cover different concepts on each page." } ?? ""
         for index in 0..<(resume == nil ? count : 0) {
@@ -155,18 +160,19 @@ extension WritingDesk {
                 page = try await TutorWritingPage.prepare(input,screenshot:nil,recognize:false)
             }
             try frozen()
-            let instruction = LiveStep.format + "\n" + mode.direction + "\n" + LiveNarration.preference.direction + "\n" + plan +
+            let skip = prior?.deliveredObservation == nil ? "" : " The opening observation was already delivered. Continue directly from it."
+            let instruction = LiveStep.format + "\n" + mode.direction + "\n" + session.narration.direction + "\n" + plan + skip +
                 (leaves.isEmpty ? "" : summary ? " Summarize this slide \(index+1)/\(count) concisely, without repeating other slides."
                     : " Answer from original page \(leaves[index].number). Do not invent missing information.") +
                 "\nStudent: " + words
             var body: TutorJSON = ["nativeTutor":2,"intent":"explain","canvasActions":false,
                 "threadId":turn.id.uuidString.lowercased(),"protocol":"chatkit","question":instruction,
-                "language":LiveNarration.preference.promptLanguage ?? Tutor.language,"history":Array(session.previous.suffix(6)),
+                "language":session.narration.promptLanguage ?? Tutor.language,"history":Array(session.previous.suffix(6)),
                 "pages":page.map { [$0.image] } ?? [],"tutorMode":TutorIntent.Style.automatic.rawValue]
             if page != nil && route.personal != nil { body["liveLesson"] = true }
             if shelf {
                 body["textOnly"] = true
-                body["question"] = LiveNarration.preference.direction + "\nStudent: " + words
+                body["question"] = session.narration.direction + "\nStudent: " + words
             }
             if route.personal == nil {
                 while let first = session.managedCalls.first, session.managedCalls.count >= 5 {
@@ -184,9 +190,11 @@ extension WritingDesk {
                 writingPage:page != nil,webDispatch:frozen) { progress in
                 guard session.turn?.id == turn.id, !session.paused, mode != .hint else { return }
                 if shelf { session.caption = String(progress.suffix(250)); return }
-                guard count == 1, newPages == nil, opening == nil, let first = LiveStep.opening(progress) else { return }
+                guard session.streaming != nil, opening == nil, let first = LiveStep.opening(progress),
+                      first.say != prior?.deliveredObservation else { return }
                 do { try frozen() } catch { return }
                 opening = first
+                session.observation = first.say
                 session.narrate(first.say)
             }
             try frozen()
@@ -200,12 +208,16 @@ extension WritingDesk {
         try frozen()
         try route.check(account)
         guard !steps.isEmpty else { throw TutorError() }
-        if resume == nil { steps = mode.prepare(steps,language:.preference) }
+        if resume == nil { steps = mode.prepare(steps,language:session.narration) }
         if let first = opening {
             guard first == steps.first else { throw TutorError() }
             try await session.waitForVoice()
             try frozen()
             session.finishStep(first.say,question:request)
+            session.streaming?.deliveredObservation = first.say
+            session.observation = nil
+            steps.removeFirst()
+        } else if let line = prior?.deliveredObservation, steps.first?.role == "observe", steps.first?.say == line {
             steps.removeFirst()
         }
         if shelf || (!leaves.isEmpty && newPages == nil) {
@@ -232,8 +244,12 @@ extension WritingDesk {
         if let i = reading.sheet, board.pages?.sheets.indices.contains(i+1) == true,
            reading.area.height <= NotePages.size.height, await indexer.continues() {
             session.continuationQuestion = words
+            session.continuationBase = base.key
+            session.continuationRevision = revision
         }
         try frozen()
+        session.streaming = nil
+        session.observation = nil
         guard !steps.isEmpty else { return }
         if resume == nil {
             steps = LiveAlignment.groupNotes(steps,separateParts:true)
@@ -249,6 +265,13 @@ extension WritingDesk {
         var accents = resume?.accents ?? 0
         var expected = board.contentRevision
         let position = session.checkpoints.count-1
+        let origin = liveDraftPage
+        func verifyPage() throws {
+            try validate()
+            guard board.acceptsTutorWriting, !board.canvas.isZooming,
+                  board.contentRevision == expected, liveDraftPage == origin,
+                  reading.area.intersects(board.visible) else { throw CancellationError() }
+        }
         let player = TutorWritingPlayback()
         session.playback = player
         defer { player.clear() }
@@ -260,9 +283,10 @@ extension WritingDesk {
             }
             try await session.waitForVoice()
             try validate()
-            guard session.checkpoints.indices.contains(position), board.acceptsTutorWriting,
-                  board.contentRevision == expected else { throw CancellationError() }
+            try verifyPage()
+            guard session.checkpoints.indices.contains(position) else { throw CancellationError() }
             let alreadyWritten = session.checkpoints[position].written
+            let alreadySpoken = session.checkpoints[position].spoken
             let receiptStart = session.receipts.count
             var layout = TutorWritingLayout(leaf:leaf,paper:evidence,scene:board.scene,style:TutorNotebookStyle())
             let target = TutorWritingAnswer(id:"Live",target:[]).rect(step.target,in:leaf.area)
@@ -280,30 +304,30 @@ extension WritingDesk {
                 expected = board.contentRevision
                 session.detail?.revision = expected
                 for i in session.checkpoints.indices { session.checkpoints[i].revision = expected }
+                if session.continuationQuestion != nil { session.continuationRevision = expected }
             }
             if let memo, let block = layout.memoBlock(memo,near:edit.target) { edit.blocks.append(block) }
             if let target, board.visible.intersects(target) {
                 player.point(at:target,on:board)
             }
-            session.narrate(step.say)
-            let draftPage = liveDraftPage
+            if !alreadySpoken { session.narrate(step.say) }
+            let draftPage = origin
             if !edit.blocks.isEmpty || !edit.ink.isEmpty {
                 let side: CGFloat = memo != nil && board.view.bounds.width > 760 ? 408 : 64
                 let work = board.view.bounds.inset(by:UIEdgeInsets(top:40,left:40,bottom:166,right:side))
                 if !session.spoken { session.phase = .writing }
                 try await player.play(edit,on:board,work:work,rate:1) {
-                    try validate()
-                    guard board.contentRevision == expected && board.acceptsTutorWriting else { throw CancellationError() }
+                    try verifyPage()
                 }
                 while session.paused { try await Task.sleep(for:.milliseconds(60)) }
                 try validate()
                 try route.check(account)
-                guard board.contentRevision == expected else { throw CancellationError() }
+                try verifyPage()
                 let item = try board.appendWriting(edit,question:UUID().uuidString,leaf:leaf)
                 session.remember(item,in:board.scene)
                 if let memo { session.stage(memo,on:draftPage) }
                 session.checkpoints[position].written = true
-                session.trackStep(from:receiptStart,memo:memo?.id,topic:topic)
+                session.trackStep(from:receiptStart,memo:memo?.id,topic:topic,page:draftPage)
                 if let memo, item.ids.contains(memo.id.uuidString) {
                     board.save()
                     if board.status == .saved, let i = session.memos.firstIndex(where:{ $0.id == memo.id }) {
@@ -316,12 +340,13 @@ extension WritingDesk {
                 expected = board.contentRevision
                 if session.detail?.plan.key == reading.key { session.detail?.revision = expected }
                 for i in session.checkpoints.indices { session.checkpoints[i].revision = expected }
+                if session.continuationQuestion != nil { session.continuationRevision = expected }
                 if board.status == .failed { throw CocoaError(.fileWriteUnknown) }
             } else {
                 if let memo {
                     session.stage(memo,on:draftPage)
                     session.checkpoints[position].written = true
-                    session.trackStep(from:receiptStart,memo:memo.id,topic:topic)
+                    session.trackStep(from:receiptStart,memo:memo.id,topic:topic,page:draftPage)
                 }
                 if !session.spoken {
                     try await Task.sleep(for:.milliseconds(min(3500,max(640,step.say.count*54))))
@@ -330,7 +355,8 @@ extension WritingDesk {
             try await session.waitForVoice()
             try validate()
             guard session.checkpoints.indices.contains(position) else { throw CancellationError() }
-            session.finishStep(step.say,question:request)
+            if !alreadySpoken { session.finishStep(step.say,question:request) }
+            session.checkpoints[position].spoken = false
             session.checkpoints[position].remaining.removeFirst()
             session.checkpoints[position].written = false
             session.checkpoints[position].accents = accents
@@ -361,6 +387,7 @@ extension WritingDesk {
             let area: CGRect
             if board.pages != nil {
                 try LivePages.insert(at:index,board:board,session:session)
+                if let id = session.turn?.pinID { session.partialPins.insert(id) }
                 revision = board.contentRevision
                 guard let pages = board.pages else { throw CancellationError() }
                 area = pages.frame(index)
@@ -388,11 +415,12 @@ extension WritingDesk {
                 try ready()
                 let record = try board.appendWriting(edit,question:UUID().uuidString,leaf:leaf)
                 session.receipts.append(record)
+                if let id = session.turn?.pinID { session.partialPins.insert(id) }
                 revision = board.contentRevision
                 player.clear()
             }
         }
-        if board.status == .failed { throw CocoaError(.fileWriteUnknown) }
+        if board.status == .failed && session.turn?.pinID == nil { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// Public queries never carry a screenshot or a previous message.

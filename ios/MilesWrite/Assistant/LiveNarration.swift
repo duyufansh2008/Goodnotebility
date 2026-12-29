@@ -82,7 +82,7 @@ enum LiveNarration: String, CaseIterable, Sendable {
     }
 
     func clauses(_ input: String) -> [String] {
-        let text = Self.spokenText(input,language:self).replacingOccurrences(of:"**",with:"").replacingOccurrences(of:"\u{60}",with:"")
+        let text = input.replacingOccurrences(of:"**",with:"").replacingOccurrences(of:"\u{60}",with:"")
         var result = [String]()
         var line = ""
         var units = 0

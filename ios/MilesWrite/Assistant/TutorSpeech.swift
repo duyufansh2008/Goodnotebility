@@ -13,6 +13,7 @@ final class TutorSpeech: ObservableObject {
 
     @Published private(set) var current: UUID?
     var onSystemVoice: (@MainActor () -> Void)?
+    var onFinished: (@MainActor () -> Void)?
     private(set) var deliveredParts = [String]()
     private var synthesizer: AVSpeechSynthesizer?
     private var active: Playback?
@@ -36,10 +37,11 @@ final class TutorSpeech: ObservableObject {
         let selected = live?.resolved(text)
         guard let selected, selected.pack.installed else {
             if let previewFailure { resetPlayback(); previewFailure(); return }
-            system(text,id:id,language:selected?.locale)
+            system(selected.map { LiveNarration.spokenText(text,language:$0) } ?? text,id:id,language:selected?.locale)
             return
         }
-        let parts = selected.clauses(text)
+        let original = selected.clauses(text)
+        let parts = original.map { LiveNarration.spokenText($0,language:selected) }
         guard !parts.isEmpty else { resetPlayback(); return }
         narration = Task { [weak self] in
             var pending = Task { await LiveVoiceEngine.shared.render(parts[0],language:selected) }
@@ -67,7 +69,7 @@ final class TutorSpeech: ObservableObject {
                     do { try await Task.sleep(for:.milliseconds(35)) } catch { return }
                 }
                 guard !Task.isCancelled, self.current == id else { return }
-                self.deliveredParts.append(parts[i])
+                self.deliveredParts.append(original[i])
                 self.player = nil
             }
             guard !Task.isCancelled, let self, self.current == id else { return }
@@ -146,7 +148,9 @@ final class TutorSpeech: ObservableObject {
         resumePlayer = false
         synthesizer?.delegate = nil
         active = nil
+        let finished = current != nil
         current = nil
+        if finished { onFinished?() }
     }
 }
 

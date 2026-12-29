@@ -57,9 +57,10 @@ extension LiveStep {
                 if depth == 0 {
                     let raw = String(object[...i])
                     guard let row = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? TutorJSON,
-                          Set(row.keys).isSubset(of:["say","role","quote","target","mark"]),
+                          Set(row.keys) == Set(["say","role"]),
                           row["role"] as? String == "observe", let say = row["say"] as? String,
-                          !say.tutorTrim.isEmpty, say.count <= 150,
+                          !say.tutorTrim.isEmpty, say.count <= 150, !say.contains(where:\.isNumber),
+                          !["=","answer","答案","所以","therefore","結果","结果"].contains(where:say.lowercased().contains),
                           let first = try? decode("["+raw+"]").first else { return nil }
                     return first
                 }
@@ -84,7 +85,20 @@ extension LiveSession {
         var revision:Int
         var remaining:[LiveStep]
         var written = false
+        var spoken = false
         var accents = 0
+        // Only a complete, validated response can supply locally resumable steps.
+        var needsResponse = false
+        var deliveredObservation: String?
+    }
+
+    func resumePlan(continuing:Bool,source:String,area:CGRect,revision:Int) throws -> Checkpoint? {
+        guard continuing, let prior = checkpoints.last else { return nil }
+        guard prior.source == source, prior.area == area, prior.revision == revision else {
+            checkpoints = []
+            throw TutorError("资料已改变，请重新提问",table:"Assistant")
+        }
+        return prior
     }
 
     func finishStep(_ value:String,question:String) {
@@ -105,13 +119,14 @@ extension LiveSession {
         caption = String(localized:"轮到你试算，写好后点「检查这一步」",table:"Assistant")
     }
 
-    func trackStep(from start:Int,memo:UUID? = nil,topic:String) {
+    func trackStep(from start:Int,memo:UUID? = nil,topic:String,page:LiveDraftPage) {
         let records = receipts.dropFirst(start).map(\.id)
         guard !records.isEmpty || memo != nil else { return }
-        batches.append(.init(topic:topic,records:records,memo:memo))
+        batches.append(.init(page:page,topic:topic,records:records,memo:memo))
     }
 
     struct Batch {
+        let page:LiveDraftPage
         let topic:String
         let records:[String]
         let memo:UUID?
@@ -126,6 +141,11 @@ extension WritingDesk {
         guard let index = session.batches.lastIndex(where:{ !inkOnly || !$0.records.allSatisfy { !inkIDs.contains($0) } })
         else { throw TutorError("没有可撤回的步骤",table:"Assistant") }
         let group = session.batches[index]
+        guard group.page == liveDraftPage else { throw TutorError("请回到原题所在页",table:"Assistant") }
+        if topic, let detail = session.detail {
+            guard group.topic == detail.base + "|" + detail.question.label,
+                  board.visible.intersects(detail.plan.area) else { throw TutorError("请回到原题所在页",table:"Assistant") }
+        }
         if !topic, !inkOnly, let old = group.prior, let id = group.records.first,
            let i = session.receipts.firstIndex(where:{ $0.id == id }) {
             guard session.receipts[i].intact(in:board.scene),
@@ -138,7 +158,7 @@ extension WritingDesk {
             session.caption = String(localized:"已撤回所选步骤",table:"Assistant")
             return
         }
-        let chosen = topic ? session.batches.filter { $0.topic == group.topic } : [group]
+        let chosen = topic ? session.batches.filter { $0.page == group.page && $0.topic == group.topic } : [group]
         let ids = Set(chosen.flatMap(\.records)).filter { !inkOnly || inkIDs.contains($0) }
         let memoIDs = inkOnly ? Set<UUID>() : Set(chosen.compactMap(\.memo))
         let before = board.scene
@@ -154,7 +174,7 @@ extension WritingDesk {
         session.batches = session.batches.compactMap { item in
             let records = item.records.filter { !ids.contains($0) }
             let memo = item.memo.flatMap { memoIDs.contains($0) ? nil : $0 }
-            return records.isEmpty && memo == nil ? nil : .init(topic:item.topic,records:records,memo:memo,prior:item.prior)
+            return records.isEmpty && memo == nil ? nil : .init(page:item.page,topic:item.topic,records:records,memo:memo,prior:item.prior)
         }
         session.checkpoints = []
         session.caption = removed < ids.count ? String(localized:"已保留手动修改过的内容",table:"Assistant")
@@ -180,7 +200,7 @@ extension WritingDesk {
             saved:true,originalPage:old.originalPage)
         guard next.portable.utf16.count <= 16000 else { return false }
         try replaceLiveMemo(next,block:block,index:index,session:session)
-        session.batches.append(.init(topic:topic,records:[session.receipts[index].id],memo:old.id,prior:old))
+        session.batches.append(.init(page:liveDraftPage,topic:topic,records:[session.receipts[index].id],memo:old.id,prior:old))
         return true
     }
 

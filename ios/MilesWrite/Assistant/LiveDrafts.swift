@@ -39,12 +39,12 @@ struct LiveDraftPage: Hashable, Sendable {
         var items = [Entry]()
         for url in files where url.pathExtension == "json" {
             try Task.checkCancellation()
-            guard let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
-                  size <= 512*1024 else { throw CocoaError(.fileReadCorruptFile) }
-            let entry = try JSONDecoder().decode(Entry.self,from:Data(contentsOf:url))
-            guard url.lastPathComponent == file(entry.id).lastPathComponent else { throw CocoaError(.fileReadCorruptFile) }
+            guard let size = try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+                  size <= 512*1024, let entry = try? JSONDecoder().decode(Entry.self,from:Data(contentsOf:url)),
+                  url.lastPathComponent == file(entry.id).lastPathComponent else { continue }
             items.append(entry)
         }
+        if items.isEmpty && files.contains(where:{ $0.pathExtension == "json" }) { throw CocoaError(.fileReadCorruptFile) }
         return items.sorted { $0.date < $1.date }
     }
     func remove(_ id:UUID) throws {
@@ -55,7 +55,10 @@ struct LiveDraftPage: Hashable, Sendable {
 extension WritingDesk {
     var liveDraftPage:LiveDraftPage {
         let sheet = board.pages.flatMap { $0.sheets.indices.contains(board.currentPage) ? $0.sheets[board.currentPage].id : nil }
-        let file = liveDocument
+        // A sheet keeps its identity while the user zooms past a single-page attachment.
+        let file = liveDocument.flatMap { block in
+            sheet == nil || (!block.continuousPDF && Documents.pageCount(block) > 1 && TutorWritingLeaf.split(block) == nil) ? block : nil
+        }
         let page = file.flatMap { item in
             item.continuousPDF ? PDFPageStrip(item).pages.first(where:{ $0.rect.contains(board.boardCenter) })?.index : item.page
         }
@@ -106,12 +109,14 @@ extension WritingDesk {
         defer { session.pinDraft = nil }
         guard let i = session.memos.firstIndex(where:{ $0.id == id }), session.scope == tutorCanvasScope,
               !showLibrary, ownsDeskWork(account.generation), !account.workspaceLocked, session.turn == nil,
-              board.acceptsTutorWriting, let page = session.memos[i].originalPage, page == liveDraftPage else {
+              let page = session.memos[i].originalPage, page == liveDraftPage else {
             session.caption = String(localized:"请回到原题所在页",table:"Assistant")
             return
         }
         let memo = session.memos[i]
         do {
+            if board.status == .failed { board.save() }
+            guard board.acceptsTutorWriting else { throw CocoaError(.fileWriteUnknown) }
             let reading = LiveReading.plan(view:board.visible,pages:board.pages,current:board.currentPage,
                                            blocks:board.blocks,selected:board.selected,screenOnly:false)
             guard reading.expanded, let image = try reading.image(on:board).cgImage else { throw TutorError() }
@@ -127,7 +132,13 @@ extension WritingDesk {
                 }
                 let receipt = try board.appendWriting(.init(target:block.frame,blocks:[block]),question:id.uuidString,leaf:leaf)
                 session.remember(receipt,in:board.scene)
-            } else { throw TutorError("批注已更改，请核对",table:"Assistant") }
+            } else {
+                guard let block = board.blocks.first(where:{ $0.id == id.uuidString }),
+                      block.liveMemo != nil, block.text == memo.portable,
+                      block.liveMemo?.table == memo.table, (block.liveMemo?.equation ?? "") == memo.equation else {
+                    throw TutorError("批注已更改，请核对",table:"Assistant")
+                }
+            }
             board.save()
             guard board.status == .saved else { throw CocoaError(.fileWriteUnknown) }
             session.memos[i].saved = true

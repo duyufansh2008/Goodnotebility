@@ -67,6 +67,7 @@ struct LiveSurface: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var landed = false
     @State private var raised = false
+    @AppStorage(LiveNarration.key) private var language = LiveNarration.automatic
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -191,6 +192,7 @@ struct LiveSurface: View {
                     .toolbar { Button("完成") { session.showingHistory = false } }
             }.presentationDetents([.medium,.large])
         }
+        .onChange(of:language) { _,_ in session.voiceOverride = nil }
         .onChange(of:session.keyboard) { _, shown in typing = shown }
     }
 
