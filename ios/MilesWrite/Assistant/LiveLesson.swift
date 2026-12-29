@@ -102,6 +102,25 @@ struct LiveStep: Equatable {
         }
     }
 
+    /// New sheets stay editable. Accept an authored position only when the
+    /// complete paragraph fits; otherwise let measured pagination handle it.
+    private static func positioned(_ step:LiveStep,text:String,index:Int,existing:[BoardBlock]) -> BoardBlock? {
+        guard let plan = step.layout, !text.tutorTrim.isEmpty, text.utf16.count <= 1600 else { return nil }
+        let sheet = CGRect(x:0,y:CGFloat(index)*NotePages.pitch,width:NotePages.size.width,height:NotePages.size.height)
+        let font = plan.size ?? 21
+        for box in plan.boxes {
+            guard let rect = TutorWritingAnswer(id:"Live",target:[]).rect(box,in:sheet),
+                  sheet.insetBy(dx:12,dy:12).contains(rect), rect.width > 40,
+                  !existing.contains(where:{ $0.canvasBounds.intersects(rect.insetBy(dx:-5,dy:-5)) }) else { continue }
+            let measured = (text as NSString).boundingRect(with:CGSize(width:rect.width-22,height:32768),
+                options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:UIFont.systemFont(ofSize:font)],context:nil)
+            guard ceil(measured.height*1.18)+18 <= rect.height, measured.width <= rect.width-12 else { continue }
+            let block = BoardBlock(kind:.text,title:"Live",frame:rect,text:text,color:plan.color ?? "#182539",size:font)
+            if block.valid { return block }
+        }
+        return nil
+    }
+
     /// Keep an editable text object per section. Split long text by
     /// measured line fragments, so no paragraph is lost at a page edge.
     static func compose(_ steps: [LiveStep], count: Int, startingAt start: Int) throws -> [[BoardBlock]] {
@@ -131,7 +150,13 @@ struct LiveStep: Equatable {
             let requested = numbered ? (step.page ?? 1) : (1+index*count/sections.count)
             if pages.isEmpty || (requested > pages.count && pages.count < count) { try begin() }
             let content = step.text.isEmpty ? step.say : step.text
-            var remaining = content[...]
+            let sheetIndex = start+pages.count-1
+            let arranged = positioned(step,text:content,index:sheetIndex,existing:pages[pages.count-1])
+            if let arranged {
+                pages[pages.count-1].append(arranged)
+                y = max(y,arranged.frame.maxY-CGFloat(sheetIndex)*NotePages.pitch+18)
+            }
+            var remaining = arranged == nil ? content[...] : content.suffix(0)
             while !remaining.isEmpty {
                 let font: CGFloat = step.layout?.size ?? 21
                 let prefix = String(remaining.prefix(820))

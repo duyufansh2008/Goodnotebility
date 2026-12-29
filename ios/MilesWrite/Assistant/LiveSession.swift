@@ -525,13 +525,16 @@ final class LiveSession {
             samples.removeAll()
             speech.onMeter = { [weak self] value in
                 guard let self, self.phase == .speaking else { return }
-                self.meter(value)
+                if let value { self.meter(value) } else { self.samples.removeAll() }
             }
             speech.onFinished = { [weak self] in
                 self?.samples.removeAll()
                 self?.stopMonitoring()
             }
-            speech.onSystemVoice = { [weak self] in self?.systemVoice = true }
+            speech.onSystemVoice = { [weak self] in
+                self?.samples.removeAll()
+                self?.systemVoice = true
+            }
             speech.read(value,id:UUID(),live:narration)
             monitorSpeech(value)
         }

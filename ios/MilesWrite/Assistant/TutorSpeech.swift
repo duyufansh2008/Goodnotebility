@@ -13,7 +13,7 @@ final class TutorSpeech: ObservableObject {
     }
 
     @Published private(set) var current: UUID?
-    var onMeter: (@MainActor (Double) -> Void)?
+    var onMeter: (@MainActor (Double?) -> Void)?
     var onSystemVoice: (@MainActor () -> Void)?
     var onFinished: (@MainActor () -> Void)?
     private(set) var deliveredParts = [String]()
@@ -37,23 +37,32 @@ final class TutorSpeech: ObservableObject {
         stop()
         deliveredParts = []
         current = id
-        let selected = live?.resolved(text)
-        let choice = UserDefaults.standard.string(forKey:LiveNarration.mandarinKey) ?? ""
-        let useSystem = selected == .zh && !choice.isEmpty && previewFailure == nil
-        if let selected, preview == .system || useSystem {
-            system(LiveNarration.spokenText(text,language:selected),id:id,language:selected.locale)
+        guard let selected = live?.resolved(text) else {
+            system(text,id:id,language:nil)
             return
         }
-        guard let selected, selected.pack.installed else {
-            if let previewFailure { resetPlayback(); previewFailure(); return }
-            system(selected.map { LiveNarration.spokenText(text,language:$0) } ?? text,id:id,language:selected?.locale)
-            return
+        let choice = UserDefaults.standard.string(forKey:LiveNarration.mandarinKey) ?? ""
+        let useSystem = preview == .system || (selected == .zh && !choice.isEmpty && previewFailure == nil)
+        let downloaded = selected.pack.installed && !useSystem
+        if !downloaded {
+            if !useSystem, let previewFailure { resetPlayback(); previewFailure(); return }
+            guard onMeter != nil else {
+                system(LiveNarration.spokenText(text,language:selected),id:id,language:selected.locale)
+                return
+            }
+            onSystemVoice?()
         }
         let original = selected.clauses(text)
         let parts = preview == .original ? original : original.map { LiveNarration.spokenText($0,language:selected) }
         guard !parts.isEmpty else { resetPlayback(); return }
         narration = Task { [weak self] in
-            var pending = Task { await LiveVoiceEngine.shared.render(parts[0],language:selected) }
+            func render(_ part:String) -> Task<Data?,Never> {
+                Task {
+                    if downloaded { return await LiveVoiceEngine.shared.render(part,language:selected) }
+                    return await LiveSystemAudio.render(part,locale:selected.locale)
+                }
+            }
+            var pending = render(parts[0])
             defer { pending.cancel() }
             for i in parts.indices {
                 let scheduled = pending
@@ -69,12 +78,12 @@ final class TutorSpeech: ObservableObject {
                     self.system(parts[i...].joined(separator:" "),id:id,language:selected.locale)
                     return
                 }
-                if i == 0 { BoardSignposts.work.emitEvent("Live pack playback started") }
+                if downloaded && i == 0 { BoardSignposts.work.emitEvent("Live pack playback started") }
                 player.isMeteringEnabled = self.onMeter != nil
                 self.player = player
                 if i + 1 < parts.count {
                     let next = parts[i+1]
-                    pending = Task { await LiveVoiceEngine.shared.render(next,language:selected) }
+                    pending = render(next)
                 }
                 while player.isPlaying || self.paused {
                     if player.isPlaying, let report = self.onMeter {
@@ -84,7 +93,7 @@ final class TutorSpeech: ObservableObject {
                     do { try await Task.sleep(for:.milliseconds(35)) } catch { return }
                 }
                 guard !Task.isCancelled, self.current == id else { return }
-                self.onMeter?(0)
+                self.onMeter?(nil)
                 self.deliveredParts.append(original[i])
                 self.player = nil
             }

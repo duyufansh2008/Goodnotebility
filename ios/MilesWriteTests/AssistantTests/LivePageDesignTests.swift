@@ -1,5 +1,6 @@
 import XCTest
 import PencilKit
+import AVFoundation
 @testable import MilesWrite
 
 extension AssistantTests {
@@ -39,7 +40,7 @@ extension AssistantTests {
         var layout = TutorWritingLayout(leaf:leaf,paper:paper,scene:Board(),style:TutorNotebookStyle())
         let steps = try LiveStep.decode(##"""
         [
-          {"say":"First","text":"(i) 48 ÷ 6 = 8","quote":"Sales","target":[80,200,200,20],"mark":"highlight","layout":{"box":[80,200,400,80],"alternate":[115,420,430,85],"pen":"pencil","color":"#334455","rule":"left","rulePen":"fountain","markColor":"#FFD071","opacity":0.3}},
+          {"say":"First","text":"（i） 48 ÷ 600 = 8%","quote":"Sales","target":[80,200,200,20],"mark":"highlight","layout":{"box":[80,200,400,80],"alternate":[115,420,430,85],"pen":"pencil","color":"#334455","rule":"left","rulePen":"fountain","markColor":"#FFD071","opacity":0.3}},
           {"say":"Second","text":"(ii) 收入减去成本","layout":{"box":[125,425,230,66],"alternate":[580,310,320,95],"pen":"pencil","color":"#325B62"}},
           {"say":"Third","text":"Gross profit","layout":{"box":[60,620,690,65],"pen":"text","size":21}}
         ]
@@ -66,6 +67,41 @@ extension AssistantTests {
         var sticky = steps[2]
         sticky.memo = true
         XCTAssertNotNil(layout.live(sticky).1)
+    }
+
+    @MainActor func testLiveNewPageKeepsSideBySideExamplesAndReflowsAnOverlap() throws {
+        let sections = try LiveStep.decode(##"""
+        [
+          {"text":"Definition","layout":{"box":[60,80,360,100],"size":24,"color":"#285673"}},
+          {"text":"Example","layout":{"box":[510,80,410,110]}},
+          {"text":"Conclusion","layout":{"box":[510,90,410,110]}}
+        ]
+        """##)
+        let groups = try LivePages.compose(sections,count:1,startingAt:2)
+        let page = try XCTUnwrap(groups.first)
+        XCTAssertEqual(page.count,3)
+        guard page.count == 3 else { return }
+        XCTAssertEqual(page[0].frame.minY,page[1].frame.minY)
+        XCTAssertGreaterThan(page[1].frame.minX,page[0].frame.maxX)
+        XCTAssertGreaterThan(page[2].frame.minY,page[1].frame.maxY)
+        XCTAssertEqual(page[0].color,"#285673")
+        XCTAssertTrue(page.allSatisfy { NotePages().frame(2).contains($0.frame) })
+    }
+
+    func testLiveSystemVoicePCMIsPlayableAndKeepsItsDuration() throws {
+        var clip = LiveSystemAudio()
+        XCTAssertNil(clip.wave)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate:24000,channels:1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat:format,frameCapacity:2400))
+        buffer.frameLength = 2400
+        let channel = try XCTUnwrap(buffer.floatChannelData?.pointee)
+        for i in 0..<2400 { channel[i] = i.isMultiple(of:2) ? 0.125 : -0.125 }
+        XCTAssertTrue(clip.append(buffer))
+        let data = try XCTUnwrap(clip.wave)
+        let player = try AVAudioPlayer(data:data)
+        XCTAssertEqual(player.duration,0.1,accuracy:0.001)
+        let stereo = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate:24000,channels:2))
+        XCTAssertFalse(clip.append(try XCTUnwrap(AVAudioPCMBuffer(pcmFormat:stereo,frameCapacity:100))))
     }
 
     @MainActor func testLiveVoiceMeterFollowsSamplesAndClearsOnInterrupt() {

@@ -148,7 +148,7 @@ extension WritingDesk {
                                       remaining:[],needsResponse:true,deliveredObservation:prior?.deliveredObservation)
         }
         let count = max(1,leaves.count)
-        let plan = newPages.map { "Organize the result into \($0) new pages. Cover different concepts on each page." } ?? ""
+        let plan = newPages.map { "Organize the result into \($0) new pages. Cover different concepts on each page. Place editable text on the NEW portrait sheet (768×1086 pt) using layout.box in 0..1000, layout.size and layout.color. Reserve space for headings, examples and figures." } ?? ""
         for index in 0..<(resume == nil ? count : 0) {
             try frozen()
             let page: TutorWritingPage?

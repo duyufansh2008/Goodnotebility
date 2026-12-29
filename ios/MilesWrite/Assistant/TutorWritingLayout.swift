@@ -512,7 +512,8 @@ struct TutorWritingLayout {
                 for (i,line) in lines.enumerated() where !line.isEmpty {
                     let rect = CGRect(x:content.minX+3,y:content.minY+2+CGFloat(i)*height*1.28,
                                       width:content.width-6,height:height)
-                    guard let glyphs = try? TutorNib.write(String(line),in:rect,alphabet:style.alphabet) else {
+                    let text = String(line).folding(options:.widthInsensitive,locale:nil)
+                    guard let glyphs = try? TutorNib.write(text,in:rect,alphabet:style.alphabet) else {
                         paths.removeAll()
                         break
                     }

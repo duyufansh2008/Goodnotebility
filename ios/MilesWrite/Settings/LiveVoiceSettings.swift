@@ -42,10 +42,12 @@ private final class LiveVoiceLibrary: ObservableObject {
     static let shared = LiveVoiceLibrary()
     let sample = TutorSpeech()
     @Published var example: LiveNarration?
+    private(set) var comparing = false
     @Published var previewError: LiveVoicePack?
     var owner: UUID?
 
-    func preview(_ language: LiveNarration,text: String,window: UUID,style: LiveVoicePreview) {
+    func preview(_ language: LiveNarration,text: String,window: UUID,style: LiveVoicePreview,comparing:Bool) {
+        self.comparing = comparing
         owner = window
         example = language
         previewError = nil
@@ -249,10 +251,10 @@ struct LiveVoiceSettings: View {
     }
 
     private func preview(_ language: LiveNarration,_ text: String,sampleStyle:LiveVoicePreview? = nil) -> some View {
-        let playing = sample.current != nil && library.example == language
+        let playing = sample.current != nil && library.example == language && library.comparing == (sampleStyle == nil)
         return Button {
             if playing { sample.stop() }
-            else { library.preview(language,text:text,window:window,style:sampleStyle ?? style) }
+            else { library.preview(language,text:text,window:window,style:sampleStyle ?? style,comparing:sampleStyle == nil) }
         } label: {
             Label((playing ? String(localized:"停止试听",table:"Assistant") : String(localized:"试听",table:"Assistant"))
                   + " " + language.title,systemImage:playing ? "stop.fill" : "play.fill")
