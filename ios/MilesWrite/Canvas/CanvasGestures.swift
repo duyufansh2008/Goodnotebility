@@ -31,11 +31,12 @@ extension CanvasController {
     }
 
     private func requiresTransformSelection(_ block: BoardBlock) -> Bool {
-        // A pinch on a recording (including a draft) should navigate the
-        // paper. Keep one-finger playback and placement gestures independent.
+        // Paper navigation must not depend on the format of the underlying
+        // attachment. Require an explicit selection for ordinary board objects,
+        // including office files, books and videos. Keep the existing question
+        // card policy and one-finger playback/placement paths independent.
         if block.kind == .image || block.kind == .recording { return true }
-        guard questionCard(block.id) == nil else { return false }
-        return block.kind == .text || block.kind == .sheet || block.kind == .pdf
+        return questionCard(block.id) == nil
     }
 
     func target(for gesture: UIGestureRecognizer) -> BoardBlock? {
@@ -66,7 +67,7 @@ extension CanvasController {
             transformSource = block
             objectGesture.owner = gesture
             objectGesture.focus = point(gesture)
-            if selected != block.id { selected = block.id } // unchanged for media/other legacy owners
+            if selected != block.id { selected = block.id } // Question-card selection keeps its existing behavior.
             moving = block
             canvas.panGestureRecognizer.isEnabled = false
             pinch.scale = 1
@@ -281,7 +282,7 @@ extension CanvasController {
             if moving?.recording?.locked == true { moving = nil }
             // Selection-backed objects wait until a completed drag; a second
             // finger may still turn the preview into navigation. Preserve the
-            // original early selection for media and other specialised objects.
+            // existing early selection for specialised question cards.
             if moving.map({ !requiresTransformSelection($0) }) ?? true { selected = moving?.id }
         case .changed:
             guard let id = moving?.id, let original = dragOriginal(for: id) else { return }
