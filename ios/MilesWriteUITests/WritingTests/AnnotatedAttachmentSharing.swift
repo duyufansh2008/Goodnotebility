@@ -23,9 +23,9 @@ extension WritingTests {
         device.orientation = .landscapeLeft
         app.launch()
 
-        func tap(_ button: XCUIElement) {
-            XCTAssertTrue(button.becomesHittable(within: 10))
-            XCTAssertTrue(button.isEnabled)
+        func tap(_ button: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(button.becomesHittable(within: 10), file: file, line: line)
+            XCTAssertTrue(button.isEnabled, file: file, line: line)
             button.tap()
         }
         let title = "运动学.pdf"
@@ -86,10 +86,17 @@ extension WritingTests {
         tap(files.buttons[title].firstMatch)
         XCTAssertTrue(files.disappearsAfterInteraction(within: 8))
         XCTAssertTrue(app.buttons["tool-select"].firstMatch.wait(for: \.isSelected, toEqual: true, timeout: 8))
-        tap(fileTool)
-        tap(files.buttons["更多操作"].firstMatch)
-        let selected = app.buttons["file-export-selected-markup-pdf"].firstMatch
+        // More is a submenu of the notebook title, not the File Panel.
+        // The real selected attachment remains owned by this desk.
+        tap(app.buttons["board-picker"].firstMatch)
+        tap(app.buttons["更多操作"].firstMatch)
+        XCTAssertFalse(files.exists)
+        let expectedLabel = "分享《\(title)》批注 PDF"
+        let selectedQuery = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+                                                            "file-export-selected-markup-pdf", expectedLabel))
+        let selected = selectedQuery.firstMatch
         XCTAssertTrue(selected.becomesHittable(within: 8))
+        XCTAssertEqual(selectedQuery.count, 1)
         XCTAssertTrue(selected.label.contains(title))
         tap(selected)
         verifyShareAndDismiss()
