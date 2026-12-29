@@ -41,13 +41,26 @@ extension WritingTests {
         else { finger.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.5)).tap() }
         XCTAssertTrue(finger.waitForNonExistence(timeout: 5))
 
-        func setMode(_ value: String) {
-            XCTAssertTrue(mode.becomesHittable(within: 5))
-            XCTAssertTrue(mode.isEnabled)
-            if mode.value as? String != value {
-                mode.coordinate(withNormalizedOffset: CGVector(dx: 0.81, dy: 0.5)).tap()
+        func setMode(_ value: String, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(mode.becomesHittable(within: 5), file: file, line: line)
+            XCTAssertTrue(mode.isEnabled, file: file, line: line)
+            let before = mode.value as? String
+            if before != value {
+                // The labeled accessibility element may describe the whole
+                // palette, including the width slider. Its normalized center
+                // is not necessarily on the actual native toggle when the
+                // width control appears. Resolve the one real switch inside
+                // the labeled bounds instead of tapping that wrapper.
+                let bounds = mode.frame
+                let controls = app.switches.allElementsBoundByIndex.filter {
+                    $0.identifier != "brush-eraser-by-stroke" && bounds.contains($0.frame)
+                }
+                XCTAssertEqual(controls.count, 1, app.debugDescription, file: file, line: line)
+                guard let control = controls.first else { return }
+                XCTAssertEqual(control.value as? String, before, file: file, line: line)
+                tap(control, file: file, line: line)
             }
-            XCTAssertTrue(mode.hasValue(value, within: 5))
+            XCTAssertTrue(mode.hasValue(value, within: 5), app.debugDescription, file: file, line: line)
         }
 
         func stroke(y: CGFloat, from: CGFloat, to: CGFloat) {
