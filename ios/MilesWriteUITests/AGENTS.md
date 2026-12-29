@@ -7,7 +7,7 @@
 | [HomeTests](HomeTests.swift) · `home` | [书架、恢复与题卡](HomeTests/) |
 | [WritingTests](WritingTests.swift) · `writing` | [文档导出、图形公式与内嵌表格](WritingTests/) |
 | [SettingsNavigationTests](SettingsNavigationTests.swift) · `settings` | [教程、日记、助教及历史导航](SettingsNavigationTests/) |
-| [TutorRevealDraftTests](TutorRevealDraftTests.swift) · 全部界面用例 | 收起助教后继续书写，再展开核对未发送草稿。设置专项不包含该类。 |
+| [TutorRevealDraftTests](TutorRevealDraftTests.swift) · `tutor-ui` | 收起助教后继续书写，再展开核对未发送草稿。设置专项不包含该类。 |
 
 原根文件保留类入口和基础流程。新增主题在同名目录写 `extension WritingTests` 等对应扩展，文件名在此 Target 内唯一。保留 `MilesWriteUITests/类名/test方法名`，专项、优先顺序、分片耗时和回执都使用这个标识。查看专用 Mac 的 `python3 -B ios/ci/check-test-plans.py --sources` 输出可反查现文件。
 

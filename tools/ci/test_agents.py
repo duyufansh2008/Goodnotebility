@@ -318,6 +318,27 @@ class Advisory(unittest.TestCase):
             with self.assertRaises(ValueError):
                 health.compare_jobs(["1"])
 
+    def test_flow_groups_never_mix_attempts_or_retain_browser_log_text(self):
+        passed = ["Verify shared resources", "Check the current and previous renderers in parallel",
+                  "Verify offline editing and home in isolated browser contexts"]
+        job = dict(steps=[dict(name=n, conclusion="success") for n in passed])
+        log = "private-value\n" + "".join(f"99Z {engine} {phase} elapsed ms 122\n"
+                for engine in ("chromium", "webkit") for phase in ("launch", "home", "smoke"))
+        metrics = health.web_metrics(job, log)
+        self.assertNotIn("private", str(metrics))
+        self.assertEqual(metrics["browser_mode"], "combined")
+        self.assertEqual(len(metrics["browser_ms"]), 6)
+        self.assertNotIn("browser_ms", health.web_metrics(job, log + log))
+        shared = health.web_metrics(dict(steps=job["steps"][:1]), "四项共享资源检查通过，无需复制依赖树。")
+        self.assertEqual(shared, dict(scope="shared", preparation="minimal"))
+        row = dict(name="ui-peer", run=5, attempt=1, status="success", wait_seconds=5, run_seconds=60)
+        rows = {"1": dict(row, ui_seconds=9), "2": dict(row, name="simulator"),
+                "3": dict(row, attempt=2, expired=True), "4": dict(row, status="failure")}
+        data = health.flow_metrics(rows, [dict(jobs=["1", "2"], ui_seconds=4),
+                                          dict(jobs=["3", "2"], ui_seconds=12)])
+        self.assertEqual(data["same_attempt_ui_overlap_seconds"]["median"], 4)
+        self.assertEqual((data["peer_jobs"], data["expired"], data["peer_unclassified"]), (3, 1, 1))
+
     def test_small_samples_report_range_without_repeating_max_as_p90(self):
         self.assertIsNone(health.distribution([])["min"])
         self.assertEqual(health.distribution([9, 1, 4]), dict(samples=3, median=4, min=1, max=9, p90=None))

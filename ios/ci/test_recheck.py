@@ -48,7 +48,8 @@ class Recheck(unittest.TestCase):
             self.assertNotEqual(cache(root.parents[1] / "main/Xcode-27C47/simulator"), normal)
 
     def test_only_known_offline_cases_and_no_overlaps(self):
-        choices = ["smoke", "editor", "shelf", "home", "settings", "writing", "ink", "assistant", "sync", "documents", "pair", "performance"]
+        choices = ["smoke", "editor", "shelf", "home", "settings", "writing",
+                   "tutor-ui", "page-ui", "ink-ui", "export-ui", "ink", "assistant", "sync", "documents", "pair", "performance"]
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ios-recheck.yml").read_text()
         self.assertIn("options: [" + ", ".join(choices + ["dependencies", "dependencies-1", "dependencies-2"]) + "]", workflow)
         self.assertIn("needs.plan.outputs.execute == 'true'", workflow)
@@ -69,6 +70,29 @@ class Recheck(unittest.TestCase):
         for invalid in ("", "ocr", "full", "-only-testing:foo"):
             with self.assertRaises(ValueError):
                 recheck.selection(invalid)
+
+    def test_focus_failures_offer_exact_rechecks_without_quoting_values(self):
+        import failure_summary
+        for suite, size in (("tutor-ui", 1), ("page-ui", 3), ("ink-ui", 2), ("export-ui", 2)):
+            cases = recheck.selection(suite)[1]
+            self.assertEqual(len(cases), size)
+            for case in cases:
+                self.assertEqual(recheck.diagnostic(case), suite)
+        tutor = recheck.selection("tutor-ui")[1]
+        for suite in ("settings", "assistant"):
+            self.assertTrue(tutor.isdisjoint(recheck.selection(suite)[1]))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, GITHUB_STEP_SUMMARY=""):
+            out = Path(tmp)
+            case = next(iter(tutor)).replace("/", ".", 1).replace("/", " ")
+            (out / "priority.log").write_text(
+                f"/tmp/Tutor.swift:47: error: -[{case}] : XCTAssertTrue failed: private-value\n"
+                f"Test Case '-[{case}]' failed (8.21 seconds).\n")
+            failure_summary.report(out, "full", "编译与执行", 65)
+            raw = (out / "failure-summary.json").read_text()
+            self.assertNotIn("private", raw)
+            record = json.loads(raw)
+            self.assertEqual(record["diagnostic"], "tutor-ui")
+            self.assertEqual(record["failureSeconds"], 8.21)
 
     def test_performance_requires_all_scenarios_and_only_numeric_samples(self):
         with tempfile.TemporaryDirectory() as td:

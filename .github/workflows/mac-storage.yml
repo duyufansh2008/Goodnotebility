@@ -1,0 +1,49 @@
+name: 原生评审缓存盘点
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mac-storage.yml'
+      - 'tools/ci/mac_storage.py'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 先盘点，清理只接受主线手动授权
+        type: choice
+        required: true
+        default: inspect
+        options: [inspect, reclaim]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-storage
+  cancel-in-progress: false
+
+jobs:
+  storage:
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == '1') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.user.login == github.repository_owner &&
+       github.event.pull_request.head.repo.id == github.event.repository.id &&
+       github.event.pull_request.head.repo.full_name == github.repository))
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        slot: ${{ fromJSON(vars.MILES_SIM_POOL == 'true' && '[1,2]' || '[0]') }}
+    runs-on: [self-hosted, macOS, ARM64, "${{ matrix.slot == 0 && 'miles-ci' || format('miles-sim-{0}', matrix.slot) }}"]
+    timeout-minutes: 12
+    env:
+      PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 盘点本运行器的评审槽并按授权回收闲置产物
+        env:
+          OPERATION: ${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'inspect' }}
+        run: python3 -I -B tools/ci/mac_storage.py
