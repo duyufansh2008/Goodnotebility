@@ -128,14 +128,16 @@ class AutoMergeTests(unittest.TestCase):
     def test_native_evidence_must_come_from_the_native_workflow(self):
         repository = dict(id=m.REPO_ID, full_name=m.REPO)
         owner = dict(login=m.OWNER)
-        run = dict(actor=owner, triggering_actor=owner, repository=repository, head_repository=repository,
+        run = dict(id=2, run_attempt=1, actor=owner, triggering_actor=owner, repository=repository, head_repository=repository,
                    path=".github/workflows/ios.yml", event="pull_request", head_sha=HEAD,
                    pull_requests=[dict(number=1, base=dict(ref="main"), head=dict(sha=HEAD))],
                    status="completed", conclusion="success")
         runs = {IOS: (2, dict(plan="SUCCESS", simulator="SUCCESS"))}
-        with patch.object(m, "api", return_value=run):
+        jobs = [dict(name=name, run_id=2, run_attempt=1, head_sha=HEAD, status="completed", conclusion="success")
+                for name in ("plan", "simulator")]
+        diagnostic = dict(run, path=".github/workflows/ios-recheck.yml")
+        with patch.object(m, "api", side_effect=[run, dict(total_count=2, jobs=jobs), diagnostic]):
             self.assertTrue(m.verified_runs(pr(), runs))
-            run["path"] = ".github/workflows/ios-recheck.yml"
             self.assertFalse(m.verified_runs(pr(), runs))
 
     def test_registration_cannot_substitute_for_a_full_route(self):
