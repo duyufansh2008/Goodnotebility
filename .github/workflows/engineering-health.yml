@@ -7,7 +7,7 @@ on:
         required: true
         type: string
       compare_jobs:
-        description: 可选，空格分隔的原生作业编号，用于区分作业和界面测试并行
+        description: 可选，空格分隔的原生或网页核验作业编号，按验证范围比较耗时
         type: string
         required: false
       conflicts:
@@ -103,6 +103,16 @@ jobs:
                         f"直接同步主线 {replay['syncs']} 次，重算出现冲突 {len(replay['conflicts'])} 次，"
                         f"其中仅涉及日志 {replay['notes_only']} 次，缺少历史 {len(replay['unavailable'])} 个分支。")
           print("当前与原始样本可能交叠。路径交叉不能推断实际合并冲突或开发耗时。")
+          if (root / "jobs.json").exists():
+              metrics = json.loads((root / "jobs.json").read_text())["metrics"]
+              print("## 指定作业中的成功样本")
+              for key, sample in metrics["groups"].items():
+                  run, wait = sample["run_seconds"], sample["wait_seconds"]
+                  tail = run["p90"] if run["p90"] is not None else "样本不足"
+                  print(f"- {key} 共 {run['samples']} 项，排队中位 {wait['median']} 秒，执行中位 {run['median']} 秒，执行 P90 {tail}。")
+              overlap = metrics["same_attempt_ui_overlap_seconds"]
+              print(f"- 已执行接手作业 {metrics['peer_jobs']} 项，确认过期 {metrics['expired']} 项，"
+                    f"无法归类 {metrics['peer_unclassified']} 项。同次尝试可核对的界面测试交集 {overlap['samples']} 对。")
           PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

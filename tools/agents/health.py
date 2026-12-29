@@ -280,6 +280,60 @@ def record_step(row, job):
         row.update(before_step_seconds=parts[0], validation_step_seconds=parts[1], after_step_seconds=parts[2])
 
 
+WEB_CHECKS = "Web, server and shared resources"
+
+
+def web_metrics(job, log):
+    passed = {s["name"] for s in job.get("steps", ()) if s.get("conclusion") == "success"}
+    if "Verify shared resources" not in passed:
+        return {}
+    web = "Check the current and previous renderers in parallel" in passed
+    server = "Verify the server and native assistant contract" in passed
+    group = "web-server" if web and server else "web" if web else "server" if server else "shared"
+    fields = dict(scope=group)
+    if "最小环境对照耗时" in log:
+        fields["preparation"] = "compare"
+    elif group == "shared" and "四项共享资源检查通过，无需复制依赖树。" in log:
+        fields["preparation"] = "minimal"
+    elif "Web 依赖准备耗时" in log:
+        fields["preparation"] = "full"
+    if web:
+        grouped = "Verify offline editing and home in isolated browser contexts" in passed
+        separate = "Run node tests/ui/board-home.mjs" in passed
+        if separate and (grouped or "Run bun run test:smoke" in passed):
+            fields["browser_mode"] = "separate"
+        elif grouped and not separate:
+            fields["browser_mode"] = "combined"
+        timings = re.findall(r"(?m)^\S+Z (chromium|webkit) (launch|smoke|home) elapsed ms (\d+)\s*$", log)
+        values = {engine + "_" + stage: int(ms) for engine, stage, ms in timings}
+        if len(values) == len(timings) == 6:
+            fields["browser_ms"] = values
+    return fields
+
+
+def flow_metrics(jobs, pairs):
+    # Keep estimates scoped to explicitly selected jobs, never extrapolate to the whole repository.
+    buckets = {}
+    for row in jobs.values():
+        if row["status"] != "success" or "run_seconds" not in row or "wait_seconds" not in row:
+            continue
+        key = "/".join(str(row.get(k, "-")) for k in ("name", "scope", "preparation", "browser_mode"))
+        group = buckets.setdefault(key, {"run_seconds": [], "wait_seconds": []})
+        for field in group:
+            group[field].append(row[field])
+    overlaps = []
+    for pair in pairs:
+        a, b = (jobs[key] for key in pair["jobs"])
+        if ({a["name"], b["name"]} == {"ui-peer", "simulator"} and pair["ui_seconds"] is not None
+                and (a["run"], a["attempt"]) == (b["run"], b["attempt"])):
+            overlaps.append(pair["ui_seconds"])
+    peers = [r for r in jobs.values() if r["name"] == "ui-peer" and "run_seconds" in r]
+    return dict(groups={key: {k: distribution(v) for k, v in group.items()} for key, group in buckets.items()},
+                peer_jobs=len(peers), expired=sum(r.get("expired", False) for r in peers),
+                peer_unclassified=sum(not r.get("expired") and "ui_seconds" not in r for r in peers),
+                same_attempt_ui_overlap_seconds=distribution(overlaps))
+
+
 def compare_jobs(ids, *, clock=lambda: datetime.now(timezone.utc)):
     if not all(re.fullmatch("[1-9][0-9]*", item) for item in ids):
         raise ValueError("需要数字作业编号")
@@ -288,8 +342,9 @@ def compare_jobs(ids, *, clock=lambda: datetime.now(timezone.utc)):
         path = "repos/{owner}/{repo}/actions/jobs/" + item
         job = json.loads(subprocess.check_output(["gh", "api", path]))
         batch = job["name"] == "native" and job.get("workflow_name") == AUTO_BATCH
-        if not batch and job["name"] not in {"simulator", "ui-peer", "verify-device", "ui-ready"}:
-            raise ValueError("只支持原生验证作业")
+        web = job["name"] == "verify" and job.get("workflow_name") == WEB_CHECKS
+        if not web and not batch and job["name"] not in {"simulator", "ui-peer", "verify-device", "ui-ready"}:
+            raise ValueError("只支持原生验证和网页核验作业")
         row = jobs[item] = dict(run=job["run_id"], attempt=job["run_attempt"], name=job["name"],
                                 status=job["conclusion"] or job["status"])
         if batch:
@@ -307,9 +362,15 @@ def compare_jobs(ids, *, clock=lambda: datetime.now(timezone.utc)):
             continue
         row["run_seconds"] = seconds(row["start"], row["end"])
         record_step(row, job)
-        if row["status"] == "success" and row["name"] in TEST_STEPS:
+        if row["status"] == "success" and (web or row["name"] in TEST_STEPS):
             try:
                 log = job_text(path)
+                if web:
+                    row.update(web_metrics(job, log))
+                    continue
+                if row["name"] == "ui-peer" and any(message in log for message in (
+                        "一号排队期间分片已过期或被收回", "分片已过接手时间或已由二号收回")):
+                    row["expired"] = True
                 if not batch:
                     row.update(log_metrics(log, include_cases=True))
                 if windows := ui_intervals(log):
@@ -327,7 +388,7 @@ def compare_jobs(ids, *, clock=lambda: datetime.now(timezone.utc)):
             if ui > active + 1 or (ui and x["runner"] == y["runner"]):
                 ui = None  # Clock inconsistency or replayed output.
         pairs.append(dict(jobs=[a, b], job_seconds=active, ui_seconds=ui))
-    return dict(jobs=jobs, pairs=pairs)
+    return dict(jobs=jobs, pairs=pairs, metrics=flow_metrics(jobs, pairs))
 
 
 def simulator_job(number, job_id):
@@ -406,7 +467,7 @@ def main():
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--github", action="store_true", help="read merged PR metadata using gh")
     parser.add_argument("--jobs", action="store_true", help="include online simulator job timings and logs")
-    parser.add_argument("--compare-jobs", nargs="+", metavar="ID", help="compare native Actions jobs instead of history")
+    parser.add_argument("--compare-jobs", nargs="+", metavar="ID", help="compare native or Web Actions jobs instead of history")
     parser.add_argument("--conflicts", action="store_true", help="replay historical main syncs in a temporary Git object store")
     parser.add_argument("--replay-to", metavar="REF", help="estimate historical overlap after changing Swift and catalog paths")
     parser.add_argument("--json", action="store_true")
