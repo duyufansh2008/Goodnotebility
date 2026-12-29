@@ -42,9 +42,17 @@ extension WritingTests {
             XCTAssertEqual(hosts.count, 1)
             XCTAssertTrue(host.frame.intersects(share.firstMatch.frame))
             // Read the native activity preview, not the earlier menu label.
-            let file = host.staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", title, "运动学")).firstMatch
+            // iPadOS exposes its title in LP.CaptionBar.TopCaption (an Other),
+            // with the file extension represented by the type in BottomCaption.
+            let titles = host.descendants(matching: .any).matching(identifier: "LP.CaptionBar.TopCaption")
+            let file = titles.matching(NSPredicate(format: "label == %@ OR label == %@", title, "运动学")).firstMatch
             XCTAssertTrue(file.appears(within: 8), host.debugDescription)
-            XCTAssertFalse(host.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Opening fixture B")).firstMatch.exists)
+            XCTAssertEqual(titles.count, 1)
+            XCTAssertFalse(file.label.hasPrefix("Opening fixture B"))
+            let types = host.descendants(matching: .any).matching(identifier: "LP.CaptionBar.BottomCaption")
+            let pdf = types.matching(NSPredicate(format: "label CONTAINS %@", "PDF")).firstMatch
+            XCTAssertTrue(pdf.appears(within: 8), host.debugDescription)
+            XCTAssertEqual(types.count, 1)
             let close = host.buttons["header.closeButton"].firstMatch
             let deadline = ProcessInfo.processInfo.systemUptime + 10
             var previous = CGRect.null
