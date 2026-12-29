@@ -145,10 +145,13 @@ jobs:
           browsers=$!
           bun run build
           wait "$browsers"
-      - run: bun run test:smoke
+      - name: Verify offline editing and home in isolated browser contexts
         if: needs.static.outputs.web == 'true'
+        env:
+          WRITE_CI_INCLUDE_HOME: ${{ vars.MILES_SEPARATE_WEB_BROWSERS == 'true' && '0' || '1' }}
+        run: bun run test:smoke
       - run: node tests/ui/board-home.mjs
-        if: needs.static.outputs.web == 'true'
+        if: needs.static.outputs.web == 'true' && vars.MILES_SEPARATE_WEB_BROWSERS == 'true'
       - name: Run the requested additional test group
         if: github.event_name == 'workflow_dispatch' && inputs.extra_suite != 'standard' && inputs.extra_suite != 'ci'
         env:
