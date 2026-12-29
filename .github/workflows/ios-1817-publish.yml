@@ -1,0 +1,58 @@
+name: Goodnotebility iOS 1.8.17 publish
+on:
+  push:
+    branches: [engineering/ios-1817-publish]
+    paths: [.github/workflows/ios-1817-publish.yml]
+permissions:
+  contents: write
+  actions: read
+env:
+  SOURCE: c1967f7601d0d0ee8465b80e9e24ab6425c78aed
+  BUILD_RUN: '52473569920'
+  BUILD_REVISION: 0e492a03c8e08def53b83ecd0d8939d09d9dfb2b
+  PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+jobs:
+  publish:
+    if: >-
+      github.repository_id == '1491332487' && github.repository == 'duyufansh2008/Goodnotebility' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/engineering/ios-1817-publish' && github.event_name == 'push'
+    runs-on: [self-hosted, macOS, ARM64, miles-ci]
+    timeout-minutes: 15
+    steps:
+      - name: Confirm the pinned owner-run build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          for i in {1..12}; do
+            result=$(gh api "$repo/actions/runs/$BUILD_RUN" --jq '[.status,.conclusion,.head_branch,.head_sha,.event,.actor.login] | join(" ")')
+            if [[ $result == completed* ]]; then break; fi
+            sleep 5
+          done
+          test "$result" = "completed success engineering/ios-1817-device-only $BUILD_REVISION push $GITHUB_REPOSITORY_OWNER"
+          test "$(gh api "$repo/git/ref/heads/packaging/ios-1817-live" --jq .object.sha)" = "$SOURCE"
+          test "$(gh api "$repo/releases/tags/live-voices-v1" --jq 'select(.draft == false) | .assets | length' 2>/dev/null || echo missing)" = 19
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: Goodnotebility-ios-1.8.17-device
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          path: ${{ runner.temp }}/ios1817
+      - name: Tag exactly the verified source and publish the four release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ios1817"
+          test "$(cat source.txt)" = "$SOURCE"
+          shasum -a 256 -c MilesWrite-unsigned.ipa.sha256
+          shasum -a 256 -c Goodnotebility-1.8.17-source.tar.gz.sha256
+          test "$(gzip -dc Goodnotebility-1.8.17-source.tar.gz | { git get-tar-commit-id; cat >/dev/null; })" = "$SOURCE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = ios-v1.8.16
+          tag=ios-v1.8.17
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$SOURCE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --verify-tag --latest --title 'Goodnotebility iOS 1.8.17' --notes-file notes.md \
+            MilesWrite-unsigned.ipa MilesWrite-unsigned.ipa.sha256 Goodnotebility-1.8.17-source.tar.gz Goodnotebility-1.8.17-source.tar.gz.sha256
