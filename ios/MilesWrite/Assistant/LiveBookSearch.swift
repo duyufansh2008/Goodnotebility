@@ -46,8 +46,9 @@ extension WritingDesk {
         let exam = LiveIntent.wantsExam(query)
         let weak = exam ? results.filter { !LiveIntent.wantsExam($0.book.name) } : []
         if exam { results.removeAll { !LiveIntent.wantsExam($0.book.name) } }
-        if results.isEmpty {
-            let token = BoardSearchIndex.fold(key.isEmpty ? "卷" : key)
+        if results.isEmpty || (exam && results.count == 1 && !key.isEmpty) {
+            let year = key.firstMatch(of: /(?:19|20)[0-9]{2}/).map { String($0.output) }
+            let token = BoardSearchIndex.fold(year ?? (key.isEmpty ? "卷" : key))
             if !token.isEmpty {
                 for item in ordered.prefix(32) {
                     try check()
@@ -56,6 +57,9 @@ extension WritingDesk {
                     try check()
                     for hit in hits ?? [] where hit.isBlockTitle && (!exam || LiveIntent.wantsExam(hit.snippet)) {
                         guard let block = hit.block, !results.contains(where:{ $0.book.id == item.id && $0.attachment == block }) else { continue }
+                        var candidate = item
+                        candidate.name = hit.snippet
+                        guard !LiveIntent.matches(query,[candidate]).isEmpty else { continue }
                         results.append(LiveBookChoice(book:item,attachment:block,title:hit.snippet))
                     }
                     if results.count >= 6 { break }

@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 import Observation
 import AVFoundation
 
@@ -296,6 +297,7 @@ final class LiveSession {
 
     private func finishListening() {
         guard phase == .listening, input.listening else { return }
+        BoardSignposts.work.emitEvent("Live end of input")
         phase = .finalizing
         level = 0
         input.finish()
@@ -304,7 +306,7 @@ final class LiveSession {
     var pendingRevision: Int?
     var pendingPage: Int?
     @ObservationIgnored var previous: [[String:String]] = []
-    @ObservationIgnored var scope: TutorCanvasShortcutScope?
+    var scope: TutorCanvasShortcutScope?
     @ObservationIgnored var plannedBook: UUID?
     @ObservationIgnored var wantsVoice = true
     @ObservationIgnored let speech = TutorSpeech()
@@ -388,6 +390,7 @@ final class LiveSession {
             if !words.tutorTrim.isEmpty { self.gate.transcribed(words) }
         }, completion:{ [weak self] words in
             guard let self, self.audioID == id else { return }
+            BoardSignposts.work.emitEvent("Live transcript ready")
             self.submit(words)
         }, failed:{ [weak self] error in
             guard let self, self.audioID == id else { return }

@@ -1,6 +1,8 @@
 import Foundation
 import NoteOCR
 
+enum LiveVoicePreview: Hashable { case lesson, original, system }
+
 enum LiveNarration: String, CaseIterable, Sendable {
     case automatic, yue, en, zh
     static let key = "live.narration.language"
@@ -63,7 +65,16 @@ enum LiveNarration: String, CaseIterable, Sendable {
     // Spoken forms only. Keep the transcript, formulas and source amounts unchanged.
     static func spokenText(_ input:String,language:Self) -> String {
         let english = language == .en
-        var text = input.replacingOccurrences(of:"−",with:english ? " minus " : " 減 ")
+        let negative = english ? "negative " : "負"
+        let accounting = ["returns","sales","less","expense","profit","loss","balance","退货","退貨","退回","支出","利润","利潤","餘額","余额","$"]
+        var text = input
+        if accounting.contains(where:input.lowercased().contains) {
+            // Never turn question labels such as (4) into negative amounts.
+            text = text.replacing(/[（(](\$?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?)[)）]/) { negative + String($0.1) }
+        }
+        text = text.replacing(/(^|[=：:（(])\s*[-−]([0-9])/) { String($0.1) + negative + String($0.2) }
+        text = text.replacing(/([0-9]) +- +([0-9])/) { String($0.1) + (english ? " minus " : " 減 ") + String($0.2) }
+        text = text.replacingOccurrences(of:"−",with:english ? " minus " : " 減 ")
             .replacingOccurrences(of:"×",with:english ? " times " : " 乘以 ")
             .replacingOccurrences(of:"÷",with:english ? " divided by " : " 除以 ")
             .replacingOccurrences(of:"=",with:english ? " equals " : " 等於 ")

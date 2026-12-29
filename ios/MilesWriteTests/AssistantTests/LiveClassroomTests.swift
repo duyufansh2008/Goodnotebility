@@ -21,6 +21,9 @@ extension AssistantTests {
         XCTAssertEqual(LiveTeachingMode(sample.lesson),.hint)
         XCTAssertTrue(LiveStudyCommand.isKey("2020 BA P1 MS"))
         XCTAssertNil(LiveStudyCommand.question("请读第5页"))
+        XCTAssertEqual(LiveStudyCommand.question("Explain question five part B")?.label,"5(B)")
+        XCTAssertEqual(LiveStudyCommand.question("Question 5 and then stop")?.label,"5")
+        XCTAssertEqual(LiveStudyCommand.question("讲 5(B)")?.label,"5(B)")
         for words in ["唔好開 2020 BA P1","不要打开2020 BA P1，讲第五题","Don’t open the 2020 paper"] {
             XCTAssertEqual(LiveIntent.parse(words,onShelf:true),.lesson)
         }
@@ -40,6 +43,9 @@ extension AssistantTests {
         XCTAssertFalse(LiveSession.interruption("等一下",echo:"等一下再看这一题"))
         XCTAssertFalse(LiveSession.interruption("subtract",echo:"See this line"))
         XCTAssertEqual(LiveNarration.spokenText("2020年 P1 5(B)",language:.yue),"二零二零年 卷1 第5題 B")
+        XCTAssertEqual(LiveNarration.spokenText("Returns inwards (4,000)",language:.en),"Returns inwards negative 4,000")
+        XCTAssertEqual(LiveNarration.spokenText("销售退回 (4,000)",language:.zh),"销售退回 負4,000")
+        XCTAssertEqual(LiveNarration.spokenText("Question (4)",language:.en),"Question (4)")
     }
 
     func testLiveOnlySpeaksAClosedObservation() {

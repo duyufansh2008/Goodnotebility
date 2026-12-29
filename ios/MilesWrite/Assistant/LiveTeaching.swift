@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 import PencilKit
 
 extension WritingDesk {
@@ -193,6 +194,7 @@ extension WritingDesk {
                 guard session.streaming != nil, opening == nil, let first = LiveStep.opening(progress),
                       first.say != prior?.deliveredObservation else { return }
                 do { try frozen() } catch { return }
+                BoardSignposts.work.emitEvent("Live observation ready")
                 opening = first
                 session.observation = first.say
                 session.narrate(first.say)
@@ -208,7 +210,10 @@ extension WritingDesk {
         try frozen()
         try route.check(account)
         guard !steps.isEmpty else { throw TutorError() }
-        if resume == nil { steps = mode.prepare(steps,language:session.narration) }
+        if resume == nil {
+            steps = mode.prepare(steps,language:session.narration)
+            if opening == nil { BoardSignposts.work.emitEvent("Live complete response ready") }
+        }
         if let first = opening {
             guard first == steps.first else { throw TutorError() }
             try await session.waitForVoice()
@@ -293,8 +298,14 @@ extension WritingDesk {
             let limit = target.flatMap { anchor in
                 targets.compactMap { $0 }.filter { $0.minY > anchor.maxY }.map(\.minY).min()
             }
+            let marked = target.map { rect in
+                session.receipts.contains { record in
+                    !record.keys.isEmpty && record.location.intersects(rect.insetBy(dx:-3,dy:-3)) &&
+                        record.intact(in:board.scene)
+                }
+            } ?? false
             let result = alreadyWritten ? (TutorWritingEdit(target:target ?? .zero),nil as LiveSession.Memo?)
-                : layout.live(step,limit:limit,allowEmphasis:accents < 3)
+                : layout.live(step,limit:limit,allowEmphasis:accents < 3 && !marked)
             if !result.0.ink.isEmpty { accents += 1 }
             var edit = result.0
             var memo = result.1
@@ -309,6 +320,7 @@ extension WritingDesk {
             if let memo, let block = layout.memoBlock(memo,near:edit.target) { edit.blocks.append(block) }
             if let target, board.visible.intersects(target) {
                 player.point(at:target,on:board)
+                BoardSignposts.work.emitEvent("Live pointer shown")
             }
             if !alreadySpoken { session.narrate(step.say) }
             let draftPage = origin
