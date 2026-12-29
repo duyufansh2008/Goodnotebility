@@ -7,6 +7,66 @@ struct DeskShareSession: Equatable {
     let url: URL
     let ownedDirectory: URL?
 
+    /// Use the exported object (not the notebook containing it) as the visible title.
+    /// Keep a single PDF extension and a single safe path component, even for old
+    /// imported titles with separators, control characters or no usable name.
+    static func annotatedPDFFileName(_ title: String) -> String {
+        let trim = CharacterSet.whitespacesAndNewlines
+        let separators = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:"))
+        var stem = title.components(separatedBy: separators).joined(separator: "-")
+            .trimmingCharacters(in: trim)
+        while stem.last == "." || stem.lowercased().hasSuffix(".pdf") {
+            let count = stem.last == "." ? 1 : 4
+            stem = String(stem.dropLast(count)).trimmingCharacters(in: trim)
+        }
+        let edges = trim.union(CharacterSet(charactersIn: "."))
+        stem = stem.trimmingCharacters(in: edges)
+        var bounded = ""
+        for character in stem.prefix(50) {
+            // A grapheme can contain many scalars. Leave room for the suffix
+            // within an ordinary filesystem's 255-byte component limit.
+            let next = String(character)
+            guard bounded.utf8.count + next.utf8.count <= 240 else { break }
+            bounded.append(character)
+        }
+        bounded = bounded.trimmingCharacters(in: edges)
+        // Truncation can itself leave a .pdf suffix at the 50-character boundary.
+        while bounded.lowercased().hasSuffix(".pdf") {
+            bounded = String(bounded.dropLast(4)).trimmingCharacters(in: edges)
+        }
+        if !bounded.contains(where: { $0 != "-" && $0 != "." && !$0.isWhitespace }) {
+            bounded = "PDF"
+        }
+        return bounded + ".pdf"
+    }
+
+    fileprivate static func prepare(filename: String,
+                                    parent: URL = FileManager.default.temporaryDirectory,
+                                    write: (URL) throws -> Void) throws -> Self {
+        let root = parent.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
+                                                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
+        let url = root.appending(path: filename)
+        let session = Self(url: url, ownedDirectory: root)
+        do {
+            try write(url)
+            return session
+        } catch {
+            session.discardOwnedDirectory(temporaryRoot: parent)
+            throw error
+        }
+    }
+
+    @MainActor
+    static func prepareAnnotatedPDF(_ item: BoardBlock, in scene: Board,
+                                    parent: URL = FileManager.default.temporaryDirectory) throws -> Self {
+        try prepare(filename: annotatedPDFFileName(item.title), parent: parent) { url in
+            let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
+                                                  above: Documents.blocksAbove(item.id, in: scene.blocks))
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        }
+    }
+
     @discardableResult
     static func finish(_ ended: DeskShareSession, active: inout DeskShareSession?, nativeCompleted: Bool,
                        temporaryRoot: URL = FileManager.default.temporaryDirectory) -> Bool {
@@ -49,15 +109,24 @@ extension WritingDesk {
 
     func shareFile(_ ext: String, write: (URL) throws -> Void) throws {
         let name = book.name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "-")
-        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,
-                                                attributes: [.protectionKey: FileProtectionType.completeUnlessOpen])
-        let url = root.appending(path: String(name.prefix(50)) + "." + ext)
-        let session = DeskShareSession(url: url, ownedDirectory: root)
-        do {
-            try write(url)
-            try showDeskShare(session)
-        } catch {
+        let session = try DeskShareSession.prepare(filename: String(name.prefix(50)) + "." + ext, write: write)
+        try presentPreparedShare(session)
+    }
+
+    func shareAnnotatedPDF(_ item: BoardBlock) {
+        guard board.ready else { return }
+        perform {
+            try presentAnnotatedPDF(item, in: board.scene)
+        }
+    }
+
+    func presentAnnotatedPDF(_ item: BoardBlock, in scene: Board) throws {
+        try presentPreparedShare(DeskShareSession.prepareAnnotatedPDF(item, in: scene))
+    }
+
+    private func presentPreparedShare(_ session: DeskShareSession) throws {
+        do { try showDeskShare(session) }
+        catch {
             session.discardOwnedDirectory()
             throw error
         }

@@ -161,11 +161,7 @@ extension WritingDesk {
                 beginNotebookPDFExport(scene, pages: pages)
             case let .attachment(item):
                 guard !requestedNotebook else { throw DocumentError.invalid }
-                try shareFile("pdf") { url in
-                    let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
-                                                         above: Documents.blocksAbove(item.id, in: scene.blocks))
-                    try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
-                }
+                try presentAnnotatedPDF(item, in: scene)
             }
         }
     }
