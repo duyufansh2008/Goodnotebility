@@ -54,7 +54,11 @@ jobs:
     # Git, plutil and the static XCTest inventory need no Xcode slot.
     runs-on: [self-hosted, macOS, ARM64, "${{ vars.MILES_LIGHT_READY == 'true' && 'miles-light' || 'miles-web' }}"]
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     outputs:
+      prefer_second: ${{ vars.MILES_PAIR_PREFER_SECOND == 'true' && steps.capacity.outputs.prefer_second == 'true' }}
       mode: ${{ steps.batch.outputs.mode }}
       # Only the physical distribution of an already independent full run
       # may change. The pool pin and explicit split pilot take precedence.
@@ -103,6 +107,17 @@ jobs:
         env:
           BATCH_ENABLED: ${{ vars.MILES_AUTO_BATCH == 'true' }}
         run: python3 -B tools/ci/batch_rules.py
+      - name: 对比共享与二号配对调度
+        id: capacity
+        if: >-
+          vars.MILES_SIM_POOL == 'true' && vars.MILES_SERIAL_DEVICE != 'true' &&
+          vars.MILES_SHARED_SIM != 'true' && vars.MILES_PIN_SIM != 'true' &&
+          ((github.event_name == 'pull_request' && steps.batch.outputs.mode == 'direct') ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&
+          steps.route.outputs.simulator == 'true' && steps.route.outputs.device == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ios/ci/native_slot.py pair-dispatch
       - name: 确认独立选测无需重复设备构建
         if: github.event_name == 'pull_request' && steps.route.outputs.simulator == 'true' && steps.route.outputs.device == 'false' && steps.batch.outputs.mode == 'direct'
         run: echo '本次独立选测保留模拟器验证，无需重复设备构建。' >> "$GITHUB_STEP_SUMMARY"
@@ -141,7 +156,7 @@ jobs:
     if: needs.plan.outputs.simulator == 'true'
     # A split needs the other iPad for its peer. Unsplit paired checks
     # can use either runner, even when they also require a device build.
-    runs-on: [self-hosted, macOS, ARM64, "${{ ((github.event_name == 'pull_request' && needs.plan.outputs.device != 'true') || (needs.plan.outputs.paired == 'true' && needs.plan.outputs.split != 'true')) && vars.MILES_SIM_POOL == 'true' && vars.MILES_PIN_SIM != 'true' && 'miles-simulator' || vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
+    runs-on: [self-hosted, macOS, ARM64, "${{ ((github.event_name == 'pull_request' && needs.plan.outputs.device != 'true') || (needs.plan.outputs.paired == 'true' && needs.plan.outputs.split != 'true' && needs.plan.outputs.prefer_second != 'true')) && vars.MILES_SIM_POOL == 'true' && vars.MILES_PIN_SIM != 'true' && 'miles-simulator' || vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}"]
     timeout-minutes: 45
     outputs:
       device_verified: ${{ steps.tests.outputs.device_verified }}
@@ -266,7 +281,7 @@ jobs:
       actions: read
       contents: read
     outputs:
-      available: ${{ steps.offer.outputs.available }}
+      available: ${{ steps.capacity.outputs.available }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         env: *checkout-auth
@@ -280,6 +295,15 @@ jobs:
           MILES_UI_SPLIT: 'true'
           GH_TOKEN: ${{ github.token }}
         run: python3 -B ios/ci/ui_split.py wait
+
+      - name: 核对一号队列和接手时限
+        id: capacity
+        if: steps.offer.outputs.available == 'true'
+        env:
+          MILES_SIM_POOL: 'true'
+          MILES_UI_SPLIT: 'true'
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ios/ci/native_slot.py peer-dispatch
 
   ui-peer:
     needs: [plan, verify-device, ui-ready]

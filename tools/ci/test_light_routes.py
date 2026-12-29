@@ -108,6 +108,10 @@ class LightRoutingSourceContract(unittest.TestCase):
         self.assertIn("ios/ci/ui_split.py listener", listener)
         self.assertIn("MILES_UI_LISTENER_ENDED: ${{ steps.listener.outputs.ended }}", tests)
         self.assertNotIn("GH_TOKEN", tests.split("      - name:", 1)[0])
+        self.assertIn("available: ${{ steps.capacity.outputs.available }}", tasks["ui-ready"])
+        self.assertIn("if: steps.offer.outputs.available == 'true'", tasks["ui-ready"])
+        self.assertIn("native_slot.py peer-dispatch", tasks["ui-ready"])
+        self.assertIn("vars.MILES_PAIR_PREFER_SECOND == 'true'", tasks["plan"])
         peer = tasks["ui-peer"]
         self.assertLess(peer.index("*require-current"), peer.index("ios/ci/ui_split.py preflight"))
         self.assertLess(peer.index("ios/ci/ui_split.py preflight"), peer.index("mac-cache.sh simulator"))
@@ -123,7 +127,7 @@ class LightRoutingSourceContract(unittest.TestCase):
                       "(github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) &&", plan)
         label = next(line for line in tasks["simulator"].splitlines() if "runs-on:" in line)
         self.assertIn("${{ ((github.event_name == 'pull_request' && needs.plan.outputs.device != 'true') || "
-                      "(needs.plan.outputs.paired == 'true' && needs.plan.outputs.split != 'true')) && "
+                      "(needs.plan.outputs.paired == 'true' && needs.plan.outputs.split != 'true' && needs.plan.outputs.prefer_second != 'true')) && "
                       "vars.MILES_SIM_POOL == 'true' && vars.MILES_PIN_SIM != 'true' && 'miles-simulator' || "
                       "vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && 'miles-sim-2' || "
                       "vars.MILES_SIM_POOL == 'true' && 'miles-simulator' || 'miles-ci' }}", label)
@@ -152,6 +156,14 @@ class LightRoutingSourceContract(unittest.TestCase):
         self.assertNotIn("steps.route.", tasks["verify"])
         for lane in ("shared", "server", "web"):
             self.assertIn("needs.static.outputs." + lane, tasks["verify"])
+
+    def test_minimal_web_is_exclusive_to_shared_prs(self):
+        verify = jobs("checks")["verify"]
+        self.assertIn("github.event_name == 'pull_request' && needs.static.outputs.web == 'false' && "
+                      "needs.static.outputs.server == 'false' && vars.MILES_DISABLE_MINIMAL_SHARED != 'true'", verify)
+        self.assertIn("MILES_SHARED_VERIFIED", verify)
+        self.assertIn("bun run check:shared", verify)
+        self.assertIn("inputs.extra_suite != 'shared-compare'", verify)
 
     def test_registration_is_separate_from_pr_and_verification(self):
         tasks = jobs("light-runners")

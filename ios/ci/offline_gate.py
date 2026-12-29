@@ -97,6 +97,35 @@ def trusted_source(run):
             and all((run.get(k) or {}).get("login") == OWNER for k in ("actor", "triggering_actor")))
 
 
+def miss_reason(error):
+    # Only controlled strings may reach the public log, never exception text.
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+        return "查询超时"
+    if isinstance(error, subprocess.CalledProcessError):
+        return "查询命令失败"
+    if isinstance(error, BatchAttemptChanged):
+        return "批次尝试已变化或不可读"
+    return {
+        "moved base": "主线基线变化",
+        "not one main merge": "主线包含多次合入",
+        "not a merged local PR": "无法确认同仓合入",
+        "untrusted run": "独立运行来源或状态不符",
+        "no complete simulator gate": "无完整模拟器验证",
+        "missing or expired evidence": "独立回执缺失或过期",
+        "missing or expired batch proof": "批次回执缺失或过期",
+        "receipt base changed": "独立基线变化",
+        "receipt tree changed": "独立整库树变化",
+        "PR attempt changed": "独立验证尝试变化",
+        "batch receipt did not test this final tree": "批次最终树或回执身份不匹配",
+        "batch member not merged as tested": "批次成员或顺序变化",
+        "cancelled notification may have started": "取消通知可能已执行",
+        "batch runs changed during wake checks": "核对通知时批次状态变化",
+        "notification lookup budget exhausted": "通知核对超时",
+        "too many cancelled batch notifications": "取消通知超过上限",
+        "no eligible exact auto-batch receipt": "无匹配的批次回执",
+    }.get(str(error), "证据缺失、格式异常或无法确认")
+
+
 def candidate(sha, before, tree, get=api):
     # Use the latest PR attempt, never an earlier green run after a failure.
     pr, = get(f"commits/{oid(sha)}/pulls")
@@ -120,14 +149,17 @@ def candidate(sha, before, tree, get=api):
             and {"Test on iPad simulator", "Upload full PR receipt"} <=
             {s["name"] for s in job["steps"] if s["conclusion"] == "success"}, "no complete simulator gate")
     name = f"offline-pr-{attempt}"
-    item, = get(f"actions/runs/{rid}/artifacts?name={name}")["artifacts"]
+    items = get(f"actions/runs/{rid}/artifacts?name={name}")["artifacts"]
+    require(len(items) == 1, "missing or expired evidence")
+    item, = items
     require(item["name"] == name and item["expired"] is False and 0 < item["size_in_bytes"] < 65536,
             "missing or expired evidence")
     receipt = read_receipt(get(f"actions/artifacts/{number(item['id'])}/zip", True))
     require(receipt["version"] == 1 and receipt["run"] == rid and receipt["attempt"] == attempt
             and receipt["pr"] == number(pr["number"]) and receipt["head"] == head
-            and receipt["base"] == oid(before) and receipt["inputs"]["tree"] == oid(tree)
             and receipt["skipped"] in ([], [WIDGET]), "mismatched receipt")
+    require(receipt["base"] == oid(before), "receipt base changed")
+    require(receipt["inputs"]["tree"] == oid(tree), "receipt tree changed")
     merge = get("git/commits/" + oid(receipt["merge"]))
     require(merge["sha"] == receipt["merge"] and merge["tree"]["sha"] == tree
             and [p["sha"] for p in merge["parents"]] == [before, head], "different merge parents/tree")
@@ -249,7 +281,7 @@ def batch_receipt(run, commits, tree, get=api, check_delta=product_delta):
 def cancelled_wake(run):
     # Limit this exception to the automatic notification, never a dispatch or rerun.
     return (run.get("status") == "completed" and run.get("conclusion") == "cancelled"
-            and run.get("event") == "workflow_run" and run.get("head_branch") == "main"
+            and run.get("event") in ("workflow_run", "schedule") and run.get("head_branch") == "main"
             and run.get("path") == f".github/workflows/{BATCH_WORKFLOW}"
             and type(run.get("run_attempt")) is int and run["run_attempt"] == 1 and trusted_source(run))
 
@@ -269,7 +301,8 @@ def verify_empty_wakes(wakes, candidate, runs, get):
     before = snapshot(runs)
     require(len({item[0] for item in before}) == len(before), "ambiguous batch runs")
     deadline = time.monotonic() + 30
-    for wake in wakes:
+    # Scheduled wakes must also remain empty on a second attempt-specific read.
+    for wake in [*wakes, *(w for w in wakes if w["event"] == "schedule")]:
         jobs = get(f"actions/runs/{number(wake['id'])}/attempts/1/jobs?per_page=100")
         require(type(jobs.get("total_count")) is int and jobs["total_count"] == 0
                 and jobs.get("jobs") == [], "cancelled notification may have started")
@@ -299,6 +332,7 @@ def find_batch(commits, tree, get=api, check_delta=product_delta):
             cancelled.setdefault(base, []).append(run)
             continue
         if run.get("status") != "completed" or run.get("conclusion") not in ("success", "skipped"):
+            print("批次回执受较新的未完成、失败或未获豁免的取消记录阻挡。")
             # Be conservative about a newer unfinished or failed batch on the same base.
             blocked.add(base)
             continue
@@ -314,10 +348,12 @@ def find_batch(commits, tree, get=api, check_delta=product_delta):
         require(checked <= 8, "batch lookup budget exhausted")
         try:
             proof = batch_receipt(run, commits, tree, get, check_delta)
-        except BatchAttemptChanged:
+        except BatchAttemptChanged as error:
+            print(f"批次回执未命中（{miss_reason(error)}）。")
             blocked.add(base)
             continue
-        except Exception:
+        except Exception as error:
+            print(f"批次候选未命中（{miss_reason(error)}）。")
             # A successful empty-queue wake or a distinct group on the same
             # base has no matching receipt and must not hide the tested group.
             continue
@@ -340,7 +376,8 @@ def fetch():
         try:
             require(chain[1] == base, "not one main merge")
             proof = candidate(sha, base, tree)
-        except Exception:
+        except Exception as error:
+            print(f"独立回执未命中（{miss_reason(error)}），继续核对批次。")
             proof = find_batch(chain, tree)
         path = Path(env["RUNNER_TEMP"]) / ("prior-" + env["GITHUB_RUN_ID"] + ".json")
         with path.open("x") as f:
@@ -348,7 +385,7 @@ def fetch():
         with open(env["GITHUB_ENV"], "a") as f:
             print("MILES_PRIOR_RECEIPT=" + str(path), file=f)
     except Exception as error:
-        print(f"No eligible PR evidence ({type(error).__name__}), running full XCTest.")
+        print(f"主线回执未命中（{miss_reason(error)}），保留完整回归。")
 
 
 def promotion():

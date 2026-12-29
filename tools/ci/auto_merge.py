@@ -1,5 +1,6 @@
 """Owner-side GitHub coordinator. Never check out PRs or execute their code."""
 import datetime as dt
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -16,7 +17,10 @@ REPO_ID = 1491332487
 RUNS = f"https://github.com/{REPO}/actions/runs/"
 BATCH = "iOS 批量回归"
 DESCRIPTION = "简体中文说明检查"
-QUIET = 300
+GATE = "合入验证"
+WORKFLOWS = {"Goodnotebility iOS": "ios", "Web, server and shared resources": "checks",
+             "开发文档与源码入口": "guides", "更新日志": "changelog", "原生评审缓存盘点": "mac-storage"}
+LEGACY_QUIET = 300  # The single-pass mode has no separate gate to recheck.
 OPTIONAL = {
     "Goodnotebility iOS": {"enqueue", "simulator", "verify-device", "build", "ui-ready", "ui-peer", "release"},
     "Web, server and shared resources": {"verify"},
@@ -38,7 +42,7 @@ query($cursor:String) {
           pageInfo{hasNextPage}
           nodes{
             ...on CheckRun{id name status conclusion completedAt checkSuite{status conclusion workflowRun{databaseId event workflow{name}}}}
-            ...on StatusContext{id context state creator{login} createdAt targetUrl}
+            ...on StatusContext{id context state description creator{login} createdAt targetUrl}
           }
         }}}}}
       }
@@ -76,23 +80,38 @@ def timestamp(value):
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
-def green(pr):
+def own_gate(pr):
+    commit = pr["commits"]["nodes"][-1]["commit"]
+    rollup = commit.get("statusCheckRollup") or {}
+    return next((c for c in rollup.get("contexts", {}).get("nodes", []) if c.get("context") == GATE), None)
+
+
+def green(pr, *, preparing=False):
     """Return the last activity time and evidence for a complete, green head."""
     reviews = pr["latestOpinionatedReviews"]
     if (pr["isDraft"] or pr["baseRefName"] != "main" or (pr["author"] or {}).get("login") != OWNER
             or pr["headRepository"] != dict(databaseId=REPO_ID, nameWithOwner=REPO)
-            or pr["mergeable"] != "MERGEABLE" or pr["mergeStateStatus"] != "CLEAN"
+            or pr["mergeable"] != "MERGEABLE"
+            or pr["mergeStateStatus"] not in (("CLEAN", "BLOCKED") if preparing else ("CLEAN",))
             or pr["reviewDecision"] not in (None, "APPROVED") or reviews["pageInfo"]["hasNextPage"]
             or any(r["state"] == "CHANGES_REQUESTED" for r in reviews["nodes"])):
         return None
     commit = pr["commits"]["nodes"][-1]["commit"]
     rollup = commit["statusCheckRollup"]
-    if (commit["oid"] != pr["headRefOid"] or not rollup or rollup["state"] != "SUCCESS"
+    if (commit["oid"] != pr["headRefOid"] or not rollup
+            or (rollup["state"] != "SUCCESS" and not (
+                preparing and rollup["state"] == "PENDING" and (own_gate(pr) or {}).get("state") == "PENDING"))
             or rollup["contexts"]["pageInfo"]["hasNextPage"]):
         return None
     times = [pr["updatedAt"]] + [r["updatedAt"] for r in reviews["nodes"]]
     statuses, runs = {}, {}
     for c in rollup["contexts"]["nodes"]:
+        if c.get("context") == GATE:
+            # Publishing the gate must not change its own evidence.
+            if ((c["creator"] or {}).get("login") != OWNER or
+                    c["state"] not in (("SUCCESS", "PENDING") if preparing else ("SUCCESS",))):
+                return None
+            continue
         if "context" in c:
             if c["state"] != "SUCCESS":
                 return None
@@ -102,6 +121,8 @@ def green(pr):
                     return None
                 statuses[c["context"]] = c["targetUrl"]
             continue
+        if "checkSuite" not in c or c.get("name") == GATE:
+            return None
         suite = c["checkSuite"]
         if (c["status"] != "COMPLETED" or c["conclusion"] not in ("SUCCESS", "SKIPPED")
                 or suite["status"] != "COMPLETED" or suite["conclusion"] != "SUCCESS"
@@ -109,6 +130,10 @@ def green(pr):
             return None
         times.append(c["completedAt"])
         run = suite["workflowRun"]
+        # A label can start a supplementary diagnosis on the same head.
+        # It must finish, but never supplies a formal plan or simulator result.
+        if run and run["workflow"]["name"] == "iPad focused diagnostics":
+            continue
         if c["conclusion"] == "SKIPPED" and (not run or c["name"] not in OPTIONAL.get(run["workflow"]["name"], ())):
             return None
         if run and run["event"] == "pull_request":
@@ -157,7 +182,9 @@ def coverage(diff, ticket, runs, pr):
     web = jobs.get("Web, server and shared resources", set())
     if not (ios | web | jobs.get("开发文档与源码入口", set()) | jobs.get("更新日志", set())):
         return False
-    if any(p.startswith("changes/") for p in paths) and "notes" not in jobs.get("更新日志", set()):
+    notes = {"CHANGELOG.md", "ios/CHANGELOG.md", "ios/MilesWrite/JournalReleases.json",
+             "tools/ci/changelog.py", ".github/workflows/changelog.yml"}
+    if (paths & notes or any(p.startswith("changes/") for p in paths)) and "notes" not in jobs.get("更新日志", set()):
         return False
     if not (ios or web) and any(p.endswith(".md") for p in paths) and "guides" not in jobs.get("开发文档与源码入口", set()):
         return False
@@ -204,16 +231,47 @@ def trusted(run):
             and run["status"] == "completed" and run["conclusion"] == "success")
 
 
-def verified_runs(pr, runs):
-    for workflow, (rid, _) in runs.items():
+def need_guides(diff):
+    return any(p.endswith(".md") or (p.startswith("ios/MilesWrite") and "/" in p[4:])
+               or p in {"tools/ci/test_module_docs.py", ".github/workflows/guides.yml"} for _, p in diff)
+
+
+def verified_runs(pr, runs, base=None):
+    for workflow, (rid, checks) in runs.items():
         run = api(f"actions/runs/{rid}")
-        if workflow == "Goodnotebility iOS" and run.get("path") != ".github/workflows/ios.yml":
+        if workflow not in WORKFLOWS or run.get("path") != f".github/workflows/{WORKFLOWS[workflow]}.yml":
             return False
-        if (not trusted(run) or run["event"] != "pull_request" or run["head_sha"] != pr["headRefOid"]
+        if (not trusted(run) or run["id"] != rid or run["event"] != "pull_request" or run["head_sha"] != pr["headRefOid"]
                 or not any(p["number"] == pr["number"] and p["base"]["ref"] == "main"
+                           and (base is None or p["base"].get("sha") == base)
                            and p["head"]["sha"] == pr["headRefOid"] for p in run["pull_requests"])):
             return False
-    return True
+        attempt = run["run_attempt"]
+        if type(attempt) is not int or attempt < 1:
+            return False
+        result = api(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100")
+        jobs = result["jobs"]
+        if (not jobs or result["total_count"] != len(jobs) or len(jobs) != len(checks)
+                or len({j["name"] for j in jobs}) != len(jobs)
+                or any(j["run_id"] != rid or j["run_attempt"] != attempt or j["head_sha"] != pr["headRefOid"]
+                       or j["status"] != "completed" or j["conclusion"] not in ("success", "skipped")
+                       or checks.get(j["name"]) != j["conclusion"].upper() for j in jobs)):
+            return False
+        print(f"#{pr['number']} {workflow} run={rid} attempt={attempt} passed=" +
+              ",".join(sorted(name for name, outcome in checks.items() if outcome == "SUCCESS")), flush=True)
+    return bool(runs)
+
+
+def verify_candidate(number, base, row, data):
+    _, ticket, runs = data
+    diff = files(number)
+    if need_guides(diff) and runs.get("开发文档与源码入口", (None, {}))[1].get("guides") != "SUCCESS":
+        return False
+    if any(path in (".github/workflows/mac-storage.yml", "tools/ci/mac_storage.py") for _, path in diff):
+        storage = runs.get("原生评审缓存盘点", (None, {}))[1]
+        if storage not in ({"storage (0)": "SUCCESS"}, {"storage (1)": "SUCCESS", "storage (2)": "SUCCESS"}):
+            return False
+    return coverage(diff, ticket, runs, row) and verified_runs(row, runs, None if ticket else base)
 
 
 def inspect_queue(base):
@@ -237,10 +295,10 @@ def inspect_queue(base):
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         if archive.getinfo("queue.json").file_size > 4_000_000:
             raise ValueError("invalid queue snapshot")
-        return json.loads(archive.read("queue.json"))
+        return dict(json.loads(archive.read("queue.json")), inspection=rid)
 
 
-def choose(queue, base, rows, ready, now):
+def choose(queue, base, rows, ready, now, *, preparing=False):
     if (queue["schema"] != 1 or queue["repository"] != REPO or queue["main"] != base
             or not 0 <= now - queue["observed_at"] <= 120):
         return None
@@ -252,14 +310,17 @@ def choose(queue, base, rows, ready, now):
         order = batch["order"]
         i = batch["integrated"]
         members = {m["pr"]: m for m in batch["members"]}
-        if (n not in ready or n != step["pr"] or n != order[i] or step["action"] != "confirm_authorization"
+        if (n not in ready or n != step["pr"] or n != order[i] or not (
+                    step["action"] == "confirm_authorization" or
+                    (preparing and step["action"] == "review" and rows[n]["mergeStateStatus"] == "BLOCKED"
+                     and rows[n]["reviewDecision"] in (None, "APPROVED")))
                 or ready[n][1] != RUNS + str(batch["run"]) or step["head"] != rows[n]["headRefOid"]
                 or step["tree"] != batch["expected_tree"] or step["tree"] != batch["trees"][i]
                 or step["preview_source"] not in ("github", "github_rest", "pinned_merge_tree")
                 or batch["result"]["passed"] != order):
             return None
         for number in order[i:]:
-            evidence = green(rows[number]) if number in rows else None
+            evidence = green(rows[number], preparing=preparing) if number in rows else None
             if not evidence or evidence[1] != ready[n][1] or number not in members:
                 return None
             pr = rows[number]
@@ -286,37 +347,148 @@ def enabled():
     return api("actions/variables/MILES_AUTO_MERGE")["value"] == "true"
 
 
-def main():
+def digest(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+class InspectionDelay:
+    """Keep only an opaque snapshot key and deadlines. Never cache a positive decision."""
+    def __init__(self, path, key):
+        self.path, self.key, self.count, self.until = path, key, 0, 0
+        try:
+            record = json.loads(path.read_text())
+            if record["key"] == key and 0 < record["count"] <= 4:
+                self.count = int(record["count"])
+                self.until = int(record["until"])
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            pass
+
+    def waiting(self, now):
+        return 0 < self.until - now <= 600
+
+    def defer(self, reason):
+        self.count = min(4, self.count + 1)
+        delay = (60, 120, 300, 600)[self.count - 1]
+        self.until = int(time.time()) + delay
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(key=self.key, count=self.count, until=self.until)))
+        tmp.replace(self.path)
+        print(f"No progress ({reason}), inspect unchanged candidates again in {delay}s", flush=True)
+
+
+def publish_status(pr, state, message, link):
+    current = own_gate(pr)
+    if current and current["state"] == state.upper() and current["description"] == message:
+        return
+    response = api("statuses/" + pr["headRefOid"], "-f", "context=" + GATE, "-f", "state=" + state,
+                   "-f", "description=" + message, "-f", "target_url=" + link)
+    if response["state"] != state or response["creator"]["login"] != OWNER:
+        raise ValueError("unexpected status publisher")
+
+
+def gate_message(n, base, tree, pr, evidence):
+    decision = digest([n, base, tree, pr["headRefOid"], pr["title"], pr["headRefName"], pr["labels"], evidence])
+    return f"#{n}  主线 {base[:12]}  源码树 {tree[:12]}  核验 {decision[:16]}"
+
+
+def revoke_stale(base, rows, active):
+    for n, pr in rows.items():
+        gate = own_gate(pr)
+        if (not gate or gate["state"] != "SUCCESS" or (gate.get("creator") or {}).get("login") != OWNER
+                or (pr.get("author") or {}).get("login") != OWNER
+                or pr.get("headRepository") != dict(databaseId=REPO_ID, nameWithOwner=REPO)):
+            continue
+        preview = pr["potentialMergeCommit"]
+        if n in active and preview and gate["description"] == gate_message(
+                n, base, preview["tree"]["oid"], pr, active[n]):
+            continue
+        publish_status(pr, "pending", "主线、检查或合入条件变化，等待重新核验", f"https://github.com/{REPO}/pull/{n}")
+
+
+def main(*, publish=False, observe=False, state=None):
     if Path("STOP").exists():
         raise ValueError("paused for merge verification")
     base, rows = snapshot()
-    active = {n: data for n, p in rows.items() if (data := green(p))}
+    active = {n: data for n, p in rows.items() if (data := green(p, preparing=publish))}
     print(f"main={base[:12]} open={len(rows)} green={sorted(active)}", flush=True)
-    # Start read-only inspection just before expiry. Never merge before expiry.
-    possible = {n: data for n, data in active.items() if time.time() - data[0] >= QUIET - 55}
-    if not possible or not enabled():
+    if publish and not observe:
+        revoke_stale(base, rows, active)
+    # In gated mode the first pass can only publish. A new queue inspection
+    # and matching evidence in a subsequent pass are required to merge.
+    quiet = 0 if publish or observe else LEGACY_QUIET
+    possible = {n: data for n, data in active.items() if time.time() - data[0] >= max(0, quiet - 55)}
+    if not possible or not (publish or observe or enabled()):
         return
-    queue = inspect_queue(base)
-    print("Queue", queue["batch"]["state"], queue["batch"].get("next_pr"), flush=True)
-    selected = choose(queue, base, rows, possible, time.time())
-    if not selected:
+    # Include all open tickets, reviews and merge previews. Changes wake the next timer tick.
+    delay = InspectionDelay(state, digest([base, rows, sorted(possible)])) if state else None
+    if delay and delay.waiting(time.time()):
         return
-    n, tree = selected
-    last, ticket, runs = possible[n]
-    if not coverage(files(n), ticket, runs, rows[n]) or not verified_runs(rows[n], runs):
-        print(f"#{n} missing required checks or provenance")
+    try:
+        queue = inspect_queue(base)
+    except Exception:
+        if delay:
+            delay.defer("inspection unavailable")
+        raise
+    batch = queue["batch"]
+    print("Queue", batch["state"], batch.get("next_pr"), flush=True)
+    while selected := choose(queue, base, rows, possible, time.time(), preparing=publish):
+        n, tree = selected
+        _, ticket, _ = possible[n]
+        required = batch["order"][batch["integrated"]:] if ticket else [n]
+        if all(k in possible and verify_candidate(k, base, rows[k], possible[k]) for k in required):
+            last = max(possible[k][0] for k in required)
+            break
+        print(f"#{n} missing required checks, current base or provenance")
+        # Only independent candidates may advance past one with incomplete evidence.
+        del possible[n]
+    else:
+        if delay:
+            delay.defer(batch.get("reason") or batch["state"])
         return
-    time.sleep(max(0, last + QUIET + 1 - time.time()))
-    if not enabled():
+    if observe:
+        print(f"Would validate #{n} on {base} tree={tree}", flush=True)
+        return
+    if quiet:
+        time.sleep(max(0, last + quiet + 1 - time.time()))
+    if not publish and not enabled():
+        return
+    # End slow API lookups before the final read of reviews, checks and main.
+    if publish and not all(verified_runs(rows[k], possible[k][2], None if ticket else base) for k in required):
         return
     current, fresh = snapshot()
     now = time.time()
-    ready = {k: data for k, data in possible.items() if k in fresh and now - data[0] >= QUIET
+    ready = {k: data for k, data in possible.items() if k in fresh and now - data[0] >= quiet
              and all(fresh[k][key] == rows[k][key]
-                     for key in ("headRefOid", "title", "headRefName", "labels")) and green(fresh[k]) == data}
-    if current != base or choose(queue, current, fresh, ready, now) != selected:
+                     for key in ("headRefOid", "title", "headRefName", "labels"))
+             and green(fresh[k], preparing=publish) == data}
+    if (current != base or any(k not in ready for k in required)
+            or choose(queue, current, fresh, ready, now, preparing=publish) != selected):
         return
     head = fresh[n]["headRefOid"]
+    if publish:
+        message = gate_message(n, base, tree, fresh[n], ready[n])
+        status = own_gate(fresh[n]) or {}
+        if status.get("state") != "SUCCESS" or status.get("description") != message:
+            publish_status(fresh[n], "success", message, RUNS + str(queue["inspection"]))
+            print(f"Validated #{n} on {base} tree={tree}, recheck before merge", flush=True)
+            return
+        # The published status must predate this dispatch and survive its final read.
+        if own_gate(rows[n]) != status:
+            return
+        prior = status.get("targetUrl") or ""
+        previous = prior.removeprefix(RUNS)
+        if (not prior.startswith(RUNS) or not previous.isdecimal()
+                or int(previous) in (0, queue["inspection"])):
+            raise ValueError("expected a new inspection after the published gate")
+        # Never use a BLOCKED preview or a pending self-status to merge.
+        if (not enabled() or green(fresh[n]) != ready[n]
+                or (queue["next"] and queue["next"]["action"] != "confirm_authorization")
+                or choose(queue, current, fresh, ready, time.time(), preparing=True) != selected):
+            if delay:
+                delay.defer("merge not enabled or not clean")
+            return
+    if delay:
+        state.unlink(missing_ok=True)
     print(f"Squash #{n} {head} after {int(now-last)}s", flush=True)
     result = api(f"pulls/{n}/merge", "-X", "PUT", "-f", "sha=" + head, "-f", "merge_method=squash")
     if not result["merged"]:
@@ -330,4 +502,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--publish-gate", action="store_true")
+    parser.add_argument("--observe", action="store_true")
+    args = parser.parse_args()
+    print(f"Coordinator revision directory={Path(__file__).resolve().parents[2].name}", flush=True)
+    main(publish=args.publish_gate, observe=args.observe, state=None if args.observe else Path("inspection.json"))

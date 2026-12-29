@@ -71,6 +71,8 @@ class CancelledNotifications(unittest.TestCase):
                 return dict(artifacts=[dict(name="offline-auto-batch-2", workflow_run=dict(id=30))])
             if path.endswith("/attempts/1/jobs?per_page=100"):
                 self.probes.append(path)
+                if callable(jobs):
+                    return jobs()
                 if isinstance(jobs, Exception):
                     raise jobs
                 return {"total_count": 0, "jobs": []} if jobs is None else jobs
@@ -88,6 +90,29 @@ class CancelledNotifications(unittest.TestCase):
             self.lookup(wakes, tree=MID)
         self.assertEqual(self.probes, [])
 
+    def test_scheduled_wake_requires_two_empty_reads_and_stable_ownership(self):
+        wake = dict(self.wake, event="schedule")
+        self.lookup([wake])
+        self.assertEqual(self.probes, ["actions/runs/31/attempts/1/jobs?per_page=100"] * 2)
+        for changed in (dict(total_count=1, jobs=[dict(name="select")]), dict(total_count=False, jobs=[]),
+                        dict(total_count=0, jobs=[{}]), {}, dict(total_count=1, jobs=[])):
+            reads = iter([dict(total_count=0, jobs=[]), changed])
+            with self.assertRaises(ValueError):
+                self.lookup([wake], jobs=lambda: next(reads))
+        for edit in (dict(run_attempt=2), dict(conclusion="failure"), dict(head_branch="feature"),
+                     dict(actor=dict(login="other")), dict(triggering_actor=None), dict(repository=None)):
+            with self.assertRaises(ValueError):
+                self.lookup([dict(wake, **edit)])
+            self.assertEqual(self.probes, [])
+        with self.assertRaises(ValueError):
+            self.lookup([wake], refreshed=[RUN, dict(wake, event="workflow_run")])
+
+    def test_diagnostics_do_not_quote_untrusted_errors(self):
+        self.assertNotIn("private", gate.miss_reason(ValueError("private")))
+        self.assertEqual(gate.miss_reason(TimeoutError()), "查询超时")
+        self.assertNotEqual(gate.miss_reason(ValueError("receipt base changed")),
+                            gate.miss_reason(ValueError("receipt tree changed")))
+
     def test_started_or_uncertain_cancellations_still_block_the_receipt(self):
         for jobs in [dict(total_count=1, jobs=[dict(name="select")]), dict(total_count=1, jobs=[]),
                      dict(total_count=0, jobs=[dict(name="native")]), dict(total_count=False, jobs=[]),
@@ -99,7 +124,7 @@ class CancelledNotifications(unittest.TestCase):
 
     def test_never_exempt_reruns_manual_untrusted_or_failed_workflows(self):
         for change in [dict(run_attempt=2), dict(status="in_progress"), dict(conclusion="failure"),
-                       dict(event="workflow_dispatch"), dict(event="schedule"), dict(head_branch="other"),
+                       dict(event="workflow_dispatch"), dict(event="push"), dict(head_branch="other"),
                        dict(path="another.yml"), dict(head_repository=None), dict(actor=dict(login="other"))]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.lookup([dict(self.wake, **change)])
