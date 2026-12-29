@@ -280,11 +280,35 @@ class CoordinatorTests(unittest.TestCase):
     def test_run_provenance_and_base(self):
         repo = dict(id=m.REPO_ID, full_name=m.REPO)
         owner = dict(login=m.OWNER)
-        run = dict(actor=owner, triggering_actor=owner, repository=repo, head_repository=repo,
+        run = dict(id=2, run_attempt=3, actor=owner, triggering_actor=owner, repository=repo, head_repository=repo,
                    path=".github/workflows/checks.yml", event="pull_request", head_sha=HEAD,
                    pull_requests=[dict(number=1, base=dict(ref="main", sha=BASE), head=dict(sha=HEAD))],
                    status="completed", conclusion="success")
-        with patch.object(m, "api", return_value=run):
-            self.assertTrue(m.verified_runs(pr(), {WEB: (2, {})}, BASE))
-            self.assertFalse(m.verified_runs(pr(), {WEB: (2, {})}, TREE))
+        job = dict(name="static", status="completed", conclusion="success", run_id=2, run_attempt=3, head_sha=HEAD)
+        runs = {WEB: (2, {"static": "SUCCESS"})}
+        with patch.object(m, "api", side_effect=[run, dict(total_count=1, jobs=[job]), run, run]) as api:
+            self.assertTrue(m.verified_runs(pr(), runs, BASE))
+            self.assertEqual(api.call_args_list[1].args[0], "actions/runs/2/attempts/3/jobs?per_page=100")
+            self.assertFalse(m.verified_runs(pr(), runs, TREE))
             self.assertFalse(m.verified_runs(pr(), {IOS: (2, {})}, BASE))
+        for edit in (dict(run_attempt=2), dict(head_sha=BASE), dict(conclusion="skipped"), dict(name="verify")):
+            with patch.object(m, "api", side_effect=[run, dict(total_count=1, jobs=[dict(job, **edit)])]):
+                self.assertFalse(m.verified_runs(pr(), runs, BASE))
+
+    def test_supplementary_diagnosis_never_supplies_formal_jobs(self):
+        diagnostic = "iPad focused diagnostics"
+        self.assertIsNone(m.green(pr(check("plan", diagnostic))))
+        result = m.green(pr(check(), check("plan", diagnostic), check("overlap", diagnostic, "SKIPPED")))
+        self.assertEqual(set(result[2]), {WEB})
+        self.assertIsNone(m.green(pr(check(), check("plan", diagnostic, "FAILURE"))))
+
+    def test_storage_requires_its_full_active_matrix(self):
+        with patch.object(m, "files", return_value=[("M", "tools/ci/mac_storage.py")]), \
+                patch.object(m, "verified_runs", return_value=True):
+            runs = {WEB: (1, {"static": "SUCCESS"})}
+            self.assertFalse(m.verify_candidate(1, BASE, pr(), (START, None, runs)))
+            jobs = {"storage (1)": "SUCCESS"}
+            runs["原生评审缓存盘点"] = (2, jobs)
+            self.assertFalse(m.verify_candidate(1, BASE, pr(), (START, None, runs)))
+            jobs["storage (2)"] = "SUCCESS"
+            self.assertTrue(m.verify_candidate(1, BASE, pr(), (START, None, runs)))

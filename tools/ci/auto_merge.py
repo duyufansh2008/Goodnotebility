@@ -130,6 +130,10 @@ def green(pr, *, preparing=False):
             return None
         times.append(c["completedAt"])
         run = suite["workflowRun"]
+        # A label can start a supplementary diagnosis on the same head.
+        # It must finish, but never supplies a formal plan or simulator result.
+        if run and run["workflow"]["name"] == "iPad focused diagnostics":
+            continue
         if c["conclusion"] == "SKIPPED" and (not run or c["name"] not in OPTIONAL.get(run["workflow"]["name"], ())):
             return None
         if run and run["event"] == "pull_request":
@@ -233,16 +237,41 @@ def need_guides(diff):
 
 
 def verified_runs(pr, runs, base=None):
-    for workflow, (rid, _) in runs.items():
+    for workflow, (rid, checks) in runs.items():
         run = api(f"actions/runs/{rid}")
         if workflow not in WORKFLOWS or run.get("path") != f".github/workflows/{WORKFLOWS[workflow]}.yml":
             return False
-        if (not trusted(run) or run["event"] != "pull_request" or run["head_sha"] != pr["headRefOid"]
+        if (not trusted(run) or run["id"] != rid or run["event"] != "pull_request" or run["head_sha"] != pr["headRefOid"]
                 or not any(p["number"] == pr["number"] and p["base"]["ref"] == "main"
                            and (base is None or p["base"].get("sha") == base)
                            and p["head"]["sha"] == pr["headRefOid"] for p in run["pull_requests"])):
             return False
-    return True
+        attempt = run["run_attempt"]
+        if type(attempt) is not int or attempt < 1:
+            return False
+        result = api(f"actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100")
+        jobs = result["jobs"]
+        if (not jobs or result["total_count"] != len(jobs) or len(jobs) != len(checks)
+                or len({j["name"] for j in jobs}) != len(jobs)
+                or any(j["run_id"] != rid or j["run_attempt"] != attempt or j["head_sha"] != pr["headRefOid"]
+                       or j["status"] != "completed" or j["conclusion"] not in ("success", "skipped")
+                       or checks.get(j["name"]) != j["conclusion"].upper() for j in jobs)):
+            return False
+        print(f"#{pr['number']} {workflow} run={rid} attempt={attempt} passed=" +
+              ",".join(sorted(name for name, outcome in checks.items() if outcome == "SUCCESS")), flush=True)
+    return bool(runs)
+
+
+def verify_candidate(number, base, row, data):
+    _, ticket, runs = data
+    diff = files(number)
+    if need_guides(diff) and runs.get("开发文档与源码入口", (None, {}))[1].get("guides") != "SUCCESS":
+        return False
+    if any(path in (".github/workflows/mac-storage.yml", "tools/ci/mac_storage.py") for _, path in diff):
+        storage = runs.get("原生评审缓存盘点", (None, {}))[1]
+        if storage not in ({"storage (0)": "SUCCESS"}, {"storage (1)": "SUCCESS", "storage (2)": "SUCCESS"}):
+            return False
+    return coverage(diff, ticket, runs, row) and verified_runs(row, runs, None if ticket else base)
 
 
 def inspect_queue(base):
@@ -401,11 +430,10 @@ def main(*, publish=False, observe=False, state=None):
     print("Queue", batch["state"], batch.get("next_pr"), flush=True)
     while selected := choose(queue, base, rows, possible, time.time(), preparing=publish):
         n, tree = selected
-        last, ticket, runs = possible[n]
-        diff = files(n)
-        guides = runs.get("开发文档与源码入口", (None, {}))[1].get("guides") == "SUCCESS"
-        if ((not need_guides(diff) or guides) and coverage(diff, ticket, runs, rows[n])
-                and verified_runs(rows[n], runs, None if ticket else base)):
+        _, ticket, _ = possible[n]
+        required = batch["order"][batch["integrated"]:] if ticket else [n]
+        if all(k in possible and verify_candidate(k, base, rows[k], possible[k]) for k in required):
+            last = max(possible[k][0] for k in required)
             break
         print(f"#{n} missing required checks, current base or provenance")
         # Only independent candidates may advance past one with incomplete evidence.
@@ -420,14 +448,17 @@ def main(*, publish=False, observe=False, state=None):
     time.sleep(max(0, last + QUIET + 1 - time.time()))
     if not publish and not enabled():
         return
+    # End slow API lookups before the final read of reviews, checks and main.
+    if publish and not all(verified_runs(rows[k], possible[k][2], None if ticket else base) for k in required):
+        return
     current, fresh = snapshot()
     now = time.time()
     ready = {k: data for k, data in possible.items() if k in fresh and now - data[0] >= QUIET
              and all(fresh[k][key] == rows[k][key]
                      for key in ("headRefOid", "title", "headRefName", "labels"))
              and green(fresh[k], preparing=publish) == data}
-    if (current != base or choose(queue, current, fresh, ready, now, preparing=publish) != selected
-            or (publish and not verified_runs(fresh[n], runs, None if ticket else current))):
+    if (current != base or any(k not in ready for k in required)
+            or choose(queue, current, fresh, ready, now, preparing=publish) != selected):
         return
     head = fresh[n]["headRefOid"]
     if publish:
@@ -464,4 +495,5 @@ if __name__ == "__main__":
     parser.add_argument("--publish-gate", action="store_true")
     parser.add_argument("--observe", action="store_true")
     args = parser.parse_args()
+    print(f"Coordinator revision directory={Path(__file__).resolve().parents[2].name}", flush=True)
     main(publish=args.publish_gate, observe=args.observe, state=None if args.observe else Path("inspection.json"))
