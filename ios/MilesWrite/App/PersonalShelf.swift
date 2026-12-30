@@ -39,16 +39,10 @@ struct PersonalShelf: View {
         let id = UUID()
     }
 
-    private struct PDFRequest: Identifiable {
-        let id = UUID()
-        let context: RemovalContext
-        let current: UUID
-        let category: String?
-        var source: URL?
-    }
-    @State private var pdfPicker: PDFRequest?
-    @State private var pdfSelection: PDFRequest?
-    @State private var pdfReady = false
+    @State private var pdfSession = ShelfPDFCreationSession()
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var pdfReceiptFixtureSeeded = false
+    #endif
     @State private var removing: RemovalRequest?
     @State private var removedShelf: RemovedShelfRoute?
     @State private var restoreFailure: String?
@@ -93,60 +87,182 @@ struct PersonalShelf: View {
             } message: { Text(failure ?? "") }
     }
 
+    // This identity does not become nil solely because a system Files
+    // presentation makes the scene inactive. Commit always requires active.
+    private var shelfPDFContext: ShelfPDFCreationSession.Context? {
+        guard library.workspaceIsReadable, UIApplication.shared.isProtectedDataAvailable,
+              let navigationScope, library.workspace == account.intendedWorkspaceKey else { return nil }
+        if let category = creationCategory, !library.categories.contains(category) { return nil }
+        let item = library.current
+        return .init(scope: navigationScope, directory: item.directory, current: item.id,
+                     filter: filter, category: creationCategory, navigationEpoch: navigation.epoch)
+    }
+
+    private var canStartPDF: Bool {
+        shelfPhase == .active && shelfPDFContext != nil && routing.ready && !account.working &&
+            pdfSession.canOpenPicker
+    }
+
+    private func startPDFCreation(retryID: UUID? = nil) {
+        guard canStartPDF, let context = shelfPDFContext else { return }
+        pdfSession.startPicker(context: context, retryID: retryID)
+    }
+
     private var pdfCreation: some View {
-        editableShelf
-            .disabled(pdfSelection != nil)
+        // Keep the presentation identity across nil-item dismissal.
+        // Do not start another sheet until this callback has retired the old one.
+        let presentationID = pdfSession.presentationID
+        let preparationID = shelfPhase == .active ? pdfSession.preparationID : nil
+        return editableShelf
+            .safeAreaInset(edge: .top, spacing: 0) { shelfPDFRetryNotice }
+            .disabled(pdfSession.selection != nil)
             .overlay {
-                if pdfSelection != nil {
+                if pdfSession.selection != nil {
                     VStack(spacing: 14) {
                         ProgressView { Text("正在从 PDF 建笔记…", tableName: "Library") }
-                        Button("取消", role: .cancel) { cancelPDFCreation() }
+                            .accessibilityIdentifier("library-pdf-preparing")
+                        Button("取消", role: .cancel) { pdfSession.invalidate() }
                             .frame(minHeight: 44)
+                            .accessibilityIdentifier("library-pdf-cancel")
                     }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
                 }
             }
-            .sheet(item: $pdfPicker, onDismiss: { pdfReady = pdfSelection != nil }) { request in
-                BoardFilePicker(types: [.pdf], asCopy: false) { url in
-                    guard pdfPicker?.id == request.id else { return }
-                    pdfPicker = nil
-                    guard let url else { return }
-                    var selection = request
-                    selection.source = url
-                    pdfSelection = selection
+            .sheet(item: Binding(get: {
+                // The nil-presentation binding cannot see a later picker.
+                // The binding that presents a route must also capture its
+                // exact identity for nil-setter and dismissal callbacks.
+                pdfSession.presentedPicker(presentationID)
+            }, set: { value in
+                if value == nil, let id = presentationID { pdfSession.hidePicker(id) }
+            }), onDismiss: {
+                if let id = presentationID { pdfSession.pickerDismissed(id) }
+            }) { request in
+                // SwiftUI can ask for a sheet body after that particular
+                // request was retired. Do not mount a stale native picker.
+                if pdfSession.ownsPickerPresentation(request.id) {
+                    BoardFilePicker(types: [.pdf], asCopy: false) { url in
+                        _ = pdfSession.receive(url, pickerID: request.id, current: shelfPDFContext)
+                    }
+                    .onAppear { pdfSession.pickerAppeared(request.id) }
                 }
             }
-            .onChange(of: navigationScope) { _, _ in cancelPDFCreation() }
-            .onChange(of: shelfPhase) { _, phase in if phase == .background { cancelPDFCreation() } }
+            .onChange(of: shelfPDFContext) { _, current in pdfSession.contextChanged(current) }
+            .onReceive(library.$current) { item in
+                if pdfSession.currentBookInvalidationRequired(item.id, directory: item.directory) {
+                    pdfSession.currentBookChanged(item.id, directory: item.directory)
+                }
+            }
+            .onChange(of: shelfPhase, initial: true) { _, phase in
+                if phase == .active { pdfSession.sceneBecameActive(current: shelfPDFContext) }
+                if phase == .inactive { pdfSession.sceneBecameInactive(current: shelfPDFContext) }
+                if phase == .background { pdfSession.sceneEnteredBackground(current: shelfPDFContext) }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
-                cancelPDFCreation()
+                pdfSession.invalidate()
             }
-            .task(id: pdfReady && shelfPhase == .active ? pdfSelection?.id : nil) {
-                guard pdfReady, shelfPhase == .active, let request = pdfSelection, let url = request.source else { return }
-                defer {
-                    if !Task.isCancelled && pdfSelection?.id == request.id { cancelPDFCreation() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                // Also retire immediately for a whole-app transition, even
+                // before a suspended view observes its next scene phase.
+                if UIApplication.shared.applicationState == .background {
+                    pdfSession.sceneEnteredBackground(current: shelfPDFContext)
                 }
+            }
+            #if DEBUG && targetEnvironment(simulator)
+            .onChange(of: pdfReceiptFixtureContext, initial: true) { _, context in
+                guard !pdfReceiptFixtureSeeded, let context else { return }
+                pdfReceiptFixtureSeeded = true
+                _ = pdfSession.installInterruptedReceiptForUITest(context)
+            }
+            #endif
+            .task(id: preparationID) {
+                // A canceled/restarted older task never adopts the ID of a
+                // later selection merely by reading the current State.
+                guard let id = preparationID, shelfPhase == .active, !Task.isCancelled,
+                      pdfSession.preparationID == id else { return }
+                // If the context became stale before this task starts, do
+                // not keep a provider URL waiting for another workspace.
+                pdfSession.contextChanged(shelfPDFContext)
+                guard !Task.isCancelled, let request = pdfSession.beginPreparation(id, current: shelfPDFContext) else { return }
                 do {
-                    guard canCreatePDF(request) else { throw CloudFailure.identity }
-                    let (scene, name) = try await IncomingNotebookPDF.prepare(url)
-                    guard canCreatePDF(request) else { throw CloudFailure.identity }
-                    try createPDF(scene, name, request.category, request.context.scope.generation)
-                } catch is CancellationError {}
-                catch {
-                    if !Task.isCancelled && pdfSelection?.id == request.id { failure = error.localizedDescription }
+                    try checkPDFPreparation(request)
+                    let (scene, name) = try await IncomingNotebookPDF.prepare(request.source)
+                    try checkPDFPreparation(request)
+                    // Retire the exact attempt before the existing synchronous
+                    // saved-note transaction. Late tasks cannot create it again.
+                    guard pdfSession.consumeCommit(request.id, current: shelfPDFContext) else { return }
+                    do {
+                        try createPDF(scene, name, request.context.category, request.context.scope.generation)
+                    } catch {
+                        // Neither an uncertain save nor an actual failure is
+                        // an invitation to automatically replay that source.
+                        if shelfPhase == .active && shelfPDFContext == request.context { failure = error.localizedDescription }
+                    }
+                } catch is CancellationError {
+                    pdfSession.preparationCancelled(request.id, current: shelfPDFContext)
+                } catch {
+                    if Task.isCancelled {
+                        pdfSession.preparationCancelled(request.id, current: shelfPDFContext)
+                    } else if pdfSession.finishFailure(request.id, current: shelfPDFContext), shelfPhase == .active {
+                        failure = error.localizedDescription
+                    } else {
+                        pdfSession.contextChanged(shelfPDFContext)
+                    }
                 }
             }
     }
 
-    private func canCreatePDF(_ request: PDFRequest) -> Bool {
-        pdfSelection?.id == request.id && request.context == removalContext &&
-            library.current.id == request.current && request.category == creationCategory &&
-            routing.ready && !account.working
+    #if DEBUG && targetEnvironment(simulator)
+    private var pdfReceiptFixtureContext: ShelfPDFCreationSession.Context? {
+        // Real picker navigation only; no synthetic file is delivered to
+        // the app. Never seed the banner in a real account/library, or give
+        // the fixture a file path, a bookmark, a request or a write ticket.
+        guard canStartPDF, navigation.epoch > 0, library.workspace.isEmpty,
+              let fixture = OpeningUITestFixture.active, fixture.holdA,
+              ProcessInfo.processInfo.environment["MW_UI_SHELF_PDF_RETRY_B"] == fixture.b.uuidString,
+              library.current.id == fixture.b, fixture.matches(library.current.store, book: fixture.b) else { return nil }
+        return shelfPDFContext
+    }
+    #endif
+
+    private func checkPDFPreparation(_ request: ShelfPDFCreationSession.Selection) throws {
+        try Task.checkCancellation()
+        if UIApplication.shared.applicationState == .background {
+            pdfSession.sceneEnteredBackground(current: shelfPDFContext)
+            throw CancellationError()
+        }
+        guard shelfPhase == .active, pdfSession.ownsPreparation(request.id, current: shelfPDFContext),
+              routing.ready, !account.working else { throw CloudFailure.identity }
     }
 
-    private func cancelPDFCreation() {
-        pdfReady = false
-        pdfPicker = nil
-        pdfSelection = nil
+    @ViewBuilder private var shelfPDFRetryNotice: some View {
+        if shelfPhase == .active, routing.ready, !account.working, failure == nil,
+           let receipt = pdfSession.retryNotice(in: shelfPDFContext) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("上次从 PDF 建笔记未完成。请重新选择 PDF。", tableName: "Library")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("library-pdf-interrupted")
+                HStack {
+                    Button { startPDFCreation(retryID: receipt.id) } label: {
+                        Text("重新选择 PDF", tableName: "Library")
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!canStartPDF)
+                    .accessibilityIdentifier("library-pdf-reselect")
+                    Spacer(minLength: 8)
+                    Button {
+                        pdfSession.dismissRetry(receipt.id, current: shelfPDFContext)
+                    } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("关闭")
+                    .accessibilityIdentifier("library-pdf-dismiss-retry")
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.regularMaterial)
+        }
     }
 
     private var editableShelf: some View {
@@ -428,11 +544,9 @@ struct PersonalShelf: View {
                 }.layoutPriority(1).accessibilityIdentifier("library-create")
                     Menu {
                         Button(String(localized: "从 PDF 建笔记", table: "Library"), systemImage: "doc.badge.plus") {
-                            guard let context = removalContext, pdfPicker == nil, pdfSelection == nil else { return }
-                            pdfReady = false
-                            pdfPicker = PDFRequest(context: context, current: library.current.id, category: creationCategory)
+                            startPDFCreation()
                         }
-                        .disabled(!routing.ready || removalContext == nil || account.working)
+                        .disabled(!canStartPDF)
                         .accessibilityIdentifier("library-create-pdf")
                         Button("新建无限白板", systemImage: "rectangle.on.easel") {
                             do { try createWhiteboard(creationCategory) } catch { failure = error.localizedDescription }
