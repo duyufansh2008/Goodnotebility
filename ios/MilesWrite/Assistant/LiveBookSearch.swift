@@ -24,6 +24,94 @@ struct LiveBookChoice: Identifiable {
     func current(in books: [Notebook]) -> Bool { !book.archived && books.contains(book) }
 }
 
+/// A page of the fixed ranked matches. Never rotate the underlying list:
+/// a short last page must not include candidates from the first page, and
+/// "another book" after opening still uses the selected absolute index.
+struct LiveBookGroup {
+    enum Movement: Equatable {
+        case previous, next
+
+        init?(words: String) {
+            switch LiveIntent.compact(words) {
+            case "上一组", "前一组", "上一批", "返回上一组", "上一組", "前一組", "返回上一組", "previousgroup":
+                self = .previous
+            case "下一组", "换一批", "更多", "不是这几份", "下一組", "換一批", "不是這幾份", "nextgroup":
+                self = .next
+            default: return nil
+            }
+        }
+
+        var command: String { self == .previous ? "上一组" : "下一组" }
+    }
+
+    static let size = 3
+    let choices: [LiveBookChoice]
+    let index: Int
+
+    init(choices: [LiveBookChoice], index: Int) {
+        self.choices = choices
+        let last = max(0, (choices.count - 1) / Self.size)
+        self.index = min(max(0, index), last)
+    }
+
+    var count: Int { choices.count / Self.size + (choices.count % Self.size == 0 ? 0 : 1) }
+    var visible: ArraySlice<LiveBookChoice> {
+        let start = index * Self.size
+        return choices[start..<min(start + Self.size, choices.count)]
+    }
+
+    /// UI numbering and spoken numbering both refer to this exact visible
+    /// group. A late tap from a different row must not open its replacement.
+    func absoluteIndex(for position: Int, expectedID: UUID? = nil) -> Int? {
+        guard (0..<visible.count).contains(position) else { return nil }
+        let result = visible.startIndex + position
+        guard expectedID == nil || choices[result].id == expectedID else { return nil }
+        return result
+    }
+
+    func destination(_ movement: Movement) -> Int? {
+        let next = index + (movement == .previous ? -1 : 1)
+        return (0..<count).contains(next) ? next : nil
+    }
+}
+
+@MainActor
+extension LiveSession {
+    var bookChoiceGroup: LiveBookGroup { .init(choices: choices, index: choiceGroupIndex) }
+
+    func replaceBookChoices(_ next: [LiveBookChoice]) {
+        choices = next
+        candidates = next.map(\.book.id)
+        choiceGroupIndex = 0
+        candidateIndex = 0
+    }
+
+    @discardableResult
+    func moveBookChoiceGroup(_ movement: LiveBookGroup.Movement) -> Bool {
+        guard choosingBook, let destination = bookChoiceGroup.destination(movement) else { return false }
+        choiceGroupIndex = destination
+        return true
+    }
+
+    func submitBookChoice(position: Int, expectedID: UUID, groupIndex: Int) {
+        let group = bookChoiceGroup
+        guard active, choosingBook, turn == nil, phase != .finalizing, group.index == groupIndex,
+              group.absoluteIndex(for: position, expectedID: expectedID) != nil else { return }
+        // submit invalidates the in-flight voice recognition token before the
+        // numbered turn is dispatched. The ranked list isn't changed here.
+        submit(String(position + 1))
+    }
+
+    func submitBookGroup(_ movement: LiveBookGroup.Movement, from offeredGroup: LiveBookGroup) {
+        let group = bookChoiceGroup
+        guard active, choosingBook, turn == nil, phase != .finalizing,
+              group.index == offeredGroup.index,
+              group.choices.map(\.id) == offeredGroup.choices.map(\.id),
+              group.destination(movement) != nil else { return }
+        submit(movement.command)
+    }
+}
+
 extension WritingDesk {
     func findLiveBook(_ query: String, in session: LiveSession, check: TutorWeb.DispatchCheck) async throws {
         let pending = session.awaitingExam || session.choosingBook ? session.requestedLesson : nil
@@ -71,8 +159,7 @@ extension WritingDesk {
         // Never silently substitute a marking scheme for a question paper.
         if LiveStudyCommand.isKey(query) { results = results.filter { LiveStudyCommand.isKey($0.label) } }
         results = results.filter { $0.current(in:library.books) }
-        session.choices = results
-        session.candidates = results.map(\.book.id)
+        session.replaceBookChoices(results)
         session.awaitingExam = exam
         guard !results.isEmpty else {
             session.narrate(String(localized:"在笔记标题和已索引的附件中没找到。请补充年份或科目。",table:"Assistant"))
@@ -97,11 +184,11 @@ extension WritingDesk {
     }
 
     func resolveLiveChoice(_ words: String, in session: LiveSession, check: TutorWeb.DispatchCheck) async throws -> Bool {
+        try check()
         let value = LiveIntent.compact(words)
         if ["刚才那份","打开刚才那份","刚才那本","上一本试卷"].contains(value), let last = session.lastOpened,
            let book = library.books.first(where: { $0.id == last && !$0.archived }) {
-            session.choices = [.init(book:book)]
-            session.candidates = [last]
+            session.replaceBookChoices([.init(book:book)])
             try openLiveBook(0,in:session)
             return true
         }
@@ -115,17 +202,20 @@ extension WritingDesk {
         }
         let command = LiveIntent.parse(words,onShelf:showLibrary)
         if command == .finish || command == .shelf { session.resetChoices(); return false }
-        if session.choosingBook, let index = LiveIntent.choice(words) {
-            guard index < min(3,session.choices.count) else {
+        if session.choosingBook, let position = LiveIntent.choice(words) {
+            guard let index = session.bookChoiceGroup.absoluteIndex(for: position) else {
                 session.narrate(String(localized:"要打开哪一份？可以说序号或点选。",table:"Assistant"))
                 return true
             }
             try openLiveBook(index,in:session)
             return true
         }
-        if session.choosingBook, ["下一组","换一批","更多","不是这几份"].contains(value), session.choices.count > 3 {
-            session.choices = Array(session.choices.dropFirst(3)) + Array(session.choices.prefix(3))
-            session.candidates = session.choices.map(\.book.id)
+        if session.choosingBook, let movement = LiveBookGroup.Movement(words: words) {
+            if !session.moveBookChoiceGroup(movement) {
+                session.narrate(movement == .previous
+                    ? String(localized:"已是第一组。",table:"Assistant")
+                    : String(localized:"已是最后一组，可补充年份或科目。",table:"Assistant"))
+            }
             return true
         }
         if session.awaitingExam && !session.choosingBook && (value.contains("讲解") || value.contains("怎么做")) {
@@ -139,9 +229,7 @@ extension WritingDesk {
             matches = session.choices.filter { LiveStudyCommand.isKey($0.label) }
         } else { matches = LiveBookChoice.narrowed(session.choices, by: words) }
         if !matches.isEmpty {
-            session.choices = matches
-            session.candidates = matches.map(\.book.id)
-            session.candidateIndex = 0
+            session.replaceBookChoices(matches)
             if matches.count == 1 {
                 try openLiveBook(0,in:session)
             } else {

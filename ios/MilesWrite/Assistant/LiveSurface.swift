@@ -463,27 +463,77 @@ private struct LiveBookPicker: View {
     let session: LiveSession
 
     var body: some View {
+        let group = session.bookChoiceGroup
         ScrollView {
             VStack(alignment:.leading,spacing:2) {
-                ForEach(Array(session.choices.prefix(3).enumerated()), id:\.element.id) { index, choice in
-                    Button { session.submit(String(index+1)) } label: {
+                ForEach(Array(group.visible.enumerated()), id:\.element.id) { index, choice in
+                    Button {
+                        session.submitBookChoice(position: index, expectedID: choice.id, groupIndex: group.index)
+                    } label: {
                         HStack {
                             Image(systemName:"\(index+1).circle")
                             Text(verbatim:choice.label).multilineTextAlignment(.leading)
                         }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
                     }.accessibilityIdentifier("live-choice-\(index+1)")
                 }
-                HStack {
-                    Button("取消") { session.submit("取消") }.frame(minHeight:44)
-                    Spacer()
-                    if session.choices.count > 3 {
-                        Button(String(localized:"下一组",table:"Assistant")) { session.submit("下一组") }.frame(minHeight:44)
+                if group.count > 1 {
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            cancel
+                            Spacer(minLength: 8)
+                            navigation(group, compact: false)
+                        }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 2) {
+                            cancel
+                            navigation(group, compact: true)
+                        }
+                    }
+                } else {
+                    HStack {
+                        cancel
+                        Spacer()
                     }
                 }
             }.padding(.horizontal,14)
         }.scrollBounceBehavior(.basedOnSize)
             .background(.regularMaterial,in:RoundedRectangle(cornerRadius:20))
             .disabled(session.turn != nil || session.phase == .finalizing)
+    }
+
+    private var cancel: some View {
+        Button { session.submit("取消") } label: {
+            Text("取消").frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+        }.accessibilityIdentifier("live-choice-cancel")
+    }
+
+    private func navigation(_ group: LiveBookGroup, compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                session.submitBookGroup(.previous, from: group)
+            } label: {
+                Group {
+                    if compact { Image(systemName:"chevron.backward") }
+                    else { Text("上一组",tableName:"Assistant") }
+                }.frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+            }
+                .accessibilityLabel(Text("上一组",tableName:"Assistant"))
+                .accessibilityIdentifier("live-choice-previous-group")
+                .disabled(group.destination(.previous) == nil)
+            Text(verbatim:"\(group.index+1)/\(group.count)").font(.caption.monospacedDigit())
+                .accessibilityLabel(Text("第 \(group.index+1) / \(group.count) 组",tableName:"Assistant"))
+                .accessibilityIdentifier("live-choice-group")
+            Button {
+                session.submitBookGroup(.next, from: group)
+            } label: {
+                Group {
+                    if compact { Image(systemName:"chevron.forward") }
+                    else { Text("下一组",tableName:"Assistant") }
+                }.frame(minWidth:44,minHeight:44).contentShape(Rectangle())
+            }
+                .accessibilityLabel(Text("下一组",tableName:"Assistant"))
+                .accessibilityIdentifier("live-choice-next-group")
+                .disabled(group.destination(.next) == nil)
+        }
     }
 }
 

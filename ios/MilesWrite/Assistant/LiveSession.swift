@@ -236,6 +236,7 @@ final class LiveSession {
     var sheets: [UUID] = []
     var candidates: [UUID] = []
     var candidateIndex = 0
+    var choiceGroupIndex = 0
     var choices: [LiveBookChoice] = []
     var choosingBook = false
     var awaitingExam = false
@@ -250,9 +251,7 @@ final class LiveSession {
 
     func resetChoices() {
         requestedLesson = nil
-        choices = []
-        candidates = []
-        candidateIndex = 0
+        replaceBookChoices([])
         choosingBook = false
         awaitingExam = false
     }
