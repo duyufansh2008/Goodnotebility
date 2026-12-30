@@ -1,6 +1,54 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "返回画板后手动开启 Live": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to the board, then start Live manually"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回畫板後手動開啟 Live"
+          }
+        }
+      }
+    },
+    "只返回画板。需要时再手动开启 Live。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only returns to the board. Start Live manually when needed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只返回畫板。需要時再手動開啟 Live。"
+          }
+        }
+      }
+    },
+    "返回画板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to board"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回畫板"
+          }
+        }
+      }
+    },
     "轻点或拖动来调整位置": {
       "extractionState": "manual",
       "localizations": {
