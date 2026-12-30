@@ -209,10 +209,10 @@ class LightRoutingBehavior(unittest.TestCase):
         pr["draft"] = True
         self.assertEqual(batch_rules.route(pr, diff, True, local_ipad=True), "draft")
 
-    def test_local_ipad_tooling_is_maintenance_only_without_product_changes(self):
+    def test_new_ipad_verifiers_require_native_validation(self):
         diff = [("A", "ios/ci/local_ipad.py"), ("A", "ios/ci/sync_ipad.py"), ("M", "ios/ci/test.sh")]
-        self.assertTrue(pr_scope.maintenance_only(diff))
-        self.assertFalse(pr_scope.maintenance_only(diff + [("M", "ios/MilesWrite/App/HomeView.swift")]))
+        self.assertIsNone(pr_scope.non_simulator_scope(diff))
+        self.assertTrue({"simulator", "device", "ci"} <= pr_scope.scope(diff))
 
     def test_registration_is_maintenance_unless_packaging_also_changes(self):
         changes = [("M", str(path.relative_to(WORKFLOWS.parents[1]))) for path in WORKFLOWS.glob("*.yml")
