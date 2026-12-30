@@ -1,6 +1,74 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "试听所选音色": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview selected voice"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "試聽所選音色"
+          }
+        }
+      }
+    },
+    "停止音色试听": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop voice preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止音色試聽"
+          }
+        }
+      }
+    },
+    "试听读法 · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview %@ reading"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "試聽讀法 · %@"
+          }
+        }
+      }
+    },
+    "停止读法试听 · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop %@ reading preview"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止讀法試聽 · %@"
+          }
+        }
+      }
+    },
     "当前签名未启用共享容器，小组件只能打开画板库。": {
       "extractionState": "manual",
       "localizations": {
