@@ -6374,6 +6374,38 @@
         }
       }
     },
+    "未能确认 %lld 个草稿文件。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not verify %lld draft file(s)."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能確認 %lld 個草稿檔案。"
+          }
+        }
+      }
+    },
+    "重试读取": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry reading"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重試讀取"
+          }
+        }
+      }
+    },
     "未能读取本页草稿": {
       "localizations": {
         "en": {

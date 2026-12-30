@@ -33,19 +33,75 @@ struct LiveDraftPage: Hashable, Sendable {
         guard bytes.count <= 512*1024 else { throw CocoaError(.fileWriteOutOfSpace) }
         try bytes.write(to:file(entry.id),options:[.atomic,.completeFileProtection])
     }
-    func read() async throws -> [Entry] {
-        guard FileManager.default.fileExists(atPath:folder.path) else { return [] }
-        let files = try FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.fileSizeKey])
+    struct ReadReport: Sendable {
+        let entries: [Entry]
+        let unconfirmedFiles: Int
+    }
+
+    func readReport() async throws -> ReadReport {
+        try Task.checkCancellation()
+        let fm = FileManager.default
+        var isDirectory: ObjCBool = false
+        // A malformed folder isn't "no drafts". Avoid treating a failure to
+        // get a fileExists answer as proof that the folder has no contents.
+        let knownFolder = fm.fileExists(atPath:folder.path,isDirectory:&isDirectory)
+        if knownFolder, !isDirectory.boolValue {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let files: [URL]
+        do {
+            let values = try folder.resourceValues(forKeys:[.isSymbolicLinkKey])
+            guard values.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
+            files = try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+        } catch let error as CocoaError where !knownFolder && (error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile) {
+            return .init(entries:[],unconfirmedFiles:0)
+        }
         var items = [Entry]()
+        var unconfirmed = 0
         for url in files where url.pathExtension == "json" {
             try Task.checkCancellation()
-            guard let size = try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
-                  size <= 512*1024, let entry = try? JSONDecoder().decode(Entry.self,from:Data(contentsOf:url)),
-                  url.lastPathComponent == file(entry.id).lastPathComponent else { continue }
-            items.append(entry)
+            do {
+                let values = try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+                guard values.isRegularFile == true, values.isSymbolicLink != true,
+                      let size = values.fileSize, size >= 0, size <= 512*1024 else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                // Re-check the byte limit while actually reading: an entry can
+                // grow after the size metadata snapshot. Never allocate the
+                // remainder of an unexpectedly large file.
+                let cap = 512 * 1024
+                let handle = try FileHandle(forReadingFrom:url)
+                defer { try? handle.close() }
+                var bytes = Data()
+                bytes.reserveCapacity(size)
+                while bytes.count <= cap {
+                    try Task.checkCancellation()
+                    let remaining = cap + 1 - bytes.count
+                    guard let chunk = try handle.read(upToCount:min(64*1024,remaining)), !chunk.isEmpty else { break }
+                    bytes.append(chunk)
+                }
+                guard bytes.count <= cap else { throw CocoaError(.fileReadCorruptFile) }
+                let entry = try JSONDecoder().decode(Entry.self,from:bytes)
+                guard url.lastPathComponent == file(entry.id).lastPathComponent else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                items.append(entry)
+            } catch {
+                // Count each unverified file once. No guessed note contents,
+                // no deletion or repair; another read may recover it later.
+                try Task.checkCancellation()
+                unconfirmed += 1
+            }
         }
-        if items.isEmpty && files.contains(where:{ $0.pathExtension == "json" }) { throw CocoaError(.fileReadCorruptFile) }
-        return items.sorted { $0.date < $1.date }
+        try Task.checkCancellation()
+        return .init(entries:items.sorted { $0.date < $1.date },unconfirmedFiles:unconfirmed)
+    }
+
+    func read() async throws -> [Entry] {
+        let report = try await readReport()
+        // Preserve the existing caller contract for a wholly unreadable set.
+        if report.entries.isEmpty && report.unconfirmedFiles > 0 { throw CocoaError(.fileReadCorruptFile) }
+        return report.entries
     }
     func remove(_ id:UUID) throws {
         if FileManager.default.fileExists(atPath:file(id).path) { try FileManager.default.removeItem(at:file(id)) }
@@ -62,7 +118,17 @@ extension WritingDesk {
         let page = file.flatMap { item in
             item.continuousPDF ? PDFPageStrip(item).pages.first(where:{ $0.rect.contains(board.boardCenter) })?.index : item.page
         }
-        return LiveDraftPage(workspace:library.workspace,book:book.id,sheet:sheet,document:file?.id,page:page)
+        var root = URL.applicationSupportDirectory
+        #if DEBUG && targetEnvironment(simulator)
+        if let fixture = OpeningUITestFixture.active, fixture.holdA,
+           ProcessInfo.processInfo.environment["MW_UI_LIVE_READ_REPORT"] == fixture.b.uuidString,
+           library.workspace.isEmpty, !account.inAccountWorkspace, book.id == fixture.b,
+           fixture.matches(book.store,book:fixture.b), fixture.matches(board.store,book:fixture.b), openingOwner() != nil {
+            // Only the disposable UI fixture may use its own synthetic drafts.
+            root = fixture.root
+        }
+        #endif
+        return LiveDraftPage(workspace:library.workspace,book:book.id,sheet:sheet,document:file?.id,page:page,root:root)
     }
 
     func restoreLiveDrafts(_ items:[LiveDraftPage.Entry],page:LiveDraftPage,live:LiveSession) {
@@ -82,24 +148,75 @@ extension WritingDesk {
 struct LiveDraftButton: View {
     let page:LiveDraftPage
     let open:([LiveDraftPage.Entry],LiveDraftPage)->Void
-    @State private var items = [LiveDraftPage.Entry]()
+    private struct ReadRequest: Equatable {
+        let page: LiveDraftPage
+        let retry: Int
+    }
+    @State private var retries = 0
+    @State private var loaded: ReadRequest?
+    @State private var report: LiveDraftPage.ReadReport?
     @State private var failed = false
+
     var body: some View {
-        Group {
-            if failed { Text("未能读取本页草稿",tableName:"Assistant").font(.footnote) }
-            else if !items.isEmpty {
-                Button { open(items,page) } label: {
-                    Label(String(localized:"本页便签 · \(items.count)",table:"Assistant"),systemImage:"note.text")
-                        .font(.subheadline.weight(.medium)).padding(.horizontal,12).frame(minHeight:44)
-                        .background(.regularMaterial,in:Capsule())
-                }.accessibilityIdentifier("live-drafts")
-            } else { Color.clear.frame(width:1,height:1).allowsHitTesting(false) }
-        }.task(id:page) {
+        let key = ReadRequest(page:page,retry:retries)
+        VStack(alignment:.trailing,spacing:6) {
+            if loaded == key {
+                if let report, !report.entries.isEmpty {
+                    Button {
+                        guard UIApplication.shared.isProtectedDataAvailable, loaded == key else { return }
+                        open(report.entries,page)
+                    } label: {
+                        Label(String(localized:"本页便签 · \(report.entries.count)",table:"Assistant"),systemImage:"note.text")
+                            .font(.subheadline.weight(.medium)).padding(.horizontal,12).frame(minHeight:44)
+                            .background(.regularMaterial,in:Capsule())
+                    }.accessibilityIdentifier("live-drafts")
+                }
+                if failed || (report?.unconfirmedFiles ?? 0) > 0 {
+                    VStack(alignment:.leading,spacing:4) {
+                        if let report {
+                            Text("未能确认 \(report.unconfirmedFiles) 个草稿文件。",tableName:"Assistant")
+                                .accessibilityIdentifier("live-draft-unconfirmed")
+                        } else {
+                            Text("未能读取本页草稿",tableName:"Assistant")
+                                .accessibilityIdentifier("live-draft-unconfirmed")
+                        }
+                        Button(String(localized:"重试读取",table:"Assistant")) { retries &+= 1 }
+                            .frame(minHeight:44).accessibilityIdentifier("live-draft-retry")
+                    }.font(.footnote).fixedSize(horizontal:false,vertical:true)
+                        .padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:15))
+                } else if report?.entries.isEmpty != false {
+                    Color.clear.frame(width:1,height:1).allowsHitTesting(false)
+                }
+            } else if retries > 0 {
+                ProgressView().padding(10)
+                    .background(.regularMaterial,in:Capsule())
+            } else {
+                Color.clear.frame(width:1,height:1).allowsHitTesting(false)
+            }
+        }.frame(maxWidth:248,alignment:.trailing)
+        .allowsHitTesting(loaded == key && (failed || (report?.unconfirmedFiles ?? 0) > 0 || report?.entries.isEmpty == false))
+        .task(id:key) {
             do {
-                let result = try await page.read()
+                guard UIApplication.shared.isProtectedDataAvailable else { throw CocoaError(.fileReadNoPermission) }
+                let result = try await page.readReport()
                 try Task.checkCancellation()
-                items = result
-            } catch { if !Task.isCancelled { failed = true } }
+                guard retries == key.retry else { return }
+                guard UIApplication.shared.isProtectedDataAvailable else { throw CocoaError(.fileReadNoPermission) }
+                report = result
+                failed = false
+                loaded = key
+            } catch {
+                guard !Task.isCancelled, retries == key.retry else { return }
+                report = nil
+                failed = true
+                loaded = key
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            report = nil
+            failed = true
+            loaded = nil
+            retries &+= 1
         }
     }
 }
