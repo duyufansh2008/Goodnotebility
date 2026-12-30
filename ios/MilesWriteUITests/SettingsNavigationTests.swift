@@ -120,9 +120,36 @@ extension SettingsNavigationTests {
             _ = try XCTUnwrap(UUID(uuidString: id))
             return id
         }
-        func draw(from start: CGVector, to end: CGVector) {
-            app.coordinate(withNormalizedOffset: start).press(forDuration: 0.10,
-                thenDragTo: app.coordinate(withNormalizedOffset: end))
+        func settledInk(_ count: Int, requireUndo: Bool = false,
+                        file: StaticString = #filePath, line: UInt = #line) {
+            // The simulator diagnostic is read-only. Require finalized native
+            // and observed ink, and an ended input cycle, not just visible ink.
+            let state = "native=\(count) observed=\(count) ready=true busy=false tracking=false gesture=0 undo="
+            let predicate = requireUndo
+                ? NSPredicate(format: "label == %@ AND value == %@", state + "true", String(count))
+                : NSPredicate(format: "label BEGINSWITH %@ AND value == %@", state, String(count))
+            let settled = XCTNSPredicateExpectation(predicate: predicate, object: paper)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 12), .completed,
+                           "Expected settled \(count) strokes. \(paper.exists ? paper.label : "Surface unavailable")",
+                           file: file, line: line)
+        }
+        func draw(from start: CGVector, to end: CGVector, expected: Int,
+                  file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(paper.becomesHittable(within: 8), file: file, line: line)
+            XCTAssertTrue(button("tool-pencil").isSelected, file: file, line: line)
+            settledInk(expected - 1, file: file, line: line)
+            let origin = app.coordinate(withNormalizedOffset: start)
+            let destination = app.coordinate(withNormalizedOffset: end)
+            for point in [origin.screenPoint, destination.screenPoint] {
+                XCTAssertTrue(paper.frame.contains(point), "Stroke endpoint outside the writing surface: \(point)",
+                              file: file, line: line)
+            }
+            // Keep one real drag. The failed simulator event placed its final
+            // move and release at the same timestamp; separate these events.
+            origin.press(forDuration: 0.10, thenDragTo: destination,
+                         withVelocity: .default, thenHoldForDuration: 0.15)
+            settledInk(expected, requireUndo: true, file: file, line: line)
+            XCTAssertTrue(button("undo-action").becomesEnabled(within: 6), file: file, line: line)
         }
         func makeNote(strokes: Int) throws -> String {
             tap(create)
@@ -138,10 +165,10 @@ extension SettingsNavigationTests {
             if finger.value as? String == "1" { tap(pen) }
             else { finger.coordinate(withNormalizedOffset: .init(dx: 0.81, dy: 0.5)).tap() }
             XCTAssertTrue(finger.waitForNonExistence(timeout: 6))
-            draw(from: .init(dx: 0.38, dy: 0.39), to: .init(dx: 0.55, dy: 0.46))
+            draw(from: .init(dx: 0.38, dy: 0.39), to: .init(dx: 0.55, dy: 0.46), expected: 1)
             if strokes == 2 {
                 ink(1)
-                draw(from: .init(dx: 0.38, dy: 0.51), to: .init(dx: 0.55, dy: 0.58))
+                draw(from: .init(dx: 0.38, dy: 0.51), to: .init(dx: 0.55, dy: 0.58), expected: 2)
             }
             ink(strokes)
             XCTAssertEqual(try currentID(), id)
