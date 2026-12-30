@@ -101,7 +101,7 @@ extension BoardTests {
         UserDefaults.standard.set(true, forKey: CanvasController.lightweightReadingPositionKey)
         defer { restoreReadingFlag(original) }
 
-        try store.save(Board(blocks: [longPDF()]))
+        try store.save(Board(blocks: [longPDF()], paper: .plain))
         let checkpoint = try Data(contentsOf: store.url)
         let writes = OSAllocatedUnfairLock(initialState: 0)
         store.beforeWrite = { point in

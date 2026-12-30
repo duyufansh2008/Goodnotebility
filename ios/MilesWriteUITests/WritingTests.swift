@@ -61,6 +61,12 @@ final class WritingTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen", "-nativePrivacyNoticeSeen", "YES"]
+        // Keep the system pinch start points clear of the side toolbar.
+        app.launchArguments += ["-toolbarEdge", "bottom"]
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original }
+        device.orientation = .landscapeLeft
         app.launch()
         // The primary shelf action creates a paged notebook. The neighboring
         // menu creates the infinite board needed to exercise native ink at 13%.

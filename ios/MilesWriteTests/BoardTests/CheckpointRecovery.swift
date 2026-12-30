@@ -204,7 +204,7 @@ extension BoardTests {
                 let rect = CGRect(x: 0, y: 0, width: 240, height: 300)
                 let data = UIGraphicsPDFRenderer(bounds: rect).pdfData { $0.beginPage() }
                 let pdf = BoardBlock(kind: .pdf, frame: rect, data: data, pdfSizes: [rect.size])
-                try store.save(Board(drawing: sample(), blocks: [block, pdf]))
+                try store.save(Board(drawing: sample(), blocks: [block, pdf], paper: .plain))
                 let old = try store.journalFiles()
                 let fail = OSAllocatedUnfairLock(initialState: true)
                 let attempts = OSAllocatedUnfairLock(initialState: 0)
