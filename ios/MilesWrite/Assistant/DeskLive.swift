@@ -1,13 +1,50 @@
 import SwiftUI
 import PencilKit
+import UIKit
 
 extension WritingDesk {
+    #if DEBUG && targetEnvironment(simulator)
+    private func stageLiveCaptionFixtureIfRequested(_ session: LiveSession) {
+        // No external model, microphone, file, or personal notebook may
+        // provide this deterministic UI-test answer.
+        guard let fixture = OpeningUITestFixture.active, fixture.holdA,
+              ProcessInfo.processInfo.environment["MW_UI_LIVE_CAPTION_B"] == fixture.b.uuidString,
+              library.workspace.isEmpty, !account.inAccountWorkspace, !account.workspaceLocked,
+              library.workspaceIsReadable, phase == .active, UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable, !showLibrary, book.id == fixture.b,
+              fixture.matches(book.store, book: fixture.b), fixture.matches(board.store, book: fixture.b),
+              ownsDeskWork(account.generation), board.ready, board.blocks.isEmpty, board.drawing.strokes.isEmpty,
+              session.active, session.scope == tutorCanvasScope, session.keyboard, !session.wantsVoice,
+              session.turn == nil, session.draft.isEmpty, !session.input.active,
+              session.phase == .idle, session.caption.isEmpty else { return }
+        let words = "FIRST-CAPTION-SENTINEL\n" +
+            String(repeating: "Synthetic local classroom explanation.\n", count: 110) +
+            "LAST-CAPTION-SENTINEL"
+        // Publish through production narration without creating an outgoing
+        // turn or sound. The existing held speech fixture gives the pause
+        // control a verifiable playback identity without installed voices.
+        session.spoken = false
+        session.narrate(words)
+        session.keyboard = false
+        session.spoken = true
+        session.phase = .speaking
+        let held = UUID()
+        session.speech.heldTurn = held
+        session.speech.read(words, id: held)
+    }
+    #endif
+
     @ViewBuilder var liveControls: some View {
         if let live, !account.workspaceLocked, !showingIntro {
             ZStack(alignment:.bottomTrailing) {
                 if live.active {
                     LiveSurface(board:board,session:live, approve:{ approveLive(live) }, apply:{ liveApply(live,undo:$0) },
-                                erase:{ liveErase(live) }, pin:{ livePin($0,in:live) })
+                                erase:{ liveErase(live) }, pin:{ livePin($0,in:live) }, ownsCaption: { expected in
+                        phase == .active && UIApplication.shared.applicationState == .active &&
+                            !account.workspaceLocked && library.workspaceIsReadable &&
+                            UIApplication.shared.isProtectedDataAvailable && tutorCanvasScope == expected &&
+                            ownsDeskWork(expected.generation)
+                    })
                         .transition(.opacity)
                 } else if (showLibrary || (!focusMode && (!tutorUI.visible || tutorUI.collapsed) && !board.tutorWriting.presented &&
                                            !board.palette && !board.typingOnCanvas && !board.voice.expanded)) &&
@@ -66,6 +103,13 @@ extension WritingDesk {
                 live.submit(plan.question)
             }
             .onChange(of:live.pinDraft) { _,id in if let id { retryLiveDraft(live,id:id) } }
+            #if DEBUG && targetEnvironment(simulator)
+            // Only an ordinary new keyboard session may publish this fixture.
+            // The background memo recovery starts with keyboard=false.
+            .onChange(of:live.active) { _, active in
+                if active { stageLiveCaptionFixtureIfRequested(live) }
+            }
+            #endif
             .task(id:live.turn?.id) {
                 if let turn = live.turn, live.active { await performLive(turn,live) }
             }
