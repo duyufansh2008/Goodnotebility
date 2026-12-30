@@ -201,6 +201,19 @@ class LightRoutingBehavior(unittest.TestCase):
         pr["draft"] = True
         self.assertEqual(batch_rules.route(pr, diff, True), "draft")
 
+    def test_local_ipad_cannot_credit_other_members_of_a_batch(self):
+        pr = dict(title="iPad", head=dict(ref="topic"), base=dict(ref="main"), labels=[], draft=False)
+        diff = [("M", "ios/MilesWrite/App/HomeView.swift")]
+        self.assertEqual(batch_rules.route(pr, diff, True, local_ipad=True), "full")
+        self.assertEqual(batch_rules.route(pr, diff, False, local_ipad=True), "direct")
+        pr["draft"] = True
+        self.assertEqual(batch_rules.route(pr, diff, True, local_ipad=True), "draft")
+
+    def test_local_ipad_tooling_is_maintenance_only_without_product_changes(self):
+        diff = [("A", "ios/ci/local_ipad.py"), ("A", "ios/ci/sync_ipad.py"), ("M", "ios/ci/test.sh")]
+        self.assertTrue(pr_scope.maintenance_only(diff))
+        self.assertFalse(pr_scope.maintenance_only(diff + [("M", "ios/MilesWrite/App/HomeView.swift")]))
+
     def test_registration_is_maintenance_unless_packaging_also_changes(self):
         changes = [("M", str(path.relative_to(WORKFLOWS.parents[1]))) for path in WORKFLOWS.glob("*.yml")
                    if path.stem in {"ios", "ios-recheck", "ios-split-pilot", "checks", "pr-description", "light-runners"}]

@@ -39,7 +39,7 @@ def urgent(title, ref, labels):
                 or ref.startswith(("hotfix/", "release/")))
 
 
-def route(pr, diff, enabled):
+def route(pr, diff, enabled, *, local_ipad=False):
     if pr["base"]["ref"] != "main":
         return "direct"
     if enabled and pr["draft"]:
@@ -53,7 +53,9 @@ def route(pr, diff, enabled):
     if not enabled:
         return "direct"
     result = policy(path for _, path in diff)
-    if result == "batch" and any(status == "D" for status, _ in diff):
+    # A local result covers this tree only. Keep the entire batch inventory
+    # and device checks, but run them on this PR alone.
+    if result == "batch" and (local_ipad or any(status == "D" for status, _ in diff)):
         return "full"
     return result
 
@@ -62,7 +64,7 @@ def main():
     env = os.environ
     pr = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
     diff = changes(pr["base"]["sha"], pr["head"]["sha"], env["GITHUB_SHA"])
-    mode = route(pr, diff, env.get("BATCH_ENABLED") == "true")
+    mode = route(pr, diff, env.get("BATCH_ENABLED") == "true", local_ipad=bool(env.get("MILES_IPAD_PROOF")))
     if mode == "batch":
         sources = [p for _, p in diff if SWIFT.fullmatch(p)]
         for _, path in diff:
