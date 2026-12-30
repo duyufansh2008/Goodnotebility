@@ -59,8 +59,21 @@ extension SettingsNavigationTests {
         let strip = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
         for _ in 0..<4 where !about.isHittable && strip.exists { strip.swipeLeft() }
         button("settings-page-info.circle").tap()
+        func waitForVersionLayout() {
+            // The About page starts an automatic release lookup. Its result can
+            // add a timestamp/status line above Help and move the tutorial while
+            // XCTest is resolving its hit point. Wait for the existing lookup to
+            // settle, not for a successful network response or a fixed delay.
+            let update = app.buttons["check-for-updates"].firstMatch
+            XCTAssertTrue(update.appears(within: 10), app.debugDescription)
+            XCTAssertTrue(update.becomesEnabled(within: 35), app.debugDescription)
+            XCTAssertTrue(update.wait(for: \.label, toEqual: "检查更新", timeout: 5), app.debugDescription)
+        }
+        waitForVersionLayout()
         let tutorial = button("settings-tutorial")
         if !tutorial.isHittable { app.swipeUp() }
+        XCTAssertTrue(tutorial.becomesHittable(within: 8))
+        XCTAssertTrue(tutorial.isEnabled)
         tutorial.tap()
         let previous = button("tutorial-previous")
         // A different test or a previous run may have left a lesson open.
@@ -70,14 +83,24 @@ extension SettingsNavigationTests {
         let markupTitle = app.staticTexts["直接写在讲义上"].firstMatch
         XCTAssertTrue(markupTitle.becomesHittable(within: 8))
         capture("Tutorial")
-        button("tutorial-close").tap()
+        let tutorialClose = button("tutorial-close")
+        XCTAssertTrue(tutorialClose.becomesHittable(within: 8))
+        tutorialClose.tap()
+        XCTAssertTrue(tutorialClose.disappearsAfterInteraction(within: 8))
+        waitForVersionLayout()
         XCTAssertTrue(tutorial.becomesHittable(within: 8))
+        XCTAssertTrue(tutorial.isEnabled)
         tutorial.tap()
+        XCTAssertTrue(tutorialClose.becomesHittable(within: 8))
         XCTAssertTrue(markupTitle.becomesHittable(within: 8))
         button("tutorial-previous").tap()
-        button("tutorial-close").tap()
+        tutorialClose.tap()
+        XCTAssertTrue(tutorialClose.disappearsAfterInteraction(within: 8))
+        waitForVersionLayout()
         let journal = button("settings-journal")
         if !journal.isHittable { app.swipeUp() }
+        XCTAssertTrue(journal.becomesHittable(within: 8))
+        XCTAssertTrue(journal.isEnabled)
         journal.tap()
         XCTAssertTrue(app.descendants(matching: .any)["journal-status"].firstMatch.appears(within: 10))
         capture("Journal")
