@@ -100,6 +100,29 @@ extension WritingTests {
         XCTAssertTrue(math.becomesHittable(within: 6))
         math.tap()
         verify(b, strokes: "0")
+
+        // Repeat the same real search→new desk→immediate menu route without
+        // sleeps or weakening the original assertions. The prior menu host
+        // must not keep a presentation transaction attached to a new desk.
+        picker.tap()
+        XCTAssertTrue(others.becomesHittable(within: 6))
+        others.tap()
+        search = app.searchFields.firstMatch
+        XCTAssertTrue(search.becomesHittable(within: 8))
+        search.tap()
+        search.typeText("4")
+        let fourth = app.buttons.matching(NSPredicate(format: "label == %@", "自习 4")).firstMatch
+        XCTAssertTrue(fourth.becomesHittable(within: 8))
+        fourth.tap()
+        XCTAssertTrue(search.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(picker.hasValue("自习 4", within: 10))
+        XCTAssertTrue(picker.becomesHittable(within: 6))
+        XCTAssertTrue(surface.hasValue("0", within: 10))
+        XCTAssertNotEqual(home.value as? String, b)
+        picker.tap()
+        XCTAssertTrue(math.becomesHittable(within: 6))
+        math.tap()
+        verify(b, strokes: "0")
     }
     @MainActor
     func testLargeNotebookLookupCancellationKeepsActiveRecordingAndUsesDepartureConfirmation() {
