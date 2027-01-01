@@ -63,5 +63,100 @@ extension WritingTests {
         XCTAssertTrue(math.becomesHittable(within: 6))
         math.tap()
         verify(b, strokes: "0")
+
+        // The large library has a native searchable chooser for older books;
+        // the recently used pair still follows the original two-tap menu path.
+        let others = button("notebook-switch-others")
+        picker.tap()
+        XCTAssertTrue(others.becomesHittable(within: 6))
+        others.tap()
+        var search = app.searchFields.firstMatch
+        XCTAssertTrue(search.becomesHittable(within: 8))
+        search.tap()
+        search.typeText("3")
+        let older = app.buttons.matching(NSPredicate(format: "label == %@", "自习 3")).firstMatch
+        XCTAssertTrue(older.becomesHittable(within: 8))
+        XCTAssertFalse(button("自习 1").exists)
+        let cancel = button("notebook-lookup-cancel")
+        XCTAssertTrue(cancel.becomesHittable(within: 6))
+        cancel.tap()
+        XCTAssertTrue(search.disappearsAfterInteraction(within: 8))
+        verify(b, strokes: "0")
+        picker.tap()
+        XCTAssertTrue(others.becomesHittable(within: 6))
+        others.tap()
+        search = app.searchFields.firstMatch
+        XCTAssertTrue(search.becomesHittable(within: 8))
+        search.tap()
+        search.typeText("3")
+        XCTAssertTrue(older.becomesHittable(within: 8))
+        older.tap()
+        XCTAssertTrue(search.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(picker.hasValue("自习 3", within: 10))
+        XCTAssertTrue(picker.becomesHittable(within: 6))
+        XCTAssertTrue(surface.hasValue("0", within: 10))
+        XCTAssertNotEqual(home.value as? String, b)
+        picker.tap()
+        XCTAssertTrue(math.becomesHittable(within: 6))
+        math.tap()
+        verify(b, strokes: "0")
+    }
+    @MainActor
+    func testLargeNotebookLookupCancellationKeepsActiveRecordingAndUsesDepartureConfirmation() {
+        continueAfterFailure = false
+        let a = UUID().uuidString, b = UUID().uuidString
+        let app = XCUIApplication()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer {
+            app.terminate()
+            device.orientation = original.isValidInterfaceOrientation ? original : .portrait
+        }
+        app.launchEnvironment["MW_UI_OPENING_A"] = a
+        app.launchEnvironment["MW_UI_OPENING_B"] = b
+        app.launchEnvironment["MW_UI_COURSE_B"] = b
+        app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"
+        app.launchEnvironment["MW_UI_INTERRUPTED_RECORDING"] = b
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES"]
+        app.launch()
+        func tap(_ item: XCUIElement) {
+            XCTAssertTrue(item.becomesHittable(within: 8))
+            XCTAssertTrue(item.isEnabled)
+            item.tap()
+        }
+        let card = app.buttons["library-board-" + b].firstMatch
+        XCTAssertTrue(card.becomesHittable(within: 12))
+        device.orientation = .landscapeLeft
+        tap(card)
+        let home = app.buttons["go-home"].firstMatch
+        let picker = app.buttons["board-picker"].firstMatch
+        let record = app.buttons["record-audio"].firstMatch
+        let others = app.buttons["notebook-switch-others"].firstMatch
+        let search = app.searchFields.firstMatch
+        let confirm = app.alerts["要结束当前录音吗？"].firstMatch
+        XCTAssertTrue(home.hasValue(b, within: 8))
+        tap(record)
+        XCTAssertTrue(record.hasValue("正在录音", within: 6))
+        func lookup() {
+            tap(picker)
+            tap(others)
+            tap(search)
+            search.typeText("3")
+        }
+        lookup()
+        tap(app.buttons["notebook-lookup-cancel"].firstMatch)
+        XCTAssertTrue(search.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(home.hasValue(b, within: 6))
+        XCTAssertTrue(record.hasValue("正在录音", within: 6))
+        XCTAssertFalse(confirm.exists)
+        lookup()
+        tap(app.buttons.matching(NSPredicate(format: "label == %@", "自习 3")).firstMatch)
+        XCTAssertTrue(search.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(confirm.buttons["继续录音"].becomesHittable(within: 8))
+        tap(confirm.buttons["继续录音"])
+        XCTAssertTrue(confirm.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(home.hasValue(b, within: 6))
+        XCTAssertTrue(record.hasValue("正在录音", within: 6))
     }
 }
