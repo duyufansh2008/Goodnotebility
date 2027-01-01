@@ -306,7 +306,13 @@ enum ShelfCheckpoint {
     private static func read(_ url: URL, bytes: UInt64, limit: Int, localOnly: Bool = false) throws -> Data {
         guard bytes > 0, bytes <= UInt64(limit) else { throw CocoaError(.fileReadTooLarge) }
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        guard fd >= 0 else {
+            // In the portable preview, a disappeared/replaced path is not
+            // proof that the user refused permission. Keep the shelf's
+            // established error contract for its own files.
+            if localOnly, errno != EACCES && errno != EPERM { throw DocumentError.unsupported }
+            throw CocoaError(.fileReadNoPermission)
+        }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var info = stat()
@@ -375,14 +381,24 @@ enum ShelfCheckpoint {
 
     /// Portable archive only. No BoardStore.load, journal replay, asset folder,
     /// model calls, or full backup decode. This branch never runs on shelf scroll.
+    enum PortableCoverError: Error, Equatable {
+        case emptyFile, exceedsPreviewLimit
+    }
+
     static func portableCover(_ url: URL) throws -> Data {
         guard url.isFileURL, url.pathExtension.lowercased() == "mwpk" else { throw DocumentError.unsupported }
         let limit = 8 * 1024 * 1024
         func localSize(_ source: URL) throws -> UInt64 {
             var info = stat()
-            guard lstat(source.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+            guard lstat(source.path, &info) == 0 else {
+                if errno == EACCES || errno == EPERM { throw CocoaError(.fileReadNoPermission) }
+                throw DocumentError.unsupported
+            }
+            guard (info.st_mode & S_IFMT) == S_IFREG,
                   (info.st_flags & UInt32(SF_DATALESS)) == 0 else { throw DocumentError.unsupported }
-            guard info.st_size > 0, info.st_size <= Int64(limit) else { throw CocoaError(.fileReadTooLarge) }
+            if info.st_size == 0 { throw PortableCoverError.emptyFile }
+            guard info.st_size > 0 else { throw DocumentError.unsupported }
+            guard info.st_size <= Int64(limit) else { throw PortableCoverError.exceedsPreviewLimit }
             return UInt64(info.st_size)
         }
         _ = try localSize(url) // Do not request materialization of an offline file.
