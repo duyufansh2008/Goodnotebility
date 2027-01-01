@@ -142,6 +142,16 @@ struct InkPalette: View {
 
     private var controls: some View {
         VStack(spacing: 0) {
+            if tool == .pen, continuous, DeskPenSlot.usesCompatibilityStyle(settings.style) {
+                Button {
+                    settings.style = DeskPenSlot.pencilStyle
+                } label: {
+                    Label { Text("切换为铅笔", tableName: "Canvas") } icon: { Image(systemName: "pencil") }
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("brush-use-pencil")
+                Divider()
+            }
             if tool != .eraser || !supportsStrokeErase || !settings.byStroke {
                 HStack(spacing: 10) {
                     preview
