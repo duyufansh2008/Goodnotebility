@@ -40,36 +40,6 @@ fi
 bundle="$out/Test.xcresult"
 printf 'XCTest %s: %s\n' "$suite" "$out"
 
-phase=准备模拟器
-derived=build/TestData
-if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
-  derived="$MILES_SIMULATOR_CACHE/DerivedData"
-  mkdir -p "$derived"
-  if [[ -d "$derived/Build" ]]; then echo 'Reusing simulator DerivedData'; fi
-  # A fresh device keeps XCTest away from the owner's apps and previous test accounts.
-  runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-3
-  xcrun simctl list runtimes --json | jq -e --arg rt "$runtime" \
-    '.runtimes[] | select(.identifier == $rt and .buildversion == "24C64" and .isAvailable)' >/dev/null
-  kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
-    'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
-  device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${RECHECK_PART:-0}" "$kind" "$runtime")
-  [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
-  created_device=$device
-else
-  device=$(xcrun simctl list devices available --json | jq -er '
-    [.devices | to_entries[] | select(.key | contains(".iOS-"))
-      | .key as $runtime | .value[] | select(.name | startswith("iPad"))
-      | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
-    | sort_by(.runtime, .udid) | last | .udid // error("no available iPad simulator")')
-fi
-
-if [[ "$suite" == ui-peer ]]; then
-  phase=执行界面分片
-  [[ ${MILES_GATE_HELD:-} == 1 && ${MILES_UI_SPLIT:-} == true ]] || exit 1
-  python3 -B ci/ui_split.py "$device" "$out"
-  exit 0
-fi
-
 phase=准备测试参数
 checks=()
 count=0
@@ -107,6 +77,52 @@ full|preview)
   checks=("-skip-testing:$live_ocr")
   ;;
 esac
+# Local credit is limited to the current PR. Never offer a mixed result to main.
+if [[ -n ${MILES_IPAD_PROOF:-} && ${GITHUB_EVENT_NAME:-} == pull_request &&
+      ( "$suite" == full || "$suite" == changed ) ]]; then
+  original_checks=("${checks[@]}")
+  python3 -B ci/local_ipad.py subtract "$out" "${original_checks[@]}"
+  if [[ -f "$out/remaining.txt" ]]; then
+    echo 'reused=local-ipad' >> "${GITHUB_OUTPUT:?}"
+    if [[ ! -s "$out/remaining.txt" ]]; then
+      echo '本次选测已由同一提交的真机测试完整覆盖，未启动模拟器。'
+      exit 0
+    fi
+    checks=()
+    while IFS= read -r selector; do checks+=("$selector"); done < "$out/remaining.txt"
+  fi
+fi
+
+phase=准备模拟器
+derived=build/TestData
+if [[ -n ${MILES_SIMULATOR_CACHE:-} ]]; then
+  derived="$MILES_SIMULATOR_CACHE/DerivedData"
+  mkdir -p "$derived"
+  if [[ -d "$derived/Build" ]]; then echo 'Reusing simulator DerivedData'; fi
+  # A fresh device keeps XCTest away from the owner's apps and previous test accounts.
+  runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-3
+  xcrun simctl list runtimes --json | jq -e --arg rt "$runtime" \
+    '.runtimes[] | select(.identifier == $rt and .buildversion == "24C64" and .isAvailable)' >/dev/null
+  kind=$(xcrun simctl list devices available --json | jq -er --arg rt "$runtime" \
+    'first(.devices[$rt][] | select(.name == "iPad Pro 13-inch (M4)") | .deviceTypeIdentifier)')
+  device=$(xcrun simctl create "Goodnotebility-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${RECHECK_PART:-0}" "$kind" "$runtime")
+  [[ "$device" =~ ^[A-Fa-f0-9]{8}(-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$ ]] || exit 1
+  created_device=$device
+else
+  device=$(xcrun simctl list devices available --json | jq -er '
+    [.devices | to_entries[] | select(.key | contains(".iOS-"))
+      | .key as $runtime | .value[] | select(.name | startswith("iPad"))
+      | {udid, runtime: ($runtime | split(".iOS-")[1] | split("-") | map(tonumber))}]
+    | sort_by(.runtime, .udid) | last | .udid // error("no available iPad simulator")')
+fi
+
+if [[ "$suite" == ui-peer ]]; then
+  phase=执行界面分片
+  [[ ${MILES_GATE_HELD:-} == 1 && ${MILES_UI_SPLIT:-} == true ]] || exit 1
+  python3 -B ci/ui_split.py "$device" "$out"
+  exit 0
+fi
+
 # Preserve just the XCTest filters, before adding driver or package flags.
 selection=("${checks[@]}")
 export TEST_RUNNER_MILESWRITE_PREVIEWS=0
@@ -154,7 +170,9 @@ if [[ "$suite" == preview || ( ( "$suite" == full || "$suite" == changed ) && ${
   if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then printf '%s\n' "$verification" >> "$GITHUB_STEP_SUMMARY"; fi
 fi
 
-if [[ "$suite" == changed ]]; then
+if [[ -f "$out/remaining.txt" ]]; then
+  python3 -B ci/local_ipad.py verify "$out" "${original_checks[@]}"
+elif [[ "$suite" == changed ]]; then
   python3 ci/pr_tests.py --verify "$out/xcodebuild.log" "$out/pr-suites.txt" "${methods[@]}"
 elif [[ "$suite" == full ]]; then
   if [[ ${MILES_ADAPTIVE:-} == true ]]; then python3 -B ci/offline_gate.py "$out"; fi
