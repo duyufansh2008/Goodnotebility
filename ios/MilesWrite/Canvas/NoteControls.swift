@@ -158,10 +158,47 @@ private struct PagePosition: View {
     }
 }
 
+/// A page-number request names the visible numbered pages of one editor.
+@MainActor
+struct NotePageJump {
+    let id = UUID()
+    let count: Int
+    private let owner: ObjectIdentifier
+    private let generation: UInt64
+    private let sheets: [UUID]
+
+    init?(_ board: CanvasController) {
+        guard let generation = board.editorOwnerGeneration, let pages = board.pages else { return nil }
+        self.owner = ObjectIdentifier(board)
+        self.generation = generation
+        self.sheets = pages.sheets.map(\.id)
+        self.count = Self.numberedPages(pages, on: board)
+    }
+
+    private static func numberedPages(_ pages: NotePages, on board: CanvasController) -> Int {
+        // The unwritten trailing reserve is not a numbered page. Its existing
+        // separate thumbnail button remains available for starting new content.
+        pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks, blockIndex: board.blockIndex)
+    }
+
+    func navigate(_ input: String, in board: CanvasController) -> Bool {
+        guard ObjectIdentifier(board) == owner, board.editorOwnerGeneration == generation,
+              !board.inkBusy, !board.committingNotebookEdit, !board.isFocused,
+              let pages = board.pages, pages.sheets.map(\.id) == sheets,
+              Self.numberedPages(pages, on: board) == count,
+              let target = PageNumberInput.index(input, count: count) else { return false }
+        // Like cancel, entering the current number must not recenter a
+        // student who is midway down that page.
+        return target == board.currentPage || board.showPage(target, explicit: true)
+    }
+}
+
 struct NotePageList: View {
     private enum Destination: Hashable {
         case sheet(UUID)
         case reserve
+        case jump
+        case jumpInput
     }
 
     @ObservedObject var board: CanvasController
@@ -176,6 +213,9 @@ struct NotePageList: View {
         let source: UUID
         let ids: [UUID]
     }
+    @State private var jumping: NotePageJump?
+    @State private var jumpPosition = ""
+    @FocusState private var jumpFieldFocused: Bool
     @State private var moving: Move?
     @State private var position = ""
     @State private var recenter: UUID?
@@ -209,6 +249,7 @@ struct NotePageList: View {
                         }
                     }
                 }
+                .disabled(jumping != nil)
                 .onChange(of: recenter) { _, id in
                     guard let id else { return }
                     recenter = nil
@@ -231,6 +272,13 @@ struct NotePageList: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let jumping {
+                    jumpEntry(jumping)
+                } else if let pages = board.pages, listTotal(pages) > 1 {
+                    jumpControl
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 if actionRefused {
                     Text("页面操作未完成，请确认当前页后重试。", tableName: "Canvas")
@@ -239,12 +287,33 @@ struct NotePageList: View {
                         .background(.regularMaterial)
                 }
             }
-            .navigationTitle(Text("页面", tableName: "Canvas")).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(jumping == nil ? Text("页面", tableName: "Canvas") :
+                             Text("跳到指定页", tableName: "Documents")).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    if let request = jumping {
+                        Button(role: .cancel) { endJump(request, restoreFocus: true) } label: {
+                            Text("取消").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("note-jump-cancel")
+                    } else {
+                        Button("完成") { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("加一页同样的纸", systemImage: "plus") {
-                        complete(board.applyPageListAction(.insertAfter(nil)))
+                    if let request = jumping {
+                        Button { submitJump(request) } label: {
+                            Text("前往", tableName: "Documents")
+                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .disabled(PageNumberInput.index(jumpPosition, count: request.count) == nil)
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("note-jump-confirm")
+                    } else {
+                        Button("加一页同样的纸", systemImage: "plus") {
+                            complete(board.applyPageListAction(.insertAfter(nil)))
+                        }.accessibilityIdentifier("note-page-list-add")
                     }
                 }
             }
@@ -267,6 +336,83 @@ struct NotePageList: View {
                 }
             }
         }
+    }
+
+    private var jumpControl: some View {
+        Button {
+            guard jumping == nil, moving == nil, deleting == nil,
+                  let request = NotePageJump(board), request.count > 1 else {
+                complete(false)
+                return
+            }
+            actionRefused = false
+            initialFocus = nil
+            jumpPosition = ""
+            jumping = request
+        } label: {
+            Label {
+                Text("跳到指定页", tableName: "Documents")
+            } icon: {
+                Image(systemName: "number")
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("note-jump-page")
+        .accessibilityFocused($focusedPage, equals: .jump)
+        .task(id: initialFocus) { takeInitialFocus(.jump) }
+        .padding(.horizontal, 16)
+        .background(.regularMaterial)
+    }
+
+    // Keep input inside the already mounted thumbnail sheet. A second
+    // alert over the popover can place keyboard/autofill above its Cancel
+    // control. The sheet's native navigation buttons remain above the input.
+    private func jumpEntry(_ request: NotePageJump) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField(String(localized: "页码", table: "Documents"), text: Binding(get: {
+                jumping?.id == request.id ? jumpPosition : ""
+            }, set: { value in
+                if jumping?.id == request.id { jumpPosition = value }
+            }))
+            .textFieldStyle(.roundedBorder)
+            .keyboardType(.numberPad)
+            .autocorrectionDisabled()
+            .frame(minHeight: 44)
+            .focused($jumpFieldFocused)
+            .accessibilityFocused($focusedPage, equals: .jumpInput)
+            .accessibilityIdentifier("note-jump-input")
+            .onSubmit { submitJump(request) }
+            .task(id: request.id) {
+                guard !Task.isCancelled, jumping?.id == request.id else { return }
+                jumpFieldFocused = true
+                if voiceOver { focusedPage = .jumpInput }
+            }
+            Text("输入 1 到 \(request.count) 之间的页码", tableName: "Documents")
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial)
+    }
+
+    private func endJump(_ request: NotePageJump, restoreFocus: Bool) {
+        guard jumping?.id == request.id else { return }
+        jumpFieldFocused = false
+        jumping = nil
+        jumpPosition = ""
+        if restoreFocus && voiceOver { initialFocus = .jump }
+    }
+
+    private func submitJump(_ request: NotePageJump) {
+        guard jumping?.id == request.id,
+              PageNumberInput.index(jumpPosition, count: request.count) != nil else { return }
+        let input = jumpPosition
+        endJump(request, restoreFocus: false)
+        let accepted = request.navigate(input, in: board)
+        if !accepted && voiceOver { initialFocus = .jump }
+        complete(accepted)
     }
 
     private func listTotal(_ pages: NotePages) -> Int {
