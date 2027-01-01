@@ -37,6 +37,20 @@ private extension View {
     }
 }
 
+// A single spare slot swaps the same first two existing quick colors. The
+// displayed target is always the next color when the tool is already active.
+// A color that can resume the pen keeps that earlier quick-button behavior.
+enum DeskQuickInk {
+    static func compactChoice(tool: Instrument, pinned: String, currentHex: String, toolActive: Bool) -> BrushSwatch {
+        let colors = BrushSwatch.quick(tool: tool, pinned: pinned)
+        let current = currentHex.lowercased()
+        if !toolActive, let previous = colors.first(where: { $0.hex(for: tool) == current }) {
+            return previous
+        }
+        return current == colors[0].hex(for: tool) ? colors[1] : colors[0]
+    }
+}
+
 // Keep per-stroke availability local to the swatches. Replacing the dock
 // or changing the active instrument during a stroke can interrupt input.
 private struct QuickInkAvailability: ViewModifier {
@@ -161,36 +175,59 @@ extension WritingDesk {
             case .text: .text
             default: .pen
             }
-            let colors = BrushSwatch.quick(tool:tool, pinned:quickPen)
-            ForEach(colors.prefix(count), id: \.self) { swatch in
-                let hex = swatch.hex(for: tool)
-                let selected = board.instrument == tool && board.tools.inkHex(for: tool).lowercased() == hex
-                let name = tool == .text ? Text("新文字", tableName: "Canvas")
-                    : Text(tool == .pen ? board.tools.penLabel : tool.deskLabel)
-                let title = Text("\(name) · \(Text(swatch.label))", tableName: "Canvas")
-                Button {
-                    guard board.ready, !board.inkBusy else { return }
-                    filesOpen = false
-                    board.palette = false
-                    if board.instrument != tool { board.instrument = tool }
-                    if board.tools.inkHex(for: tool).lowercased() != hex {
-                        switch tool {
-                        case .marker: board.tools.markerColor = hex
-                        case .text: board.tools.textColor = hex
-                        default: board.tools.penColor = hex
-                        }
-                    }
-                } label: {
-                    swatch.sample(for: tool, on: board.paper, selected: selected)
-                        .frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step)
-                        .contentShape(Rectangle())
+            if count == 1 {
+                let swatch = DeskQuickInk.compactChoice(tool: tool, pinned: quickPen,
+                    currentHex: board.tools.inkHex(for: tool), toolActive: board.instrument == tool)
+                // This is one actual control, not a changing set of buttons.
+                // Keep its accessibility identity when its next color changes.
+                quickInkButton(swatch, tool: tool, step: step, compact: true)
+            } else {
+                ForEach(BrushSwatch.quick(tool: tool, pinned: quickPen).prefix(count), id: \.self) { swatch in
+                    quickInkButton(swatch, tool: tool, step: step, compact: false)
                 }
-                .accessibilityLabel(title).help(title)
-                .accessibilityIdentifier("desk-ink-" + swatch.rawValue)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .modifier(QuickInkAvailability(ink: board.inkControls, ready: board.ready))
             }
         }
+    }
+
+    private func quickInkButton(_ swatch: BrushSwatch, tool: Instrument, step: CGFloat, compact: Bool) -> some View {
+        let hex = swatch.hex(for: tool)
+        let selected = board.instrument == tool && board.tools.inkHex(for: tool).lowercased() == hex
+        let name = tool == .text ? Text("新文字", tableName: "Canvas")
+            : Text(tool == .pen ? board.tools.penLabel : tool.deskLabel)
+        let title = Text("\(name) · \(Text(swatch.label))", tableName: "Canvas")
+        return Button {
+            guard board.ready, !board.inkBusy else { return }
+            filesOpen = false
+            board.palette = false
+            if board.instrument != tool { board.instrument = tool }
+            if board.tools.inkHex(for: tool).lowercased() != hex {
+                switch tool {
+                case .marker: board.tools.markerColor = hex
+                case .text: board.tools.textColor = hex
+                default: board.tools.penColor = hex
+                }
+            }
+        } label: {
+            Group {
+                if compact {
+                    ViewThatFits(in: .vertical) {
+                        VStack(spacing: 0) {
+                            swatch.sample(for: tool, on: board.paper, selected: selected)
+                            Text(swatch.label).font(.caption2).lineLimit(1)
+                        }.fixedSize(horizontal: false, vertical: true)
+                        Text(swatch.label).font(.caption).lineLimit(1).minimumScaleFactor(0.5)
+                    }.accessibilityHidden(true)
+                } else {
+                    swatch.sample(for: tool, on: board.paper, selected: selected)
+                }
+            }
+            .frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title).help(title)
+        .accessibilityIdentifier(compact ? "desk-ink-compact" : "desk-ink-" + swatch.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .modifier(QuickInkAvailability(ink: board.inkControls, ready: board.ready))
     }
 
     private var toolSeparator: some View {
