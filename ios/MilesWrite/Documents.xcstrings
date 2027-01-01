@@ -1067,6 +1067,150 @@
           }
         }
       }
+    },
+    "本页文字长度": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page note length"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本頁文字長度"
+          }
+        }
+      }
+    },
+    "原页笔记已变化，这次文字无法写入。可复制后返回。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page note has changed. This text can’t be added. You can copy it before returning."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原頁筆記已變更，這次文字無法寫入。可複製後返回。"
+          }
+        }
+      }
+    },
+    "这次修改超过本页长度上限，尚未写入笔记。请删减文字或复制全文。部分表情占用多个文字单位。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This edit exceeds the page note limit and has not been added. Shorten the text or copy it in full. Some emoji count as more than one text unit."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這次修改超出本頁長度上限，尚未寫入筆記。請刪減文字或複製全文。部分表情符號佔用多個文字單位。"
+          }
+        }
+      }
+    },
+    "已有笔记超出本页长度上限，可以原样关闭；如需修改，请先删减文字。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The existing note exceeds the page limit. You can close it unchanged, or shorten the text to make edits."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有筆記超出本頁長度上限，可以原樣關閉；如需修改，請先刪減文字。"
+          }
+        }
+      }
+    },
+    "已复制全文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full text copied"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已複製全文"
+          }
+        }
+      }
+    },
+    "复制全文": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy full text"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製全文"
+          }
+        }
+      }
+    },
+    "放弃未写入的文字并关闭": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard unapplied text and close"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放棄未寫入的文字並關閉"
+          }
+        }
+      }
+    },
+    "放弃未写入的文字？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard unapplied text?"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放棄未寫入的文字？"
+          }
+        }
+      }
+    },
+    "尚未写入笔记的文字将被放弃，现有笔记不会因此改变。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text that has not been added will be discarded. The existing note will not change."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未寫入筆記的文字將被放棄，現有筆記不會因此改變。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
