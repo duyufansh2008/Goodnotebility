@@ -57,13 +57,15 @@ jobs:
     permissions:
       actions: read
       contents: read
+      statuses: read
     outputs:
+      ipad: ${{ steps.ipad.outputs.proof }}
       device_fixtures: ${{ steps.route.outputs.device_fixtures }}
       prefer_second: ${{ vars.MILES_PAIR_PREFER_SECOND == 'true' && steps.capacity.outputs.prefer_second == 'true' }}
       mode: ${{ steps.batch.outputs.mode }}
       # Only the physical distribution of an already independent full run
       # may change. The pool pin and explicit split pilot take precedence.
-      split: ${{ github.event_name == 'pull_request' && steps.batch.outputs.mode == 'full' && vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && vars.MILES_SERIAL_DEVICE != 'true' && (contains(github.event.pull_request.title, '【双机验证】') || (vars.MILES_UI_SPLIT == 'true' && (vars.MILES_PIN_SIM == 'true' || !contains(github.event.pull_request.title, '【共享模拟器】')))) }}
+      split: ${{ github.event_name == 'pull_request' && steps.batch.outputs.mode == 'full' && vars.MILES_SIM_POOL == 'true' && vars.MILES_SHARED_SIM != 'true' && vars.MILES_SERIAL_DEVICE != 'true' && (contains(github.event.pull_request.title, '【双机验证】') || (vars.MILES_UI_SPLIT == 'true' && (vars.MILES_PIN_SIM == 'true' || !contains(github.event.pull_request.title, '【共享模拟器】')))) && steps.ipad.outputs.proof == '' }}
       paired: ${{ vars.MILES_SIM_POOL == 'true' && vars.MILES_SERIAL_DEVICE != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'draft' && steps.batch.outputs.mode != 'batch' && steps.route.outputs.simulator == 'true' && steps.route.outputs.device == 'true')) }}
       simulator: ${{ steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'batch' && steps.batch.outputs.mode != 'draft' && steps.route.outputs.simulator == 'true') }}
       device: ${{ steps.batch.outputs.mode == 'full' || (steps.batch.outputs.mode != 'batch' && steps.batch.outputs.mode != 'draft' && steps.route.outputs.device == 'true') }}
@@ -105,10 +107,20 @@ jobs:
       - name: 核对改动范围并确认无需模拟器
         if: steps.route.outputs.checkout_proof == 'true' && steps.route.outputs.simulator == 'false'
         run: echo '已对照基线核实工程、文案、目录排除项或回执查询范围，保留选中的设备和资源检查。' >> "$GITHUB_STEP_SUMMARY"
+      - name: 核对同一提交的本地 iPad 结果
+        id: ipad
+        if: >-
+          github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+          steps.route.outputs.simulator == 'true' && vars.MILES_DISABLE_LOCAL_IPAD != 'true' &&
+          !contains(github.event.pull_request.title, '【双机验证】')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ios/ci/local_ipad.py lookup
       - name: 判断是否进入自动批量回归
         id: batch
         if: github.event_name == 'pull_request' && steps.route.outputs.simulator == 'true'
         env:
+          MILES_IPAD_PROOF: ${{ steps.ipad.outputs.proof }}
           BATCH_ENABLED: ${{ vars.MILES_AUTO_BATCH == 'true' }}
         run: python3 -B tools/ci/batch_rules.py
       - name: 对比共享与二号配对调度
@@ -227,6 +239,7 @@ jobs:
         id: tests
         if: steps.prior.outputs.run == ''
         env:
+          MILES_IPAD_PROOF: ${{ needs.plan.outputs.ipad }}
           MILES_UI_SPLIT: ${{ needs.plan.outputs.split }}
           MILES_UI_LISTENER_ENDED: ${{ steps.listener.outputs.ended }}
           MILES_UI_PROBE: ${{ needs.plan.outputs.split == 'true' && contains(github.event.pull_request.title, '【双机验证】') }}

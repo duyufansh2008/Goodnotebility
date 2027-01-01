@@ -1,6 +1,54 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "返回画板后手动开启 Live": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to the board, then start Live manually"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回畫板後手動開啟 Live"
+          }
+        }
+      }
+    },
+    "只返回画板。需要时再手动开启 Live。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only returns to the board. Start Live manually when needed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只返回畫板。需要時再手動開啟 Live。"
+          }
+        }
+      }
+    },
+    "返回画板": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to board"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回畫板"
+          }
+        }
+      }
+    },
     "轻点或拖动来调整位置": {
       "extractionState": "manual",
       "localizations": {
@@ -710,6 +758,312 @@
           "stringUnit": {
             "state": "translated",
             "value": "本次讀到 PDF %lld 頁、可編輯筆跡 %lld 筆。錄音、文字和其他附件是否完整，請對照原件核實。"
+          }
+        }
+      }
+    },
+    "所选文件夹": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected folder"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選資料夾"
+          }
+        }
+      }
+    },
+    "不归类": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uncategorized"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不分類"
+          }
+        }
+      }
+    },
+    "按来源查看导入结果": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View import results by source"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按來源查看匯入結果"
+          }
+        }
+      }
+    },
+    "新文件的目标分类：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Destination for new files: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新檔案的目標分類：%@"
+          }
+        }
+      }
+    },
+    "所选分类已变更，请重新选择。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A selected category changed. Choose again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選分類已變更，請重新選擇。"
+          }
+        }
+      }
+    },
+    "有文件因所选分类已变更而未导入，请重新选择。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some files were not imported because a selected category changed. Choose again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有檔案因所選分類已變更而未匯入，請重新選擇。"
+          }
+        }
+      }
+    },
+    "检查来源和分类": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review sources and categories"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檢查來源和分類"
+          }
+        }
+      }
+    },
+    "返回文件夹": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to folders"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回資料夾"
+          }
+        }
+      }
+    },
+    "开始导入": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start import"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始匯入"
+          }
+        }
+      }
+    },
+    "仅新导入的文件进入所选分类。默认不归类，已有笔记不会移动。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only newly imported files enter the selected category. By default they remain uncategorized; existing notes do not move."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅新匯入的檔案進入所選分類。預設不分類，已有筆記不會移動。"
+          }
+        }
+      }
+    },
+    "共 %lld 份文件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld files total"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共 %lld 份檔案"
+          }
+        }
+      }
+    },
+    "导入到现有分类": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import to an existing category"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯入到現有分類"
+          }
+        }
+      }
+    },
+    "没有现有分类，本次新文件将不归类。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There are no existing categories. New files will remain uncategorized."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有現有分類，本次新檔案將不分類。"
+          }
+        }
+      }
+    },
+    "导入已取消，已完成的文件仍保留。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import canceled. Completed files are kept."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯入已取消，已完成的檔案仍保留。"
+          }
+        }
+      }
+    },
+    "来源文件已变更，请重新检查并选择分类。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source files have changed. Review them and choose categories again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "來源檔案已變更，請重新檢查並選擇分類。"
+          }
+        }
+      }
+    },
+    "暂时无法开始导入，请稍后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not start the import yet. Try again shortly."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫時無法開始匯入，請稍後重試。"
+          }
+        }
+      }
+    },
+    "正在重新检查来源…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking sources again…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在重新檢查來源…"
+          }
+        }
+      }
+    },
+    "现有分类：%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Existing category: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現有分類：%@"
           }
         }
       }

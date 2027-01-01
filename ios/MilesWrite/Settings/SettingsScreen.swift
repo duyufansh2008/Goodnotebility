@@ -111,6 +111,7 @@ private struct NativeSettings: View {
     @State private var error = ""
     @State private var rename = false
     @State private var pendingName = ""
+    @State private var otherBoardsExpanded = false
     @State private var removing: Notebook?
     private struct RestoreReceipt: Equatable {
         let bookID: UUID
@@ -203,7 +204,12 @@ private struct NativeSettings: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in checkEnergy() }
         .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in checkEnergy() }
         .onChange(of: lowPower) { _, enabled in if enabled { stopRebuilding() } }
+        // The dependent send gesture must be disabled regardless of which
+        // settings section is currently mounted when summon changes.
+        .onChange(of: summon) { _, on in if !on { gesture = false } }
         .onChange(of: section) { _, page in if page != .search { stopRebuilding() } }
+        .onChange(of: account.generation) { _, _ in otherBoardsExpanded = false }
+        .onChange(of: library.workspace) { _, _ in otherBoardsExpanded = false }
         .onDisappear {
             stopRebuilding()
             guard let target = navigateAfterDismiss else { return }
@@ -510,22 +516,43 @@ private struct NativeSettings: View {
     private var tutorControls: some View {
         card("AI 与画布助教") {
             toggle("检索工作区资料", $tutorSearchWorkspace)
+                .accessibilityIdentifier("settings-tutor-workspace-scope")
             note("普通提问默认提供当前画板目录，助教按需读取。开启此项还会从同一工作区的其他画板查找相关摘录。圈选和仅文字模式除外。")
             Divider()
-            action("根据当前画面建议名称") { dismiss(); suggest() }
-            toggle("画小团团打开助教", $summon).onChange(of: summon) { _, on in
-                if !on { gesture = false }
-            }
+            toggle("画小团团打开助教", $summon)
+                .accessibilityIdentifier("settings-tutor-summon")
             toggle("继续按住，发送画布截图", $gesture).disabled(!summon)
+                .accessibilityIdentifier("settings-tutor-hold-screenshot")
             note("开启后，画小团团并持续按住会将当前画布截图发送给助教。提示出现后松手即可取消。")
+        }
+    }
+
+    /// Keep the model status shortcut on the board page. The detailed shared
+    /// privacy and gesture settings live in one section, with a direct route.
+    private var tutorSettingsLink: some View {
+        SettingsCard {
+            Button {
+                withAnimation(reduceMotion || lowPower ? nil : .easeOut(duration: 0.18)) { section = .tutor }
+            } label: {
+                HStack(spacing: 12) {
+                    Label(settingText(PreferencePage.tutor.rawValue), systemImage: PreferencePage.tutor.symbol)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(account.working || account.workspaceLocked)
+            .accessibilityIdentifier("settings-open-tutor-privacy")
         }
     }
 
     @ViewBuilder private var boardSettings: some View {
         modelEntry
+        tutorSettingsLink
         card("画板") {
             toggle("自动命名", $autoName)
             note("新画板用第一段文字或文件名命名。自己改过的名字会保留。")
+            action("根据当前画面建议名称") { dismiss(); suggest() }
             DisclosureGroup(settingText("讲义存储选项")) {
                 toggle("在本机合并相同的 PDF 原件", $shareLocalPDF)
                 note("完整保存时，同一空间内相同的 1 MiB 以上 PDF 共用原件。原生导出仍包含原件。降级前请导出备份。")
@@ -535,11 +562,33 @@ private struct NativeSettings: View {
             SystemPreferences(book: library.current)
             NotebookShortcutPreference(library: library, account: account)
         }
-        tutorControls
-        card("画板列表") {
-            ForEach(candidates) { item in
-                Divider()
-                boardRow(item)
+        // Settings remains an alternate management route. Keep the current
+        // notebook and recovery visible; do not lay out an entire large shelf
+        // until the user explicitly asks for that rarely needed list.
+        let otherBoards = candidates.filter { $0.id != library.current.id }
+        if otherBoards.count > 6 {
+            if let current = candidates.first(where: { $0.id == library.current.id }) {
+                SettingsCard { boardRow(current) }
+            }
+            SettingsCard {
+                DisclosureGroup(settingText("画板列表"), isExpanded: $otherBoardsExpanded) {
+                    if otherBoardsExpanded {
+                        ForEach(otherBoards) { item in
+                            Divider()
+                            boardRow(item)
+                        }
+                    }
+                }
+                // Do not put an identifier on the whole DisclosureGroup:
+                // SwiftUI propagates it to the expanded board action buttons,
+                // replacing their individual notebook identifiers.
+            }
+        } else {
+            card("画板列表") {
+                ForEach(candidates) { item in
+                    Divider()
+                    boardRow(item)
+                }
             }
         }
         let rows = recentRows

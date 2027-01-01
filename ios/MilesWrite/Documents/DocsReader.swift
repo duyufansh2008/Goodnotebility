@@ -4,6 +4,17 @@ import PencilKit
 import QuickLook
 import SwiftUI
 
+enum ReaderLiveReturnLabel {
+    static func showsLongTitle(width:CGFloat,regular:Bool,accessibilitySize:Bool) -> Bool {
+        regular && !accessibilitySize && width >= 900
+    }
+}
+
+private struct ReaderLiveReturnWidth: PreferenceKey {
+    static let defaultValue:CGFloat = 0
+    static func reduce(value:inout CGFloat,nextValue:()->CGFloat) { value = max(value,nextValue()) }
+}
+
 struct DocumentReader: View {
     @Binding var block: BoardBlock
     var book: Notebook?
@@ -11,9 +22,13 @@ struct DocumentReader: View {
     var drawing = PKDrawing()
     var reference: ((BoardBlock) -> Void)?
     var commitMarkup: ((BoardBlock, Data?) throws -> Void)?
+    // Only the WritingDesk's own reader returns to its canvas. This is a
+    // navigation cue, not a Live request or permission to use the reader.
+    var returnsToCanvasForLive = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var returnWidth:CGFloat = 0
     @State private var source: URL?
     @State private var annotated: URL?
     @State private var player: AVPlayer?
@@ -81,6 +96,22 @@ struct DocumentReader: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("完成") { dismiss() }
+                }
+                if returnsToCanvasForLive {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { dismiss() } label: {
+                            if ReaderLiveReturnLabel.showsLongTitle(width:returnWidth,
+                                regular:widthClass == .regular,accessibilitySize:typeSize.isAccessibilitySize) {
+                                Text("返回画板后手动开启 Live",tableName:"Documents")
+                                    .frame(minHeight:44)
+                            } else {
+                                Text("返回画板",tableName:"Documents")
+                                    .frame(minHeight:44)
+                            }
+                        }.accessibilityIdentifier("reader-return-for-live")
+                            .accessibilityLabel(Text("返回画板后手动开启 Live",tableName:"Documents"))
+                            .accessibilityHint(Text("只返回画板。需要时再手动开启 Live。",tableName:"Documents"))
+                    }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if block.supportsMarkup && count > 0 && !showOriginal {
@@ -190,6 +221,14 @@ struct DocumentReader: View {
             }
             .task { await open() }
         }
+        .background {
+            if returnsToCanvasForLive {
+                GeometryReader { geometry in
+                    Color.clear.preference(key:ReaderLiveReturnWidth.self,value:geometry.size.width)
+                }.allowsHitTesting(false)
+            }
+        }
+        .onPreferenceChange(ReaderLiveReturnWidth.self) { returnWidth = $0 }
         .onDisappear {
             player?.pause()
             exportTask?.cancel()

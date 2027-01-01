@@ -66,7 +66,8 @@ extension WritingDesk {
     }
 
     func restoreLiveDrafts(_ items:[LiveDraftPage.Entry],page:LiveDraftPage,live:LiveSession) {
-        guard !live.active, !showLibrary, board.ready, page == liveDraftPage,
+        guard !live.active, !live.hasBackgroundMemoRecovery(for:tutorCanvasScope),
+              !showLibrary, board.ready, page == liveDraftPage,
               ownsDeskWork(account.generation), library.current.id == book.id else { return }
         startLive(at:.zero,typing:true)
         guard live.active, live.scope == tutorCanvasScope else { return }
@@ -109,6 +110,7 @@ extension WritingDesk {
         defer { session.pinDraft = nil }
         guard let i = session.memos.firstIndex(where:{ $0.id == id }), session.scope == tutorCanvasScope,
               !showLibrary, ownsDeskWork(account.generation), !account.workspaceLocked, session.turn == nil,
+              !session.uncertainRecoveredMemoIDs.contains(id),
               let page = session.memos[i].originalPage, page == liveDraftPage else {
             session.caption = String(localized:"请回到原题所在页",table:"Assistant")
             return

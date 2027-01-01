@@ -7013,6 +7013,54 @@
           }
         }
       }
+    },
+    "找回未保存便签": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recover unsaved notes"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找回未儲存便箋"
+          }
+        }
+      }
+    },
+    "便签仅暂存在内存。请保存，或在结束时选择复制并结束；锁屏或强退后可能无法找回。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This note is held only temporarily. Save it, or choose Copy and End; locking your device or force-quitting may prevent recovery."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "便箋僅暫存在記憶體。請儲存，或在結束時選擇複製並結束；鎖定螢幕或強制退出後可能無法找回。"
+          }
+        }
+      }
+    },
+    "便签可能已有部分内容写入。请先核对笔记，结束时可选择复制并结束。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Part of this note may already be written. Check your notebook first. You can choose Copy and End when leaving."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "便箋可能已有部分內容寫入。請先核對筆記，結束時可選擇複製並結束。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

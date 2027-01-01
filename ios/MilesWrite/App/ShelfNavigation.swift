@@ -14,6 +14,43 @@ final class ShelfNavigation {
         let generation: UInt64
     }
 
+    // A busy external delivery was declined, not queued. Keep only an opaque
+    // receipt in this scene to avoid showing file names or retaining access to a
+    // second document. An ordinary editor rebuild must not erase the feedback.
+    private struct PDFRetryReceipt {
+        let id = UUID()
+        let scope: Scope
+    }
+
+    private var pdfRetryReceipt: PDFRetryReceipt?
+
+    func admitPDF(_ url: URL, ready: Bool, scope: Scope?, busy: Bool) -> Bool {
+        guard url.isFileURL, url.pathExtension.lowercased() == "pdf" else { return false }
+        if !ready {
+            // Initial account restoration has not identified a destination.
+            // As before, keep the first delivery only, without showing history.
+            if startupPDF == nil { startupPDF = url }
+            return false
+        }
+        guard let scope else { return false }
+        guard !busy, startupPDF == nil else {
+            if owner == scope { pdfRetryReceipt = PDFRetryReceipt(scope: scope) }
+            return false
+        }
+        return true
+    }
+
+    func pdfRetryNotice(in scope: Scope?) -> UUID? {
+        guard let scope, owner == scope, let receipt = pdfRetryReceipt,
+              receipt.scope == scope else { return nil }
+        return receipt.id
+    }
+
+    func dismissPDFRetryNotice(_ id: UUID, in scope: Scope?) {
+        guard pdfRetryNotice(in: scope) == id else { return }
+        pdfRetryReceipt = nil
+    }
+
     struct RemovalReceipt: Equatable {
         let operation = UUID()
         let scope: Scope
@@ -58,6 +95,7 @@ final class ShelfNavigation {
     func transition(to scope: Scope?) {
         guard owner != scope else { return }
         discardRemoval()
+        pdfRetryReceipt = nil
         category = nil
         notebook = nil
         epoch &+= 1

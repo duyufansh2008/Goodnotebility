@@ -7,13 +7,20 @@ struct DeskCanvas: UIViewControllerRepresentable {
     @AppStorage("pencilSqueeze") private var squeezeChoice = PencilChoice.system
     let fingerDrawing: Bool
     let hover, lowPower, meter, shapes, gesture, summon: Bool
-    var coveredByReader = false
+    var coveredByOverlay = false
     func makeUIViewController(context: Context) -> CanvasController { controller }
     static func dismantleUIViewController(_ controller: CanvasController, coordinator: ()) {
         controller.cancelOpeningWindow()
     }
     func updateUIViewController(_ c: CanvasController, context: Context) {
-        if c.canvas.isHidden != coveredByReader { c.setReaderCover(coveredByReader) }
+        // A representable can acquire its root view after an earlier update.
+        // Recheck the native flags as well as visibility; do not force-load a
+        // desk just to hide it.
+        if c.canvas.isHidden != coveredByOverlay || c.canvas.isAccessibilityElement == coveredByOverlay ||
+            c.canvas.accessibilityElementsHidden != coveredByOverlay ||
+            c.viewIfLoaded.map({ $0.accessibilityElementsHidden != coveredByOverlay }) == true {
+            c.setReaderCover(coveredByOverlay)
+        }
         c.tapChoice = tapChoice
         c.squeezeChoice = squeezeChoice
         c.setFingerDrawing(fingerDrawing)
@@ -28,8 +35,11 @@ struct DeskCanvas: UIViewControllerRepresentable {
 
 extension CanvasController {
     func setReaderCover(_ covered: Bool) {
-        // SwiftUI owns the controller's root view. The native scroll view is
-        // ours and exposes a separate PencilKit accessibility hierarchy.
+        // SwiftUI owns the controller's root view. The mounted native scroll
+        // view exposes a separate PencilKit accessibility/input hierarchy even
+        // while the SwiftUI shelf or recovery overlay covers the desk.
+        // Reuse the reader's cover boundary without unloading the controller,
+        // changing the ready/editable state, or resetting the current paper.
         viewIfLoaded?.accessibilityElementsHidden = covered
         canvas.isAccessibilityElement = !covered
         canvas.accessibilityElementsHidden = covered
@@ -41,7 +51,7 @@ extension WritingDesk {
     var desk: some View {
         DeskCanvas(controller: board, fingerDrawing: fingerDrawing,
                    hover: hover, lowPower: lowPower, meter: meter, shapes: shapes, gesture: gesture, summon: summon,
-                   coveredByReader: reading)
+                   coveredByOverlay: reading || showLibrary || account.workspaceLocked)
         .ignoresSafeArea()
         .allowsHitTesting(graphLaunch == nil)
         .overlay {
