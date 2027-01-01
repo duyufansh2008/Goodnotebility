@@ -151,11 +151,7 @@ extension CanvasController {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if (gestureRecognizer === pinch || gestureRecognizer === turn) && trace.pencilInContact { return false }
         if gestureRecognizer === turn { return !zoomingBoard && (transformSource != nil || target(for: turn) != nil) }
-        if gestureRecognizer === drag {
-            guard inlineText == nil, !zoomingBoard, transformSource == nil, let item = hit(point(drag)), !item.continuousPDF,
-                  item.recording?.locked != true, questionCard(item.id)?.locked != true else { return false }
-            return instrument == .move || (item.kind == .recording && !fingerDrawing)
-        }
+        if gestureRecognizer === drag { return objectDragTarget(at: point(drag)) != nil }
         return true
     }
 
@@ -273,13 +269,30 @@ extension CanvasController {
         if moving != nil { moving = nil; positionObjects() }
     }
 
+    // Writing tools reserve finger drags for paper navigation. Choosing the
+    // object tool explicitly authorizes a drag, including on live audio cards
+    // which expose recording commands rather than a separate selection tap.
+    func objectDragTarget(at position: CGPoint) -> BoardBlock? {
+        guard instrument == .move, inlineText == nil, !zoomingBoard, transformSource == nil,
+              let item = hit(position), !item.continuousPDF,
+              item.recording?.locked != true, questionCard(item.id)?.locked != true else { return nil }
+        return item
+    }
+
     @objc func dragBlock(_ gesture: UIPanGestureRecognizer) {
         if gesture.state == .began { tutorWriting.pause() }
         guard !zoomingBoard, transformSource == nil else { return }
+        guard instrument == .move else {
+            if moving != nil { moving = nil; positionObjects() }
+            return
+        }
         switch gesture.state {
         case .began:
-            moving = hit(point(gesture))
-            if moving?.recording?.locked == true { moving = nil }
+            guard let target = objectDragTarget(at: point(gesture)) else {
+                if moving != nil { moving = nil; positionObjects() }
+                return
+            }
+            moving = target
             // Selection-backed objects wait until a completed drag; a second
             // finger may still turn the preview into navigation. Preserve the
             // existing early selection for specialised question cards.
@@ -293,6 +306,10 @@ extension CanvasController {
         case .ended:
             if let moved = moving {
                 moving = nil
+                if moved.kind == .recording, dragOriginal(for: moved.id)?.recording?.locked == true {
+                    positionObjects()
+                    return
+                }
                 commitTransform(moved)
             }
         default: moving = nil; positionObjects()
