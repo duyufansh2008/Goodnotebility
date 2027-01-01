@@ -1,0 +1,134 @@
+import CryptoKit
+import PDFKit
+import PencilKit
+import XCTest
+@testable import MilesWrite
+
+extension DocsTests {
+    @MainActor
+    func testLegacyFilePickerImportGuidancePreservesSourceAndAllowsPDFRetry() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = BoardStore(url: folder.appending(path: "lesson.mwpk"))
+        let original = BoardBlock(kind: .text, text: "unchanged")
+        try store.save(Board(blocks: [original]))
+        let board = CanvasController(store: store)
+        board.view.frame = CGRect(x: 0, y: 0, width: 740, height: 560)
+        board.view.layoutIfNeeded()
+        if !board.ready { board.restore() }
+        XCTAssertTrue(board.ready)
+        let originalFiles = try store.journalFiles()
+        let context = NotebookBackupTicket(book: UUID(), workspace: "guest", generation: 1)
+
+        // Synthetic .note with one supported ink curve (same sample as the migration
+        // test), not a user's archive. Its bytes also exercise the non-PDF suffix
+        // routing for .goodnotes; no claim to parse/validate a Goodnotes package.
+        let bytes = try XCTUnwrap(Data(base64Encoded: "UEsDBBQAAAAAACZejV08LxatpQAAAKUAAAAWAAAAR2VvbWV0cnkvU2Vzc2lvbi5wbGlzdGJwbGlzdDAw0QECWCRvYmplY3RzoQPUBAUGBwgJCgtcY3VydmVzY29sb3JzXxAPY3VydmVzbnVtcG9pbnRzXGN1cnZlc3BvaW50c1tjdXJ2ZXN3aWR0aEQyHhT/RAIAAABPEBAAAEBBAACIQQAA4EEAAAxCRAAAQEAICxQWHyw+S1dcYXQAAAAAAAABAQAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAeVBLAQIUAxQAAAAAACZejV08LxatpQAAAKUAAAAWAAAAAAAAAAAAAACAAQAAAABHZW9tZXRyeS9TZXNzaW9uLnBsaXN0UEsFBgAAAAABAAEARAAAANkAAAAAAA=="))
+        XCTAssertEqual(try Notability.board(bytes, name: "Geometry.note").drawing.strokes.count, 1)
+        let fixtureDigest = SHA256.hash(data: bytes)
+        let cases: [(String, DocumentError)] = [
+            ("goodnotes", .goodnotesFormat), ("GOODNOTES", .goodnotesFormat),
+            ("note", .notabilityFormat), ("NOTE", .notabilityFormat), ("unknown", .unsupported)
+        ]
+        for (ext, expected) in cases {
+            let file = folder.appending(path: "old." + ext)
+            try bytes.write(to: file)
+            for pickerOwned in [true, false] {
+                var selection = DeskFileImportSelection(context: context, canvas: "lesson")
+                XCTAssertTrue(selection.receive(file, id: selection.id))
+                XCTAssertTrue(selection.ownsDestination(context, canvas: "lesson"))
+                do {
+                    let item = try await Documents.loadForPlacement(file, ownedTemporaryCopy: pickerOwned)
+                    _ = board.placeStagedBlock(item.block, centerNew: true)
+                    XCTFail("Unsupported notebook unexpectedly imported: " + ext)
+                } catch {
+                    XCTAssertEqual(error as? DocumentError, expected, ext)
+                }
+                XCTAssertEqual(SHA256.hash(data: try Data(contentsOf: file)), fixtureDigest)
+                XCTAssertEqual(board.blocks, [original])
+                XCTAssertEqual(try store.journalFiles(), originalFiles)
+                XCTAssertFalse(board.undoManager?.canUndo == true)
+            }
+        }
+        // The normal retry uses the loader and controller, not the third-party parser.
+        let pdf = folder.appending(path: "converted.PDF")
+        let pdfBytes = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 300))
+            .pdfData { $0.beginPage(); $0.beginPage() }
+        try pdfBytes.write(to: pdf)
+        let item = try await Documents.loadForPlacement(pdf, ownedTemporaryCopy: true)
+        XCTAssertEqual(Documents.pageCount(item.block), 2)
+        XCTAssertTrue(board.placeStagedBlock(item.block, centerNew: true))
+        XCTAssertEqual(board.blocks.map(\.id), [original.id, item.block.id])
+        board.undo()
+        board.save()
+        XCTAssertEqual(try store.load().blocks, [original])
+        XCTAssertEqual(try Data(contentsOf: pdf), pdfBytes)
+    }
+
+    func testLegacyAdviceKeepsExistingValidationAndCancellationErrors() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let empty = folder.appending(path: "empty.note")
+        try Data().write(to: empty)
+        let large = folder.appending(path: "large.GOODNOTES")
+        try Data([0]).write(to: large)
+        let handle = try FileHandle(forWritingTo: large)
+        try handle.truncate(atOffset: UInt64(Documents.maxBytes) + 1)
+        try handle.close()
+        for owned in [false, true] {
+            for (url, expected) in [(empty, DocumentError.invalid), (large, .large)] {
+                do {
+                    _ = try await Documents.loadForPlacement(url, ownedTemporaryCopy: owned)
+                    XCTFail("Invalid input accepted")
+                } catch {
+                    XCTAssertEqual(error as? DocumentError, expected)
+                }
+            }
+        }
+
+        var selection = DeskFileImportSelection(context: NotebookBackupTicket(
+            book: UUID(), workspace: "guest", generation: 1), canvas: "lesson")
+        XCTAssertTrue(selection.receive(nil, id: selection.id))
+        XCTAssertNil(selection.url)
+        // A valid picker-owned copy makes cancellation deterministic: the
+        // worker may complete before cancellation propagates to it, but the
+        // caller must still observe cancellation before reading the bytes.
+        let cancelledCopy = folder.appending(path: "cancelled.note")
+        try Data([1]).write(to: cancelledCopy)
+        let cancelled = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await Documents.loadForPlacement(cancelledCopy, ownedTemporaryCopy: true)
+                return false
+            } catch is CancellationError { return true }
+            catch { return false }
+        }.value
+        XCTAssertTrue(cancelled)
+    }
+
+    func testLegacyImportMessagesAreLocalizedAndDriveHintIsAccountScoped() throws {
+        for (language, goodAction, noteAction, drivePath) in [
+            ("en", "Export a PDF in Goodnotes", "Export a PDF in Notability", "Settings > Account > Import from a Notability backup"),
+            ("zh-Hant", "在 Goodnotes 匯出 PDF", "在 Notability 匯出 PDF", "設定 > 帳戶 > 從 Notability 備份匯入")
+        ] {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: language, withExtension: "lproj"))
+            let bundle = try XCTUnwrap(Bundle(url: url))
+            let good = DocumentError.goodnotesFormat.message(in: bundle)
+            let note = DocumentError.notabilityFormat.message(in: bundle)
+            XCTAssertTrue(good.contains(goodAction), good)
+            XCTAssertTrue(note.contains(noteAction), note)
+            XCTAssertFalse(note.contains("Google Drive"))
+            let drive = DocumentError.notabilityFormat.message(in: bundle, notabilityDriveAvailable: true)
+            XCTAssertTrue(drive.hasPrefix(note))
+            XCTAssertTrue(drive.contains(drivePath), drive)
+            for error in DocumentError.allCases where error != .notabilityFormat {
+                XCTAssertEqual(error.message(in: bundle, notabilityDriveAvailable: true), error.message(in: bundle))
+            }
+        }
+        for error in [DocumentError.goodnotesFormat, .notabilityFormat] {
+            XCTAssertEqual(error.localizedDescription, error.message(in: .main))
+        }
+    }
+}

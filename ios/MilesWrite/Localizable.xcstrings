@@ -16549,6 +16549,57 @@
         }
       }
     },
+    "不能直接导入 .goodnotes。请在 Goodnotes 导出 PDF 后重新导入。原有笔迹不能单独编辑，请保留原笔记。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app cannot import .goodnotes files directly. Export a PDF in Goodnotes, then import it here. The original handwriting will not be individually editable. Keep your original note."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法直接匯入 .goodnotes。請在 Goodnotes 匯出 PDF 後重新匯入。原有筆跡無法單獨編輯，請保留原筆記。"
+          }
+        }
+      }
+    },
+    "不能直接导入 .note。请在 Notability 导出 PDF 后重新导入。原有笔迹不能单独编辑，录音不会随 PDF 导入。请保留原备份。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app cannot import .note files directly. Export a PDF in Notability, then import it here. The original handwriting will not be individually editable, and recordings are not included in the PDF. Keep your original backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法直接匯入 .note。請在 Notability 匯出 PDF 後重新匯入。原有筆跡無法單獨編輯，錄音不會隨 PDF 匯入。請保留原備份。"
+          }
+        }
+      }
+    },
+    "如果备份在已连接的 Google Drive，可在「设置 > 账户 > 从 Notability 备份导入」尝试读取可编辑笔迹。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If the backup is on your connected Google Drive, go to Settings > Account > Import from a Notability backup to try importing editable handwriting."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果備份在已連接的 Google Drive，可在「設定 > 帳戶 > 從 Notability 備份匯入」嘗試讀取可編輯筆跡。"
+          }
+        }
+      }
+    },
     "可编辑表格支持 60 行、12 列，每格最多 240 个字符。": {
       "extractionState": "manual",
       "localizations": {
