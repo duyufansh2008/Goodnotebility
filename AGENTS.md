@@ -34,13 +34,19 @@
 
 下文命令以仓库根目录为起点。保留既有 CI 覆盖，非必要不额外启动模拟器。
 
-1. 从[功能索引](docs/architecture.md)和[模块边界](docs/module-boundaries.md)找到负责行为的文件和使用方。网页、原生、服务端分别有 [src](src/AGENTS.md)、[ios](ios/AGENTS.md)、[server](server/AGENTS.md) 的局部说明。
+1. **优先查询当前工作树的 Graphify 图谱。** 完成上面的主线与调度核对后，定位实现、调用关系和影响范围时先查图，再按返回的文件和行号阅读源码，结合[功能索引](docs/architecture.md)和[模块边界](docs/module-boundaries.md)核实。网页、原生、服务端分别有 [src](src/AGENTS.md)、[ios](ios/AGENTS.md)、[server](server/AGENTS.md) 的局部说明。
    需要核对开放任务或分支交叉时，见[并行分析和历史对照](docs/engineering-health.md)。结果只提供建议。
 2. 涉及存档、同步、工具定义、模型或生成文件时，先对照[兼容规则](docs/compatibility.md)。修改来源，再生成受影响的文件。保持旧笔记可读、账户隔离、撤销语义和本机搜索隐私。
 3. 按[测试指南](docs/testing.md)选覆盖改动的最小集合。首次配置见[开发环境](docs/development.md)。区分实际通过、环境缺失和未运行。浏览器模拟笔输入不能证明真机延迟。
 4. 交付前查看 `git diff --check`、`git diff --stat` 和新增文件。提交独立分支，按下方规范发起 PR。按[更新说明](docs/changelog.md)在 `changes/<平台>/` 新增独立条目，普通 PR 不改集中日志或已归档条目。合并、IPA 打包、部署、签名及正式发布分别按维护者授权执行。
 
 调试默认使用临时数据和本机测试服务。不要把真实画板、模型密钥、登录令牌、签名材料或个人信息写入代码、测试样例和日志。
+
+## Graphify 本地索引
+
+- 在当前工作树根目录查询 `graphify-out/graph.json`，不要整份读入上下文。找定义用 `graphify def CanvasController`，找调用方用 `graphify callers journalLayout`，跨模块用 `graphify path openAccess preserveErasures` 或 `graphify query "笔记保存与云同步" --budget 1200`。最短关联路径可能含推断或反向引用，修改前核对源码和测试。
+- 已安装 Graphify 的开发机可在每份克隆执行一次 `python3 tools/agents/graphify_hooks.py install`，再执行 `graphify update .` 初始化当前工作树。用同一脚本的 `status` 或 `uninstall` 检查或移除。已有自定义钩子时保留原配置。各分支工作树在提交、切换分支、合并和变基完成后，分别在后台按清单更新代码索引。日志见 `graphify-out/update.log`。
+- 未提交的代码有改动或后台尚未完成时，可先运行 `graphify update .`。文档、图片等语义内容变化时用 Graphify 技能的 `/graphify --update`。图谱缺失、过期、查询无结果或工具不可用时，按模块文档和源码定位。图谱、缓存与日志仅保存在本地。
 
 ## 项目 Skill 与新 Agent 接入
 
