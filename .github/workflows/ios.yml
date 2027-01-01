@@ -102,9 +102,9 @@ jobs:
             echo 'device=true' >> "$GITHUB_OUTPUT"
           fi
 
-      - name: 确认工程排除项或回执查询无需模拟器
+      - name: 核对改动范围并确认无需模拟器
         if: steps.route.outputs.checkout_proof == 'true' && steps.route.outputs.simulator == 'false'
-        run: echo '已核对当前提交的工程排除项或回执查询范围。' >> "$GITHUB_STEP_SUMMARY"
+        run: echo '已对照基线核实工程、文案、目录排除项或回执查询范围，保留选中的设备和资源检查。' >> "$GITHUB_STEP_SUMMARY"
       - name: 判断是否进入自动批量回归
         id: batch
         if: github.event_name == 'pull_request' && steps.route.outputs.simulator == 'true'
@@ -155,6 +155,11 @@ jobs:
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   simulator:
+    # Only selected first-attempt main pushes share a waiting slot per lane.
+    # A docs-only push cannot displace a required native job. Let running work finish.
+    concurrency:
+      group: ios-simulator-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && 'main-push' || format('isolated-{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: false
     # Never check out a fork PR on the repository's Xcode runner.
     needs: plan
     if: needs.plan.outputs.simulator == 'true'
@@ -348,6 +353,11 @@ jobs:
         run: bash tools/ci/mac-cache.sh cleanup
 
   verify-device:
+    # Only selected first-attempt main pushes share a waiting slot per lane.
+    # A docs-only push cannot displace a required native job. Let running work finish.
+    concurrency:
+      group: ios-verify-device-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && 'main-push' || format('isolated-{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: false
     # Never wait for a failed simulator before requesting the one device lane.
     # No signing secrets, no export, no nested Xcode build on the simulator.
     needs: plan

@@ -41,6 +41,7 @@ NATIVE_NOTE = re.compile(r"changes/(ios|development)/[a-f0-9]{32}\.md")
 TARGET_GUIDE = re.compile(r"ios/(?:MilesWrite(?:/[A-Za-z0-9_]+)?|MilesWrite(?:UI)?Tests)/AGENTS\.md")
 RECEIPT = "ios/ci/offline_gate.py"
 MAINTENANCE = {
+    "tools/ci/xcode_metadata.py", "tools/agents/graphify_hooks.py",
     "tools/ci/batch_gate.py", "tools/ci/check_pr.py", "tools/ci/unsigned_manifest.py",
     ".github/workflows/ios-concurrency.yml", "ios/ci/concurrency-inventory.py",
     ".github/actions/ios-package-archive-cache/action.yml", ".github/actions/ios-package-archive-cache/archive.py",
@@ -116,6 +117,10 @@ def non_simulator_scope(diff):
     """Return (lanes, needs checkout proof) or None. Never subtract from a product diff."""
     lanes, proof = set(), False
     for status, path in diff or []:
+        # Removing repository-only Python tooling cannot alter an iOS target.
+        if status == "D" and re.fullmatch(r"tools/ci/[a-z_]+[.]py", path):
+            lanes.add("ci")
+            continue
         if (status not in ("A", "M") or not re.fullmatch(r"[A-Za-z0-9_./-]+", path)
                 or any(part in ("", ".", "..") for part in path.split("/"))):
             return None
@@ -123,7 +128,7 @@ def non_simulator_scope(diff):
             if path.startswith(("ios/ci/", "ios/.impeccable/")) and path.count("/") >= 3:
                 lanes.add("ci")
             continue
-        if maintenance(path):
+        if path == ".gitignore" or maintenance(path):
             lanes.add("ci")
         elif TARGET_GUIDE.fullmatch(path) or (path == RECEIPT and status == "M"):
             proof = True
@@ -134,11 +139,8 @@ def non_simulator_scope(diff):
             lanes.update(scope([(status, path)]))
         else:
             return None
-    if not lanes or "simulator" in lanes:
+    if "simulator" in lanes or not diff:
         return None
-    if lanes & WEB_CHECKS and any(p in {".github/workflows/checks.yml", "tools/ci/pr_scope.py",
-                                       "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py"} for _, p in diff):
-        lanes.update(WEB_CHECKS)
     return lanes, proof
 
 
@@ -246,16 +248,31 @@ def lookup_only(base, sha):
 
 def checked_scope(diff, base, sha, *, main_push=False):
     """Resolve conditional exemptions only in the checkout with validated parents."""
-    candidate = non_simulator_scope(diff)
+    # Split out only existing files. Check the rest independently so a Swift
+    # change, test plan or unknown input can never hide behind metadata.
+    metadata = [p for status, p in diff or [] if status == "M" and p.startswith("ios/")
+                and p.endswith((".pbxproj", ".xcscheme", ".xcstrings"))]
+    other = [(s, p) for s, p in diff or [] if s != "M" or p not in metadata]
+    candidate = (set(), False) if metadata and not other else non_simulator_scope(other)
     if candidate:
         lanes, proof = candidate
+        if metadata:
+            from xcode_metadata import required_checks
+            retained = required_checks(git, base, sha, metadata)
+            if retained is None:
+                return ALL, False
+            lanes |= retained
+            proof = True
         if proof:
             guides = [(s, p) for s, p in diff if TARGET_GUIDE.fullmatch(p)]
             if ((guides and not excluded_guides(guides, sha))
                     or (("M", RECEIPT) in diff and not lookup_only(base, sha))):
                 return ALL, False
+        if lanes & WEB_CHECKS and any(p in {".github/workflows/checks.yml", "tools/ci/pr_scope.py",
+                                           "tools/ci/mac-cache.sh", "tools/ci/mac_host_preflight.py"} for _, p in diff):
+            lanes |= WEB_CHECKS
         # Keep the normal Web, server and shared checks on non-maintenance pushes.
-        if main_push and lanes != {"ci"}:
+        if main_push and lanes and lanes != {"ci"}:
             lanes = lanes | WEB_CHECKS
         return lanes, proof
     if main_push:
@@ -292,7 +309,14 @@ def main():
     elif sys.argv[1] == "native" and "simulator" not in lanes:
         message += "（按路径保留设备或资源核验，无需启动模拟器）"
     if proof:
-        message += "（已核对工程排除项或回执查询范围）"
+        message += "（已核对变更前后的工程、文案或回执查询范围）"
+    if sys.argv[1] == "native" and diff:
+        if "simulator" in selected:
+            reasons = [p for s, p in diff if "simulator" in scope([(s, p)]) and not maintenance(p)]
+            paths = [p for p in reasons if re.fullmatch(r"[a-zA-Z0-9_./-]+", p)]
+            message += "（模拟器候选路径为 " + "、".join(paths[:5] or ["混合改动或未能核实范围"]) + "）"
+        elif proof:
+            message += "（未发现需要运行 XCTest 的变化）"
     if (pr or main_push) and not diff:
         message += "（无法验证合并快照，执行完整检查）"
     print(message)
