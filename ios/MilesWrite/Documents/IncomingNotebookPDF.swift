@@ -29,18 +29,47 @@ extension WritingDesk {
         return name
     }
 
-    func receiveNotebookPDF(_ url: URL) {
-        guard url.isFileURL, url.pathExtension.lowercased() == "pdf", !account.workspaceLocked else { return }
-        guard access.ready else {
-            if liveShelfNavigation.startupPDF == nil { liveShelfNavigation.startupPDF = url }
-            return
-        }
-        guard incomingPDF == nil, buildingPDF == nil, !busy, liveShelfNavigation.startupPDF == nil,
+    private var pdfDeliveryScope: ShelfNavigation.Scope? {
+        guard !account.workspaceLocked, UIApplication.shared.isProtectedDataAvailable,
               library.workspaceIsReadable, library.workspace == account.intendedWorkspaceKey,
-              library.current.id == book.id, library.current.directory == book.directory else { return }
+              library.current.id == book.id, library.current.directory == book.directory,
+              ownsDeskWork(account.generation) else { return nil }
+        return .init(workspace: library.workspace, generation: account.generation)
+    }
+
+    func receiveNotebookPDF(_ url: URL) {
+        guard !account.workspaceLocked, UIApplication.shared.isProtectedDataAvailable else { return }
+        guard liveShelfNavigation.admitPDF(url, ready: access.ready, scope: pdfDeliveryScope,
+                                          busy: incomingPDF != nil || buildingPDF != nil || busy) else { return }
         incomingPDF = IncomingNotebookPDF(url: url, context: backupContext,
                                            onShelf: showLibrary, category: deliveryCategory)
         pdfOfferID = incomingPDF?.id
+    }
+
+    // Do not present a second modal while the first delivery owns the desk.
+    // The name-free receipt survives successful creation of a new notebook.
+    @ViewBuilder private var pdfDeliveryNotice: some View {
+        if access.ready, phase == .active, !editorBusy, !showingIntro,
+           incomingPDF == nil, buildingPDF == nil, imports.job == nil, !imports.dismissing,
+           !board.inkBusy, !board.voice.locked, live?.active != true,
+           library.recordingDraftNotice == nil, board.issue == nil, library.problem == nil,
+           let notice = liveShelfNavigation.pdfRetryNotice(in: pdfDeliveryScope) {
+            HStack(alignment: .top, spacing: 8) {
+                Text("有 PDF 未打开。请完成当前操作，再从「文件」重新打开。", tableName: "Library")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("external-pdf-retry-notice")
+                Button {
+                    liveShelfNavigation.dismissPDFRetryNotice(notice, in: pdfDeliveryScope)
+                } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("关闭")
+                .accessibilityIdentifier("dismiss-external-pdf-retry-notice")
+            }
+            .padding(12).frame(maxWidth: 480)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .padding()
+        }
     }
 
     private func accepts(_ file: IncomingNotebookPDF) -> Bool {
@@ -61,6 +90,7 @@ extension WritingDesk {
                     }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
                 }
             }
+            .overlay(alignment: .bottom) { pdfDeliveryNotice }
             .confirmationDialog(String(localized: "如何打开这份 PDF？", table: "Library"),
                 isPresented: Binding(get: { incomingPDF.map(accepts) == true },
                                      set: { if !$0 { incomingPDF = nil } }),

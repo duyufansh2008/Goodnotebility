@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "有 PDF 未打开。请完成当前操作，再从「文件」重新打开。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A PDF was not opened. Finish the current action, then open it again from Files."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有 PDF 尚未開啟。請完成目前操作，再從「檔案」重新開啟。"
+          }
+        }
+      }
+    },
     "从 iPad 的窗口列表切回原窗口继续书写。想在这里继续时，请先确认原窗口已保存，再关闭它。": {
       "localizations": {
         "en": {
