@@ -419,18 +419,77 @@ def gate_message(n, base, tree, pr, evidence):
     return f"#{n}  主线 {base[:12]}  源码树 {tree[:12]}  核验 {decision[:16]}"
 
 
-def revoke_stale(base, rows, active):
+def gate_evidence(n, queue, rows, ready):
+    if not ready[n][1]:
+        return ready[n]
+    batch = queue["batch"]
+    # Bind the entire verified remainder, not the inspection run number or
+    # observation timestamp, which necessarily change on each fresh query.
+    plan = {key: batch[key] for key in ("id", "base", "run", "members", "order",
+                                        "integrated", "trees", "expected_tree", "result")}
+    remainder = []
+    for number in batch["order"][batch["integrated"]:]:
+        pr = rows[number]
+        contexts = pr["commits"]["nodes"][-1]["commit"]["statusCheckRollup"]["contexts"]["nodes"]
+        checks = sorted((c for c in contexts if c.get("context") != GATE), key=digest)
+        remainder.append([number, pr["headRefOid"], pr["title"], pr["headRefName"], pr["labels"],
+                          pr["reviewDecision"], pr["latestOpinionatedReviews"], ready[number], checks])
+    return [plan, remainder]
+
+
+def batch_gates_to_verify(base, rows, active):
+    # Defer only an existing owner gate for a still-green batch on this base
+    # while this invocation obtains an independent queue proof. The printed
+    # tree prefix is not a proof or a positive merge decision.
+    pending = set()
+    for n, evidence in active.items():
+        gate = own_gate(rows[n]) or {}
+        link = gate.get("targetUrl") or ""
+        if (evidence[1] and gate.get("state") == "SUCCESS"
+                and (gate.get("creator") or {}).get("login") == OWNER
+                and link.startswith(RUNS) and link.removeprefix(RUNS).isdecimal()
+                and int(link.removeprefix(RUNS)) > 0
+                and re.fullmatch(rf"#{n}  主线 {base[:12]}  源码树 [0-9a-f]{{12}}  核验 [0-9a-f]{{16}}",
+                                 gate.get("description") or "")):
+            pending.add(n)
+    return pending
+
+
+def revoke_stale(base, rows, active, *, defer=(), only=None, verified_step=None, pending=None):
+    retained = set()
     for n, pr in rows.items():
+        if only is not None and n not in only:
+            continue
         gate = own_gate(pr)
         if (not gate or gate["state"] != "SUCCESS" or (gate.get("creator") or {}).get("login") != OWNER
                 or (pr.get("author") or {}).get("login") != OWNER
                 or pr.get("headRepository") != dict(databaseId=REPO_ID, nameWithOwner=REPO)):
             continue
-        preview = pr["potentialMergeCommit"]
-        if n in active and preview and gate["description"] == gate_message(
-                n, base, preview["tree"]["oid"], pr, active[n]):
+        if n in defer:
             continue
+        evidence = active.get(n)
+        if evidence:
+            if evidence[1]:
+                # The queue may reconstruct the exact tested prefix when
+                # GitHub's potential merge commit is missing or outdated.
+                # Only the freshly verified next step may retain its gate.
+                if (verified_step and verified_step[0] == n
+                        and gate["description"] == gate_message(n, base, verified_step[1], pr, verified_step[2])):
+                    retained.add(n)
+                    continue
+            else:
+                preview = pr["potentialMergeCommit"]
+                if (preview and preview["parents"]["totalCount"] == 2
+                        and [p["oid"] for p in preview["parents"]["nodes"]] == [base, pr["headRefOid"]]
+                        and gate["description"] == gate_message(n, base, preview["tree"]["oid"], pr, evidence)):
+                    continue
+        # If a status write fails, don't automatically replay that uncertain
+        # write from the outer cleanup block. The next service invocation
+        # must re-read GitHub before any further attempt.
+        if pending is not None:
+            pending.discard(n)
         publish_status(pr, "pending", "主线、检查或合入条件变化，等待重新核验", f"https://github.com/{REPO}/pull/{n}")
+    return retained
 
 
 def main(*, publish=False, observe=False, state=None):
@@ -439,8 +498,19 @@ def main(*, publish=False, observe=False, state=None):
     base, rows = snapshot()
     active = {n: data for n, p in rows.items() if (data := green(p, preparing=publish))}
     print(f"main={base[:12]} open={len(rows)} green={sorted(active)}", flush=True)
-    if publish and not observe:
-        revoke_stale(base, rows, active)
+    deferred = batch_gates_to_verify(base, rows, active) if publish and not observe else set()
+    try:
+        if publish and not observe:
+            revoke_stale(base, rows, active, defer=deferred)
+        coordinate(base, rows, active, deferred, publish=publish, observe=observe, state=state)
+    finally:
+        # Do not leave a batch's previously successful gate in place if
+        # fresh inspection, verification or the final read failed.
+        if deferred:
+            revoke_stale(base, rows, active, only=deferred)
+
+
+def coordinate(base, rows, active, deferred, *, publish, observe, state):
     # In gated mode the first pass can only publish. A new queue inspection
     # and matching evidence in a subsequent pass are required to merge.
     quiet = 0 if publish or observe else LEGACY_QUIET
@@ -449,7 +519,7 @@ def main(*, publish=False, observe=False, state=None):
         return
     # Include all open tickets, reviews and merge previews. Changes wake the next timer tick.
     delay = InspectionDelay(state, digest([base, rows, sorted(possible)])) if state else None
-    if delay and delay.waiting(time.time()):
+    if delay and delay.waiting(time.time()) and not deferred:
         return
     try:
         queue = inspect_queue(base)
@@ -483,6 +553,14 @@ def main(*, publish=False, observe=False, state=None):
     # End slow API lookups before the final read of reviews, checks and main.
     if publish and not all(verified_runs(rows[k], possible[k][2], None if ticket else base) for k in required):
         return
+    proof = gate_evidence(n, queue, rows, possible) if publish else None
+    if deferred:
+        # Settle other gates before the last read, not between it and the
+        # protected merge. Keep the selected exact proof provisional until
+        # the final snapshot has confirmed it again.
+        step = (n, tree, proof)
+        retained = revoke_stale(base, rows, possible, only=deferred, verified_step=step, pending=deferred)
+        deferred.intersection_update(retained)
     current, fresh = snapshot()
     now = time.time()
     ready = {k: data for k, data in possible.items() if k in fresh and now - data[0] >= quiet
@@ -494,10 +572,14 @@ def main(*, publish=False, observe=False, state=None):
         return
     head = fresh[n]["headRefOid"]
     if publish:
-        message = gate_message(n, base, tree, fresh[n], ready[n])
+        fresh_proof = gate_evidence(n, queue, fresh, ready)
+        if fresh_proof != proof:
+            return
+        message = gate_message(n, base, tree, fresh[n], fresh_proof)
         status = own_gate(fresh[n]) or {}
         if status.get("state") != "SUCCESS" or status.get("description") != message:
             publish_status(fresh[n], "success", message, RUNS + str(queue["inspection"]))
+            deferred.clear()
             print(f"Validated #{n} on {base} tree={tree}, recheck before merge", flush=True)
             return
         # The published status must predate this dispatch and survive its final read.
@@ -509,9 +591,14 @@ def main(*, publish=False, observe=False, state=None):
                 or int(previous) in (0, queue["inspection"])):
             raise ValueError("expected a new inspection after the published gate")
         # Never use a BLOCKED preview or a pending self-status to merge.
-        if (not enabled() or green(fresh[n]) != ready[n]
-                or (queue["next"] and queue["next"]["action"] != "confirm_authorization")
-                or choose(queue, current, fresh, ready, time.time(), preparing=True) != selected):
+        merge_enabled = enabled()
+        if choose(queue, current, fresh, ready, time.time(), preparing=True) != selected:
+            return
+        if (not merge_enabled or green(fresh[n]) != ready[n]
+                or (queue["next"] and queue["next"]["action"] != "confirm_authorization")):
+            # A freshly verified gate can await GitHub's CLEAN transition;
+            # neither a disabled service nor this wait authorizes merging.
+            deferred.clear()
             if delay:
                 delay.defer("merge not enabled or not clean")
             return
@@ -526,6 +613,7 @@ def main(*, publish=False, observe=False, state=None):
     if actual["tree"]["sha"] != tree or [p["sha"] for p in actual["parents"]] != [base]:
         raise ValueError("unexpected merge tree or parent, paused")
     Path("STOP").unlink()
+    deferred.clear()
     print(f"Merged #{n} {actual['sha']} tree={tree}")
 
 
