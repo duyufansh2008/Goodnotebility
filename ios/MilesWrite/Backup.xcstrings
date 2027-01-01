@@ -103,6 +103,54 @@
         }
       }
     },
+    "备份时间": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup time"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份時間"
+          }
+        }
+      }
+    },
+    "恢复后会在当前空间创建并打开独立副本，不会用备份覆盖现有笔记。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restoring creates and opens a separate copy in the current workspace. Existing notes will not be overwritten by the backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原後會在目前的空間新增並打開獨立副本，不會用備份覆寫既有筆記。"
+          }
+        }
+      }
+    },
+    "（Drive 副本）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (Drive copy)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（Drive 副本）"
+          }
+        }
+      }
+    },
     "最近的 Drive V2 备份": {
       "extractionState": "manual",
       "localizations": {

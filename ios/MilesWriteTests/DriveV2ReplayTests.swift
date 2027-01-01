@@ -231,6 +231,112 @@ extension DriveV2ReplayTests {
     }
 }
 
+extension DriveV2ReplayTests {
+    func testDriveCopyTitleKeepsTheSourceNameAndTheCopyMarkerInTheLibraryLimit() {
+        let suffix = String(localized: "（Drive 副本）", table: "Backup")
+        let pin = DriveV2Staging.Pin(id: "fixture", digest: Data())
+        func entry(_ title: String) -> DriveV2Staging.Entry {
+            .init(pin: pin, book: UUID(), title: title, date: Date(timeIntervalSince1970: 100))
+        }
+        let normal = entry("Class notes")
+        XCTAssertEqual(normal.displayTitle, normal.title)
+        XCTAssertEqual(normal.restoredCopyTitle, normal.title + suffix)
+        let unnamed = entry("")
+        XCTAssertEqual(unnamed.displayTitle, String(localized: "笔记备份"))
+        XCTAssertEqual(unnamed.restoredCopyTitle, unnamed.displayTitle + suffix)
+        let long = entry(String(repeating: "📒", count: 110))
+        XCTAssertEqual(long.restoredCopyTitle.count, 100)
+        XCTAssertTrue(long.restoredCopyTitle.hasSuffix(suffix))
+        XCTAssertEqual(long.title.count, 110)
+    }
+
+    @MainActor
+    func testListedDriveBackupRestoresASeparateNamedNotebookWithoutChangingTheSource() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let library = Library(root: dir)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.protocolClasses = [DriveV2ProviderFixture.self]
+        let account = CloudAccount(configuration: config, stateDirectory: dir)
+        DriveV2ProviderFixture.reset()
+        defer {
+            account.session.invalidateAndCancel()
+            DriveV2ProviderFixture.reset()
+            try? FileManager.default.removeItem(at: dir)
+        }
+        account.configureSync(id: library.current.id, title: "fixture", library: library, save: { true }) { Data() }
+        try await account.admin("fixture", "not-a-password")
+        try library.rename("Class notes")
+        let original = library.current
+        let originalBoard = Board(blocks: [BoardBlock(kind: .text, text: "Today's newer lesson")])
+        try original.store.save(originalBoard)
+        let originalBytes = try Data(contentsOf: original.store.url)
+        account.configureSync(id: original.id, title: original.name, library: library, save: { true }) { Data() }
+        let wire = DriveV2Staging(drive: try await account.driveClient(interactive: false))
+        let archive = try NotebookBackup.archive(Board(blocks: [BoardBlock(kind: .text, text: "Yesterday's lesson")]))
+        let pin = try await wire.backup(archive, book: original.id, title: original.name,
+                                        privateRoot: dir.appendingPathComponent("state"))
+        let entries = try await wire.entries()
+        let entry = try XCTUnwrap(entries.entries.first)
+        XCTAssertEqual(entry.pin, pin)
+        XCTAssertEqual(entry.book, original.id)
+        XCTAssertEqual(entry.displayTitle, original.name)
+        let parts = DriveV2ProviderFixture.createdParts()
+
+        // Follow the actual list and restore path; the local install uses the
+        // same display-derived title and Library.create as WritingDesk.create.
+        let bytes = try await wire.restore(entry)
+        XCTAssertEqual(bytes, archive)
+        let decoded = try BoardStore.readBackup(bytes)
+        #if DEBUG
+        library.beforeIndexWrite = { _ in throw CocoaError(.fileWriteOutOfSpace) }
+        defer { library.beforeIndexWrite = nil }
+        XCTAssertThrowsError(try library.create(decoded, title: entry.restoredCopyTitle))
+        XCTAssertEqual(library.current.id, original.id)
+        XCTAssertEqual(library.books.map(\.id), [original.id])
+        XCTAssertEqual(try Library.index(at: original.directory).map(\.id), [original.id])
+        XCTAssertEqual(try Data(contentsOf: original.store.url), originalBytes)
+        library.beforeIndexWrite = nil
+        #endif
+
+        // The actual copy opens, with a distinct title and identifier. The
+        // current original and its stored data are not replaced by the backup.
+        try library.create(decoded, title: entry.restoredCopyTitle)
+        let copy = library.current
+        XCTAssertNotEqual(copy.id, original.id)
+        XCTAssertEqual(copy.name, entry.restoredCopyTitle)
+        XCTAssertNotEqual(copy.name, original.name)
+        XCTAssertEqual(library.books.count, 2)
+        XCTAssertEqual(library.books.first(where: { $0.id == original.id })?.name, original.name)
+        XCTAssertEqual(try copy.store.load().blocks.first?.text, "Yesterday's lesson")
+        XCTAssertEqual(try Data(contentsOf: original.store.url), originalBytes)
+        XCTAssertEqual(try Library.index(at: original.directory).first?.id, copy.id)
+
+        let firstCopyBytes = try Data(contentsOf: copy.store.url)
+        let restoredAgain = try await wire.restore(entry)
+        try library.create(BoardStore.readBackup(restoredAgain), title: entry.restoredCopyTitle)
+        XCTAssertNotEqual(library.current.id, copy.id)
+        XCTAssertNotEqual(library.current.id, original.id)
+        XCTAssertEqual(library.books.count, 3)
+        XCTAssertEqual(try Data(contentsOf: copy.store.url), firstCopyBytes)
+        XCTAssertEqual(try Data(contentsOf: original.store.url), originalBytes)
+        let after = try await wire.entries()
+        XCTAssertEqual(after.entries.map(\.pin), [pin], "Restoring does not modify the cloud history")
+        XCTAssertEqual(DriveV2ProviderFixture.createdParts(), parts)
+
+        // A broken download cannot reach local creation or create an empty copy.
+        let existing = library.books
+        DriveV2ProviderFixture.damagePartDownload()
+        do {
+            let rejected = try await wire.restore(entry)
+            try library.create(BoardStore.readBackup(rejected), title: entry.restoredCopyTitle)
+            XCTFail("A corrupt download must never create a local notebook")
+        } catch DriveV2Staging.Failure.invalid {}
+        XCTAssertEqual(library.books, existing)
+        XCTAssertEqual(try Data(contentsOf: original.store.url), originalBytes)
+    }
+}
+
 private final class DriveV2ProviderFixture: URLProtocol, @unchecked Sendable {
     private struct Object: Sendable {
         let name: String

@@ -121,7 +121,7 @@ extension WritingDesk {
         try requireDriveV2(ticket)
         guard !busy else { throw DocumentError.invalid }
         // Use the existing safe operation that creates a new notebook with a different ID.
-        try create(copy, entry.title.isEmpty ? String(localized: "笔记备份") : entry.title)
+        try create(copy, entry.restoredCopyTitle)
         cancelFileBackup()
     }
 }
