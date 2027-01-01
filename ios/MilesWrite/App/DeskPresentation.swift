@@ -186,9 +186,10 @@ extension WritingDesk {
                     TutorDraftCache.put(TutorInput(text: prompt), boardID: key)
                     showLibrary = false
                     showTutor(auto: false)
-                }).overlay(alignment:.bottomTrailing) { liveCoverButton }
+                })
             }
-            .fullScreenCover(isPresented: $showSettings) { webSettings.overlay(alignment:.bottomTrailing) { liveCoverButton } }
+            // Settings and QuestionBoard own their own save/close actions.
+            .fullScreenCover(isPresented: $showSettings) { webSettings }
             .preferredColorScheme(Paper.appearanceScheme(appearance))
             .fullScreenCover(isPresented: $reading, onDismiss: {
                 if ownsReader(readerTicket) { board.finishReading(pending) }
@@ -201,7 +202,7 @@ extension WritingDesk {
                                    commitMarkup: { page, ink in
                         guard reading, ownsReader(ticket) else { throw ReaderMarkupCommitError.stale }
                         try board.commitReaderMarkup(from: page, ink: ink)
-                    }).overlay(alignment:.bottomTrailing) { liveCoverButton }
+                    },returnsToCanvasForLive:true)
                 } else {
                     Color(uiColor: .systemBackground).ignoresSafeArea()
                 }
