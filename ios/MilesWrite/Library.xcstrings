@@ -217,6 +217,40 @@
         }
       }
     },
+    "上次从 PDF 建笔记未完成。请重新选择 PDF。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The PDF notebook wasn't created. Select the PDF again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次從 PDF 建筆記未完成。請重新選擇 PDF。"
+          }
+        }
+      }
+    },
+    "重新选择 PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose PDF Again"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新選擇 PDF"
+          }
+        }
+      }
+    },
     "如何打开这份 PDF？": {
       "localizations": {
         "en": {
