@@ -98,13 +98,13 @@ private struct PublicHome: View {
                     if compact {
                         VStack(alignment: .leading, spacing: 24) {
                             intro(width: width, height: frame.size.height, compact: true)
-                            HomeDemo(copy: copy, compact: width <= 550).frame(height: min(419, max(316, frame.size.height * 0.47)) + 2)
+                            practiceDemo(compact: width <= 550, height: min(419, max(316, frame.size.height * 0.47)) + 2)
                         }.padding(.top, 24)
                     } else {
                         let gap = max(28, min(80, width * 0.05))
                         HStack(spacing: gap) {
                             intro(width: width, height: frame.size.height, compact: false).frame(width: (width - 2 * inset - gap) * 0.39, alignment: .leading)
-                            HomeDemo(copy: copy, compact: false).frame(height: min(510, max(336, frame.size.height * 0.53)) + 2)
+                            practiceDemo(compact: false, height: min(510, max(336, frame.size.height * 0.53)) + 2)
                         }.padding(.top, max(28, min(78, frame.size.height * 0.06)))
                     }
                     details(compact: width <= 550, width: width)
@@ -138,6 +138,17 @@ private struct PublicHome: View {
         .preferredColorScheme(.dark)
         .ignoresSafeArea(.container, edges: .bottom)
         .onAppear { entered = true }
+    }
+
+    private func practiceDemo(compact: Bool, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(copy.demo).font(.subheadline).foregroundStyle(muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("home-demo-notice")
+            // Give the canvas its existing drawing size; the notice occupies
+            // its own line rather than obscuring the sample or the tools.
+            HomeDemo(copy: copy, compact: compact).frame(height: height)
+        }
     }
 
     private func intro(width: CGFloat, height: CGFloat, compact: Bool) -> some View {
@@ -200,7 +211,7 @@ private struct PublicHome: View {
             .accessibilityIdentifier("home-google")
             .disabled(account.working)
         }
-        Button(action: start) { pill(copy.tryWriting, primary: !account.offersSignIn) }
+        Button(action: start) { pill(copy.openCurrentBoard, primary: !account.offersSignIn) }
             .accessibilityIdentifier("home-start")
             .disabled(account.working)
     }
