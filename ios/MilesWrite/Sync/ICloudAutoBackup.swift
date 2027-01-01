@@ -2,6 +2,12 @@ import CloudKit
 import SwiftUI
 import UIKit
 
+/// Only the local installation of a verified backup failed. Keep the original
+/// error for diagnostics; this is not a cloud read or upload failure.
+struct ICloudRestoreWriteFailure: Error {
+    let underlying: any Error
+}
+
 /// These keys are deliberately unrelated to CloudAccount, Google grants and Drive preferences.
 struct ICloudBackupPreferences {
     struct Receipt: Codable, Equatable {
@@ -372,7 +378,13 @@ final class ICloudAutoBackup: ObservableObject {
         guard self.owner == owner, let library else { throw ICloudBackupFailure.accountChanged }
         // The original note is never opened for writing by a cloud restore.
         let suffix = String(localized: "（iCloud 副本）", table: "Backup")
-        return try library.appendRemote(restored, title: String(entry.title.prefix(max(0, 100 - suffix.count))) + suffix)
+        do {
+            return try library.appendRemote(restored, title: String(entry.title.prefix(max(0, 100 - suffix.count))) + suffix)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw ICloudRestoreWriteFailure(underlying: error)
+        }
     }
 
     private func schedule(_ due: Date) {

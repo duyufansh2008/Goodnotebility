@@ -9,6 +9,11 @@ final class ICloudAutoBackupTests: XCTestCase {
         var sent: [(String, ICloudBackupOwner, String)] = []
         private var verificationError: ICloudBackupFailure?
         private(set) var lists: [ICloudBackupOwner] = []
+        private var entries: [ICloudBackupEntry] = []
+        private var restoreError: ICloudBackupFailure?
+        private(set) var loads: [ICloudBackupEntry] = []
+        func prepareHistory(_ entry: ICloudBackupEntry) { entries = [entry] }
+        func failRestore(_ failure: ICloudBackupFailure?) { restoreError = failure }
         func failVerification(_ failure: ICloudBackupFailure?) { verificationError = failure }
         private var onReply: (@MainActor @Sendable () throws -> Void)?
         func beforeNextReply(_ action: @escaping @MainActor @Sendable () throws -> Void) { onReply = action }
@@ -32,10 +37,12 @@ final class ICloudAutoBackupTests: XCTestCase {
         func list(owner: ICloudBackupOwner, scope: String) async throws -> [ICloudBackupEntry] {
             lists.append(owner) // Count any attempt, including one that throws.
             guard owner == self.owner else { throw ICloudBackupFailure.accountChanged }
-            return []
+            return entries
         }
         func load(_ entry: ICloudBackupEntry, owner: ICloudBackupOwner, scope: String) async throws -> Board {
             guard owner == self.owner else { throw ICloudBackupFailure.accountChanged }
+            loads.append(entry)
+            if let restoreError { throw restoreError }
             let reply = onReply
             onReply = nil
             try await reply?()
@@ -436,5 +443,125 @@ extension ICloudAutoBackupTests {
         XCTAssertEqual(read.phase, .loading)
         read.receive(.failed(nil), for: read.request, belongsToCurrentIdentity: true)
         XCTAssertEqual(read.phase, .failed(nil))
+    }
+}
+
+
+extension ICloudAutoBackupTests {
+    @MainActor
+    func testRestoreReportsTheFailedStageWhenAListedBackupHasNoLocalOriginal() async throws {
+        let suite = UUID().uuidString, root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let library = Library(root: root), account = CloudAccount(), backend = Fake()
+        let prefs = ICloudBackupPreferences(defaults)
+        let backup = ICloudAutoBackup(backend: backend, preferences: prefs)
+        let local = library.current
+        try local.store.save(Board(blocks: [BoardBlock(kind: .text, text: "Unrelated local note")]))
+        let before = try Data(contentsOf: local.store.url)
+        // A new device may have only an unrelated local notebook, even though
+        // the selected backup was already listed successfully.
+        let remote = ICloudBackupEntry(id: String(repeating: "d", count: 64), book: UUID(),
+            title: "Yesterday's notes", date: .now, digest: String(repeating: "e", count: 64), bytes: 20)
+        await backend.prepareHistory(remote)
+        backup.bind(library, account: account)
+        let owner = try await backend.currentOwner()
+        let entries = try await backup.backups(for: owner)
+        XCTAssertEqual(entries, [remote])
+        let entry = try XCTUnwrap(entries.first)
+        let failures: [(ICloudBackupFailure, String)] = [
+            (.offline, String(localized: "本次未能从 iCloud 读取这份备份。请检查网络后重试。", table: "Backup")),
+            (.offline, String(localized: "本次未能从 iCloud 读取这份备份。请检查网络后重试。", table: "Backup")),
+            (.restricted, String(localized: "无法访问 iCloud 备份。请在系统设置中检查访问权限。", table: "Backup")),
+            (.invalid, String(localized: "无法核验这份 iCloud 备份。请重新读取备份列表，或选择其他备份。", table: "Backup"))
+        ]
+        for (failure, expected) in failures {
+            await backend.failRestore(failure)
+            do {
+                _ = try await backup.restore(entry)
+                XCTFail("A failed cloud read must not create a notebook")
+            } catch {
+                XCTAssertEqual(error as? ICloudBackupFailure, failure)
+                XCTAssertEqual(ICloudRestoreMessages.message(for: error), expected)
+            }
+            XCTAssertEqual(library.books.map(\.id), [local.id])
+            XCTAssertEqual(try Library.index(at: local.directory), [local])
+            XCTAssertEqual(try Data(contentsOf: local.store.url), before)
+        }
+        await backend.failRestore(nil)
+        library.beforeIndexWrite = { _ in throw CocoaError(.fileWriteOutOfSpace) }
+        defer { library.beforeIndexWrite = nil }
+        do {
+            _ = try await backup.restore(entry)
+            XCTFail("A failed local installation must not report restore success")
+        } catch {
+            let failure = try XCTUnwrap(error as? ICloudRestoreWriteFailure)
+            XCTAssertEqual((failure.underlying as? CocoaError)?.code, .fileWriteOutOfSpace)
+            XCTAssertEqual(ICloudRestoreMessages.message(for: error),
+                String(localized: "无法确认新副本已保存到本机。请先在画板列表中查看，再重试。", table: "Backup"))
+        }
+        XCTAssertEqual(library.books.map(\.id), [local.id])
+        XCTAssertEqual(try Library.index(at: local.directory), [local])
+        XCTAssertEqual(try Data(contentsOf: local.store.url), before)
+        library.beforeIndexWrite = nil
+
+        // An explicit retry succeeds exactly once, without selecting/overwriting
+        // the existing note, adopting the remote UUID, or enabling uploads.
+        let copy = try await backup.restore(entry)
+        XCTAssertNotEqual(copy.id, local.id)
+        XCTAssertNotEqual(copy.id, entry.book)
+        XCTAssertEqual(library.current.id, local.id)
+        XCTAssertEqual(library.books.map(\.id), [local.id, copy.id])
+        XCTAssertEqual(try Library.index(at: local.directory).map(\.id), [local.id, copy.id])
+        XCTAssertEqual(try copy.store.load().blocks.first?.text, "restored fixture")
+        XCTAssertEqual(try Data(contentsOf: local.store.url), before)
+        let loaded = await backend.loads
+        XCTAssertEqual(loaded, Array(repeating: entry, count: failures.count + 2))
+        let lists = await backend.lists
+        XCTAssertEqual(lists, [owner])
+        let uploads = await backend.uploads()
+        XCTAssertTrue(uploads.isEmpty)
+        XCTAssertFalse(backup.enabled)
+        XCTAssertNil(prefs.consent(""))
+    }
+
+    func testRestoreMessagesUseTheBackupLanguageTable() throws {
+        let examples = [
+            ("本次未能从 iCloud 读取这份备份。请检查网络后重试。",
+             "This backup couldn’t be read from iCloud. Check your connection and try again.",
+             "本次未能從 iCloud 讀取這份備份。請檢查網絡後重試。"),
+            ("本次未能从 iCloud 读取这份备份，请稍后重试。",
+             "This backup couldn’t be read from iCloud. Try again later.",
+             "本次未能從 iCloud 讀取這份備份，請稍後重試。"),
+            ("无法核验这份 iCloud 备份。请重新读取备份列表，或选择其他备份。",
+             "This iCloud backup couldn’t be verified. Reload the backup list or choose another backup.",
+             "無法驗證這份 iCloud 備份。請重新讀取備份列表，或選擇其他備份。"),
+            ("无法确认新副本已保存到本机。请先在画板列表中查看，再重试。",
+             "The new copy could not be confirmed as saved on this device. Check the notebook list before trying again.",
+             "無法確認新副本已儲存到本機。請先在畫板列表中查看，再重試。"),
+            ("此安装未配置 iCloud 备份恢复。",
+             "This installation is not configured to restore iCloud backups.",
+             "此安裝未設定 iCloud 備份復原。"),
+            ("未检测到 iCloud 登录，无法恢复备份。请在系统设置中检查 Apple 账户。",
+             "No iCloud sign-in detected. Check your Apple Account in Settings to restore the backup.",
+             "未偵測到 iCloud 登入，無法復原備份。請在系統設定中檢查 Apple 帳號。"),
+            ("无法访问 iCloud 备份。请在系统设置中检查访问权限。",
+             "The iCloud backup can’t be accessed. Check access permissions in Settings.",
+             "無法存取 iCloud 備份。請在系統設定中檢查存取權限。"),
+            ("iCloud 账户或工作空间已变化，请重新打开备份列表。",
+             "The iCloud account or workspace has changed. Reopen the backup list.",
+             "iCloud 帳號或工作空間已變更，請重新打開備份列表。"),
+            ("无法读取或核验这份 iCloud 备份，请稍后重试。",
+             "This iCloud backup couldn’t be read or verified. Try again later.",
+             "無法讀取或驗證這份 iCloud 備份，請稍後重試。"),
+        ]
+        for language in ["en", "zh-Hant"] {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: language, withExtension: "lproj"))
+            let bundle = try XCTUnwrap(Bundle(url: url))
+            for (key, english, traditional) in examples {
+                XCTAssertEqual(bundle.localizedString(forKey: key, value: "MISSING", table: "Backup"),
+                               language == "en" ? english : traditional)
+            }
+        }
     }
 }

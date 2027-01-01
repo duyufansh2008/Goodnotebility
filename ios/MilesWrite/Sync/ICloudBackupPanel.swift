@@ -167,7 +167,7 @@ private struct ICloudBackupHistory: View {
     @State private var selection: ICloudBackupEntry?
     @State private var restoring: Task<Void, Never>?
     @State private var message: LocalizedStringKey?
-    @State private var error: LocalizedStringKey?
+    @State private var error: String?
 
     private var verifiedSelection: ICloudBackupEntry? {
         guard identity == backup.identityVersion, owner == backup.owner else { return nil }
@@ -214,7 +214,7 @@ private struct ICloudBackupHistory: View {
                                         try openCopy(restored)
                                         dismiss()
                                     } catch {
-                                        self.error = "暂时无法打开副本，请返回笔记列表查看。"
+                                        self.error = String(localized: "暂时无法打开副本，请返回笔记列表查看。")
                                     }
                                 } label: {
                                     VStack(alignment: .leading) {
@@ -223,7 +223,7 @@ private struct ICloudBackupHistory: View {
                                     }
                                 }.disabled(restoring != nil)
                             }
-                            if let error { Text(error).foregroundStyle(.secondary) }
+                            if let error { Text(verbatim: error).foregroundStyle(.secondary) }
                             if entries.isEmpty { Text("当前空间还没有 iCloud 备份。", tableName: "Backup") }
                             ForEach(entries) { entry in
                                 Button { selection = entry } label: {
@@ -275,6 +275,7 @@ private struct ICloudBackupHistory: View {
                 restored = nil
                 restoring?.cancel()
                 message = nil
+                error = nil
                 if found != nil { dismiss() }
             }
         }
@@ -304,9 +305,36 @@ private struct ICloudBackupHistory: View {
                 restored = copy
                 message = "已恢复为新副本，可在画板列表中打开。"
             } catch {
-                guard !Task.isCancelled else { return }
-                self.error = (error as? ICloudBackupFailure)?.iCloudMessage ?? "无法恢复此备份。未覆盖本机笔记。"
+                guard !Task.isCancelled, identity == backup.identityVersion, backup.owner == owner else { return }
+                self.error = ICloudRestoreMessages.message(for: error)
             }
+        }
+    }
+}
+
+// A restored backup need not correspond to any notebook on this device.
+enum ICloudRestoreMessages {
+    static func message(for error: any Error) -> String {
+        if error is ICloudRestoreWriteFailure {
+            return String(localized: "无法确认新副本已保存到本机。请先在画板列表中查看，再重试。", table: "Backup")
+        }
+        switch error as? ICloudBackupFailure {
+        case .offline?:
+            return String(localized: "本次未能从 iCloud 读取这份备份。请检查网络后重试。", table: "Backup")
+        case .temporarilyUnavailable?, .retry(_)?, .quota?:
+            return String(localized: "本次未能从 iCloud 读取这份备份，请稍后重试。", table: "Backup")
+        case .invalid?, .tooLarge?, .localChanged?:
+            return String(localized: "无法核验这份 iCloud 备份。请重新读取备份列表，或选择其他备份。", table: "Backup")
+        case .unconfigured?:
+            return String(localized: "此安装未配置 iCloud 备份恢复。", table: "Backup")
+        case .noAccount?:
+            return String(localized: "未检测到 iCloud 登录，无法恢复备份。请在系统设置中检查 Apple 账户。", table: "Backup")
+        case .restricted?:
+            return String(localized: "无法访问 iCloud 备份。请在系统设置中检查访问权限。", table: "Backup")
+        case .accountChanged?:
+            return String(localized: "iCloud 账户或工作空间已变化，请重新打开备份列表。", table: "Backup")
+        case nil:
+            return String(localized: "无法读取或核验这份 iCloud 备份，请稍后重试。", table: "Backup")
         }
     }
 }
