@@ -261,16 +261,28 @@ private struct NativeSettings: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        let stoppingImport = account.canStopNotabilityImport
+        return HStack(spacing: 10) {
             Button {
                 guard returnToDesk() else { error = board.issue ?? settingText("保存失败"); return }
                 if account.canCancel { account.cancelOperation() }
                 dismiss()
             } label: {
-                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                    .frame(width: 44, height: 44).settingsGlass(lowPower: lowPower)
+                if stoppingImport {
+                    Label {
+                        Text("停止导入并返回", tableName: "Sync")
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44).settingsGlass(lowPower: lowPower)
+                } else {
+                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44).settingsGlass(lowPower: lowPower)
+                }
             }
-            .accessibilityLabel(settingText("返回"))
+            .accessibilityLabel(stoppingImport ? String(localized: "停止导入并返回", table: "Sync") : settingText("返回"))
             .accessibilityIdentifier("settings-close")
             Text(settingText("设置")).font(.title.bold()).accessibilityAddTraits(.isHeader)
             Spacer()

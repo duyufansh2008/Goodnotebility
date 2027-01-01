@@ -27,8 +27,15 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
     @Published private(set) var googleDeletion: CloudLogin.GoogleDeletion?
     func dismissGoogleDeletion() { googleDeletion = nil }
 
+    enum OperationPurpose: Equatable {
+        case ordinary, notabilityImport
+    }
     @Published private(set) var progress = ""
     @Published private(set) var canCancel = false
+    // This describes the one currently running task. It grants no account
+    // permission and must be reset even when that task throws or is cancelled.
+    @Published private(set) var operationPurpose: OperationPurpose = .ordinary
+    var canStopNotabilityImport: Bool { canCancel && operationPurpose == .notabilityImport }
     private var operation: Task<Void, Error>?
     private var browser: CloudBrowserAuthorization?
     private var sessionExpiry: Int64 = 0
@@ -216,8 +223,9 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         } else if switched { startAutomaticSync() }
     }
 
-    func perform(_ action: @escaping @MainActor () async throws -> Void) async {
+    func perform(purpose: OperationPurpose = .ordinary, _ action: @escaping @MainActor () async throws -> Void) async {
         guard !working else { return }
+        operationPurpose = purpose
         progress = String(localized: "正在连接…", table: "Sync")
         working = true
         message = ""
@@ -229,6 +237,7 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         defer {
             operation = nil
             canCancel = false
+            operationPurpose = .ordinary
             working = false
             progress = ""
         }
@@ -254,7 +263,11 @@ final class CloudAccount: NSObject, ObservableObject, ASWebAuthenticationPresent
         guard canCancel, let operation else { return }
         canCancel = false
         operation.cancel()
-        message = String(localized: "操作已取消。本机画板已保留，已上传的部分请在 Drive 中核对。", table: "Sync")
+        if operationPurpose == .notabilityImport {
+            message = String(localized: "已请求停止导入。已完成的笔记保留在书架；再次选择同一备份文件夹可继续，已导入的版本会跳过。", table: "Sync")
+        } else {
+            message = String(localized: "操作已取消。本机画板已保留，已上传的部分请在 Drive 中核对。", table: "Sync")
+        }
     }
 
     func refresh() async throws {
