@@ -237,9 +237,7 @@ extension WritingDesk {
                 .disabled(busy)
                 fileAction(String(localized: "分享《\(pdf.title)》批注 PDF"), "square.and.arrow.up") {
                     filesOpen = false
-                    let scene = board.scene
-                    let above = Documents.blocksAbove(pdf.id, in: scene.blocks)
-                    share("pdf") { try Documents.annotatedPDF(pdf, drawing: scene.drawing, above: above) }
+                    shareAnnotatedPDF(pdf)
                 }
                 .accessibilityIdentifier("file-export-pdf")
                 if let original = originalHandout(pdf) {
@@ -322,7 +320,7 @@ extension WritingDesk {
                 Button("分享《\(selected.title)》批注 PDF", systemImage: "doc.richtext") {
                     filesOpen = false
                     sharePDF()
-                }
+                }.accessibilityIdentifier("file-export-selected-markup-pdf")
             }
             Button("导入旧版 .mileswrite 备份", systemImage: "clock.arrow.circlepath") {
                 beginFileBackup(.restoreLegacyBackup)
