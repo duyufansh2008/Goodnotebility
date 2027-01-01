@@ -40,7 +40,6 @@ env:
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '45'
   PATH: /opt/homebrew/opt/python@3.13/libexec/bin:/opt/homebrew/opt/icu4c/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
-  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
 jobs:
   plan:
@@ -186,6 +185,7 @@ jobs:
       actions: read
       pull-requests: read
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       MILES_SIM_POOL: ${{ vars.MILES_SIM_POOL == 'true' }}
       MILES_OVERLAP: ${{ (vars.MILES_SERIAL != 'true' || vars.MILES_SIM_POOL == 'true') && needs.plan.outputs.device == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
       MILES_SERIAL: ${{ vars.MILES_SERIAL == 'true' && vars.MILES_SIM_POOL != 'true' }}
@@ -336,6 +336,7 @@ jobs:
       contents: read
       pull-requests: read
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       MILES_SIM_POOL: 'true'
       MILES_UI_SPLIT: 'true'
       RECHECK_PART: '1'
@@ -380,6 +381,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       - *require-current
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -418,6 +421,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       - *require-current
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -479,6 +484,8 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64, miles-ci]
     permissions:
       contents: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         env: *checkout-auth
