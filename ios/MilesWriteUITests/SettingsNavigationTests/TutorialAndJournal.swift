@@ -81,6 +81,16 @@ extension SettingsNavigationTests {
         journal.tap()
         XCTAssertTrue(app.descendants(matching: .any)["journal-status"].firstMatch.appears(within: 10))
         capture("Journal")
+        let historyEntry = button("助教历史对话")
+        XCTAssertTrue(historyEntry.becomesHittable(within: 8))
+        historyEntry.tap()
+        let history = app.navigationBars["助教历史对话"].firstMatch
+        XCTAssertTrue(history.appears(within: 8))
+        capture("Journal tutor history")
+        let closeHistory = history.buttons["关闭"].firstMatch
+        XCTAssertTrue(closeHistory.becomesHittable(within: 8))
+        closeHistory.tap()
+        XCTAssertTrue(history.disappearsAfterInteraction(within: 8))
         button("返回主页").tap()
         XCTAssertTrue(close.appears(within: 10))
         close.tap()
