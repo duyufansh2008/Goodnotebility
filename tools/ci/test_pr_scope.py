@@ -15,12 +15,12 @@ import pr_scope as route
 class Scope(unittest.TestCase):
     def test_maintenance_examples_on_pr_and_push(self):
         examples = [
-            # Failure diagnostics (#444, #448), UI dispatch (#426), owner checks (#482),
+            # Failure diagnostics (#444, #448), UI dispatch (#426), PR description checks,
             # and unsigned manifest plus workflow (#532 before the split).
             ["ios/ci/failure_summary.py", "ios/ci/test.sh", "ios/ci/test_lanes.py"],
             ["ios/ci/failure_summary.py", "ios/ci/parallel_gate.py"],
             ["ios/ci/ui_split.py", "ios/ci/native_slot.py", ".github/workflows/ios.yml"],
-            ["tools/ci/auto_merge.py", "tools/ci/test_auto_merge.py", ".github/workflows/ios.yml"],
+            ["tools/ci/check_pr.py", "tools/ci/test_check_pr.py", ".github/workflows/pr-description.yml"],
             ["tools/ci/unsigned_manifest.py", "tools/ci/test_unsigned_manifest.py", ".github/workflows/ios.yml"],
             ["ios/ci/test_main_simulator.py", "ios/ci/main_simulator.py"],
             ["ios/ci/inktext/README.md"], ["ios/ci/inktext/train.py"], ["ios/ci/live-voice-assets.json"],

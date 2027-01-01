@@ -41,7 +41,7 @@ NATIVE_NOTE = re.compile(r"changes/(ios|development)/[a-f0-9]{32}\.md")
 TARGET_GUIDE = re.compile(r"ios/(?:MilesWrite(?:/[A-Za-z0-9_]+)?|MilesWrite(?:UI)?Tests)/AGENTS\.md")
 RECEIPT = "ios/ci/offline_gate.py"
 MAINTENANCE = {
-    "tools/ci/auto_merge.py", "tools/ci/batch_gate.py", "tools/ci/check_pr.py", "tools/ci/unsigned_manifest.py",
+    "tools/ci/batch_gate.py", "tools/ci/check_pr.py", "tools/ci/unsigned_manifest.py",
     ".github/workflows/ios-concurrency.yml", "ios/ci/concurrency-inventory.py",
     ".github/actions/ios-package-archive-cache/action.yml", ".github/actions/ios-package-archive-cache/archive.py",
     ".github/actions/ios-package-archive-cache/test_archive.py",
