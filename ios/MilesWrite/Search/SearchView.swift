@@ -243,6 +243,15 @@ struct BoardSearch: View {
         }
     }
 
+    private var scopeSelectionLabel: Text {
+        switch area {
+        case .all: return Text("所有画板")
+        case .current: return Text(LocalizedStringKey(scopeBook == current?.id ? "当前画板" : "搜索开始时的画板"))
+        case .page: return Text("指定文档页")
+        case .category(let name): return Text(verbatim: name)
+        }
+    }
+
     private struct ScrollResults: Equatable {
         let ids: [UUID]
         let finished: Bool
@@ -278,12 +287,16 @@ struct BoardSearch: View {
                             }
                         }
                     }
+                    .accessibilityValue(scopeSelectionLabel)
+                    .accessibilityIdentifier("search-area-picker")
                     Spacer()
                     Picker("来源", selection: $source) {
                         ForEach(BoardSearchIndex.Source.allCases, id: \.self) { item in
                             Text(LocalizedStringKey(item.rawValue)).tag(item)
                         }
                     }
+                    .accessibilityValue(Text(LocalizedStringKey(source.rawValue)))
+                    .accessibilityIdentifier("search-source-picker")
                 }.pickerStyle(.menu).labelsHidden().buttonStyle(.borderless)
                 if excludesInk {
                     Text(SearchRecognitionCoverage.handwritingOff.message)
@@ -325,13 +338,22 @@ struct BoardSearch: View {
                     if presentation.canReportNoMatches(for: key, limitedCoverage: coverage != nil) {
                         if excludesInk {
                             ContentUnavailableView(searchText("当前搜索范围内没有匹配结果"), systemImage: "magnifyingglass")
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("search-no-matches")
                             Button("启用手写搜索") { recognize = true }
                         } else {
                             ContentUnavailableView.search(text: query)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("search-no-matches")
                         }
                     }
-                    if area != .all || source != .all {
-                        Button("改查整个书架") { area = .all; source = .all }
+                    if area != .all {
+                        Button("改查整个书架") { area = .all }
+                            .accessibilityIdentifier("search-expand-area")
+                    }
+                    if source != .all {
+                        Button(searchText("改查全部来源")) { source = .all }
+                            .accessibilityIdentifier("search-expand-source")
                     }
                 }
                 if hasReadError {
