@@ -713,6 +713,22 @@
           }
         }
       }
+    },
+    "输入 1 到 %@ 之间的页码": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a page number from 1 to %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入 1 到 %@ 之間的頁碼"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
