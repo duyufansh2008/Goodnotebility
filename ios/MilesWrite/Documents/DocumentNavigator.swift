@@ -133,7 +133,13 @@ struct DocumentNavigator: View {
                                 }.background(Color(uiColor: .systemGroupedBackground))
                             } else {
                                 List(pages, id: \.self) { index in
-                                    Button { select(index, renderedBy: owner) } label: { row(index) }.id(index)
+                                    Button { select(index, renderedBy: owner) } label: {
+                                        // Match the full visible row, including the space
+                                        // between its text and trailing page indicators.
+                                        row(index)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                    }.id(index)
                                         .disabled(owner == nil)
                                         .opacity(owner == nil ? 0.55 : 1)
                                         .accessibilityIdentifier("reader-page-row-\(index + 1)")
