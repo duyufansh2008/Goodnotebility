@@ -172,6 +172,41 @@ final class RecordingCueLookup {
     }
 }
 
+// Both playback surfaces expose the next action, not an ambiguous toggle.
+// Use the same published player state for the symbol and the accessible name.
+struct RecordingPlaybackPresentation {
+    let playing: Bool
+
+    var accessibilityLabel: Text {
+        playing ? Text("暂停播放录音", tableName: "Recording") : Text("播放录音", tableName: "Recording")
+    }
+
+    func symbol(circled: Bool) -> String {
+        if circled { return playing ? "pause.circle.fill" : "play.circle.fill" }
+        return playing ? "pause.fill" : "play.fill"
+    }
+}
+
+private struct RecordingPlaybackButton: View {
+    let playing: Bool
+    let circled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let presentation = RecordingPlaybackPresentation(playing: playing)
+        Button(action: action) {
+            if circled {
+                Image(systemName: presentation.symbol(circled: true))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            } else {
+                Image(systemName: presentation.symbol(circled: false))
+                    .frame(width: 44, height: 44)
+            }
+        }
+        .accessibilityLabel(presentation.accessibilityLabel)
+    }
+}
+
 private struct RecordingDocument: View {
     @ObservedObject var voice: RecordingSession
     @ObservedObject var account: CloudAccount
@@ -283,7 +318,7 @@ private struct RecordingDocument: View {
                 }
                 Spacer(minLength: 0)
                 control("gobackward.15", "快退 15 秒") { voice.seek(voice.elapsed-15) }
-                control(voice.playing ? "pause.circle.fill" : "play.circle.fill", "播放或暂停", action: voice.togglePlay)
+                RecordingPlaybackButton(playing: voice.playing, circled: true, action: voice.togglePlay)
                     .font(.title).foregroundStyle(Color.accentColor)
                 control("goforward.15", "快进 15 秒") { voice.seek(voice.elapsed+15) }
                 Spacer(minLength: 0)
@@ -616,8 +651,7 @@ private struct InkReplay: View {
                     Text(Recording.clock(voice.displayElapsed)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                     Button { voice.seek(voice.elapsed - 15) } label: { Image(systemName: "gobackward.15").frame(width: 44, height: 44) }
                         .accessibilityLabel("快退 15 秒")
-                    Button(action: voice.togglePlay) { Image(systemName: voice.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44) }
-                        .accessibilityLabel("播放或暂停")
+                    RecordingPlaybackButton(playing: voice.playing, circled: false, action: voice.togglePlay)
                     Button { voice.seek(voice.elapsed + 15) } label: { Image(systemName: "goforward.15").frame(width: 44, height: 44) }
                         .accessibilityLabel("快进 15 秒")
                 }.font(.title3)
