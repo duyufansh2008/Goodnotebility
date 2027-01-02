@@ -379,6 +379,38 @@
           }
         }
       }
+    },
+    "已选 %@ 本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected notebooks: %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已選 %@ 本"
+          }
+        }
+      }
+    },
+    "移动 %@ 本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動 %@ 本"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

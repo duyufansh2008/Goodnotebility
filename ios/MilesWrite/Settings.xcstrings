@@ -6698,6 +6698,44 @@
           }
         }
       }
+    },
+    "自动 %@ 个，手动 %@ 个，其他保留版本 %@ 个。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic: %1$@. Manual: %2$@. Other retained versions: %3$@."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動 %1$@ 個，手動 %2$@ 個，其他保留版本 %3$@ 個。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动 %1$@ 个，手动 %2$@ 个，其他保留版本 %3$@ 个。"
+          }
+        }
+      }
+    },
+    "落后 %@ 个 PR": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ PRs behind"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "落後 %@ 個 PR"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
