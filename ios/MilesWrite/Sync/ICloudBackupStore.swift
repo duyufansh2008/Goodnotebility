@@ -235,7 +235,10 @@ actor CloudKitBackupStore: ICloudBackupBackend {
             guard data.count == entry.bytes, ICloudBackupSnapshot.digest(data) == entry.digest else {
                 throw ICloudBackupFailure.invalid
             }
-            let board = try BoardStore.readBackup(data)
+            let board: Board
+            do { board = try BoardStore.readBackup(data) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw ICloudBackupFailure.invalid }
             try await self.verify(owner)
             return board
         }
