@@ -124,6 +124,7 @@ extension WritingTests {
         XCTAssertTrue(recent.waitForNonExistence(timeout: 8))
         recentSearch.tap()
         recentSearch.typeText("12")
+        app.dismissSoftwareKeyboard()
         XCTAssertTrue(recent.becomesHittable(within: 8))
         XCTAssertTrue(recent.isEnabled)
         recent.tap()
@@ -143,6 +144,7 @@ extension WritingTests {
         XCTAssertTrue(recentSearch.becomesHittable(within: 8))
         recentSearch.tap()
         recentSearch.typeText("12")
+        app.dismissSoftwareKeyboard()
         XCTAssertTrue(recent.waitForExistence(timeout: 8))
         XCTAssertFalse(recent.isEnabled)
         let stop = button("notebook-lookup-cancel")
@@ -165,6 +167,7 @@ extension WritingTests {
         XCTAssertTrue(search.becomesHittable(within: 8))
         search.tap()
         search.typeText("3")
+        app.dismissSoftwareKeyboard()
         let older = app.buttons.matching(NSPredicate(format: "label == %@", "自习 3")).firstMatch
         XCTAssertTrue(older.becomesHittable(within: 8))
         XCTAssertFalse(button("自习 1").exists)
@@ -180,6 +183,7 @@ extension WritingTests {
         XCTAssertTrue(search.becomesHittable(within: 8))
         search.tap()
         search.typeText("3")
+        app.dismissSoftwareKeyboard()
         XCTAssertTrue(older.becomesHittable(within: 8))
         older.tap()
         XCTAssertTrue(search.disappearsAfterInteraction(within: 8))
@@ -202,6 +206,7 @@ extension WritingTests {
         XCTAssertTrue(search.becomesHittable(within: 8))
         search.tap()
         search.typeText("4")
+        app.dismissSoftwareKeyboard()
         let fourth = app.buttons.matching(NSPredicate(format: "label == %@", "自习 4")).firstMatch
         XCTAssertTrue(fourth.becomesHittable(within: 8))
         fourth.tap()
@@ -263,6 +268,7 @@ extension WritingTests {
             tap(others)
             tap(search)
             search.typeText("3")
+            app.dismissSoftwareKeyboard()
         }
         lookup()
         tap(app.buttons["notebook-lookup-cancel"].firstMatch)

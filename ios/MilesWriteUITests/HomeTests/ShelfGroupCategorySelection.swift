@@ -52,6 +52,7 @@ extension HomeTests {
         let search = app.searchFields.firstMatch
         tap(search)
         search.typeText(course)
+        app.dismissSoftwareKeyboard()
         let choice = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
                                                      "shelf-category-choice", course)).firstMatch
         tap(choice)

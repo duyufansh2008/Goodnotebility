@@ -70,6 +70,7 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertTrue(field.becomesHittable(within: 8))
         field.tap()
         field.typeText(term)
+        app.dismissSoftwareKeyboard()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", term)).firstMatch
         XCTAssertTrue(row.becomesHittable(within: 12))
         let scope = app.staticTexts["search-handwriting-scope"].firstMatch

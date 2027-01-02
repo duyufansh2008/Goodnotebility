@@ -32,7 +32,11 @@ extension PencilTests {
 
             var withShape = opening
             withShape.insertNewShape(configuration: style, frame: frame)
-            editor.markup = withShape
+            let history = UndoManager()
+            history.groupsByEvent = false
+            history.beginUndoGrouping()
+            PictureMarkup.install(withShape, in: editor, tracking: draft, history: history)
+            history.endUndoGrouping()
             XCTAssertTrue(draft.hasChanges(editor.markup))
             var withText = opening
             withText.insertNewTextbox(attributedText: NSAttributedString(string: "F = ma"), frame: frame)
@@ -46,7 +50,9 @@ extension PencilTests {
             XCTAssertTrue(draft.hasChanges(moved))
 
             XCTAssertTrue(draft.hasChanges(nil), "An unexpectedly missing document is not a clean baseline.")
-            editor.markup = opening
+            XCTAssertTrue(history.canUndo)
+            history.undo()
+            XCTAssertTrue(PictureMarkupDraft.matchesRestoredContent(try XCTUnwrap(editor.markup), requested: opening))
             XCTAssertFalse(draft.hasChanges(editor.markup), "Restoring the actual opening snapshot is clean.")
             XCTAssertEqual(source, opening, "Local changes must not mutate the source snapshot.")
         }

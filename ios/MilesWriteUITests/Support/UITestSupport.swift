@@ -55,3 +55,16 @@ extension XCUIElement {
         (exists && isEnabled) || wait(for: \.isEnabled, toEqual: true, timeout: timeout)
     }
 }
+
+extension XCUIApplication {
+    // A docked keyboard moves the presented sheet and its hit targets on iPad.
+    @MainActor
+    func dismissSoftwareKeyboard() {
+        let keyboard = keyboards.firstMatch
+        let hide = keyboard.buttons.matching(NSPredicate(format: "label IN %@", ["隐藏键盘", "Hide keyboard", "Dismiss keyboard"])).firstMatch
+        guard hide.waitForExistence(timeout: 3) else { return }
+        XCTAssertTrue(hide.becomesHittable(within: 5))
+        hide.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    }
+}

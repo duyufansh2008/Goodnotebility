@@ -1,7 +1,7 @@
 import CryptoKit
 import PDFKit
 import PencilKit
-import SwiftUI
+import UIKit
 
 enum WebBoardError: String, LocalizedError {
     case invalid = "画板格式无效或数据不完整，原文件未更改。"
@@ -334,15 +334,20 @@ enum WebBoard {
     static func export(_ scene: Board, visible: CGRect, forceVersion5: Bool = false,
                        preferSegments: Bool = false) throws -> Data {
         try encode(scene, visible: visible, forceVersion5: forceVersion5, preferSegments: preferSegments) { item in
-            let renderer = ImageRenderer(content: BlockContent(block: item).frame(width: item.frame.width, height: item.frame.height).background(.white))
-            renderer.isOpaque = true
-            renderer.scale = min(1, 1500 / max(item.frame.width, item.frame.height))
-            return renderer.uiImage
+            let format = UIGraphicsImageRendererFormat()
+            format.opaque = true
+            format.scale = min(1, 1500 / max(item.frame.width, item.frame.height))
+            return UIGraphicsImageRenderer(size: item.frame.size, format: format).image { output in
+                let context = output.cgContext
+                context.translateBy(x: -item.frame.minX, y: -item.frame.minY)
+                context.setFillColor(UIColor.white.cgColor)
+                context.fill(item.frame)
+                ClassroomExport.drawTable(item, in: context)
+            }
         }
     }
 
-    // SwiftUI sheet previews require MainActor. All other documents and ink
-    // are encoded directly on the saved-snapshot worker, with no live views.
+    // Background checkpoints provide their own sheet policy.
     static func encode(_ scene: Board, visible: CGRect, forceVersion5: Bool = false, preferSegments: Bool = false,
                        sheetPreview: (BoardBlock) throws -> UIImage?) throws -> Data {
         guard !scene.blocks.contains(where: { $0.kind == .recording }) else { throw WebBoardError.recording }

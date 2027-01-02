@@ -68,6 +68,7 @@ extension DocsTests {
         func current(_ canvas: CanvasController) throws -> BoardBlock {
             try XCTUnwrap(canvas.blocks.first { $0.id == file.id })
         }
+        var archivedTypes: [Int: PKInkingTool.InkType] = [:]
         func addMark(on leaf: Int) throws {
             let active = try current(board)
             let target = try XCTUnwrap(PDFPageStrip(active).pages.first { $0.index == leaf }?.rect)
@@ -84,6 +85,12 @@ extension DocsTests {
             board.appendInk(PKStroke(ink: PKInk(native.inkType, color: native.color),
                                      path: PKStrokePath(controlPoints: points, creationDate: Date())))
             board.history.endUndoGrouping()
+            let live = board.drawing
+            XCTAssertEqual(live.strokes.last?.ink.inkType, inkTool.inkType)
+            // A device PencilKit archive can decode monoline as pen. Compare against
+            // its own direct round trip before navigation or app persistence.
+            let reference = try PKDrawing(data: live.dataRepresentation())
+            archivedTypes[leaf] = try XCTUnwrap(reference.strokes.last).ink.inkType
         }
 
         // Exactly the command called by the File Panel's ordinary PDF row.
@@ -104,7 +111,9 @@ extension DocsTests {
         try assertTool(board)
         if mode == "double" {
             XCTAssertTrue(board.history === firstHistory)
-            XCTAssertEqual(board.drawing, firstInk)
+            let strokes = board.drawing.strokes
+            XCTAssertEqual(strokes.count, firstInk.strokes.count)
+            XCTAssertTrue(BoardStore.hasPrefix(strokes, firstInk))
             XCTAssertEqual(board.contentRevision, beforeNavigation)
         } else {
             XCTAssertFalse(board.history === firstHistory)
@@ -143,7 +152,7 @@ extension DocsTests {
         for leaf in [0, 2] {
             let ink = try PKDrawing(data: XCTUnwrap(marked.pageInk?[leaf]))
             XCTAssertEqual(ink.strokes.count, 1)
-            XCTAssertEqual(ink.strokes.first?.ink.inkType, inkTool.inkType)
+            XCTAssertEqual(ink.strokes.first?.ink.inkType, try XCTUnwrap(archivedTypes[leaf]))
             XCTAssertEqual(ink.strokes.first?.ink.color.inkHex, inkTool.color.inkHex)
         }
         let source = try Documents.document(bytes)
