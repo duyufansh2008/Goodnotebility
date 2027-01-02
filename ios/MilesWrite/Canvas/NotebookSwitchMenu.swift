@@ -8,16 +8,9 @@ struct NotebookSwitchMenu<Actions: View>: View {
     let width: CGFloat
     let open: (Notebook) -> Void
     let lookupOwner: UInt64?
-    let beginLookup: () -> UInt64?
-    let openLookup: (Notebook, UInt64) -> Void
+    let beginLookup: ([NotebookSwitchEntry]) -> Void
     @ViewBuilder let actions: () -> Actions
     @Environment(\.locale) private var locale
-    private struct Lookup: Identifiable {
-        let id = UUID()
-        let owner: UInt64
-    }
-    @State private var lookup: Lookup?
-    @State private var chosen: (book: Notebook, owner: UInt64)?
 
     var body: some View {
         let entries = NotebookSwitchEntry.choices(books, copy: .active, locale: locale)
@@ -30,9 +23,9 @@ struct NotebookSwitchMenu<Actions: View>: View {
                 Divider()
                 if NotebookSwitchEntry.needsLookup(entries.count, owner: lookupOwner) {
                     Button("切换笔记本", systemImage: "magnifyingglass") {
-                        guard let owner = beginLookup() else { return }
-                        chosen = nil
-                        lookup = Lookup(owner: owner)
+                        // A menu initiates the lookup; it never presents a
+                        // second native surface or owns a departure callback.
+                        beginLookup(entries)
                     }
                     .accessibilityIdentifier("notebook-switch-others")
                 } else {
@@ -56,28 +49,6 @@ struct NotebookSwitchMenu<Actions: View>: View {
             .contentShape(Capsule()).deskMaterial()
         }.help(Text(verbatim: active)).accessibilityLabel("切换笔记本")
          .accessibilityValue(Text(verbatim: active)).accessibilityIdentifier("board-picker")
-        .sheet(item: $lookup, onDismiss: {
-            let selection = chosen
-            chosen = nil
-            if let selection, lookupOwner == selection.owner {
-                openLookup(selection.book, selection.owner)
-            }
-        }) { request in
-            NotebookSwitchLookup(entries: entries, current: current) { item in
-                guard lookupOwner == request.owner,
-                      let target = NotebookSwitchEntry.lookupDestination(item.book, current: current, in: books)
-                else { lookup = nil; return }
-                // Dismiss the search surface before any recording confirmation
-                // or editor change from the existing departure path.
-                chosen = (target, request.owner)
-                lookup = nil
-            }
-            .privacySensitive()
-        }
-        .onChange(of: lookupOwner) { _, next in
-            if let request = lookup, request.owner != next { lookup = nil; chosen = nil }
-            if let selection = chosen, selection.owner != next { chosen = nil }
-        }
     }
 
     private func rows(_ items: ArraySlice<NotebookSwitchEntry>) -> some View {
@@ -93,7 +64,7 @@ struct NotebookSwitchMenu<Actions: View>: View {
     }
 }
 
-private struct NotebookSwitchLookup: View {
+struct NotebookSwitchLookup: View {
     let entries: [NotebookSwitchEntry]
     let current: Notebook
     let choose: (NotebookSwitchEntry) -> Void

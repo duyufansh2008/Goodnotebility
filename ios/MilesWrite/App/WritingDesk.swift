@@ -72,6 +72,8 @@ struct WritingDesk: View {
     @StateObject var board: CanvasController
 
     @State var panel: DeskPanel?
+    @State var notebookLookupVisit: NotebookLookupVisit?
+    @State var otherDeskPanelPresented = false
 
     @State var pending = BoardBlock(kind: .text)
     @State var confirmLessonExport = false
@@ -126,7 +128,8 @@ struct WritingDesk: View {
             openingOwnerGeneration: owner))
     }
     var editorBusy: Bool {
-        tutorPlacementUIKit.blocksDeskCommands || showQuestions || panel != nil || imports.selection != nil || reading || showSettings || tutorUI.visible || pickingPhoto || rename || busy ||
+        tutorPlacementUIKit.blocksDeskCommands || showQuestions || panel != nil || notebookLookupVisit != nil ||
+        imports.selection != nil || reading || showSettings || tutorUI.visible || pickingPhoto || rename || busy ||
         graphLaunch != nil || staged != nil || imports.choice != nil || imports.pages != nil ||
         sheetInPlace != nil || board.typingOnCanvas || sharing != nil || filesOpen ||
         account.workspaceLocked || phase != .active || board.openingReadOnly
@@ -209,7 +212,7 @@ struct WritingDesk: View {
                     cancelNotebookPDFExport()
                 }
             }
-            .onChange(of: panel != nil || showSettings || tutorUI.visible || showQuestions || showLibrary || filesOpen || reading || graphLaunch != nil || board.palette) { _, covered in
+            .onChange(of: (panel != nil && panel != .notebookLookup) || showSettings || tutorUI.visible || showQuestions || showLibrary || filesOpen || reading || graphLaunch != nil || board.palette) { _, covered in
                 if covered { board.finishCanvasText() }
             }
             .onChange(of: board.openSelected) { _, open in

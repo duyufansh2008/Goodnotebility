@@ -4,7 +4,7 @@ import PencilKit
 
 enum DeskPanel: String, Identifiable {
     case pages, importFile, backupFolder, restoreBackup, restoreLegacyBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
-    case previewBackup, driveV2Backup, searchCurrentBook, history
+    case previewBackup, driveV2Backup, searchCurrentBook, history, notebookLookup
     var id: String { rawValue }
 }
 
@@ -83,6 +83,8 @@ extension WritingDesk {
             }
         case .search, .searchCurrentBook:
             searchPanel(currentBookOnly: target == .searchCurrentBook)
+        case .notebookLookup:
+            notebookLookupSheet
         case .editor:
             NavigationStack {
                 BlockEditor(block: $pending)
@@ -185,6 +187,16 @@ extension WritingDesk {
     }
 
     func panelDidDismiss() {
+        // Lookup has never had permission to finish an import or clear an
+        // unrelated search. Consume only its own departure, once.
+        if panel == .notebookLookup {
+            // A callback for the preceding ordinary sheet must never
+            // consume the visit that is currently on screen.
+            otherDeskPanelPresented = false
+            return
+        }
+        if finishNotebookLookupDismissal() { return }
+        if panel == nil { otherDeskPanelPresented = false }
         imports.dismissing = false
         if panel == nil { finishDeskFileImport() }
         searchUI.query = ""

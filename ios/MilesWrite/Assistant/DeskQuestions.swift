@@ -13,6 +13,12 @@ final class DeskQuestionState {
     @ObservationIgnored var collection: Task<Void, Never>?
 
     func cancelPending() { collection?.cancel() }
+
+    // A recording lock may be delivered again when a desk view reattaches.
+    // Do not invalidate lookup-owner observers for an already empty route.
+    func cancelPlaybackDeparture() {
+        if departure != nil { departure = nil }
+    }
 }
 
 /// The canvas hands off a committed delta exactly once. Its destination is
