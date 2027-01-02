@@ -376,7 +376,10 @@ struct NotePageList: View {
                 if jumping?.id == request.id { jumpPosition = value }
             }))
             .textFieldStyle(.roundedBorder)
-            .keyboardType(.numberPad)
+            // On iPad the PIN-style number pad can be a separate popover
+            // over the field and the sheet's Cancel button. Keep native
+            // numeric keys without requesting that auxiliary keypad.
+            .keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad)
             .autocorrectionDisabled()
             .frame(minHeight: 44)
             .focused($jumpFieldFocused)
