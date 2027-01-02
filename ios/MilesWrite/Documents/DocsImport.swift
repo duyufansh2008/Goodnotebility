@@ -14,6 +14,8 @@ enum DocumentError: String, CaseIterable, LocalizedError {
     case invalid = "文件损坏、加密或格式不匹配。"
     case large = "文件超过 128 MB 或解压后超过 192 MB，请拆分后导入。"
     case unsupported = "设备无法打开此格式，请转换文件格式后再试。"
+    case goodnotesFormat = "不能直接导入 .goodnotes。请在 Goodnotes 导出 PDF 后重新导入。原有笔迹不能单独编辑，请保留原笔记。"
+    case notabilityFormat = "不能直接导入 .note。请在 Notability 导出 PDF 后重新导入。原有笔迹不能单独编辑，录音不会随 PDF 导入。请保留原备份。"
     case spreadsheet = "可编辑表格支持 60 行、12 列，每格最多 240 个字符。"
     case residualInk = "局部擦除后的残留笔迹无法转换为 PDF 线条，请保留 .mwpk 原生备份。"
     case pdf = "请使用未锁定、最多 1000 页且页面尺寸正常的 PDF。"
@@ -23,8 +25,11 @@ enum DocumentError: String, CaseIterable, LocalizedError {
     case slides = "演示文稿超过 120 页，请拆分后导入。"
     var errorDescription: String? { message(in: .main) }
 
-    func message(in bundle: Bundle) -> String {
-        bundle.localizedString(forKey: rawValue, value: rawValue, table: nil)
+    func message(in bundle: Bundle, notabilityDriveAvailable: Bool = false) -> String {
+        let text = bundle.localizedString(forKey: rawValue, value: rawValue, table: nil)
+        guard self == .notabilityFormat, notabilityDriveAvailable else { return text }
+        let hint = "如果备份在已连接的 Google Drive，可在「设置 > 账户 > 从 Notability 备份导入」尝试读取可编辑笔迹。"
+        return text + "\n\n" + bundle.localizedString(forKey: hint, value: hint, table: nil)
     }
 }
 
@@ -281,6 +286,8 @@ enum Documents {
         case "jpg","jpeg","png","gif","heic","heif","avif","bmp","webp","tif","tiff":
             guard let image = thumbnail(data, maxPixel: 1800) else { throw DocumentError.invalid }
             dimensions = image.size
+        case "goodnotes": throw DocumentError.goodnotesFormat
+        case "note": throw DocumentError.notabilityFormat
         default: throw DocumentError.unsupported
         }
         try Task.checkCancellation()
