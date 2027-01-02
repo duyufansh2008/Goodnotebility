@@ -292,6 +292,10 @@ extension WritingDesk {
     }
 
     func page(_ original: BoardBlock, _ step: Int) {
+        if original.kind == .pdf {
+            board.turnPDFCardPage(original, step: step)
+            return
+        }
         var item = original
         let stride = Documents.paired(item.mode) ? 2 : 1
         let next = item.page - item.page % stride + step * stride

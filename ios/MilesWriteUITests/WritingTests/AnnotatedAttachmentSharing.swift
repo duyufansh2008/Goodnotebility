@@ -81,11 +81,20 @@ extension WritingTests {
         tap(direct)
         verifyShareAndDismiss()
 
-        // Select the same real attachment by its file row; then use More.
+        // Locate the same attachment while writing, preserving the pen.
+        // Move is now an explicit choice; still verify that the selected
+        // attachment's independent More → Share path is available.
+        let pen = app.buttons["tool-pencil"].firstMatch
+        if !pen.isSelected { tap(pen) }
+        XCTAssertTrue(pen.wait(for: \.isSelected, toEqual: true, timeout: 8))
         tap(fileTool)
         tap(files.buttons[title].firstMatch)
         XCTAssertTrue(files.disappearsAfterInteraction(within: 8))
-        XCTAssertTrue(app.buttons["tool-select"].firstMatch.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        XCTAssertTrue(pen.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        let move = app.buttons["tool-select"].firstMatch
+        XCTAssertFalse(move.isSelected)
+        tap(move)
+        XCTAssertTrue(move.wait(for: \.isSelected, toEqual: true, timeout: 8))
         // More is a submenu of the notebook title, not the File Panel.
         // The real selected attachment remains owned by this desk.
         tap(app.buttons["board-picker"].firstMatch)
