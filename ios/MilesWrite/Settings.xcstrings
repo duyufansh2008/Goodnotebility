@@ -4455,6 +4455,182 @@
         }
       }
     },
+    "应用外观": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App appearance"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "應用程式外觀"
+          }
+        }
+      }
+    },
+    "这是整个应用的外观设置。选择跟随外观底色的画板也会随外观显示。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This changes the app’s appearance. Boards set to follow appearance also adapt to it."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這是整個應用程式的外觀設定。底色選擇跟隨外觀的畫板也會隨外觀顯示。"
+          }
+        }
+      }
+    },
+    "要更改纸纹或底色，请先打开需要调整的画板，再进入设置。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the board you want to change, then open Settings to adjust paper pattern or color."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如需更改紙紋或底色，請先開啟要調整的畫板，再進入設定。"
+          }
+        }
+      }
+    },
+    "第 %lld 页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %lld 頁"
+          }
+        }
+      }
+    },
+    "第 %lld 页（备用页）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page %lld (spare page)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %lld 頁（備用頁）"
+          }
+        }
+      }
+    },
+    "更改这张备用页的纹理会将它加入笔记。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changing this spare page’s pattern adds it to the notebook."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更改這張備用頁的紋理會將它加入筆記。"
+          }
+        }
+      }
+    },
+    "纹理只改变本页，底色应用于整本笔记。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The pattern changes only this page. The background color applies to the whole notebook."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紋理只更改本頁，底色套用於整本筆記。"
+          }
+        }
+      }
+    },
+    "纹理和底色应用于当前无限白板。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pattern and background color apply to this infinite whiteboard."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "紋理與底色套用於目前的無限白板。"
+          }
+        }
+      }
+    },
+    "本页纹理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page’s pattern"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本頁紋理"
+          }
+        }
+      }
+    },
+    "整本底色": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notebook background"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整本底色"
+          }
+        }
+      }
+    },
+    "当前画板暂时无法更改纸张，请先返回画板。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paper settings are not available for this board right now. Return to the board first."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前畫板暫時無法更改紙張，請先返回畫板。"
+          }
+        }
+      }
+    },
     "纸张": {
       "extractionState": "manual",
       "localizations": {
