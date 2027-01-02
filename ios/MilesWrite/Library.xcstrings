@@ -330,6 +330,23 @@
           }
         }
       }
+    },
+    "所选分类已不存在，请重新选择或输入新分类。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected category is no longer available. Choose another one or enter a new category."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選分類已不存在，請重新選擇或輸入新分類。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

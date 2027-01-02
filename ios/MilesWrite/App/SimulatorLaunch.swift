@@ -27,7 +27,13 @@ private extension OpeningUITestFixture {
         if holdA {
             let courses = !pagedExport && ProcessInfo.processInfo.environment["MW_UI_COURSE_B"] == b.uuidString
             if courses {
-                for n in 1...12 { try library.create(Board(), title: "自习 \(n)") }
+                let groupCategories = ProcessInfo.processInfo.environment["MW_UI_GROUP_CATEGORIES"] == b.uuidString
+                for n in 1...12 {
+                    try library.create(Board(), title: "自习 \(n)")
+                    if groupCategories && n <= 7 {
+                        try library.categorize(library.current, as: "Audit subject \(n)")
+                    }
+                }
             }
             let points = [CGPoint(x: 95, y: 142), CGPoint(x: 120, y: 166)].enumerated().map { index, location in
                 PKStrokePoint(location: location, timeOffset: Double(index) / 120, size: CGSize(width: 3, height: 3),
