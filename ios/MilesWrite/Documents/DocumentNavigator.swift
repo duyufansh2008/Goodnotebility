@@ -1,21 +1,7 @@
 import Combine
 import PDFKit
 import SwiftUI
-
-#if DEBUG && targetEnvironment(simulator)
-// Temporary synthetic-UI-test-only diagnostics. Direct stderr is collected
-// in the existing failure xcresult; never log queries, paths or notebook data.
-private enum ReaderNavigatorTrace {
-    private static let enabled =
-        ProcessInfo.processInfo.arguments.contains("--mw-ui-reader-navigator-trace") &&
-        ProcessInfo.processInfo.environment["MW_UI_SPREAD_B"] != nil
-
-    static func record(_ event: @autoclosure () -> String) {
-        guard enabled else { return }
-        try? FileHandle.standardError.write(contentsOf: Data(("MWReaderNavigatorTrace " + event() + "\n").utf8))
-    }
-}
-#endif
+import UIKit
 
 /// A page button is owned by the search that actually produced its contents,
 /// not by the text that happens to be in the search field when it is tapped.
@@ -58,9 +44,6 @@ struct ReaderNavigatorSearch {
     mutating func updateQuery(_ text: String) {
         query = text
         let term = text.tutorTrim
-        #if DEBUG && targetEnvironment(simulator)
-        ReaderNavigatorTrace.record("query changed=\(term != request.term) beforeEmpty=\(request.term.isEmpty) afterEmpty=\(term.isEmpty) active=\(active)")
-        #endif
         guard term != request.term else { return }
         // Change ownership synchronously, including A -> B -> A, before the
         // next SwiftUI task starts. Old rows may remain visible but disabled.
@@ -71,25 +54,16 @@ struct ReaderNavigatorSearch {
     func owns(_ candidate: Request) -> Bool { active && request == candidate }
 
     mutating func publish(_ candidate: Request, pages: [Int], marks: [Int: CGRect]) {
-        #if DEBUG && targetEnvironment(simulator)
-        ReaderNavigatorTrace.record("publish owned=\(owns(candidate)) empty=\(candidate.term.isEmpty)")
-        #endif
         guard owns(candidate), !candidate.term.isEmpty else { return }
         results = Results(request: candidate, pages: pages, marks: marks)
     }
 
     mutating func endVisit() {
-        #if DEBUG && targetEnvironment(simulator)
-        ReaderNavigatorTrace.record("endVisit wasActive=\(active)")
-        #endif
         active = false
         results = nil
     }
 
     mutating func resumeVisit() {
-        #if DEBUG && targetEnvironment(simulator)
-        ReaderNavigatorTrace.record("resumeVisit wasActive=\(active)")
-        #endif
         guard !active else { return }
         request = Request(term: request.term)
         active = true
@@ -102,13 +76,6 @@ struct ReaderNavigatorSearch {
         if filter == 3 { return pages.filter { block.chapterNames?[$0] != nil } }
         return pages
     }
-
-    #if DEBUG && targetEnvironment(simulator)
-    func traceSelection(_ index: Int, renderedBy owner: Request?, count: Int,
-                        filter: Int, block: BoardBlock, grid: Bool) {
-        ReaderNavigatorTrace.record("select entered grid=\(grid) page=\(index + 1) active=\(active) empty=\(request.term.isEmpty) searching=\(searching) ownerPresent=\(owner != nil) requestMatches=\(owner == request) selectionMatches=\(owner != nil && selectionRequest == owner) visible=\(visiblePages(count: count, filter: filter, block: block).contains(index))")
-    }
-    #endif
 
     func destination(_ index: Int, renderedBy owner: Request?, count: Int,
                      filter: Int, block: BoardBlock) -> Destination? {
@@ -139,6 +106,9 @@ struct DocumentNavigator: View {
         let pages = indices
         NavigationStack {
             VStack(spacing: 8) {
+                ReaderNavigatorSearchBar(query: Binding(get: { searchState.query },
+                                                       set: { searchState.updateQuery($0) }))
+                    .padding(.horizontal, 8)
                 Picker("目录", selection: $filter) {
                     Text("页码", tableName: "Documents").tag(0)
                     Text("书签").tag(1)
@@ -196,7 +166,6 @@ struct DocumentNavigator: View {
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { close() } }
             }
-            .searchable(text: Binding(get: { searchState.query }, set: { searchState.updateQuery($0) }), prompt: "搜索")
             .task(id: searchState.request) { [request = searchState.request] in await search(request) }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
                 // Drop only this navigator's derived state, not its onscreen PDFView or thumbnails.
@@ -213,20 +182,8 @@ struct DocumentNavigator: View {
     }
 
     private func select(_ index: Int, renderedBy owner: ReaderNavigatorSearch.Request?) {
-        #if DEBUG && targetEnvironment(simulator)
-        searchState.traceSelection(index, renderedBy: owner, count: count, filter: filter,
-                                   block: block, grid: block.kind == .pdf && thumbnails)
-        #endif
         guard let destination = searchState.destination(index, renderedBy: owner, count: count,
-                                                        filter: filter, block: block) else {
-            #if DEBUG && targetEnvironment(simulator)
-            ReaderNavigatorTrace.record("select rejected page=\(index + 1)")
-            #endif
-            return
-        }
-        #if DEBUG && targetEnvironment(simulator)
-        ReaderNavigatorTrace.record("select accepted page=\(index + 1)")
-        #endif
+                                                        filter: filter, block: block) else { return }
         searchState.endVisit()
         jump(destination.page, destination.bounds)
         dismiss()
@@ -272,6 +229,65 @@ struct DocumentNavigator: View {
                                                notes: source.notes, titles: source.chapterNames ?? [:], marked: marked)
         guard !Task.isCancelled, block.id == source.id else { return }
         searchState.publish(request, pages: results, marks: markedBounds)
+    }
+}
+
+/// A search inside this page picker is a filter, not a second presentation.
+/// Keep the native search field inline with the ordinary directory even
+/// when an empty query remains focused, without a second search presentation.
+/// The list and grid still use the same guarded action.
+private struct ReaderNavigatorSearchBar: UIViewRepresentable {
+    @Binding var query: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(query: $query) }
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let bar = UISearchBar(frame: .zero)
+        bar.searchBarStyle = .minimal
+        bar.placeholder = String(localized: "搜索")
+        bar.delegate = context.coordinator
+        bar.searchTextField.adjustsFontForContentSizeCategory = true
+        bar.searchTextField.returnKeyType = .search
+        bar.searchTextField.enablesReturnKeyAutomatically = true
+        bar.searchTextField.clearButtonMode = .always
+        bar.searchTextField.accessibilityIdentifier = "reader-navigator-search-field"
+        return bar
+    }
+
+    func updateUIView(_ bar: UISearchBar, context: Context) {
+        context.coordinator.query = $query
+        // Avoid writing into an active input on every body update, including
+        // marked text and cursor position while an input method is composing.
+        if (bar.text ?? "") != query { bar.text = query }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISearchBar, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let fitted = uiView.sizeThatFits(CGSize(width: width, height: 0))
+        return CGSize(width: width, height: max(44, fitted.height,
+                                                 uiView.searchTextField.intrinsicContentSize.height + 8))
+    }
+
+    static func dismantleUIView(_ bar: UISearchBar, coordinator: Coordinator) {
+        bar.delegate = nil
+        if bar.searchTextField.isFirstResponder { bar.searchTextField.resignFirstResponder() }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        var query: Binding<String>
+        init(query: Binding<String>) { self.query = query }
+
+        func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+            // Also called for the system clear button. Change result ownership
+            // synchronously before the directory next renders.
+            if query.wrappedValue != searchText { query.wrappedValue = searchText }
+        }
+
+        func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+            // Return closes the keyboard, not the current query or directory.
+            searchBar.searchTextField.resignFirstResponder()
+        }
     }
 }
 
