@@ -2,7 +2,7 @@ import SwiftUI
 
 struct WebJournal: View {
     @ObservedObject var account: CloudAccount
-    var notebooks: [Notebook] = []
+    var library: Library? = nil
     @StateObject private var model = JournalModel()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -61,7 +61,11 @@ struct WebJournal: View {
             }
             .onChange(of: preferred) { _, name in model.language = JournalLanguage(rawValue: name) ?? .system }
             .sheet(isPresented: $settings) { preferences }
-            .sheet(isPresented: $history) { JournalHistory(subject: account.subject, notebooks: notebooks) }
+            .sheet(isPresented: $history) {
+                if let library {
+                    JournalHistory(account: account, library: library)
+                }
+            }
             .sheet(item: $model.editing) { item in JournalEditor(model: model, draft: item) }
             .fullScreenCover(item: $model.reading) { item in
                 JournalDocument(item: item)
@@ -109,7 +113,7 @@ struct WebJournal: View {
     private var trailing: some View {
         VStack(spacing: 10) {
             control("settings", "设置") { settings = true }.deskMaterial()
-            if !notebooks.isEmpty {
+            if library != nil {
                 control("history", "助教历史对话") { history = true }.deskMaterial()
             }
         }
@@ -251,28 +255,56 @@ private struct JournalEditor: View {
 }
 
 private struct JournalHistory: View {
-    let subject: String
-    let notebooks: [Notebook]
-    @State private var histories: [UUID: [TutorThread]] = [:]
-    @State private var failure: String?
+    @ObservedObject var account: CloudAccount
+    @ObservedObject var library: Library
+    @Environment(\.dismiss) private var dismiss
+
+    private var scope: JournalTutorHistoryScope? {
+        JournalTutorHistoryScope.current(account: account, library: library)
+    }
+
+    var body: some View {
+        if let scope {
+            // A new ownership or notebook snapshot discards the entire stack,
+            // including an answer already open in its detail page.
+            JournalHistoryList(scope: scope, currentScope: { self.scope })
+                .id(scope)
+        } else {
+            NavigationStack {
+                ContentUnavailableView(String(localized: "画板空间切换暂停", table: "Sync"), systemImage: "lock")
+                    .navigationTitle("助教历史对话")
+                    .toolbar { Button("关闭") { dismiss() } }
+            }
+        }
+    }
+}
+
+private struct JournalHistoryList: View {
+    let scope: JournalTutorHistoryScope
+    let currentScope: @MainActor () -> JournalTutorHistoryScope?
+    @State private var result: JournalTutorHistoryScope.Readout?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(notebooks) { notebook in
-                    if let conversations = histories[notebook.id], !conversations.isEmpty {
-                        Section(notebook.name) {
-                            ForEach(conversations) { thread in
-                                NavigationLink(thread.title) {
-                                    ScrollView {
-                                        LazyVStack(alignment: .leading, spacing: 16) {
-                                            ForEach(thread.turns) { turn in
-                                                Text(turn.question).font(.headline)
-                                                Text(turn.answer).textSelection(.enabled)
-                                            }
-                                        }.padding()
-                                    }.navigationTitle(thread.title)
+                if currentScope() == scope, let result {
+                    ForEach(scope.notebooks) { notebook in
+                        if let conversations = result.histories[notebook.id], !conversations.isEmpty {
+                            Section(notebook.name) {
+                                ForEach(conversations) { thread in
+                                    NavigationLink(thread.title) {
+                                        if currentScope() == scope {
+                                            ScrollView {
+                                                LazyVStack(alignment: .leading, spacing: 16) {
+                                                    ForEach(thread.turns) { turn in
+                                                        Text(turn.question).font(.headline)
+                                                        Text(turn.answer).textSelection(.enabled)
+                                                    }
+                                                }.padding()
+                                            }.navigationTitle(thread.title)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -280,19 +312,29 @@ private struct JournalHistory: View {
                 }
             }
             .overlay {
-                if histories.values.allSatisfy(\.isEmpty) {
-                    ContentUnavailableView(failure ?? "还没有历史对话", systemImage: "clock")
+                if currentScope() != scope {
+                    ContentUnavailableView(String(localized: "画板空间切换暂停", table: "Sync"), systemImage: "lock")
+                } else if let result {
+                    if result.histories.values.allSatisfy(\.isEmpty) {
+                        ContentUnavailableView(result.failure ?? "还没有历史对话", systemImage: "clock")
+                    }
+                } else {
+                    ProgressView()
                 }
             }
             .navigationTitle("助教历史对话")
             .toolbar { Button("关闭") { dismiss() } }
             .task {
                 do {
-                    for book in notebooks {
-                        try Task.checkCancellation()
-                        histories[book.id] = try TutorThread.load(subject + ":" + book.id.uuidString)
-                    }
-                } catch { failure = error.localizedDescription }
+                    let loaded = try await scope.read(current: currentScope)
+                    guard !Task.isCancelled, currentScope() == scope else { return }
+                    result = loaded
+                } catch is CancellationError {
+                    // An old visit never publishes its answers into a new scope.
+                } catch {
+                    guard !Task.isCancelled, currentScope() == scope else { return }
+                    result = .init(histories: [:], failure: error.localizedDescription)
+                }
             }
         }
     }

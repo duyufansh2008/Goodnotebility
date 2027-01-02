@@ -217,7 +217,7 @@ private struct NativeSettings: View {
             open(target)
         }
         .fullScreenCover(isPresented: $journal) {
-            WebJournal(account: account, notebooks: candidates)
+            WebJournal(account: account, library: library)
         }
         .sheet(isPresented: $tutorial) {
             SettingsTutorial().presentationDetents([.large]).presentationDragIndicator(.visible)
