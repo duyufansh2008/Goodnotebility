@@ -1,4 +1,5 @@
 """Synthetic GitHub evidence only. Never send mutations from CI."""
+from copy import deepcopy
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -355,6 +356,272 @@ class CoordinatorTests(unittest.TestCase):
                 path.return_value.exists.return_value = False
                 m.main(publish=True)
                 api.assert_not_called()
+
+    def batch_gate_fixture(self, preview, *, published=True, source="pinned_merge_tree"):
+        # The first member already landed. GitHub can still describe a merge
+        # against the old base, while the main workflow has rebuilt the exact
+        # next prefix and certified the complete remaining batch.
+        rows = {
+            1: pr(check("plan", IOS), check("enqueue", IOS), status(m.BATCH)),
+            2: dict(pr(check("plan", IOS), check("enqueue", IOS), status(m.BATCH)), number=2, headRefOid="e"*40),
+        }
+        rows[1]["potentialMergeCommit"] = deepcopy(preview)
+        rows[2]["commits"]["nodes"][0]["commit"]["oid"] = rows[2]["headRefOid"]
+        rows[2]["mergeStateStatus"] = "BLOCKED"
+        item = rows[1]
+        item["mergeStateStatus"] = "CLEAN" if published else "BLOCKED"
+        order = [10, 1, 2]
+        q = dict(queue(), observed_at=START, inspection=43 if published else 42)
+        q["batch"] = dict(state="integrating", id="8.1.synthetic", base="0"*40, run=8,
+                          order=order, integrated=1, next_pr=1,
+                          members=[dict(pr=10, head="1"*40, solo=False),
+                                   dict(pr=1, head=HEAD, solo=False),
+                                   dict(pr=2, head=rows[2]["headRefOid"], solo=False)],
+                          expected_tree=TREE, trees=["2"*40, TREE, "f"*40],
+                          result=dict(passed=list(order)))
+        q["next"] = dict(pr=1, head=HEAD, tree=TREE, action="confirm_authorization" if published else "review",
+                         preview_source=source, preview=None if source == "pinned_merge_tree" else "9"*40)
+        ready = {n: m.green(row, preparing=True) for n, row in rows.items()}
+        gate = dict(status(m.GATE), creator=dict(login=m.OWNER), targetUrl=m.RUNS + "42",
+                    description=m.gate_message(1, BASE, TREE, item, m.gate_evidence(1, q, rows, ready)))
+        if not published:
+            gate.update(state="PENDING", description="等待")
+            item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "PENDING"
+        item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"].append(gate)
+        return rows, q, gate
+
+    def test_batch_gate_survives_fresh_exact_pinned_or_rest_prefix(self):
+        stale = dict(tree=dict(oid="d"*40), parents=dict(totalCount=2,
+                     nodes=[dict(oid="0"*40), dict(oid=HEAD)]))
+        for preview in (stale, None):
+            for source in ("pinned_merge_tree", "github_rest"):
+                rows, q, gate = self.batch_gate_fixture(preview, published=False, source=source)
+                item = rows[1]
+                with (self.subTest(preview=preview, source=source),
+                      patch.object(m, "snapshot", side_effect=lambda: (BASE, rows)),
+                      patch.object(m, "inspect_queue", return_value=q) as inspect,
+                      patch.object(m, "verify_candidate", return_value=True),
+                      patch.object(m, "verified_runs", return_value=True),
+                      patch.object(m, "enabled", return_value=True),
+                      patch.object(m.time, "time", return_value=START+1),
+                      patch.object(m, "Path") as path, patch.object(m, "publish_status") as publish,
+                      patch.object(m, "api") as api):
+                    path.return_value.exists.return_value = False
+                    m.main(publish=True)
+                    ready = {n: m.green(row, preparing=True) for n, row in rows.items()}
+                    message = m.gate_message(1, BASE, TREE, item, m.gate_evidence(1, q, rows, ready))
+                    publish.assert_called_once_with(item, "success", message, m.RUNS + "42")
+                    api.assert_not_called()
+
+                    # GitHub may still be BLOCKED when the gate first becomes
+                    # visible. The new proof can retain it but cannot merge.
+                    gate.update(state="SUCCESS", description=message)
+                    item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "SUCCESS"
+                    q["inspection"] = 43
+                    publish.reset_mock()
+                    m.main(publish=True)
+                    publish.assert_not_called()
+                    api.assert_not_called()
+
+                    # A different inspection finally confirms the same prefix
+                    # with all checks normal. No self-revocation and one PUT.
+                    q["inspection"] = 44
+                    q["next"]["action"] = "confirm_authorization"
+                    item["mergeStateStatus"] = "CLEAN"
+                    api.side_effect = [dict(merged=True, sha="a"*40),
+                                       dict(sha="a"*40, tree=dict(sha=TREE), parents=[dict(sha=BASE)])]
+                    m.main(publish=True)
+                    publish.assert_not_called()
+                    self.assertEqual(inspect.call_count, 3)
+                    self.assertEqual(api.call_args_list[0].args, ("pulls/1/merge", "-X", "PUT", "-f",
+                                                                "sha=" + HEAD, "-f", "merge_method=squash"))
+                    self.assertEqual(api.call_count, 2)
+                    path.return_value.unlink.assert_called_once()
+
+    def test_batch_gate_requires_fresh_proof_and_unchanged_members(self):
+        for case in ("query error", "unavailable plan", "expired query", "wrong main", "wrong next", "wrong tree",
+                     "wrong order", "wrong member", "wrong verdict", "wrong source", "other ticket", "other review",
+                     "missing check", "missing coverage", "lost run", "changed main", "changed head",
+                     "changed activity", "changed labels", "changed title", "changed review",
+                     "changed remaining check", "changed remaining review", "same inspection"):
+            rows, q, _ = self.batch_gate_fixture(None)
+            final = deepcopy(rows)
+            final_base = BASE
+            if case == "unavailable plan":
+                q["batch"] = dict(state="waiting", reason="preview_timeout")
+                q["next"] = None
+            elif case == "expired query":
+                q["observed_at"] -= 121
+            elif case == "wrong main":
+                q["main"] = "0"*40
+            elif case == "wrong next":
+                q["next"]["pr"] = 2
+            elif case == "wrong tree":
+                q["next"]["tree"] = "d"*40
+            elif case == "wrong order":
+                q["batch"]["order"] = [10, 2, 1]
+            elif case == "wrong member":
+                q["batch"]["members"][2]["head"] = "d"*40
+            elif case == "wrong verdict":
+                q["batch"]["result"]["passed"] = [10, 1]
+            elif case == "wrong source":
+                q["next"]["preview_source"] = "unknown"
+            elif case == "other ticket":
+                next(c for c in rows[2]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"]
+                     if c.get("context") == m.BATCH)["targetUrl"] = m.RUNS + "9"
+            elif case == "other review":
+                rows[2]["reviewDecision"] = "CHANGES_REQUESTED"
+            elif case == "missing check":
+                rows[1]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][1]["status"] = "IN_PROGRESS"
+            elif case == "changed main":
+                final_base = "d"*40
+            elif case == "changed head":
+                final[1]["headRefOid"] = "d"*40
+            elif case == "changed activity":
+                final[1]["updatedAt"] = "2026-12-20T12:00:01Z"
+            elif case == "changed labels":
+                final[1]["labels"]["nodes"] = [dict(name="updated")]
+            elif case == "changed title":
+                final[1]["title"] = "修改后的标题"
+            elif case == "changed review":
+                final[1]["reviewDecision"] = "CHANGES_REQUESTED"
+            elif case == "changed remaining check":
+                c = final[2]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][1]
+                c["id"] = "new-check-identity"
+            elif case == "changed remaining review":
+                final[2]["reviewDecision"] = "APPROVED"
+            elif case == "same inspection":
+                q["inspection"] = 42
+
+            with (self.subTest(case=case),
+                  patch.object(m, "snapshot", side_effect=[(BASE, rows), (final_base, final)]),
+                  patch.object(m, "inspect_queue", return_value=q,
+                               side_effect=ValueError("unavailable queue") if case == "query error" else None),
+                  patch.object(m, "verify_candidate", return_value=case != "missing coverage"),
+                  patch.object(m, "verified_runs", return_value=case != "lost run"),
+                  patch.object(m, "enabled", return_value=True),
+                  patch.object(m.time, "time", return_value=START+2),
+                  patch.object(m, "Path") as path, patch.object(m, "publish_status") as publish,
+                  patch.object(m, "api") as api):
+                path.return_value.exists.return_value = False
+                if case in ("query error", "same inspection"):
+                    with self.assertRaises(ValueError):
+                        m.main(publish=True)
+                else:
+                    m.main(publish=True)
+                api.assert_not_called()
+                publish.assert_called_once()
+                self.assertEqual((publish.call_args.args[0]["number"], publish.call_args.args[1]), (1, "pending"))
+
+    def test_batch_gate_republishes_when_remaining_evidence_or_plan_changes(self):
+        for case in ("legacy gate", "member activity", "member review", "member labels", "member title",
+                     "member check", "plan identity"):
+            rows, q, gate = self.batch_gate_fixture(None)
+            if case == "legacy gate":
+                gate["description"] = m.gate_message(1, BASE, TREE, rows[1], m.green(rows[1], preparing=True))
+            elif case == "member activity":
+                rows[2]["updatedAt"] = "2026-12-20T12:00:01Z"
+            elif case == "member review":
+                rows[2]["reviewDecision"] = "APPROVED"
+            elif case == "member labels":
+                rows[2]["labels"]["nodes"] = [dict(name="fixed")]
+            elif case == "member title":
+                rows[2]["title"] = "调整说明"
+            elif case == "member check":
+                c = rows[2]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"][1]
+                c["completedAt"] = "2026-12-20T12:00:01Z"
+            elif case == "plan identity":
+                q["batch"]["id"] = "8.1.another-verified-plan"
+            old = gate["description"]
+            with (self.subTest(case=case),
+                  patch.object(m, "snapshot", return_value=(BASE, rows)),
+                  patch.object(m, "inspect_queue", return_value=q),
+                  patch.object(m, "verify_candidate", return_value=True),
+                  patch.object(m, "verified_runs", return_value=True),
+                  patch.object(m.time, "time", return_value=START+2),
+                  patch.object(m, "Path") as path, patch.object(m, "publish_status") as publish,
+                  patch.object(m, "api") as api):
+                path.return_value.exists.return_value = False
+                m.main(publish=True)
+                self.assertEqual([c.args[1] for c in publish.call_args_list], ["pending", "success"])
+                self.assertNotEqual(publish.call_args.args[2], old)
+                self.assertEqual(publish.call_args.args[3], m.RUNS + "43")
+                api.assert_not_called()
+
+    def test_batch_gates_settle_before_final_read_and_uncertain_writes_not_replayed(self):
+        for revoke_fails in (False, True):
+            rows, q, _ = self.batch_gate_fixture(None)
+            item = rows[2]
+            extra_gate = dict(status(m.GATE), creator=dict(login=m.OWNER), targetUrl=m.RUNS + "42",
+                              description=m.gate_message(2, BASE, "f"*40, item, m.green(item, preparing=True)))
+            item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"].append(extra_gate)
+            final = deepcopy(rows)
+            other = final[2]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]
+            other["state"] = "PENDING"
+            other["contexts"]["nodes"][-1]["state"] = "PENDING"
+            events = []
+            snapshots = iter([rows, final])
+
+            def snapshot():
+                events.append("read")
+                return BASE, next(snapshots)
+
+            def publish(pr, state, message, link):
+                events.append((pr["number"], state))
+                if revoke_fails and pr["number"] == 2:
+                    raise ValueError("uncertain status write")
+
+            with (self.subTest(revoke_fails=revoke_fails),
+                  patch.object(m, "snapshot", side_effect=snapshot),
+                  patch.object(m, "inspect_queue", return_value=q),
+                  patch.object(m, "verify_candidate", return_value=True),
+                  patch.object(m, "verified_runs", return_value=True),
+                  patch.object(m, "enabled", return_value=True),
+                  patch.object(m.time, "time", return_value=START+2), patch.object(m, "Path") as path,
+                  patch.object(m, "publish_status", side_effect=publish),
+                  patch.object(m, "api", side_effect=[dict(merged=True, sha="a"*40),
+                      dict(sha="a"*40, tree=dict(sha=TREE), parents=[dict(sha=BASE)])]) as api):
+                path.return_value.exists.return_value = False
+                if revoke_fails:
+                    with self.assertRaisesRegex(ValueError, "uncertain status write"):
+                        m.main(publish=True)
+                    self.assertEqual(events, ["read", (2, "pending"), (1, "pending")])
+                    api.assert_not_called()
+                else:
+                    m.main(publish=True)
+                    self.assertEqual(events, ["read", (2, "pending"), "read"])
+                    self.assertEqual(api.call_args_list[0].args[0], "pulls/1/merge")
+                    self.assertEqual(api.call_count, 2)
+
+    def test_batch_gate_checks_despite_backoff_and_observe_cannot_write(self):
+        rows, q, _ = self.batch_gate_fixture(None)
+        q["batch"] = dict(state="waiting", reason="preview_timeout")
+        q["next"] = None
+        with (patch.object(m, "snapshot", return_value=(BASE, rows)),
+              patch.object(m, "inspect_queue", return_value=q) as inspect,
+              patch.object(m, "InspectionDelay") as delay, patch.object(m, "Path") as path,
+              patch.object(m.time, "time", return_value=START+2),
+              patch.object(m, "publish_status") as publish, patch.object(m, "api") as api):
+            path.return_value.exists.return_value = False
+            delay.return_value.waiting.return_value = True
+            m.main(publish=True, state=Path("synthetic"))
+            inspect.assert_called_once_with(BASE)
+            self.assertEqual(publish.call_args.args[1], "pending")
+            api.assert_not_called()
+            publish.reset_mock()
+            m.main(publish=True, observe=True)
+            publish.assert_not_called()
+            api.assert_not_called()
+
+    def test_independent_gate_cannot_use_a_stale_preview_even_when_tree_matches(self):
+        item = pr(check())
+        gate = dict(status(m.GATE), creator=dict(login=m.OWNER),
+                    description=m.gate_message(1, BASE, TREE, item, m.green(item)), targetUrl=m.RUNS + "42")
+        item["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"].append(gate)
+        item["potentialMergeCommit"]["parents"]["nodes"][0]["oid"] = "d"*40
+        with patch.object(m, "publish_status") as publish:
+            m.revoke_stale(BASE, {1: item}, {1: m.green(item)})
+            self.assertEqual(publish.call_args.args[1], "pending")
 
     def test_run_provenance_and_base(self):
         repo = dict(id=m.REPO_ID, full_name=m.REPO)
