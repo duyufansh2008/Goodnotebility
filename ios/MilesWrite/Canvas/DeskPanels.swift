@@ -25,7 +25,7 @@ extension WritingDesk {
             .interactiveDismissDisabled(account.working)
             .onChange(of: library.current.id) { _, _ in panel = nil }
             .onChange(of: account.workspaceLocked) { _, locked in if locked { panel = nil } }
-        case .journal: WebJournal(account: account, notebooks: library.books.filter { !$0.archived })
+        case .journal: WebJournal(account: account, library: library)
         case .tidy:
             if let ink = board.inkSelection {
                 TidySelection(layout: board.layoutForSelection(ink)) { result in
