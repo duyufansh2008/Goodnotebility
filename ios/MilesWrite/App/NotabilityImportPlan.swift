@@ -57,12 +57,65 @@ struct NotabilityImportPlan {
         }
     }
 
+    /// Use only reasons established by the import path. Do not display raw
+    /// network errors, server responses, or guess at an unreadable backup.
+    enum FailureReason: String, CaseIterable {
+        case missingVersion = "无法确认备份的版本。"
+        case categoryChanged = "所选分类已变更。"
+        case fileSize = "文件大小超限或无法确认。"
+        case unreadable = "备份内容无法读取或不支持此格式。"
+        case temporarilyUnavailable = "Google Drive 暂时不可用。"
+        case unconfirmed = "未能确认失败原因。"
+
+        init(error: Error) {
+            if let document = error as? DocumentError {
+                switch document {
+                case .large: self = .fileSize
+                case .invalid, .unsupported, .pdf: self = .unreadable
+                default: self = .unconfirmed
+                }
+            } else if let cloud = error as? CloudFailure, case .transient = cloud {
+                self = .temporarilyUnavailable
+            } else {
+                self = .unconfirmed
+            }
+        }
+
+        func message(in bundle: Bundle = .main) -> String {
+            bundle.localizedString(forKey: rawValue, value: rawValue, table: "Documents")
+        }
+    }
+
+    struct FailedFile: Identifiable, Equatable {
+        // A provider ID is for stable UI identity, never displayed.
+        let id: String
+        let name: String
+        let reason: FailureReason
+    }
+
     struct Receipt: Identifiable {
         let id: String
         let title: String
         let category: String?
         var imported = 0
         var skipped = 0
-        var failed = 0
+        private(set) var failures: [FailedFile] = []
+        var failed: Int { failures.count }
+
+        init(id: String, title: String, category: String?) {
+            self.id = id
+            self.title = title
+            self.category = category
+        }
+
+        mutating func recordFailure(_ file: CloudDrive.Backup, reason: FailureReason) {
+            failures.append(FailedFile(id: file.id, name: file.name, reason: reason))
+        }
+    }
+
+    /// Preserve the existing multi-source summary. When there is just one
+    /// source, show details only when the student has a failure to recover.
+    func shouldShowReceipts(_ receipts: [Receipt]) -> Bool {
+        needsReview || receipts.contains { $0.failed > 0 }
     }
 }
