@@ -1,5 +1,18 @@
 import SwiftUI
 
+extension DriveV2Staging.Entry {
+    var displayTitle: String {
+        title.isEmpty ? String(localized: "笔记备份") : title
+    }
+
+    /// Preserve the copy marker even when a restored name reaches the local
+    /// library's title limit. Do not rename the source or its remote record.
+    var restoredCopyTitle: String {
+        let suffix = String(localized: "（Drive 副本）", table: "Backup")
+        return String(displayTitle.prefix(max(0, 100 - suffix.count))) + suffix
+    }
+}
+
 /// A deliberate user action, not part of the automatic V1 sync loop.
 struct DriveV2BackupPanel: View {
     let makeBackup: () async throws -> Void
@@ -30,17 +43,33 @@ struct DriveV2BackupPanel: View {
                     else if let note { Text(note).foregroundStyle(.secondary) }
                     if loaded && entries.isEmpty { Text("还没有 Drive V2 备份。", tableName: "Backup").foregroundStyle(.secondary) }
                     ForEach(entries) { item in
-                        Button {
-                            run { try await restore(item) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(item.title.isEmpty ? String(localized: "笔记备份") : item.title)
-                                Text(item.date.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: item.displayTitle).fontWeight(.medium)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                Text("备份时间", tableName: "Backup")
+                                Text(item.date, format: .dateTime.year().month().day().hour().minute())
                             }
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityElement(children: .combine)
+
+                            // The title and date are information, not a hidden
+                            // restore action. A bordered button activates only
+                            // its own region inside the List row.
+                            Button {
+                                run { try await restore(item) }
+                            } label: {
+                                Label {
+                                    Text("恢复为新副本", tableName: "Backup")
+                                } icon: {
+                                    Image(systemName: "arrow.down.doc")
+                                }.frame(minHeight: 44)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityValue(Text(verbatim: item.displayTitle + " · " + item.date.formatted(date: .abbreviated, time: .shortened)))
+                            .accessibilityHint(Text("恢复后会在当前空间创建并打开独立副本，不会用备份覆盖现有笔记。", tableName: "Backup"))
+                            .disabled(loading)
                         }
-                        .accessibilityHint(Text("恢复为新副本", tableName: "Backup"))
-                        .disabled(loading)
                     }
                     if let next {
                         Button("更早的备份", systemImage: "clock.arrow.circlepath") {
@@ -56,7 +85,13 @@ struct DriveV2BackupPanel: View {
                         }
                         .disabled(loading)
                     }
-                } header: { Text("最近的 Drive V2 备份", tableName: "Backup") }
+                } header: {
+                    Text("最近的 Drive V2 备份", tableName: "Backup")
+                } footer: {
+                    if !entries.isEmpty {
+                        Text("恢复后会在当前空间创建并打开独立副本，不会用备份覆盖现有笔记。", tableName: "Backup")
+                    }
+                }
                 Section {
                     Button("刷新 Drive 备份", systemImage: "arrow.clockwise") { refresh() }.disabled(loading)
                 }
