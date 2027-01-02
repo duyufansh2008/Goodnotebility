@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 import PaperKit
 import PencilKit
 
@@ -12,11 +13,44 @@ private struct PictureSurface: UIViewControllerRepresentable {
 /// Compare the opened value, not UndoManager's availability: a new image is
 /// clean on load, and undoing back to the opened markup is clean again.
 @available(iOS 26, *)
-struct PictureMarkupDraft {
+@MainActor @Observable
+final class PictureMarkupDraft {
     let opening: PaperMarkup
+    private var restoredOpening: PaperMarkup?
+
+    init(opening: PaperMarkup) {
+        self.opening = opening
+    }
 
     func hasChanges(_ markup: PaperMarkup?) -> Bool {
-        markup != opening
+        guard let markup else { return true }
+        return markup != opening && markup != restoredOpening
+    }
+
+    // PaperKit may recreate the outer document identity when installing an
+    // earlier value. Compare a temporary value with that identity aligned;
+    // do not change the live document or ignore any of its editable contents.
+    // On iOS 26 the identity is not publicly writable: require exact equality.
+    static func matchesRestoredContent(_ actual: PaperMarkup, requested: PaperMarkup) -> Bool {
+        if actual == requested { return true }
+        if #available(iOS 27, *) {
+            var comparable = actual
+            comparable.id = requested.id
+            return comparable == requested
+        }
+        return false
+    }
+
+    // Only an application-registered undo/redo restoring a snapshot that was
+    // known clean when captured may provide a new, exact clean witness.
+    fileprivate func acknowledgeOpeningRestoration(_ requested: PaperMarkup,
+                                                    replacing prior: PaperMarkup,
+                                                    actual: PaperMarkup?) {
+        guard let actual, actual != prior,
+              Self.matchesRestoredContent(requested, requested: opening),
+              Self.matchesRestoredContent(actual, requested: requested),
+              hasChanges(actual) else { return }
+        restoredOpening = actual
     }
 }
 
@@ -156,16 +190,17 @@ struct PictureMarkup: View {
 
     private func replace(_ page: PaperMarkup) {
         guard let controller else { return }
-        Self.install(page, in: controller)
+        if let draft {
+            Self.install(page, in: controller, tracking: draft, history: controller.undoManager)
+        } else {
+            Self.install(page, in: controller)
+        }
     }
 
     private static func install(_ page: PaperMarkup, in controller: PaperMarkupViewController) {
         guard let previous = controller.markup else { return }
-        controller.undoManager?.registerUndo(withTarget: controller) { editor in
-            Self.install(previous, in: editor)
-        }
-        controller.markup = page
-        controller.directTouchMode = .selection
+        install(page, replacing: previous, in: controller, tracking: nil,
+                history: controller.undoManager, restoringOpening: false)
     }
 
     private func open() async {
@@ -193,6 +228,30 @@ struct PictureMarkup: View {
             draft = PictureMarkupDraft(opening: opening)
             controller = editor
         } catch { issue = error.localizedDescription }
+    }
+
+    static func install(_ page: PaperMarkup, in controller: PaperMarkupViewController,
+                        tracking draft: PictureMarkupDraft?, history: UndoManager?) {
+        guard let previous = controller.markup else { return }
+        install(page, replacing: previous, in: controller, tracking: draft,
+                history: history, restoringOpening: false)
+    }
+
+    private static func install(_ page: PaperMarkup, replacing previous: PaperMarkup,
+                                in controller: PaperMarkupViewController,
+                                tracking draft: PictureMarkupDraft?, history: UndoManager?,
+                                restoringOpening: Bool) {
+        let previousWasOpening = draft?.hasChanges(previous) == false
+        history?.registerUndo(withTarget: controller) { [weak draft, weak history] editor in
+            guard let current = editor.markup else { return }
+            Self.install(previous, replacing: current, in: editor, tracking: draft, history: history,
+                         restoringOpening: previousWasOpening)
+        }
+        controller.markup = page
+        controller.directTouchMode = .selection
+        if restoringOpening {
+            draft?.acknowledgeOpeningRestoration(page, replacing: previous, actual: controller.markup)
+        }
     }
 
     private func commit() async {
