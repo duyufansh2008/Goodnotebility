@@ -9,6 +9,17 @@ private struct PictureSurface: UIViewControllerRepresentable {
     func updateUIViewController(_ view: PaperMarkupViewController, context: Context) {}
 }
 
+/// Compare the opened value, not UndoManager's availability: a new image is
+/// clean on load, and undoing back to the opened markup is clean again.
+@available(iOS 26, *)
+struct PictureMarkupDraft {
+    let opening: PaperMarkup
+
+    func hasChanges(_ markup: PaperMarkup?) -> Bool {
+        markup != opening
+    }
+}
+
 /// An independent, bounded markup document. The first save creates a copy;
 /// subsequent saves replace only that copy via the board's regular undo stack.
 @available(iOS 26, *)
@@ -17,10 +28,19 @@ struct PictureMarkup: View {
     let save: (BoardBlock) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var controller: PaperMarkupViewController?
+    @State private var draft: PictureMarkupDraft?
+    @State private var confirmDiscard = false
     @State private var working = false
     @State private var issue: String?
     @State private var caption = ""
     @State private var addingText = false
+
+    // PaperMarkupViewController.markup is observable on iOS 26 and later.
+    // Reading the live value also covers native handwriting/selection edits,
+    // and changes made by the native or our own registered undo commands.
+    private var hasUnsavedChanges: Bool {
+        draft?.hasChanges(controller?.markup) ?? false
+    }
 
     var body: some View {
         NavigationStack {
@@ -42,15 +62,18 @@ struct PictureMarkup: View {
             .disabled(working)
             .navigationTitle("图片批注").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(working) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { requestExit() }.disabled(working)
+                        .accessibilityIdentifier("picture-markup-cancel")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(source.milesPaper == nil ? "保存副本" : "保存") {
                         working = true
                         Task { await commit() }
                     }.disabled(working || controller == nil)
+                        .accessibilityIdentifier("picture-markup-save")
                 }
             }
-            .interactiveDismissDisabled(working)
             .alert("添加文字", isPresented: $addingText) {
                 TextField("文字", text: $caption)
                 Button("取消", role: .cancel) {}
@@ -58,6 +81,26 @@ struct PictureMarkup: View {
             }
             .task { await open() }
         }
+        // Prevent the system sheet gesture for a changed draft. Cancel remains
+        // available with explicit Continue / Discard actions. Clean sheets can
+        // still be dismissed with the usual gesture, without another prompt.
+        .interactiveDismissDisabled(working || hasUnsavedChanges)
+        .alert(Text("放弃未保存的图片批注？", tableName: "Canvas"), isPresented: $confirmDiscard) {
+            Button(role: .destructive) { dismiss() } label: {
+                Text("放弃图片批注", tableName: "Canvas")
+            }
+            Button(role: .cancel) {} label: {
+                Text("继续编辑图片", tableName: "Canvas")
+            }
+        }
+    }
+
+    private func requestExit() {
+        guard !working else { return }
+        // Read the controller again at the action boundary, rather than trusting
+        // a cached flag or a possibly delayed view refresh.
+        if hasUnsavedChanges { confirmDiscard = true }
+        else { dismiss() }
     }
 
     private func tools(_ editor: PaperMarkupViewController) -> some View {
@@ -78,11 +121,14 @@ struct PictureMarkup: View {
                 }
                 Button("添加文字", systemImage: "textformat") { caption = ""; addingText = true }
                 Button("矩形", systemImage: "rectangle") { addShape(.rectangle) }
+                    .accessibilityIdentifier("picture-markup-rectangle")
                 Button("椭圆", systemImage: "oval") { addShape(.ellipse) }
                 Button("撤销", systemImage: "arrow.uturn.backward") { editor.undoManager?.undo() }
+                    .accessibilityIdentifier("picture-markup-undo")
                 Button("重做", systemImage: "arrow.uturn.forward") { editor.undoManager?.redo() }
             }.labelStyle(.iconOnly).font(.title3).buttonStyle(.bordered).padding(.horizontal)
         }.padding(.bottom, 8)
+            .accessibilityIdentifier("picture-markup-tools")
     }
 
     private func insertion(_ bounds: CGRect) -> CGRect {
@@ -142,6 +188,9 @@ struct PictureMarkup: View {
             editor.isEditable = true
             editor.directTouchMode = .selection
             editor.drawingTool = PKInkingTool(.pen, color: .systemRed, width: 4)
+            editor.loadViewIfNeeded()
+            guard let opening = editor.markup else { throw DocumentError.invalid }
+            draft = PictureMarkupDraft(opening: opening)
             controller = editor
         } catch { issue = error.localizedDescription }
     }

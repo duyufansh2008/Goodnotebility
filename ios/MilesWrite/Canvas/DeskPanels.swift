@@ -153,8 +153,17 @@ extension WritingDesk {
                 PictureMarkup(source: pending) { output in
                     guard !account.workspaceLocked, book.id == library.current.id, board.ready,
                           board.blocks.contains(pending) else { throw DocumentError.invalid }
+                    guard output.id == pending.id || !board.blocks.contains(where: { $0.id == output.id })
+                    else { throw DocumentError.invalid }
                     board.apply(output, centerNew: false)
-                    board.go(to: output.focusCenter)
+                    // apply can reject an edit without throwing. A new copy must
+                    // exist, and an update must contain the exact edited data/layer;
+                    // don't mistake a selected ID or the original image for success.
+                    let matches = board.blocks.filter { $0.id == output.id }
+                    guard let accepted = matches.first, matches.count == 1,
+                          accepted.kind == output.kind, accepted.data == output.data,
+                          accepted.milesPaper == output.milesPaper else { throw DocumentError.invalid }
+                    board.go(to: accepted.focusCenter)
                 }
             }
         case .scanner:
