@@ -64,6 +64,25 @@ private struct QuickInkAvailability: ViewModifier {
     }
 }
 
+extension CanvasController {
+    // Escape belongs to an actual selection or a selection mode. It is not
+    // another shortcut for choosing the pen while writing, erasing or typing.
+    var hasDeskShortcutSelection: Bool {
+        selected != nil || inkSelection != nil || instrument == .move || instrument == .lasso
+    }
+
+    func cancelDeskShortcutSelection() {
+        guard ready, hasDeskShortcutSelection, !typingOnCanvas, !inkBusy,
+              !committingNotebookEdit, !zoomingBoard, moving == nil, transformSource == nil else { return }
+        selected = nil
+        inkSelection = nil
+        // Keep the existing escape from the two dedicated selection modes,
+        // including an empty move/lasso. A selected PDF or other object while
+        // using an ink tool only needs deselection, not another tool.
+        if instrument == .move || instrument == .lasso { instrument = .pen }
+    }
+}
+
 extension WritingDesk {
     func closePopups() {
         board.finishCanvasText()
@@ -404,12 +423,14 @@ extension WritingDesk {
             if imports.acceptsPaste(staged: staged) {
                 Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
             }
-            if board.pencilMenu == nil {
+            if board.pencilMenu == nil,
+               filesOpen || board.palette || staged != nil || imports.pages != nil || board.hasDeskShortcutSelection {
                 Button("取消选择") {
+                    guard board.pencilMenu == nil, !board.typingOnCanvas else { return }
                     if filesOpen || board.palette { closePopups() }
                     else if let staged { dismissPlacement(staged) }
                     else if let pages = imports.pages { cancelPDFPageInsertion(pages.selection.id) }
-                    else { board.selected = nil; board.instrument = .pen }
+                    else { board.cancelDeskShortcutSelection() }
                 }.keyboardShortcut(.escape, modifiers: [])
             }
             if staged == nil, board.instrument == .move {
