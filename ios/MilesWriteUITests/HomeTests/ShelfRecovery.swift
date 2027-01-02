@@ -49,9 +49,10 @@ extension HomeTests {
 
         let id: String
         let newerID: String
-        do { id = try createNotebook(); newerID = try createNotebook() }
-        catch { XCTFail("Expected two synthetic notebooks with independent identities: \(error)"); return }
-        XCTAssertNotEqual(id, newerID)
+        let lastID: String
+        do { id = try createNotebook(); newerID = try createNotebook(); lastID = try createNotebook() }
+        catch { XCTFail("Expected three synthetic notebooks with independent identities: \(error)"); return }
+        XCTAssertEqual(Set([id, newerID, lastID]).count, 3)
         let original = app.buttons[prefix + id].firstMatch
 
         requestRemoval(id)
@@ -64,6 +65,8 @@ extension HomeTests {
         confirmRemoval(id)
         requestRemoval(newerID)
         confirmRemoval(newerID)
+        requestRemoval(lastID)
+        confirmRemoval(lastID)
 
         app.terminate()
         app.launch()
@@ -73,6 +76,8 @@ extension HomeTests {
         removed.tap()
         let restore = app.buttons["library-restore-\(id)"].firstMatch
         let restoreNewer = app.buttons["library-restore-\(newerID)"].firstMatch
+        let restoreLast = app.buttons["library-restore-\(lastID)"].firstMatch
+        let continueNewer = app.buttons["library-restore-continue-\(newerID)"].firstMatch
         XCTAssertTrue(restore.becomesHittable(within: 8))
         let dismiss = app.buttons["library-recovery-close"].firstMatch
         XCTAssertTrue(dismiss.becomesHittable(within: 5))
@@ -86,16 +91,29 @@ extension HomeTests {
         // row must not pick that newer notebook as an implicit default.
         XCTAssertTrue(restoreNewer.appears(within: 5))
         XCTAssertTrue(restore.becomesHittable(within: 8))
+        XCTAssertEqual(restore.label, "恢复并返回书架")
         restore.tap()
         XCTAssertTrue(original.becomesHittable(within: 10))
         XCTAssertTrue(create.isHittable, "Restoring does not enter the notebook.")
         XCTAssertFalse(app.buttons[prefix + newerID].firstMatch.exists)
+        XCTAssertFalse(app.buttons[prefix + lastID].firstMatch.exists)
 
-        // Leave both synthetic fixtures reactivated for other shelf tests.
+        // The primary action above still returns to the shelf in one tap.
+        // For the remaining two notebooks, the secondary action leaves the
+        // same recovery page open, so the last restore needs no reentry.
         removed.tap()
         XCTAssertTrue(restoreNewer.becomesHittable(within: 8))
-        restoreNewer.tap()
+        XCTAssertTrue(continueNewer.becomesHittable(within: 8))
+        XCTAssertEqual(continueNewer.label, "恢复并继续")
+        continueNewer.tap()
+        XCTAssertTrue(restoreNewer.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(dismiss.becomesHittable(within: 8), "Stays in recently removed")
+        XCTAssertTrue(restoreLast.becomesHittable(within: 8))
+        restoreLast.tap()
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 8))
         XCTAssertTrue(app.buttons[prefix + newerID].firstMatch.becomesHittable(within: 8))
+        XCTAssertTrue(app.buttons[prefix + lastID].firstMatch.becomesHittable(within: 8))
+        XCTAssertTrue(create.isHittable, "No restore opens the editor")
     }
 
     @MainActor
