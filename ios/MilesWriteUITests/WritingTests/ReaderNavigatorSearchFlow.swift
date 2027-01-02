@@ -9,7 +9,7 @@ extension WritingTests {
         let book = UUID().uuidString
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
                                "-nativePrivacyNoticeSeen", "YES", "-fingerDrawing", "YES",
-                               "-localOCR", "NO", "-focusMode", "NO"]
+                               "-localOCR", "NO", "-focusMode", "NO", "--mw-ui-reader-navigator-trace"]
         app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_B"] = book
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"

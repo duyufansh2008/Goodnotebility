@@ -2,6 +2,21 @@ import Combine
 import PDFKit
 import SwiftUI
 
+#if DEBUG && targetEnvironment(simulator)
+// Temporary synthetic-UI-test-only diagnostics. Direct stderr is collected
+// in the existing failure xcresult; never log queries, paths or notebook data.
+private enum ReaderNavigatorTrace {
+    private static let enabled =
+        ProcessInfo.processInfo.arguments.contains("--mw-ui-reader-navigator-trace") &&
+        ProcessInfo.processInfo.environment["MW_UI_SPREAD_B"] != nil
+
+    static func record(_ event: @autoclosure () -> String) {
+        guard enabled else { return }
+        try? FileHandle.standardError.write(contentsOf: Data(("MWReaderNavigatorTrace " + event() + "\n").utf8))
+    }
+}
+#endif
+
 /// A page button is owned by the search that actually produced its contents,
 /// not by the text that happens to be in the search field when it is tapped.
 struct ReaderNavigatorSearch {
@@ -43,6 +58,9 @@ struct ReaderNavigatorSearch {
     mutating func updateQuery(_ text: String) {
         query = text
         let term = text.tutorTrim
+        #if DEBUG && targetEnvironment(simulator)
+        ReaderNavigatorTrace.record("query changed=\(term != request.term) beforeEmpty=\(request.term.isEmpty) afterEmpty=\(term.isEmpty) active=\(active)")
+        #endif
         guard term != request.term else { return }
         // Change ownership synchronously, including A -> B -> A, before the
         // next SwiftUI task starts. Old rows may remain visible but disabled.
@@ -53,16 +71,25 @@ struct ReaderNavigatorSearch {
     func owns(_ candidate: Request) -> Bool { active && request == candidate }
 
     mutating func publish(_ candidate: Request, pages: [Int], marks: [Int: CGRect]) {
+        #if DEBUG && targetEnvironment(simulator)
+        ReaderNavigatorTrace.record("publish owned=\(owns(candidate)) empty=\(candidate.term.isEmpty)")
+        #endif
         guard owns(candidate), !candidate.term.isEmpty else { return }
         results = Results(request: candidate, pages: pages, marks: marks)
     }
 
     mutating func endVisit() {
+        #if DEBUG && targetEnvironment(simulator)
+        ReaderNavigatorTrace.record("endVisit wasActive=\(active)")
+        #endif
         active = false
         results = nil
     }
 
     mutating func resumeVisit() {
+        #if DEBUG && targetEnvironment(simulator)
+        ReaderNavigatorTrace.record("resumeVisit wasActive=\(active)")
+        #endif
         guard !active else { return }
         request = Request(term: request.term)
         active = true
@@ -75,6 +102,13 @@ struct ReaderNavigatorSearch {
         if filter == 3 { return pages.filter { block.chapterNames?[$0] != nil } }
         return pages
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    func traceSelection(_ index: Int, renderedBy owner: Request?, count: Int,
+                        filter: Int, block: BoardBlock, grid: Bool) {
+        ReaderNavigatorTrace.record("select entered grid=\(grid) page=\(index + 1) active=\(active) empty=\(request.term.isEmpty) searching=\(searching) ownerPresent=\(owner != nil) requestMatches=\(owner == request) selectionMatches=\(owner != nil && selectionRequest == owner) visible=\(visiblePages(count: count, filter: filter, block: block).contains(index))")
+    }
+    #endif
 
     func destination(_ index: Int, renderedBy owner: Request?, count: Int,
                      filter: Int, block: BoardBlock) -> Destination? {
@@ -179,8 +213,20 @@ struct DocumentNavigator: View {
     }
 
     private func select(_ index: Int, renderedBy owner: ReaderNavigatorSearch.Request?) {
+        #if DEBUG && targetEnvironment(simulator)
+        searchState.traceSelection(index, renderedBy: owner, count: count, filter: filter,
+                                   block: block, grid: block.kind == .pdf && thumbnails)
+        #endif
         guard let destination = searchState.destination(index, renderedBy: owner, count: count,
-                                                        filter: filter, block: block) else { return }
+                                                        filter: filter, block: block) else {
+            #if DEBUG && targetEnvironment(simulator)
+            ReaderNavigatorTrace.record("select rejected page=\(index + 1)")
+            #endif
+            return
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        ReaderNavigatorTrace.record("select accepted page=\(index + 1)")
+        #endif
         searchState.endVisit()
         jump(destination.page, destination.bounds)
         dismiss()
