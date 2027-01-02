@@ -7,7 +7,7 @@ extension WritingTests {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
-                               "-nativePrivacyNoticeSeen", "YES", "-toolbarEdge", "right", "-fingerDrawing", "YES"]
+                               "-nativePrivacyNoticeSeen", "YES", "-writeAppearance", "light", "-toolbarEdge", "right", "-fingerDrawing", "YES"]
         app.launchEnvironment["MW_UI_OPENING_A"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_B"] = UUID().uuidString
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "hold"

@@ -57,7 +57,10 @@ extension Documents {
         page.draw(with: .cropBox, to: context)
         context.restoreGState()
         if let ink, let drawing = try? PKDrawing(data: ink), !drawing.strokes.isEmpty {
-            drawing.image(from: CGRect(origin: .zero, size: rect.size), scale: scale).draw(in: rect)
+            // PDF paper stays white even when the surrounding interface is dark.
+            UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+                drawing.image(from: CGRect(origin: .zero, size: rect.size), scale: scale).draw(in: rect)
+            }
         }
     }
 
