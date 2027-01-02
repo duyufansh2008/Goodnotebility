@@ -78,7 +78,9 @@ extension WritingDesk {
 
     private var deskWithLookupOwnership: some View {
         deskWithOverlays
-            .onChange(of: notebookLookupOwner(allowingLookupPanel: true)) { _, owner in
+            // Only a real lookup visit needs root ownership observation.
+            // Outside it, leave ordinary recording and canvas refresh local.
+            .onChange(of: notebookLookupVisit == nil ? nil : notebookLookupOwner(allowingLookupPanel: true)) { _, owner in
                 if let visit = notebookLookupVisit, visit.owner != owner {
                     cancelNotebookLookup(visit.id)
                 }

@@ -71,7 +71,7 @@ extension WritingDesk {
     }
 
     func abandonQuestionPlayback() {
-        questionUI.departure = nil
+        questionUI.cancelPlaybackDeparture()
         board.voice.cancelQuestionPlayback()
         // A retiring desk may still receive a lifecycle callback after the
         // new book gets its ticket. Never clear the newer desk's route.

@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import XCTest
 @testable import MilesWrite
 
@@ -70,5 +72,42 @@ extension PencilTests {
         var changedSource = book
         changedSource.filename = "new-source.mwpk"
         XCTAssertFalse(source.owns(changedSource))
+    }
+
+    @MainActor
+    func testRepeatedRecordingLockCancellationOnlyNotifiesAnActualQuestionDeparture() {
+        let state = DeskQuestionState()
+        let emptyChanges = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = state.departure == nil } onChange: { emptyChanges.withLock { $0 += 1 } }
+        // The root recording lock subscriber can be re-created by SwiftUI.
+        // An already empty question route must not invalidate lookup ownership.
+        state.cancelPlaybackDeparture()
+        state.cancelPlaybackDeparture()
+        XCTAssertEqual(emptyChanges.withLock { $0 }, 0)
+
+        let directory = URL(fileURLWithPath: "/fixture-notebook-lookup")
+        let book = Notebook(id: UUID(), name: "Lesson", filename: "lesson.mwpk", directory: directory)
+        let scope = QuestionPlaybackScope(book: book.id, directory: directory, workspace: "local",
+                                          generation: 1, canvas: "source", editor: UUID())
+        let target = Destination(point: .zero, block: nil, page: nil, bounds: nil, reviewInk: true)
+        let cover = UUID()
+        state.cover = cover
+        state.departure = .init(notebook: book, destination: target, card: UUID(), cover: cover,
+                                witness: .init(scope: scope, target: .init(target, in: book),
+                                               files: .init(base: nil, suffix: nil), liveSource: nil))
+        XCTAssertEqual(emptyChanges.withLock { $0 }, 1)
+        XCTAssertNotNil(state.departure)
+
+        let activeChanges = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = state.departure == nil } onChange: { activeChanges.withLock { $0 += 1 } }
+        state.cancelPlaybackDeparture()
+        XCTAssertNil(state.departure)
+        XCTAssertEqual(activeChanges.withLock { $0 }, 1)
+        XCTAssertEqual(state.cover, cover, "Recording lock cancels only the pending playback departure, not the cover.")
+
+        let repeatedChanges = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = state.departure == nil } onChange: { repeatedChanges.withLock { $0 += 1 } }
+        state.cancelPlaybackDeparture()
+        XCTAssertEqual(repeatedChanges.withLock { $0 }, 0)
     }
 }
