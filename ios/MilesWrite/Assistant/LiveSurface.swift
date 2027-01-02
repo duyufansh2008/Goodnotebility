@@ -67,6 +67,7 @@ struct LiveSurface: View {
     let apply: (Bool) -> Void
     let erase: () -> Void
     let pin: (LiveSession.Memo) -> Void
+    let ownsCaption: @MainActor (TutorCanvasShortcutScope) -> Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var landed = false
     @State private var raised = false
@@ -74,6 +75,7 @@ struct LiveSurface: View {
     @FocusState private var typing: Bool
 
     var body: some View {
+        let captionPresentationID = session.captionReader?.id
         GeometryReader { geo in
             let frame = geo.frame(in:.global)
             let center = CGPoint(x:geo.size.width/2,y:geo.size.height/2)
@@ -130,7 +132,7 @@ struct LiveSurface: View {
                         .disabled(session.phase.press == .wait)
                         .accessibilityLabel(Text(verbatim: session.phase.buttonLabel))
                     if landed {
-                        LiveCaptions(session:session).frame(width:brief ? nil : sideTitle,alignment:.leading)
+                        LiveCaptions(session:session, ownsCaption: ownsCaption).frame(width:brief ? nil : sideTitle,alignment:.leading)
                             .transition(.opacity.combined(with:.scale(scale:0.92,anchor:.leading)))
                     }
                 }.padding(landed ? 9:0)
@@ -182,6 +184,33 @@ struct LiveSurface: View {
                     .navigationTitle(Text("Live 字幕",tableName:"Assistant"))
                     .toolbar { Button("完成") { session.showingHistory = false } }
             }.presentationDetents([.medium,.large])
+        }
+        // Reading the current segment is not replaying history. In particular,
+        // it never calls interrupt(), narrate(), resumeSoon(), or the mic.
+        .sheet(item: Binding<LiveCaptionReading?>(get: {
+            // Keep the actual presentation's identity even during dismissal.
+            // An old native nil callback must never clear a later reader.
+            session.presentedCaptionReader(id: captionPresentationID)
+        }, set: { item in
+            if item == nil { session.dismissPresentedCaptionReader(id: captionPresentationID) }
+        })) { offered in
+            NavigationStack {
+                if let words = session.visibleCaption(in: offered, ownedBy: ownsCaption) {
+                    LiveCaptionReadingContent(words: words, phaseLabel: session.displayedPhase.label,
+                                              monitoring: session.monitoring)
+                        .navigationTitle(Text("本段字幕", tableName: "Assistant"))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { session.closeCaptionReader(id: offered.id) }
+                                    .accessibilityIdentifier("live-caption-done")
+                            }
+                        }
+                }
+            }.presentationDetents([.large])
+        }
+        .onChange(of:session.canDisplayCaptionReader && (session.scope.map { ownsCaption($0) } ?? false)) { _, allowed in
+            if !allowed { session.closeCaptionReader() }
         }
         .onChange(of:language) { _,_ in session.voiceOverride = nil }
         .onChange(of:session.keyboard) { _, shown in typing = shown }
@@ -283,6 +312,11 @@ struct LiveSurface: View {
                     session.paused.toggle()
                     session.speech.pauseLive(session.paused)
                 }.accessibilityIdentifier("live-pause")
+                #if DEBUG && targetEnvironment(simulator)
+                .accessibilityValue(Text(verbatim: session.speech.heldTurn.map { id in
+                    "\(id.uuidString):\(session.speech.stopCount):\(session.speech.current == id ? "held" : "stopped")"
+                } ?? ""))
+                #endif
             }
             if !session.memos.isEmpty { action("note.text","便签") { session.memoOpen.toggle() }.accessibilityIdentifier("live-memos") }
             Menu {
@@ -361,6 +395,7 @@ private struct LivePulse: View {
 
 private struct LiveCaptions: View {
     let session: LiveSession
+    let ownsCaption: @MainActor (TutorCanvasShortcutScope) -> Bool
     var body: some View {
         VStack(alignment:.leading,spacing:2) {
             Text(verbatim:session.phase == .listening && session.settling
@@ -378,12 +413,27 @@ private struct LiveCaptions: View {
             }
             let words = session.transcript.isEmpty ? session.caption : session.transcript
             if !words.isEmpty {
-                ScrollView {
-                    TutorRichText(source:String(words.suffix(440)),size:16,live:true)
-                        .frame(maxWidth:.infinity,alignment:.leading)
-                }.defaultScrollAnchor(.bottom).frame(height:words.count < 15 ? 23 : 57)
+                HStack(spacing: 4) {
+                    ScrollView {
+                        TutorRichText(source: LiveCaptionReading.preview(words), size:16,live:true)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                    }.defaultScrollAnchor(.bottom).frame(height:words.count < 15 ? 23 : 57)
+                    if session.canOfferFullCaption, let scope = session.scope, ownsCaption(scope) {
+                        Button {
+                            session.openCaptionReader(in: scope, words: words, ownedBy: ownsCaption)
+                        } label: {
+                            ViewThatFits(in: .horizontal) {
+                                Text("全文", tableName: "Assistant").fixedSize(horizontal: true, vertical: false)
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            }.font(.caption.weight(.semibold))
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .accessibilityLabel(Text("展开本段字幕", tableName: "Assistant"))
+                            .accessibilityIdentifier("live-expand-caption")
+                    }
+                }
             }
-        }.accessibilityElement(children:.combine).accessibilityIdentifier("live-caption")
+        }.accessibilityElement(children:.contain).accessibilityIdentifier("live-caption")
     }
 }
 
