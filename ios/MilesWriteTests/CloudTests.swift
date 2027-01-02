@@ -159,7 +159,17 @@ extension CloudTests {
 extension CloudTests {
     func testGoogleCallbackRegisteredBesideNativeScheme() throws {
         let client = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String)
+        #if LOCAL_IPAD_XCTEST
+        // The side-by-side test host must never intercept links intended for the installed app.
+        // Check the original declaration separately from isolation of the installed test host.
+        XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes"))
+        let url = try XCTUnwrap(Bundle(for: CloudTests.self).url(forResource: "SourceRegistration", withExtension: "plist"))
+        let source = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+        XCTAssertEqual(source["GIDClientID"] as? String, client)
+        let callbacks = try XCTUnwrap(source["CFBundleURLTypes"] as? [[String: Any]])
+        #else
         let callbacks = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]])
+        #endif
         let schemes = callbacks.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
         XCTAssertTrue(schemes.contains(client.components(separatedBy: ".").reversed().joined(separator: ".")))
         XCTAssertTrue(schemes.contains("mileswrite"))
