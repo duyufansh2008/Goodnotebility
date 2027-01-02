@@ -28,6 +28,27 @@ extension CanvasController {
     }
 
     func apply(_ incoming: BoardBlock, centerNew: Bool = true) {
+        applyDocument(incoming, centerNew: centerNew, selectForEditing: true)
+    }
+
+    // The selected PDF card's own page arrows are navigation, not an
+    // object edit. Do not temporarily enter Move (which disables PencilKit,
+    // dismisses tool state and affects history) and switch back afterward.
+    func turnPDFCardPage(_ original: BoardBlock, step: Int) {
+        guard ready, !inkBusy, !committingNotebookEdit, !typingOnCanvas,
+              !zoomingBoard, moving == nil, transformSource == nil,
+              original.kind == .pdf, selected == original.id,
+              let current = blocks.first(where: { $0.id == original.id }),
+              current == original, step == -1 || step == 1 else { return }
+        let stride = Documents.paired(current.mode) ? 2 : 1
+        let next = current.page - current.page % stride + step * stride
+        guard (0..<Documents.pageCount(current)).contains(next) else { return }
+        var item = current
+        item.page = next
+        applyDocument(item, centerNew: false, selectForEditing: instrument != .pen && instrument != .marker)
+    }
+
+    private func applyDocument(_ incoming: BoardBlock, centerNew: Bool, selectForEditing: Bool) {
         if let focus, incoming.id != focus.id,
            focus.original.blocks.contains(where: { $0.id == incoming.id }) { return }
         if incoming.supportsMarkup {
@@ -90,14 +111,27 @@ extension CanvasController {
         } else {
             change(block.id, to: block)
         }
-        instrument = .move
-        selected = block.id
+        if !selectForEditing {
+            // Do not move the viewport or publish a new selection when the
+            // accepted page did not actually change.
+            guard blocks.contains(where: {
+                $0.id == block.id && $0.kind == .pdf && $0.page == block.page && $0.mode == block.mode
+            }) else { return }
+        }
+        if selectForEditing {
+            instrument = .move
+            selected = block.id
+        }
         if block.pdfSizes != nil {
             // Page-only navigation already selects the block; file panels fall
             // back to that selection when no PDF preference exists yet. Writing
             // the same or first passive selection back would count as a tool
             // preference change and force a full checkpoint while reading.
             if let current = tools.selectedPDF, current != block.id { tools.selectedPDF = block.id }
+            // Updating the PDF preference may refresh the native ink tool
+            // and clear selection. Retain the card's navigation controls
+            // without granting the Move tool for subsequent gestures.
+            if !selectForEditing { selected = block.id }
             if let existing, existing.page != block.page || existing.mode != block.mode {
                 go(to: block.focusCenter, animated: false)
             }

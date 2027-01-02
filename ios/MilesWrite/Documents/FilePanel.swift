@@ -60,6 +60,24 @@ enum FilePanelLayout {
     }
 }
 
+extension CanvasController {
+    // A plain tap on an already imported handout locates it. A writing tool
+    // may keep the existing contextual PDF commands without granting object-
+    // transform ownership. Explicit layout changes still use apply and Move.
+    func locatePDFForWriting(_ original: BoardBlock) -> Bool {
+        guard ready, !inkBusy, !committingNotebookEdit, !typingOnCanvas,
+              !zoomingBoard, moving == nil, transformSource == nil,
+              instrument == .pen || instrument == .marker, original.kind == .pdf,
+              blocks.contains(original) else { return false }
+        if tools.selectedPDF != original.id { tools.selectedPDF = original.id }
+        selected = original.id
+        let destination = FilePanelLayout.destination(item: original, viewport: canvas.bounds.size)
+        setZoom(destination.scale)
+        go(to: destination.center, animated: false)
+        return true
+    }
+}
+
 extension WritingDesk {
     private func notebookPDFPageCount(_ pages: NotePages) -> Int {
         let live = pages.pdfPageCount(drawing: board.canvas.drawing, blocks: board.blocks, blockIndex: board.blockIndex)
@@ -381,6 +399,11 @@ extension WritingDesk {
     }
 
     private func visit(_ item: BoardBlock) {
+        if item.kind == .pdf, board.instrument == .pen || board.instrument == .marker {
+            guard board.locatePDFForWriting(item) else { return }
+            filesOpen = false
+            return
+        }
         filesOpen = false
         if item.kind == .pdf { board.tools.selectedPDF = item.id }
         board.instrument = .move
