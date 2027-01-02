@@ -152,22 +152,28 @@ struct ToolSettings: Codable {
         }
         return Paper.displayInk(base, dark: paper.tone == .black)
     }
+    // The toolbar describes the same effective ink as PencilKit, including
+    // a compatibility pen kind unavailable on an older iPadOS version.
+    var penInkType: PKInkingTool.InkType {
+        var type: PKInkingTool.InkType = .pen
+        switch style {
+        case "铅笔": type = .pencil
+        case "单线": type = .monoline
+        case "毛笔": type = .fountainPen
+        case "蜡笔": type = .crayon
+        case "芦苇笔": if #available(iOS 26, *) { type = .reed }
+        case "水彩": if #available(iOS 26, *) { type = .watercolor }
+        default: break
+        }
+        return type
+    }
+
     func tool(_ item: Instrument, on paper: Paper) -> PKTool {
         switch item {
         case .lasso, .move, .text: return PKLassoTool()
         case .eraser: return byStroke ? PKEraserTool(.vector) : PKEraserTool(.bitmap, width: eraser)
         case .pen, .marker:
-            var type: PKInkingTool.InkType = .pen
-            switch style {
-            case "铅笔": type = .pencil
-            case "单线": type = .monoline
-            case "毛笔": type = .fountainPen
-            case "蜡笔": type = .crayon
-            case "芦苇笔": if #available(iOS 26, *) { type = .reed }
-            case "水彩": if #available(iOS 26, *) { type = .watercolor }
-            default: break
-            }
-            if item == .marker { type = .marker }
+            let type: PKInkingTool.InkType = item == .marker ? .marker : penInkType
             let range = type.validWidthRange
             let width = min(max(range.lowerBound, width(item)), range.upperBound)
             var pen = PKInkingTool(type, color: color(item, on: paper), width: width)

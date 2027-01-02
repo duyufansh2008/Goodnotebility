@@ -260,6 +260,22 @@
         }
       }
     },
+    "切换为铅笔": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Pencil"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切換為鉛筆"
+          }
+        }
+      }
+    },
     "表格没有保存。可以先复制当前编辑的内容。": {
       "localizations": {
         "en": {
