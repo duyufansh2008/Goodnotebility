@@ -29,6 +29,18 @@ final class CanvasReaderSession {
     }
 }
 
+// String equality folds canonical Unicode spellings. EPUB's note capacity
+// is defined by its actual UTF-16 units, so an equivalent shorter spelling
+// is a real edit and cannot be treated as an untouched note.
+private func sameEPUBPageNoteUnits(_ left: BoardBlock, _ right: BoardBlock) -> Bool {
+    guard left.kind == .epub, right.kind == .epub else { return true }
+    guard left.notes.count == right.notes.count else { return false }
+    return left.notes.allSatisfy { entry in
+        guard let current = right.notes[entry.key] else { return false }
+        return entry.value.utf16.elementsEqual(current.utf16)
+    }
+}
+
 extension CanvasController {
     func beginReading(_ input: BoardBlock) throws -> BoardBlock {
         guard !inkBusy else { throw CocoaError(.userCancelled) }
@@ -136,7 +148,7 @@ extension CanvasController {
             }
             var baseline = reader.snapshot
             baseline?.page = input.page
-            if baseline != input {
+            if baseline != input || baseline.map({ !sameEPUBPageNoteUnits($0, input) }) == true {
                 var drawing = self.drawing
                 let above = Documents.blocksAbove(before.id, in: blocks)
                 try Documents.collectPageInk(&before, drawing: &drawing, above: above)
@@ -163,7 +175,8 @@ extension CanvasController {
         // Closing a stale reader may apply navigation, notes and the source
         // object. It must not restore a replaced or deleted attachment.
         guard let source = reader.source, source.id == input.id,
-              blocks.first(where: { $0.id == source.id }) == source
+              let current = blocks.first(where: { $0.id == source.id }),
+              current == source, sameEPUBPageNoteUnits(current, source)
         else { return }
         endReading(input)
     }

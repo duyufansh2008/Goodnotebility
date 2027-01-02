@@ -3,6 +3,8 @@ import PDFKit
 import PencilKit
 import QuickLook
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 enum ReaderLiveReturnLabel {
     static func showsLongTitle(width:CGFloat,regular:Bool,accessibilitySize:Bool) -> Bool {
@@ -35,7 +37,7 @@ struct DocumentReader: View {
     @State private var pdf: PDFDocument?
     @State private var chapters: [String] = []
     @State private var markupPage: BoardBlock?
-    @State private var takingNote = false
+    @State private var takingNote: EPUBPageNoteDraft?
     @State private var error: String?
     @State private var directory = PreviewFolder()
     @State private var revision = UUID()
@@ -139,7 +141,7 @@ struct DocumentReader: View {
                         } label: { Label("阅读方式", systemImage: "book") }
                     }
                     if block.kind == .epub {
-                        Button { takingNote = true } label: {
+                        Button { takingNote = EPUBPageNoteDraft(block) } label: {
                             Label("本页笔记", systemImage: block.notes[block.page] == nil ? "note.text.badge.plus" : "note.text")
                         }
                     }
@@ -186,19 +188,9 @@ struct DocumentReader: View {
                 do { try await Task.sleep(for: .seconds(4)) } catch { return }
                 mark = nil
             }
-            .sheet(isPresented: $takingNote) {
-                NavigationStack {
-                    TextEditor(text: Binding(
-                        get: { block.notes[block.page] ?? "" },
-                        set: { text in
-                            var note = String(text.prefix(4000))
-                            while note.utf16.count > 4000 { note.removeLast() }
-                            block.notes[block.page] = note.isEmpty ? nil : note
-                        }
-                    ))
-                    .padding().navigationTitle("第 \(block.page + 1) 页笔记")
-                    .toolbar { Button("完成") { takingNote = false } }
-                }.presentationDetents([.medium, .large])
+            .sheet(item: $takingNote) { initial in
+                EPUBPageNoteEditor(block: $block, initial: initial)
+                    .presentationDetents([.medium, .large])
             }
             .fullScreenCover(item: $markupPage) { target in
                 PageMarkup(block: target, pdf: pdf, book: book) { bytes in
@@ -479,6 +471,140 @@ struct DocumentReader: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+/// Keep the exact text being edited independently of the last whole, eligible
+/// page note. An oversized insertion must never turn into a truncated replacement.
+struct EPUBPageNoteDraft: Identifiable {
+    static let limit = 4000 // Existing EPUB interchange limit in UTF-16 units.
+    let id = UUID()
+    let page: Int
+    private let document: String
+    private var accepted: String?
+    private(set) var text: String
+    private var invalidated = false
+
+    init(_ block: BoardBlock) {
+        page = block.page
+        document = block.id
+        let existing = block.notes[block.page]
+        accepted = existing
+        text = existing ?? ""
+    }
+
+    var length: Int { text.utf16.count }
+    var exceedsLimit: Bool { length > Self.limit }
+    // Swift String equality treats canonically equivalent spellings as equal.
+    // The limit and the retained draft are measured over the exact UTF-16 units.
+    var hasUnappliedText: Bool { !text.utf16.elementsEqual((accepted ?? "").utf16) }
+
+    func belongs(to block: BoardBlock) -> Bool {
+        guard !invalidated, block.kind == .epub, block.id == document, block.page == page else { return false }
+        switch (block.notes[page], accepted) {
+        case (nil, nil): return true
+        case (let actual?, let expected?): return actual.utf16.elementsEqual(expected.utf16)
+        default: return false
+        }
+    }
+
+    /// The editor always retains the proposed text, including marked text and
+    /// paste/undo replacements. Only an entire eligible value can enter pending.
+    @discardableResult
+    mutating func update(_ proposed: String, in block: inout BoardBlock) -> Bool {
+        text = proposed
+        guard belongs(to: block) else { invalidated = true; return false }
+        guard !exceedsLimit else { return false }
+        accepted = proposed.isEmpty ? nil : proposed
+        block.notes[page] = accepted
+        return true
+    }
+}
+
+private struct EPUBPageNoteEditor: View {
+    @Binding var block: BoardBlock
+    @State private var draft: EPUBPageNoteDraft
+    @State private var confirmDiscard = false
+    @State private var copied = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(block: Binding<BoardBlock>, initial: EPUBPageNoteDraft) {
+        _block = block
+        _draft = State(initialValue: initial)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 10) {
+                TextEditor(text: Binding(
+                    get: { draft.text },
+                    set: { proposed in
+                        copied = false
+                        var candidate = block
+                        if draft.update(proposed, in: &candidate) { block = candidate }
+                    }
+                ))
+                .accessibilityIdentifier("epub-page-note-editor")
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("本页文字长度", tableName: "Documents")
+                        Spacer()
+                        Text(verbatim: "\(draft.length) / \(EPUBPageNoteDraft.limit)").monospacedDigit()
+                    }.foregroundStyle(.secondary)
+                    .accessibilityElement(children: .combine)
+
+                    if !draft.belongs(to: block) {
+                        Text("原页笔记已变化，这次文字无法写入。可复制后返回。", tableName: "Documents")
+                            .foregroundStyle(.red)
+                    } else if draft.exceedsLimit {
+                        if draft.hasUnappliedText {
+                            Text("这次修改超过本页长度上限，尚未写入笔记。请删减文字或复制全文。部分表情占用多个文字单位。", tableName: "Documents")
+                                .foregroundStyle(.red)
+                        } else {
+                            Text("已有笔记超出本页长度上限，可以原样关闭；如需修改，请先删减文字。", tableName: "Documents")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if draft.exceedsLimit || !draft.belongs(to: block) {
+                        Button {
+                            // Explicit user action, not an automatic export or
+                            // cross-device transfer of the unsaved note.
+                            UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: draft.text]], options: [.localOnly: true])
+                            copied = true
+                        } label: {
+                            if copied { Label(String(localized: "已复制全文", table: "Documents"), systemImage: "checkmark") }
+                            else { Label(String(localized: "复制全文", table: "Documents"), systemImage: "doc.on.doc") }
+                        }.buttonStyle(.bordered).controlSize(.large)
+                    }
+
+                    if draft.hasUnappliedText {
+                        Button(role: .destructive) { confirmDiscard = true } label: {
+                            Text("放弃未写入的文字并关闭", tableName: "Documents")
+                                .frame(minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                    }
+                }.font(.footnote)
+            }
+            .padding()
+            .navigationTitle("第 \(draft.page + 1) 页笔记")
+            .toolbar {
+                Button("完成") {
+                    guard !draft.hasUnappliedText else { return }
+                    dismiss()
+                }.disabled(draft.hasUnappliedText)
+            }
+            .alert(String(localized: "放弃未写入的文字？", table: "Documents"), isPresented: $confirmDiscard) {
+                Button("放弃", role: .destructive) { dismiss() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("尚未写入笔记的文字将被放弃，现有笔记不会因此改变。", tableName: "Documents")
+            }
+        }
+        // Valid edits still close as before; an invalid full draft cannot be
+        // silently lost by dismissing the sheet with the standard swipe.
+        .interactiveDismissDisabled(draft.hasUnappliedText)
     }
 }
 
