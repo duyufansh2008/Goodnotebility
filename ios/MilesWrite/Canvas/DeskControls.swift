@@ -337,38 +337,26 @@ extension WritingDesk {
         }
     }
 
-    private func openFromNotebookPicker(_ other: Notebook) {
-        let leavesNotebook = other.id != book.id || other.directory != book.directory
+    func openFromNotebookPicker(_ other: Notebook) {
+        // A native menu callback from a retiring editor must never open a
+        // replacement or save this old canvas after its visit changes.
+        guard notebookLookupVisit == nil, openingOwner() != nil,
+              library.current.filename == book.filename, !library.current.archived,
+              other.directory == book.directory,
+              let target = NotebookSwitchEntry.destination(other, in: library.books) else { return }
+        let leavesNotebook = target.id != book.id || target.directory != book.directory
         if leavesNotebook {
-            requestNotebookDeparture(to: other)
+            requestNotebookDeparture(to: target)
         } else if !board.voice.capturing && saveCurrent() {
-            perform { try library.open(other) }
+            perform { try library.open(target) }
         }
-    }
-
-    private var notebookLookupOwner: UInt64? {
-        // The long-list search is a local modal, not permission to leave.
-        // In particular, keep a recording alive until the normal confirmation.
-        guard activeRecordingScene, !showLibrary, !account.working, panel == nil,
-              !showSettings, !showQuestions, !reading, !pickingPhoto, !rename,
-              sharing == nil, graphLaunch == nil, sheetInPlace == nil,
-              staged == nil, imports.choice == nil, imports.pages == nil, !busy,
-              live?.active != true, !board.tutorWriting.presented, !board.inkBusy,
-              !board.committingNotebookEdit, !board.typingOnCanvas, !board.palette,
-              !filesOpen, board.pencilMenu == nil
-        else { return nil }
-        return openingOwner()
     }
 
     private func boardPicker(width: CGFloat) -> some View {
         NotebookSwitchMenu(books: library.books, current: book, width: width, open: { openFromNotebookPicker($0) },
-                           lookupOwner: notebookLookupOwner, beginLookup: { notebookLookupOwner },
-                           openLookup: { candidate, owner in
-            guard notebookLookupOwner == owner,
-                  candidate.directory == book.directory,
-                  let other = NotebookSwitchEntry.destination(candidate, in: library.books) else { return }
-            openFromNotebookPicker(other)
-        }) {
+                           lookupOwner: notebookLookupVisit == nil
+                               ? notebookLookupOwner(allowingLookupPanel: false)?.generation : nil,
+                           beginLookup: beginNotebookLookup) {
             if board.pages != nil {
                 Button("居中到第一笔", systemImage: "scope") { board.centerOnFirstInk(animated: !reduceMotion && !lowPower) }
             }

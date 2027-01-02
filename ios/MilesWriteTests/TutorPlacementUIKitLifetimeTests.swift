@@ -306,6 +306,17 @@ final class TutorPlacementUIKitLifetimeTests: XCTestCase {
 
     @MainActor
     func testLocalPDFPreviewRendersOneExactLeafAndUsesTheSameNativeInkForExport() throws {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            var result: Result<Void, Error>?
+            UITraitCollection(userInterfaceStyle: style).performAsCurrent {
+                result = Result { try self.checkPDFPreviewAndExport() }
+            }
+            try XCTUnwrap(result).get()
+        }
+    }
+
+    @MainActor
+    private func checkPDFPreviewAndExport() throws {
         let rect = CGRect(x: 0, y: 0, width: 260, height: 330)
         let original = UIGraphicsPDFRenderer(bounds: rect).pdfData { context in
             for (index, title) in ["ORIGINAL FIRST", "ORIGINAL SECOND"].enumerated() {

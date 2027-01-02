@@ -340,6 +340,22 @@
           }
         }
       }
+    },
+    "PDF 第 %@ 页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF Page %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 第 %@ 頁"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

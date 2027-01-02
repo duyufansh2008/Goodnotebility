@@ -103,6 +103,54 @@
         }
       }
     },
+    "备份时间": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup time"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份時間"
+          }
+        }
+      }
+    },
+    "恢复后会在当前空间创建并打开独立副本，不会用备份覆盖现有笔记。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restoring creates and opens a separate copy in the current workspace. Existing notes will not be overwritten by the backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原後會在目前的空間新增並打開獨立副本，不會用備份覆寫既有筆記。"
+          }
+        }
+      }
+    },
+    "（Drive 副本）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (Drive copy)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（Drive 副本）"
+          }
+        }
+      }
+    },
     "最近的 Drive V2 备份": {
       "extractionState": "manual",
       "localizations": {
@@ -434,6 +482,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "打開還原副本"
+          }
+        }
+      }
+    },
+    "本次未能从 iCloud 读取这份备份。请检查网络后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This backup couldn’t be read from iCloud. Check your connection and try again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次未能從 iCloud 讀取這份備份。請檢查網絡後重試。"
+          }
+        }
+      }
+    },
+    "本次未能从 iCloud 读取这份备份，请稍后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This backup couldn’t be read from iCloud. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次未能從 iCloud 讀取這份備份，請稍後重試。"
+          }
+        }
+      }
+    },
+    "无法核验这份 iCloud 备份。请重新读取备份列表，或选择其他备份。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iCloud backup couldn’t be verified. Reload the backup list or choose another backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法驗證這份 iCloud 備份。請重新讀取備份列表，或選擇其他備份。"
+          }
+        }
+      }
+    },
+    "无法确认新副本已保存到本机。请先在画板列表中查看，再重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The new copy could not be confirmed as saved on this device. Check the notebook list before trying again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認新副本已儲存到本機。請先在畫板列表中查看，再重試。"
+          }
+        }
+      }
+    },
+    "此安装未配置 iCloud 备份恢复。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This installation is not configured to restore iCloud backups."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此安裝未設定 iCloud 備份復原。"
+          }
+        }
+      }
+    },
+    "未检测到 iCloud 登录，无法恢复备份。请在系统设置中检查 Apple 账户。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No iCloud sign-in detected. Check your Apple Account in Settings to restore the backup."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未偵測到 iCloud 登入，無法復原備份。請在系統設定中檢查 Apple 帳號。"
+          }
+        }
+      }
+    },
+    "无法访问 iCloud 备份。请在系统设置中检查访问权限。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The iCloud backup can’t be accessed. Check access permissions in Settings."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法存取 iCloud 備份。請在系統設定中檢查存取權限。"
+          }
+        }
+      }
+    },
+    "iCloud 账户或工作空间已变化，请重新打开备份列表。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The iCloud account or workspace has changed. Reopen the backup list."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud 帳號或工作空間已變更，請重新打開備份列表。"
+          }
+        }
+      }
+    },
+    "无法读取或核验这份 iCloud 备份，请稍后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iCloud backup couldn’t be read or verified. Try again later."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取或驗證這份 iCloud 備份，請稍後重試。"
           }
         }
       }

@@ -9,6 +9,7 @@ extension WritingDesk {
 
     private func settings(startingAt page: PreferencePage) -> some View {
         NativeSettings(board: board, account: account, library: library, section: page,
+                       paperVisit: SettingsPaperVisit(fromShelf: showLibrary, book: book, account: account, library: library),
                        save: saveCurrent, returnToDesk: saveReturningFromSettings,
                        open: { target in panel = target },
                        showBoard: { showLibrary = false },
@@ -64,6 +65,7 @@ private struct NativeSettings: View {
     @ObservedObject var account: CloudAccount
     @ObservedObject var library: Library
     @State private var section: PreferencePage
+    @State private var paperVisit: SettingsPaperVisit
     let save: () -> Bool
     let returnToDesk: () -> Bool
     let open: (DeskPanel) -> Void
@@ -71,13 +73,16 @@ private struct NativeSettings: View {
     let suggest: () -> Void
 
     init(board: CanvasController, account: CloudAccount, library: Library, section: PreferencePage,
-         save: @escaping () -> Bool, returnToDesk: @escaping () -> Bool, open: @escaping (DeskPanel) -> Void,
+         paperVisit: SettingsPaperVisit, save: @escaping () -> Bool, returnToDesk: @escaping () -> Bool, open: @escaping (DeskPanel) -> Void,
          showBoard: @escaping () -> Void, suggest: @escaping () -> Void) {
         self.board = board
         self.account = account
         self.library = library
         // The entry point chooses only the initial page. Selection then belongs to settings.
         _section = State(initialValue: section)
+        // Freeze whether the setting was opened from a real editor. A shelf
+        // cover cannot gain permission when navigation changes underneath it.
+        _paperVisit = State(initialValue: paperVisit)
         self.save = save
         self.returnToDesk = returnToDesk
         self.open = open
@@ -174,7 +179,7 @@ private struct NativeSettings: View {
                         Menu {
                             Picker(settingText("设置分类"), selection: $section) {
                                 ForEach(PreferencePage.allCases, id: \.self) { page in
-                                    Label(settingText(page.rawValue), systemImage: page.symbol).tag(page)
+                                    Label(pageTitle(page), systemImage: page.symbol).tag(page)
                                 }
                             }
                         } label: {
@@ -182,7 +187,7 @@ private struct NativeSettings: View {
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel(settingText("设置分类"))
-                        .accessibilityValue(settingText(section.rawValue))
+                        .accessibilityValue(pageTitle(section))
                         .accessibilityIdentifier("settings-categories")
                         .disabled(account.working || account.workspaceLocked)
                     }
@@ -217,7 +222,7 @@ private struct NativeSettings: View {
             open(target)
         }
         .fullScreenCover(isPresented: $journal) {
-            WebJournal(account: account, notebooks: candidates)
+            WebJournal(account: account, library: library)
         }
         .sheet(isPresented: $tutorial) {
             SettingsTutorial().presentationDetents([.large]).presentationDragIndicator(.visible)
@@ -261,16 +266,28 @@ private struct NativeSettings: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        let stoppingImport = account.canStopNotabilityImport
+        return HStack(spacing: 10) {
             Button {
                 guard returnToDesk() else { error = board.issue ?? settingText("保存失败"); return }
                 if account.canCancel { account.cancelOperation() }
                 dismiss()
             } label: {
-                Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
-                    .frame(width: 44, height: 44).settingsGlass(lowPower: lowPower)
+                if stoppingImport {
+                    Label {
+                        Text("停止导入并返回", tableName: "Sync")
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44).settingsGlass(lowPower: lowPower)
+                } else {
+                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44).settingsGlass(lowPower: lowPower)
+                }
             }
-            .accessibilityLabel(settingText("返回"))
+            .accessibilityLabel(stoppingImport ? String(localized: "停止导入并返回", table: "Sync") : settingText("返回"))
             .accessibilityIdentifier("settings-close")
             Text(settingText("设置")).font(.title.bold()).accessibilityAddTraits(.isHeader)
             Spacer()
@@ -306,6 +323,10 @@ private struct NativeSettings: View {
         }
     }
 
+    private func pageTitle(_ page: PreferencePage) -> String {
+        settingText(paperVisit.fromShelf && page == .paper ? "外观" : page.rawValue)
+    }
+
     private func pageButton(_ page: PreferencePage, expanded: Bool) -> some View {
         let selected = page == section
         return Button {
@@ -313,7 +334,7 @@ private struct NativeSettings: View {
         } label: {
             HStack(spacing: 10) {
                 if expanded { Image(systemName: page.symbol).frame(width: 19) }
-                Text(settingText(page.rawValue)).font(.subheadline.weight(selected ? .semibold : .medium))
+                Text(pageTitle(page)).font(.subheadline.weight(selected ? .semibold : .medium))
                 if expanded { Spacer(minLength: 8) }
             }
             .padding(.horizontal, expanded ? 15 : 13)
@@ -369,28 +390,53 @@ private struct NativeSettings: View {
     }
 
     @ViewBuilder private var paperSettings: some View {
-        card("纸张") {
+        card("应用外观") {
             selection("外观", appearanceLabel) {
                 ForEach(appearanceOptions, id: \.self) { option in
                     let label = option == "system" ? "跟随系统" : (option == "light" ? "浅色" : "深色")
                     choice(label, active: option == appearance) { appearance = option }
                 }
             }
-            selection("画板纹理", board.currentPaper.pattern.rawValue) {
-                ForEach(Paper.Pattern.allCases, id: \.self) { option in
-                    choice(option.rawValue, active: board.currentPaper.pattern == option) {
-                        board.setPattern(option)
+            note("这是整个应用的外观设置。选择跟随外观底色的画板也会随外观显示。")
+        }
+        if paperVisit.fromShelf {
+            note("要更改纸纹或底色，请先打开需要调整的画板，再进入设置。")
+                .accessibilityIdentifier("settings-paper-open-board")
+        } else if let target = paperVisit.target(board: board, account: account, library: library) {
+            card("当前画板") {
+                Text(verbatim: library.current.name).font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings-paper-book")
+                if let page = target.pageIndex {
+                    Text(String(format: settingText(target.isReserve ? "第 %lld 页（备用页）" : "第 %lld 页"), Int64(page + 1)))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings-paper-page")
+                    if target.isReserve {
+                        note("更改这张备用页的纹理会将它加入笔记。")
+                    }
+                    note("纹理只改变本页，底色应用于整本笔记。")
+                } else {
+                    note("纹理和底色应用于当前无限白板。")
+                }
+                selection(target.pageIndex == nil ? "画板纹理" : "本页纹理", board.currentPaper.pattern.rawValue) {
+                    ForEach(Paper.Pattern.allCases, id: \.self) { option in
+                        choice(option.rawValue, active: board.currentPaper.pattern == option) {
+                            paperVisit.setPattern(option, rendered: target, board: board, account: account, library: library)
+                        }
                     }
                 }
-            }
-            selection("画板底色", board.paper.tone.rawValue) {
-                ForEach(Paper.Tone.allCases, id: \.self) { option in
-                    choice(option.rawValue, active: board.paper.tone == option) {
-                        board.paper = Paper(pattern: board.currentPaper.pattern, tone: option)
+                selection(target.pageIndex == nil ? "画板底色" : "整本底色", board.paper.tone.rawValue) {
+                    ForEach(Paper.Tone.allCases, id: \.self) { option in
+                        choice(option.rawValue, active: board.paper.tone == option) {
+                            paperVisit.setTone(option, rendered: target, board: board, account: account, library: library)
+                        }
                     }
                 }
+                SettingsPaperPreview(paper: board.currentPaper, scheme: scheme).frame(height: 90)
             }
-            SettingsPaperPreview(paper: board.currentPaper, scheme: scheme).frame(height: 90)
+        } else {
+            note("当前画板暂时无法更改纸张，请先返回画板。")
+                .accessibilityIdentifier("settings-paper-unavailable")
         }
     }
 

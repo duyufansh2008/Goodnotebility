@@ -26,7 +26,11 @@ extension HomeTests {
         field.tap()
         let question = "Solve \(Int.random(in: 100000...999999))x + 5 = 17"
         field.typeText(question)
-        app.buttons["questions-save"].firstMatch.tap()
+        app.dismissSoftwareKeyboard()
+        XCTAssertTrue(field.hasValue(question, within: 5))
+        let save = app.buttons["questions-save"].firstMatch
+        XCTAssertTrue(save.becomesEnabled(within: 5))
+        save.tap()
         let close = app.buttons["questions-close"].firstMatch
         XCTAssertTrue(close.becomesHittable(within: 8))
         let next = app.buttons["questions-待作答"].firstMatch

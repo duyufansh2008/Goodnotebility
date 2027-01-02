@@ -9,17 +9,17 @@
 /* Begin PBXBuildFile section */
 		02655E02B83BA1FB49A7258E /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6D53415B3FF9CF7A445B0F79 /* Foundation.framework */; };
 		13B6C376AC25B0B27BF2BEC9 /* SwiftMath in Frameworks */ = {isa = PBXBuildFile; productRef = 8E9419243D184C511AC2D316 /* SwiftMath */; };
-		7AB783CBABC98756AC240003 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 7AB783CBABC98756AC240002 /* GoogleSignIn */; };
-		2EAF9C1A639AF63B54AE8AE4 /* StudyWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 515AE7634E3651A674B35C38 /* StudyWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		2EAF9C1A639AF63B54AE8AE4 /* StudyWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 515AE7634E3651A674B35C38 /* StudyWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5E735DF1F8F245478B52428D /* tutor-prompts.json in Resources */ = {isa = PBXBuildFile; fileRef = D416B31EA3F74BF6B520EDBA /* tutor-prompts.json */; };
+		7AB783CBABC98756AC240003 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 7AB783CBABC98756AC240002 /* GoogleSignIn */; };
 		989754A068FDAE36F1938C9D /* NoteOCR in Frameworks */ = {isa = PBXBuildFile; productRef = CB2094850AD4AED05515CF78 /* NoteOCR */; };
 		9C7613DDA0115E726B05C2FF /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2302B3FD2D7915DEEBFF30AB /* Foundation.framework */; };
 		9E273D229D9F6BA06B95AE14 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = F5FB84EB736E7F18304451FA /* ZIPFoundation */; };
 		A1B3BF884CB2C8A14366D1D0 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6D53415B3FF9CF7A445B0F79 /* Foundation.framework */; };
 		AB19BA4D43B2845DA3DE36E5 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E8605632A437F68E75CA684C /* Foundation.framework */; };
 		C88F813EC01FBC3D9DB181FF /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C715BB88D488990F8B713191 /* sherpa-onnx */; };
-		F93641446A12CF76AB07F01C /* StudyWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9CBA2CE2997AB336FE7FFC2 /* StudyWidget.swift */; };
 		F1B8B033B777992C56E13EAF /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 2F1AA23458DDD1DA10B08229 /* Localizable.xcstrings */; };
+		F93641446A12CF76AB07F01C /* StudyWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9CBA2CE2997AB336FE7FFC2 /* StudyWidget.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -47,30 +47,30 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
-		1B1A0F05887A41E842378970 /* Embed App Extensions */ = {
+		1B1A0F05887A41E842378970 /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				2EAF9C1A639AF63B54AE8AE4 /* StudyWidget.appex in Embed App Extensions */,
+				2EAF9C1A639AF63B54AE8AE4 /* StudyWidget.appex in Embed Foundation Extensions */,
 			);
-			name = "Embed App Extensions";
+			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		2302B3FD2D7915DEEBFF30AB /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
-		D416B31EA3F74BF6B520EDBA /* tutor-prompts.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = "tutor-prompts.json"; path = "../shared/tutor-prompts.json"; sourceTree = "<group>"; };
+		2F1AA23458DDD1DA10B08229 /* Localizable.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		515AE7634E3651A674B35C38 /* StudyWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = StudyWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		6D53415B3FF9CF7A445B0F79 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		BDE90AFFBE879D5DFF89E2FF /* MilesWriteTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MilesWriteTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D416B31EA3F74BF6B520EDBA /* tutor-prompts.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = "tutor-prompts.json"; path = "../shared/tutor-prompts.json"; sourceTree = "<group>"; };
 		E77F519107625D673E99591E /* MilesWriteUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MilesWriteUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E8605632A437F68E75CA684C /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		F9639B461954CB6797DD93EB /* MilesWrite.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MilesWrite.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F9CBA2CE2997AB336FE7FFC2 /* StudyWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StudyWidget.swift; sourceTree = "<group>"; };
-		2F1AA23458DDD1DA10B08229 /* Localizable.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -225,7 +225,6 @@
 				F9CBA2CE2997AB336FE7FFC2 /* StudyWidget.swift */,
 				2F1AA23458DDD1DA10B08229 /* Localizable.xcstrings */,
 			);
-			name = StudyWidget;
 			path = StudyWidget;
 			sourceTree = "<group>";
 		};
@@ -298,7 +297,7 @@
 				2BBB37169331609FF4443AB7 /* Sources */,
 				3F36F1365121AF877FDDFBDF /* Frameworks */,
 				C635EEE48C97E3F9B2DED0AA /* Resources */,
-				1B1A0F05887A41E842378970 /* Embed App Extensions */,
+				1B1A0F05887A41E842378970 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
@@ -326,8 +325,9 @@
 		B727CB2E081B47F0F729478C /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
+				BuildIndependentTargetsInParallel = YES;
 				LastSwiftUpdateCheck = 1600;
-				LastUpgradeCheck = 1600;
+				LastUpgradeCheck = 2730;
 			};
 			buildConfigurationList = 9F020C8FF5B365BD4E9AB90C /* Build configuration list for PBXProject "MilesWrite" */;
 			compatibilityVersion = "Xcode 16.0";
@@ -343,7 +343,7 @@
 			minimizedProjectReferenceProxies = 0;
 			packageReferences = (
 				B446B432F3FA94455A9248FC /* XCRemoteSwiftPackageReference "SwiftMath" */,
-				7AB783CBABC98756AC240001 /* XCRemoteSwiftPackageReference "GoogleSignIn" */,
+				7AB783CBABC98756AC240001 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 				BA5222E2AB7C12CD7A64D0A9 /* XCRemoteSwiftPackageReference "ZIPFoundation" */,
 				B66387AFBCABA07298BA45FB /* XCLocalSwiftPackageReference "NoteOCR" */,
 			);
@@ -470,6 +470,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -500,6 +501,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -515,6 +517,7 @@
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
@@ -539,7 +542,10 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
 				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -555,6 +561,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -585,6 +592,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -607,6 +615,7 @@
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -623,7 +632,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
 				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -643,7 +656,11 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
 				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -683,7 +700,11 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
 				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWriteTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -705,7 +726,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = StudyWidget/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
 				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite.StudyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -735,7 +760,10 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
 				MARKETING_VERSION = 1.8.6;
 				PRODUCT_BUNDLE_IDENTIFIER = bar.miles.MilesWrite;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -804,6 +832,14 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		7AB783CBABC98756AC240001 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
+			requirement = {
+				kind = revision;
+				revision = bfaebbc04a4d13ed7a89b0fc1fb8ad66b362cc1c;
+			};
+		};
 		B446B432F3FA94455A9248FC /* XCRemoteSwiftPackageReference "SwiftMath" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/mgriebling/SwiftMath.git";
@@ -820,17 +856,14 @@
 				revision = e7048f0569f0ba37df26f8357f560b9d25e9a284;
 			};
 		};
-		7AB783CBABC98756AC240001 /* XCRemoteSwiftPackageReference "GoogleSignIn" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/google/GoogleSignIn-iOS.git";
-			requirement = {
-				kind = revision;
-				revision = bfaebbc04a4d13ed7a89b0fc1fb8ad66b362cc1c;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		7AB783CBABC98756AC240002 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7AB783CBABC98756AC240001 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
+		};
 		8E9419243D184C511AC2D316 /* SwiftMath */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = B446B432F3FA94455A9248FC /* XCRemoteSwiftPackageReference "SwiftMath" */;
@@ -850,11 +883,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = BA5222E2AB7C12CD7A64D0A9 /* XCRemoteSwiftPackageReference "ZIPFoundation" */;
 			productName = ZIPFoundation;
-		};
-		7AB783CBABC98756AC240002 /* GoogleSignIn */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7AB783CBABC98756AC240001 /* XCRemoteSwiftPackageReference "GoogleSignIn" */;
-			productName = GoogleSignIn;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

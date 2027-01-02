@@ -4,7 +4,7 @@ import PencilKit
 
 enum DeskPanel: String, Identifiable {
     case pages, importFile, backupFolder, restoreBackup, restoreLegacyBackup, recognition, tidy, equation, journal, search, editor, share, scanner, plot, excerpt, paperMarkup
-    case previewBackup, driveV2Backup, searchCurrentBook, history
+    case previewBackup, driveV2Backup, searchCurrentBook, history, notebookLookup
     var id: String { rawValue }
 }
 
@@ -25,7 +25,7 @@ extension WritingDesk {
             .interactiveDismissDisabled(account.working)
             .onChange(of: library.current.id) { _, _ in panel = nil }
             .onChange(of: account.workspaceLocked) { _, locked in if locked { panel = nil } }
-        case .journal: WebJournal(account: account, notebooks: library.books.filter { !$0.archived })
+        case .journal: WebJournal(account: account, library: library)
         case .tidy:
             if let ink = board.inkSelection {
                 TidySelection(layout: board.layoutForSelection(ink)) { result in
@@ -83,6 +83,8 @@ extension WritingDesk {
             }
         case .search, .searchCurrentBook:
             searchPanel(currentBookOnly: target == .searchCurrentBook)
+        case .notebookLookup:
+            notebookLookupSheet
         case .editor:
             NavigationStack {
                 BlockEditor(block: $pending)
@@ -153,8 +155,17 @@ extension WritingDesk {
                 PictureMarkup(source: pending) { output in
                     guard !account.workspaceLocked, book.id == library.current.id, board.ready,
                           board.blocks.contains(pending) else { throw DocumentError.invalid }
+                    guard output.id == pending.id || !board.blocks.contains(where: { $0.id == output.id })
+                    else { throw DocumentError.invalid }
                     board.apply(output, centerNew: false)
-                    board.go(to: output.focusCenter)
+                    // apply can reject an edit without throwing. A new copy must
+                    // exist, and an update must contain the exact edited data/layer;
+                    // don't mistake a selected ID or the original image for success.
+                    let matches = board.blocks.filter { $0.id == output.id }
+                    guard let accepted = matches.first, matches.count == 1,
+                          accepted.kind == output.kind, accepted.data == output.data,
+                          accepted.milesPaper == output.milesPaper else { throw DocumentError.invalid }
+                    board.go(to: accepted.focusCenter)
                 }
             }
         case .scanner:
@@ -176,6 +187,16 @@ extension WritingDesk {
     }
 
     func panelDidDismiss() {
+        // Lookup has never had permission to finish an import or clear an
+        // unrelated search. Consume only its own departure, once.
+        if panel == .notebookLookup {
+            // A callback for the preceding ordinary sheet must never
+            // consume the visit that is currently on screen.
+            otherDeskPanelPresented = false
+            return
+        }
+        if finishNotebookLookupDismissal() { return }
+        if panel == nil { otherDeskPanelPresented = false }
         imports.dismissing = false
         if panel == nil { finishDeskFileImport() }
         searchUI.query = ""

@@ -1,6 +1,70 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "没有取得这个文件的读取权限。请重新选择文件并允许访问。原文件没有改变。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read access to this file was not granted. Select the file again and allow access. The original file has not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有取得這個檔案的讀取權限。請重新選擇檔案並允許存取。原始檔案沒有改變。"
+          }
+        }
+      }
+    },
+    "这个文件是空的（0 字节）。请检查备份文件后重新选择。原文件没有改变。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file is empty (0 bytes). Check the backup file, then select it again. The original file has not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個檔案是空的（0 位元組）。請檢查備份檔案後重新選擇。原始檔案沒有改變。"
+          }
+        }
+      }
+    },
+    "这个文件超过 8 MiB 的预览上限。无法预览并不代表无法恢复。原文件没有改变。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file exceeds the 8 MiB preview limit. An unavailable preview does not determine whether the backup can be restored. The original file has not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這個檔案超過 8 MiB 的預覽上限。無法預覽並不代表無法復原。原始檔案沒有改變。"
+          }
+        }
+      }
+    },
+    "未能生成只读预览。请确认文件已下载；空白、复杂页面或不支持的内容也可能无法预览。原文件没有改变。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A read-only preview could not be created. Check that the file is downloaded; blank or complex pages and unsupported content may also prevent preview. The original file has not changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能產生唯讀預覽。請確認檔案已下載；空白、複雜頁面或不支援的內容也可能無法預覽。原始檔案沒有改變。"
+          }
+        }
+      }
+    },
     "预览备份（不导入）": {
       "extractionState": "manual",
       "localizations": {
@@ -558,6 +622,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "翻頁"
+          }
+        }
+      }
+    },
+    "同名文件 %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same-name file %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同名檔案 %lld"
+          }
+        }
+      }
+    },
+    "笔记第 %lld 页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notebook page %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筆記第 %lld 頁"
+          }
+        }
+      }
+    },
+    "当前视野内": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In current view"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前視野內"
+          }
+        }
+      }
+    },
+    "视野上方": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Above current view"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "視野上方"
+          }
+        }
+      }
+    },
+    "视野下方": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Below current view"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "視野下方"
+          }
+        }
+      }
+    },
+    "视野左侧": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left of current view"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "視野左側"
+          }
+        }
+      }
+    },
+    "视野右侧": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Right of current view"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "視野右側"
+          }
+        }
+      }
+    },
+    "PDF 第 %lld/%lld 页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF page %lld of %lld"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 第 %lld/%lld 頁"
           }
         }
       }

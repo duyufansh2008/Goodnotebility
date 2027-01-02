@@ -100,7 +100,7 @@ extension WritingDesk {
             liveNavigation = nil
             recordingDraftDeparture = nil
             board.finishCanvasText()
-            let covered = showSettings || showQuestions || reading || panel != nil
+            let covered = showSettings || showQuestions || reading || panel != nil || notebookLookupVisit != nil
             if !covered || !recordingInSameNotebook { board.voice.leave() }
             if !account.workspaceLocked, showLibrary || library.current.id != book.id,
                let failure = board.voice.pendingDraftFailure {
@@ -126,11 +126,11 @@ extension WritingDesk {
         .onChange(of: focusMode) { _, enabled in
             if !enabled { board.exitFocus() }
         }
-        .background { if exportUI.progress == nil && !showLibrary && panel == nil && !reading && !showSettings &&
+        .background { if exportUI.progress == nil && !showLibrary && panel == nil && notebookLookupVisit == nil && !reading && !showSettings &&
             graphLaunch == nil && !board.typingOnCanvas && sheetInPlace == nil && !tutorUI.visible && !account.workspaceLocked {
             deskShortcuts
         } }
-        .background { if exportUI.progress == nil && permitsCollapsedTutorToolKeys { collapsedToolShortcuts } }
+        .background { if exportUI.progress == nil && notebookLookupVisit == nil && permitsCollapsedTutorToolKeys { collapsedToolShortcuts } }
         .statusBarHidden(true)
         // The asynchronous export keeps the same desk ownership as the old
         // synchronous action. Only its progress and cancellation remain active.

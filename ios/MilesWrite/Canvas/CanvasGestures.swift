@@ -1,3 +1,4 @@
+import Combine
 import PencilKit
 import SwiftUI
 import PDFKit
@@ -189,9 +190,20 @@ extension CanvasController {
         return true
     }
 
+    var canToggleRuler: Bool {
+        ready && !inkBusy && !zoomingBoard && transformSource == nil
+    }
+
     @objc func toggleRuler() {
-        guard ready, !inkBusy, !zoomingBoard, transformSource == nil else { return }
-        canvas.isRulerActive.toggle()
+        setRuler(!canvas.isRulerActive)
+    }
+
+    func setRuler(_ enabled: Bool) {
+        guard canToggleRuler, canvas.isRulerActive != enabled else { return }
+        // Publish only this occasional UI state transition, never per stroke.
+        // The native ruler remains the sole state source for the gesture and palette.
+        objectWillChange.send()
+        canvas.isRulerActive = enabled
         if canvas.isRulerActive && (instrument == .move || instrument == .text || instrument == .lasso) {
             instrument = .pen
         }
@@ -228,7 +240,20 @@ extension CanvasController {
                 }
                 return
             }
-            guard let note = item.recording, voice.selectForReview(item) else { return }
+            guard let note = item.recording else { return }
+            // A first single tap on the waveform in the object tool can
+            // select an inactive, unlocked, saved card without changing any
+            // review or playback session. Its explicit controls, a subsequent
+            // waveform tap, and an already playing card keep their audio role.
+            if gesture !== double, instrument == .move, selected != item.id,
+               ready, !inkBusy, !committingNotebookEdit, !zoomingBoard,
+               moving == nil, transformSource == nil,
+               !note.locked, !voice.locked, blocks.contains(where: { $0.id == item.id }),
+               !(voice.itemID == item.id && voice.playing), (0.3...0.65).contains(y) {
+                selected = item.id
+                return
+            }
+            guard voice.selectForReview(item) else { return }
             if instrument == .move { selected = item.id }
             if y < 0.3 || (y > 0.65 && x > 0.78) { voice.expanded = true }
             else if y > 0.65 {

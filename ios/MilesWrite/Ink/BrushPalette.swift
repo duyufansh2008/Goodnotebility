@@ -51,9 +51,22 @@ struct BrushPalette: View {
     @ObservedObject var board: CanvasController
     @Binding var finger: Bool
     let width: CGFloat
+
+    private var ruler: Binding<Bool>? {
+        guard board.instrument == .pen || board.instrument == .marker || board.canvas.isRulerActive else { return nil }
+        return Binding(get: { board.canvas.isRulerActive }, set: { enabled in
+            // A stale control from another tool must not switch the instrument.
+            guard !enabled || board.instrument == .pen || board.instrument == .marker else { return }
+            board.setRuler(enabled)
+        })
+    }
+
     var body: some View {
+        // Always observe the settling edge, even when the controller guard denies a change.
+        let busy = board.inkControls.busy
         InkPalette(settings: $board.tools, finger: $finger, tool: board.instrument,
-                   paper: board.paper, width: width, supportsStrokeErase: true, continuous: true) {
+                   paper: board.paper, width: width, supportsStrokeErase: true, continuous: true,
+                   ruler: ruler, rulerAvailable: board.canToggleRuler && !busy) {
             board.palette = false
         }
     }
@@ -70,6 +83,9 @@ struct InkPalette: View {
     @AppStorage("desk.quickPen") private var quickPen = ""
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
     var continuous = false
+    // The Journal palette has no CanvasController ruler; omit the control.
+    var ruler: Binding<Bool>? = nil
+    var rulerAvailable = true
     let dismiss: () -> Void
 
     private var size: Binding<CGFloat> {
@@ -142,6 +158,16 @@ struct InkPalette: View {
 
     private var controls: some View {
         VStack(spacing: 0) {
+            if tool == .pen, continuous, DeskPenSlot.usesCompatibilityStyle(settings.style) {
+                Button {
+                    settings.style = DeskPenSlot.pencilStyle
+                } label: {
+                    Label { Text("切换为铅笔", tableName: "Canvas") } icon: { Image(systemName: "pencil") }
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("brush-use-pencil")
+                Divider()
+            }
             if tool != .eraser || !supportsStrokeErase || !settings.byStroke {
                 HStack(spacing: 10) {
                     preview
@@ -209,6 +235,13 @@ struct InkPalette: View {
                 Toggle("整笔擦除", isOn: $settings.byStroke).font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
                     .accessibilityIdentifier("brush-eraser-by-stroke")
                     .onChange(of: settings.byStroke) { _, _ in if !continuous { dismiss() } }
+            }
+            if let ruler {
+                Divider()
+                Toggle("直尺", isOn: ruler)
+                    .font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
+                    .accessibilityIdentifier("brush-ruler")
+                    .disabled(!rulerAvailable)
             }
         }
     }

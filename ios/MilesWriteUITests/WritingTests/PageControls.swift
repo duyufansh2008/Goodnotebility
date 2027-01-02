@@ -90,6 +90,11 @@ extension WritingTests {
         field.typeText("4")
         XCTAssertTrue(field.hasValue("4", within: 5))
         XCTAssertFalse(go.isEnabled, "The unwritten reserve is not page 4.")
+        // The keyboard can arrive after the input first becomes hittable.
+        // Check both actual controls again after typing, including the
+        // navigation button that the iPad number-pad popover had covered.
+        XCTAssertTrue(field.isHittable, "The page field must remain reachable after typing.")
+        XCTAssertTrue(cancel.isHittable, "Cancel must remain reachable with the keyboard shown.")
         // A single, real Cancel in the same sheet must clear the input and
         // restore the jump button, not merely dismiss a software keyboard.
         cancel.tap()

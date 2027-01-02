@@ -12,18 +12,68 @@ private extension Instrument {
     }
 }
 
-private extension ToolSettings {
-    var penLabel: LocalizedStringKey {
-        switch style {
-        case "毛笔": "钢笔"
-        case "单线": "单线笔"
-        case "铅笔": "铅笔"
-        case "蜡笔": "蜡笔"
-        case "水彩": "水彩"
-        case "芦苇笔": "芦苇笔"
-        default: "笔"
+enum DeskPenIdentity: Equatable {
+    case fountain, monoline, pencil, crayon, reed, watercolor, plain
+
+    init(_ type: PKInkingTool.InkType) {
+        if #available(iOS 26, *) {
+            if type == .reed { self = .reed; return }
+            if type == .watercolor { self = .watercolor; return }
+        }
+        switch type {
+        case .fountainPen: self = .fountain
+        case .monoline: self = .monoline
+        case .pencil: self = .pencil
+        case .crayon: self = .crayon
+        default: self = .plain
         }
     }
+
+    var label: LocalizedStringKey {
+        switch self {
+        case .fountain: "钢笔"
+        case .monoline: "单线笔"
+        case .pencil: "铅笔"
+        case .crayon: "蜡笔"
+        case .watercolor: "水彩"
+        case .reed: "芦苇笔"
+        case .plain: "笔"
+        }
+    }
+
+    var compatibilitySymbol: String {
+        switch self {
+        case .crayon: "scribble"
+        case .reed: "paintbrush.pointed"
+        case .watercolor: "paintbrush"
+        default: "pencil.tip"
+        }
+    }
+}
+
+// An old pen occupies the existing third slot only while it is the saved
+// pen. Choosing a different normal brush is still an explicit choice;
+// neither opening the palette nor returning from an eraser rewrites it.
+struct DeskPenSlot {
+    static let pencilStyle = "铅笔"
+    let style: String
+    let identity: DeskPenIdentity
+    let compatibility: Bool
+
+    static func usesCompatibilityStyle(_ style: String) -> Bool {
+        !["毛笔", "单线", pencilStyle].contains(style)
+    }
+
+    static func third(for settings: ToolSettings) -> Self {
+        let compatibility = usesCompatibilityStyle(settings.style)
+        var choice = settings
+        if !compatibility { choice.style = pencilStyle }
+        return .init(style: choice.style, identity: DeskPenIdentity(choice.penInkType), compatibility: compatibility)
+    }
+}
+
+private extension ToolSettings {
+    var penLabel: LocalizedStringKey { DeskPenIdentity(penInkType).label }
 }
 
 private extension View {
@@ -51,6 +101,20 @@ enum DeskQuickInk {
     }
 }
 
+extension CanvasController {
+    // The ordinary dock buttons and the restored third pen use one action.
+    // Repeated taps on the current style open its existing parameters.
+    func activateDockPen(style: String) {
+        if instrument == .pen && tools.style == style {
+            palette.toggle()
+        } else {
+            palette = false
+            tools.style = style
+            if instrument != .pen { instrument = .pen }
+        }
+    }
+}
+
 // Keep per-stroke availability local to the swatches. Replacing the dock
 // or changing the active instrument during a stroke can interrupt input.
 private struct QuickInkAvailability: ViewModifier {
@@ -61,6 +125,25 @@ private struct QuickInkAvailability: ViewModifier {
         let busy = ink.busy
         content.disabled(!ready || busy)
             .accessibilityHint(Text(verbatim: busy ? CanvasInkControlState.HistoryBarrier.ink.hint : ""))
+    }
+}
+
+extension CanvasController {
+    // Escape belongs to an actual selection or a selection mode. It is not
+    // another shortcut for choosing the pen while writing, erasing or typing.
+    var hasDeskShortcutSelection: Bool {
+        selected != nil || inkSelection != nil || instrument == .move || instrument == .lasso
+    }
+
+    func cancelDeskShortcutSelection() {
+        guard ready, hasDeskShortcutSelection, !typingOnCanvas, !inkBusy,
+              !committingNotebookEdit, !zoomingBoard, moving == nil, transformSource == nil else { return }
+        selected = nil
+        inkSelection = nil
+        // Keep the existing escape from the two dedicated selection modes,
+        // including an empty move/lasso. A selected PDF or other object while
+        // using an ink tool only needs deselection, not another tool.
+        if instrument == .move || instrument == .lasso { instrument = .pen }
     }
 }
 
@@ -152,16 +235,10 @@ extension WritingDesk {
     }
 
     func penButton(_ name: String, _ label: LocalizedStringKey, style: String,
-                           slot: Int, step: CGFloat) -> some View {
-        dockButton(name, label, step, !filesOpen && brushSlot == slot) {
+                           slot: Int, step: CGFloat, compatibility: DeskPenIdentity? = nil) -> some View {
+        dockButton(name, label, step, !filesOpen && brushSlot == slot, compatibility: compatibility) {
             filesOpen = false
-            if board.instrument == .pen && board.tools.style == style {
-                board.palette.toggle()
-            } else {
-                board.palette = false
-                board.tools.style = style
-                if board.instrument != .pen { board.instrument = .pen }
-            }
+            board.activateDockPen(style: style)
         }
         .accessibilityHint(brushSlot == slot ? Text("再次点按可调颜色、粗细与手指书写", tableName: "Canvas") : Text("选中这支笔", tableName: "Canvas"))
     }
@@ -238,10 +315,12 @@ extension WritingDesk {
 
     func toolButtons(step: CGFloat, quickColors: Int) -> some View {
         let stack = toolbarEdge.horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        let third = DeskPenSlot.third(for: board.tools)
         return stack {
             penButton("fountain", "钢笔", style: "毛笔", slot: 0, step: step)
             penButton("ballpoint", "单线笔", style: "单线", slot: 1, step: step)
-            penButton("pencil", "铅笔", style: "铅笔", slot: 2, step: step)
+            penButton("pencil", third.identity.label, style: third.style, slot: 2, step: step,
+                      compatibility: third.compatibility ? third.identity : nil)
             ForEach([Instrument.marker, .eraser, .text, .lasso], id: \.self) { tool in
                 dockButton(tool.web, tool.deskLabel, step, !filesOpen && tool == board.instrument) {
                     filesOpen = false
@@ -286,12 +365,27 @@ extension WritingDesk {
     }
 
     func dockButton(_ name: String, _ label: LocalizedStringKey, _ step: CGFloat,
-                            _ active: Bool, action: @escaping () -> Void) -> some View {
+                            _ active: Bool, compatibility: DeskPenIdentity? = nil,
+                            action: @escaping () -> Void) -> some View {
         let tool = board.instrument
         let opensPanel = name == "file" || name == "search"
         let showsInk = active && !opensPanel && (tool == .pen || tool == .marker || tool == .text)
         return Button(action: action) {
-            ToolbarGlyph(name: name, active: active)
+            Group {
+                if let compatibility {
+                    // The same 44–48 pt button and accessibility identity.
+                    // An honest brush name and symbol, not the pencil asset.
+                    VStack(spacing: 0) {
+                        Image(systemName: compatibility.compatibilitySymbol).font(.system(size: 16))
+                        Text(compatibility.label).font(.caption2).lineLimit(1).minimumScaleFactor(0.5)
+                    }
+                    .foregroundStyle(active ? Color(uiColor: .link) : Color.primary.opacity(0.76))
+                    .frame(width: 38, height: 28)
+                    .accessibilityHidden(true)
+                } else {
+                    ToolbarGlyph(name: name, active: active)
+                }
+            }
                 .frame(width: toolbarEdge.horizontal ? step : 48, height: toolbarEdge.horizontal ? 48 : step)
                 .overlay(alignment: .bottom) {
                     if showsInk {
@@ -404,12 +498,14 @@ extension WritingDesk {
             if imports.acceptsPaste(staged: staged) {
                 Button("粘贴") { paste() }.keyboardShortcut("v", modifiers: .command)
             }
-            if board.pencilMenu == nil {
+            if board.pencilMenu == nil,
+               filesOpen || board.palette || staged != nil || imports.pages != nil || board.hasDeskShortcutSelection {
                 Button("取消选择") {
+                    guard board.pencilMenu == nil, !board.typingOnCanvas else { return }
                     if filesOpen || board.palette { closePopups() }
                     else if let staged { dismissPlacement(staged) }
                     else if let pages = imports.pages { cancelPDFPageInsertion(pages.selection.id) }
-                    else { board.selected = nil; board.instrument = .pen }
+                    else { board.cancelDeskShortcutSelection() }
                 }.keyboardShortcut(.escape, modifiers: [])
             }
             if staged == nil, board.instrument == .move {

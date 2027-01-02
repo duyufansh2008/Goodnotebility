@@ -148,6 +148,30 @@ class LightRoutingSourceContract(unittest.TestCase):
         self.assertIn("MILES_UI_SPLIT: ${{ needs.plan.outputs.split }}", tasks["simulator"])
         self.assertIn("runs-on: [self-hosted, macOS, ARM64, miles-ci]", tasks["verify-device"])
 
+    def test_light_jobs_can_use_system_git_without_the_build_hosts_xcode(self):
+        # On a light runner an absent DEVELOPER_DIR also breaks /usr/bin/git.
+        workflow = (WORKFLOWS / "ios.yml").read_text()
+        self.assertNotIn("DEVELOPER_DIR:", workflow.split("jobs:\n", 1)[0])
+        tasks = jobs("ios")
+        for name in ("plan", "enqueue", "ui-ready"):
+            self.assertNotIn("DEVELOPER_DIR:", tasks[name])
+        for name in ("simulator", "ui-peer", "verify-device", "build", "release"):
+            self.assertIn("DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer",
+                          tasks[name].split("    steps:", 1)[0])
+
+    def test_only_selected_main_pushes_share_the_native_waiting_slots(self):
+        tasks = jobs("ios")
+        for name in ("simulator", "verify-device"):
+            job = tasks[name].split("    runs-on:", 1)[0]
+            self.assertIn(f"group: ios-{name}-", job)
+            self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+                          "github.run_attempt == '1' && 'main-push'", job)
+            self.assertIn("github.run_id, github.run_attempt", job)
+            self.assertIn("cancel-in-progress: false", job)
+            self.assertNotIn("queue: max", job)
+        for name in ("plan", "build", "release", "enqueue"):
+            self.assertNotIn("'main-push'", tasks[name])
+
     def test_web_build_uses_route_and_same_revision(self):
         tasks = jobs("checks")
         self.assertIn("pr_scope.py web", tasks["static"])

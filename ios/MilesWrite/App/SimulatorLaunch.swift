@@ -27,7 +27,13 @@ private extension OpeningUITestFixture {
         if holdA {
             let courses = !pagedExport && ProcessInfo.processInfo.environment["MW_UI_COURSE_B"] == b.uuidString
             if courses {
-                for n in 1...12 { try library.create(Board(), title: "自习 \(n)") }
+                let groupCategories = ProcessInfo.processInfo.environment["MW_UI_GROUP_CATEGORIES"] == b.uuidString
+                for n in 1...12 {
+                    try library.create(Board(), title: "自习 \(n)")
+                    if groupCategories && n <= 7 {
+                        try library.categorize(library.current, as: "Audit subject \(n)")
+                    }
+                }
             }
             let points = [CGPoint(x: 95, y: 142), CGPoint(x: 120, y: 166)].enumerated().map { index, location in
                 PKStrokePoint(location: location, timeOffset: Double(index) / 120, size: CGSize(width: 3, height: 3),
@@ -52,6 +58,25 @@ private extension OpeningUITestFixture {
             if let spread = ProcessInfo.processInfo.environment["MW_UI_SPREAD_B"] {
                 guard !pagedExport, spread == b.uuidString else { throw CocoaError(.fileReadNoPermission) }
                 scene.blocks = [try Self.spreadPDF()]
+            }
+            if let picture = ProcessInfo.processInfo.environment["MW_UI_PICTURE_B"] {
+                guard !pagedExport, !courses, picture == b.uuidString, scene.blocks.isEmpty else {
+                    throw CocoaError(.fileReadNoPermission)
+                }
+                let size = CGSize(width: 320, height: 240)
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let data = UIGraphicsImageRenderer(size: size, format: format).pngData { renderer in
+                    UIColor.white.setFill()
+                    renderer.fill(CGRect(origin: .zero, size: size))
+                    UIColor.systemBlue.setFill()
+                    renderer.fill(CGRect(x: 30, y: 40, width: 160, height: 24))
+                }
+                var image = BoardBlock(kind: .image, title: "课堂样图.png",
+                                       frame: CGRect(origin: .zero, size: size), data: data)
+                image.center(at: CGPoint(x: 4096, y: 4096))
+                guard image.valid else { throw CocoaError(.fileReadCorruptFile) }
+                scene.blocks = [image]
             }
             try library.create(scene, title: "Opening fixture B", id: b)
             if ProcessInfo.processInfo.environment["MW_UI_LIVE_READ_REPORT"] == b.uuidString {

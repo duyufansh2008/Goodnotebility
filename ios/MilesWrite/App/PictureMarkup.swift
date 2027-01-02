@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 import PaperKit
 import PencilKit
 
@@ -9,6 +10,50 @@ private struct PictureSurface: UIViewControllerRepresentable {
     func updateUIViewController(_ view: PaperMarkupViewController, context: Context) {}
 }
 
+/// Compare the opened value, not UndoManager's availability: a new image is
+/// clean on load, and undoing back to the opened markup is clean again.
+@available(iOS 26, *)
+@MainActor @Observable
+final class PictureMarkupDraft {
+    let opening: PaperMarkup
+    private var restoredOpening: PaperMarkup?
+
+    init(opening: PaperMarkup) {
+        self.opening = opening
+    }
+
+    func hasChanges(_ markup: PaperMarkup?) -> Bool {
+        guard let markup else { return true }
+        return markup != opening && markup != restoredOpening
+    }
+
+    // PaperKit may recreate the outer document identity when installing an
+    // earlier value. Compare a temporary value with that identity aligned;
+    // do not change the live document or ignore any of its editable contents.
+    // On iOS 26 the identity is not publicly writable: require exact equality.
+    static func matchesRestoredContent(_ actual: PaperMarkup, requested: PaperMarkup) -> Bool {
+        if actual == requested { return true }
+        if #available(iOS 27, *) {
+            var comparable = actual
+            comparable.id = requested.id
+            return comparable == requested
+        }
+        return false
+    }
+
+    // Only an application-registered undo/redo restoring a snapshot that was
+    // known clean when captured may provide a new, exact clean witness.
+    fileprivate func acknowledgeOpeningRestoration(_ requested: PaperMarkup,
+                                                    replacing prior: PaperMarkup,
+                                                    actual: PaperMarkup?) {
+        guard let actual, actual != prior,
+              Self.matchesRestoredContent(requested, requested: opening),
+              Self.matchesRestoredContent(actual, requested: requested),
+              hasChanges(actual) else { return }
+        restoredOpening = actual
+    }
+}
+
 /// An independent, bounded markup document. The first save creates a copy;
 /// subsequent saves replace only that copy via the board's regular undo stack.
 @available(iOS 26, *)
@@ -17,10 +62,19 @@ struct PictureMarkup: View {
     let save: (BoardBlock) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var controller: PaperMarkupViewController?
+    @State private var draft: PictureMarkupDraft?
+    @State private var confirmDiscard = false
     @State private var working = false
     @State private var issue: String?
     @State private var caption = ""
     @State private var addingText = false
+
+    // PaperMarkupViewController.markup is observable on iOS 26 and later.
+    // Reading the live value also covers native handwriting/selection edits,
+    // and changes made by the native or our own registered undo commands.
+    private var hasUnsavedChanges: Bool {
+        draft?.hasChanges(controller?.markup) ?? false
+    }
 
     var body: some View {
         NavigationStack {
@@ -42,15 +96,18 @@ struct PictureMarkup: View {
             .disabled(working)
             .navigationTitle("图片批注").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(working) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { requestExit() }.disabled(working)
+                        .accessibilityIdentifier("picture-markup-cancel")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(source.milesPaper == nil ? "保存副本" : "保存") {
                         working = true
                         Task { await commit() }
                     }.disabled(working || controller == nil)
+                        .accessibilityIdentifier("picture-markup-save")
                 }
             }
-            .interactiveDismissDisabled(working)
             .alert("添加文字", isPresented: $addingText) {
                 TextField("文字", text: $caption)
                 Button("取消", role: .cancel) {}
@@ -58,31 +115,53 @@ struct PictureMarkup: View {
             }
             .task { await open() }
         }
+        // Prevent the system sheet gesture for a changed draft. Cancel remains
+        // available with explicit Continue / Discard actions. Clean sheets can
+        // still be dismissed with the usual gesture, without another prompt.
+        .interactiveDismissDisabled(working || hasUnsavedChanges)
+        .alert(Text("放弃未保存的图片批注？", tableName: "Canvas"), isPresented: $confirmDiscard) {
+            Button(role: .destructive) { dismiss() } label: {
+                Text("放弃图片批注", tableName: "Canvas")
+            }
+            Button(role: .cancel) {} label: {
+                Text("继续编辑图片", tableName: "Canvas")
+            }
+        }
+    }
+
+    private func requestExit() {
+        guard !working else { return }
+        // Read the controller again at the action boundary, rather than trusting
+        // a cached flag or a possibly delayed view refresh.
+        if hasUnsavedChanges { confirmDiscard = true }
+        else { dismiss() }
     }
 
     private func tools(_ editor: PaperMarkupViewController) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 20) {
-                Button("选择", systemImage: "cursorarrow") { editor.directTouchMode = .selection }
-                Button("笔", systemImage: "pencil") {
-                    editor.directTouchMode = .drawing
-                    editor.drawingTool = PKInkingTool(.pen, color: .systemRed, width: 4)
-                }
-                Button("荧光笔", systemImage: "highlighter") {
-                    editor.directTouchMode = .drawing
-                    editor.drawingTool = PKInkingTool(.marker, color: .systemYellow, width: 22)
-                }
-                Button("橡皮", systemImage: "eraser") {
-                    editor.directTouchMode = .drawing
-                    editor.drawingTool = PKEraserTool(.bitmap)
+                ForEach(PictureMarkupTool.allCases, id: \.self) { tool in
+                    let selected = PictureMarkupTool.current(in: editor) == tool
+                    Button(tool.title, systemImage: tool.symbol) { tool.apply(to: editor) }
+                        .overlay {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 9)
+                                    .strokeBorder(Color.primary, lineWidth: 2)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                 }
                 Button("添加文字", systemImage: "textformat") { caption = ""; addingText = true }
                 Button("矩形", systemImage: "rectangle") { addShape(.rectangle) }
+                    .accessibilityIdentifier("picture-markup-rectangle")
                 Button("椭圆", systemImage: "oval") { addShape(.ellipse) }
                 Button("撤销", systemImage: "arrow.uturn.backward") { editor.undoManager?.undo() }
+                    .accessibilityIdentifier("picture-markup-undo")
                 Button("重做", systemImage: "arrow.uturn.forward") { editor.undoManager?.redo() }
             }.labelStyle(.iconOnly).font(.title3).buttonStyle(.bordered).padding(.horizontal)
         }.padding(.bottom, 8)
+            .accessibilityIdentifier("picture-markup-tools")
     }
 
     private func insertion(_ bounds: CGRect) -> CGRect {
@@ -110,16 +189,17 @@ struct PictureMarkup: View {
 
     private func replace(_ page: PaperMarkup) {
         guard let controller else { return }
-        Self.install(page, in: controller)
+        if let draft {
+            Self.install(page, in: controller, tracking: draft, history: controller.undoManager)
+        } else {
+            Self.install(page, in: controller)
+        }
     }
 
-    private static func install(_ page: PaperMarkup, in controller: PaperMarkupViewController) {
+    static func install(_ page: PaperMarkup, in controller: PaperMarkupViewController) {
         guard let previous = controller.markup else { return }
-        controller.undoManager?.registerUndo(withTarget: controller) { editor in
-            Self.install(previous, in: editor)
-        }
-        controller.markup = page
-        controller.directTouchMode = .selection
+        install(page, replacing: previous, in: controller, tracking: nil,
+                history: controller.undoManager, restoringOpening: false)
     }
 
     private func open() async {
@@ -142,8 +222,35 @@ struct PictureMarkup: View {
             editor.isEditable = true
             editor.directTouchMode = .selection
             editor.drawingTool = PKInkingTool(.pen, color: .systemRed, width: 4)
+            editor.loadViewIfNeeded()
+            guard let opening = editor.markup else { throw DocumentError.invalid }
+            draft = PictureMarkupDraft(opening: opening)
             controller = editor
         } catch { issue = error.localizedDescription }
+    }
+
+    static func install(_ page: PaperMarkup, in controller: PaperMarkupViewController,
+                        tracking draft: PictureMarkupDraft?, history: UndoManager?) {
+        guard let previous = controller.markup else { return }
+        install(page, replacing: previous, in: controller, tracking: draft,
+                history: history, restoringOpening: false)
+    }
+
+    private static func install(_ page: PaperMarkup, replacing previous: PaperMarkup,
+                                in controller: PaperMarkupViewController,
+                                tracking draft: PictureMarkupDraft?, history: UndoManager?,
+                                restoringOpening: Bool) {
+        let previousWasOpening = draft?.hasChanges(previous) == false
+        history?.registerUndo(withTarget: controller) { [weak draft, weak history] editor in
+            guard let current = editor.markup else { return }
+            Self.install(previous, replacing: current, in: editor, tracking: draft, history: history,
+                         restoringOpening: previousWasOpening)
+        }
+        controller.markup = page
+        controller.directTouchMode = .selection
+        if restoringOpening {
+            draft?.acknowledgeOpeningRestoration(page, replacing: previous, actual: controller.markup)
+        }
     }
 
     private func commit() async {

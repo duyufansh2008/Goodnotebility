@@ -16,7 +16,7 @@ extension SettingsNavigationTests {
         func tap(_ id:String,file:StaticString = #filePath,line:UInt = #line) {
             let control = button(id)
             XCTAssertTrue(control.becomesHittable(within:12),id,file:file,line:line)
-            XCTAssertTrue(control.isEnabled,id,file:file,line:line)
+            XCTAssertTrue(control.becomesEnabled(within:12),id,file:file,line:line)
             control.tap()
         }
         tap("library-board-"+notebook)

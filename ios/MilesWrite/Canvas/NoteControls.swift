@@ -2,6 +2,24 @@ import PencilKit
 import SwiftUI
 import VisionKit
 
+// Observe just the existing Pencil contact edge in these two arrows.
+// The navigation command still validates inkBusy itself, so a tap can
+// never become a queued turn after contact ends.
+@MainActor
+struct NotePageArrowAvailability: ViewModifier {
+    let ink: CanvasInkControlState
+    let hasDestination: Bool
+
+    var allowsTurning: Bool { hasDestination && !ink.busy }
+    var hint: String {
+        hasDestination && ink.busy ? CanvasInkControlState.HistoryBarrier.ink.hint : ""
+    }
+
+    func body(content: Content) -> some View {
+        content.disabled(!allowsTurning).accessibilityHint(Text(verbatim: hint))
+    }
+}
+
 extension WritingDesk {
     func openPageThumbnails() {
         closePopups()
@@ -22,7 +40,8 @@ extension WritingDesk {
             VStack(spacing: 0) {
                 Button { board.showPage(board.currentPage - 1, explicit: true) } label: {
                     Image(systemName: "chevron.up").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.disabled(board.currentPage == 0).accessibilityLabel("上一页")
+                }.modifier(NotePageArrowAvailability(ink: board.inkControls, hasDestination: board.currentPage > 0))
+                    .accessibilityLabel("上一页")
                 Button(action: openPageThumbnails) {
                     VStack(spacing: 4) {
                         if reserve {
@@ -41,7 +60,8 @@ extension WritingDesk {
                     .accessibilityIdentifier("note-page-count")
                 Button { board.showPage(board.currentPage + 1, explicit: true) } label: {
                     Image(systemName: "chevron.down").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.disabled(board.currentPage + 1 >= pages.count).accessibilityLabel("下一页")
+                }.modifier(NotePageArrowAvailability(ink: board.inkControls, hasDestination: board.currentPage + 1 < pages.count))
+                    .accessibilityLabel("下一页")
             }
             .font(.caption.monospacedDigit()).foregroundStyle(.primary)
             .deskGlass(radius: 20)
@@ -376,7 +396,10 @@ struct NotePageList: View {
                 if jumping?.id == request.id { jumpPosition = value }
             }))
             .textFieldStyle(.roundedBorder)
-            .keyboardType(.numberPad)
+            // On iPad the PIN-style number pad can be a separate popover
+            // over the field and the sheet's Cancel button. Keep native
+            // numeric keys without requesting that auxiliary keypad.
+            .keyboardType(UIDevice.current.userInterfaceIdiom == .pad ? .numbersAndPunctuation : .numberPad)
             .autocorrectionDisabled()
             .frame(minHeight: 44)
             .focused($jumpFieldFocused)

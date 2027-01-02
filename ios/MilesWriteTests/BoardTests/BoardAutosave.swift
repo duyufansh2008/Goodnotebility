@@ -152,7 +152,8 @@ extension BoardTests {
     @MainActor
     func testNativeAppendAndViewportAutosavesKeepCumulativeInk() async throws {
         let seed = sample()
-        try store.save(Board(drawing: seed))
+        // A dark adaptive sheet recolors ink and deliberately checkpoints instead of appending.
+        try store.save(Board(drawing: seed, paper: .plain))
         let checkpoint = try Data(contentsOf: store.url)
         let board = openBoard()
         if !board.ready { board.restore() }
@@ -187,7 +188,7 @@ extension BoardTests {
 
     @MainActor
     func testNativeAppendWithCorrectionInSavedTailWritesNewCheckpoint() async throws {
-        try store.save(Board(drawing: sample()))
+        try store.save(Board(drawing: sample(), paper: .plain))
         let checkpoint = try Data(contentsOf: store.url)
         let board = openBoard()
         if !board.ready { board.restore() }

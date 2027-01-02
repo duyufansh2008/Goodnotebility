@@ -74,9 +74,9 @@ struct DeskShareSession: Equatable {
     static func prepareAnnotatedPDF(_ item: BoardBlock, in scene: Board,
                                     parent: URL = FileManager.default.temporaryDirectory,
                                     observeProtection: ((ProtectionRequest) -> Void)? = nil) throws -> Self {
-        try prepare(filename: annotatedPDFFileName(item.title), parent: parent, observeProtection: observeProtection) { url in
-            let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
-                                                  above: Documents.blocksAbove(item.id, in: scene.blocks))
+        let data = try Documents.annotatedPDF(item, drawing: scene.drawing,
+                                              above: Documents.blocksAbove(item.id, in: scene.blocks))
+        return try prepare(filename: annotatedPDFFileName(item.title), parent: parent, observeProtection: observeProtection) { url in
             let options: Data.WritingOptions = [.atomic, .completeFileProtectionUnlessOpen]
             try data.write(to: url, options: options)
             observeProtection?(.file(url, options: options))

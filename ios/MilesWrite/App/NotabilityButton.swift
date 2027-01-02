@@ -63,7 +63,7 @@ struct NotabilityButton: View {
                     else { return false }
                     browsing = false
                     Task {
-                        await account.perform {
+                        await account.perform(purpose: .notabilityImport) {
                             try await sync(drive: drive, plan: plan, mapping: mapping, workspace: target)
                         }
                     }
@@ -76,26 +76,52 @@ struct NotabilityButton: View {
             if drive?.generation != generation { retireImportPresentation() }
         }
         .onChange(of: library.workspace) { _, _ in retireImportPresentation() }
+        .onChange(of: mayShowResults) { _, visible in
+            if !visible, resultOwner != nil, !mayShowResults { clearImportResults() }
+        }
         if mayShowResults, !status.isEmpty { Text(status).font(.footnote) }
         if mayShowResults, !receipts.isEmpty {
             DisclosureGroup {
                 ForEach(receipts) { receipt in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: receipt.title).font(.subheadline.weight(.medium))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(verbatim: receipt.title)
+                            .font(.subheadline.weight(.medium)).accessibilityAddTraits(.isHeader)
                         Text(String(format: String(localized: "新文件的目标分类：%@", table: "Documents"),
                                     receipt.category ?? String(localized: "不归类", table: "Documents")))
                         Text(counts(imported: receipt.imported, skipped: receipt.skipped, failed: receipt.failed))
+                        if !receipt.failures.isEmpty {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                ForEach(receipt.failures) { failure in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(verbatim: failure.name).fontWeight(.medium)
+                                        Text(failure.reason.message()).foregroundStyle(.secondary)
+                                    }
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityElement(children: .combine)
+                                }
+                            }
+                            .padding(.leading, 8)
+                        }
                     }.font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
                 }
             } label: {
-                Text("按来源查看导入结果", tableName: "Documents")
+                if receipts.contains(where: { $0.failed > 0 }) {
+                    Text("按来源查看结果和全部失败项", tableName: "Documents")
+                } else {
+                    Text("按来源查看导入结果", tableName: "Documents")
+                }
             }
+            .accessibilityIdentifier("notability-import-receipts")
         }
     }
 
     private func retireImportPresentation() {
         browsing = false
         workspace = nil
+        clearImportResults()
+    }
+
+    private func clearImportResults() {
         status = ""
         receipts = []
         resultOwner = nil
@@ -149,27 +175,27 @@ struct NotabilityButton: View {
         }
         var results = plan.groups.map { NotabilityImportPlan.Receipt(id: $0.id, title: $0.title, category: mapping[$0.id]) }
         let positions = Dictionary(uniqueKeysWithValues: results.enumerated().map { ($1.id, $0) })
-        var imported = 0, skipped = 0, errors = [String]()
-        var categoryMissing = false
+        var imported = 0, skipped = 0
         var summary = NotabilityImportSummary()
         // On cancellation keep the result of completed writes, but never reveal an
         // old workspace's source names after its owner has moved or locked it.
         defer {
             if ownsImport(drive, workspace: workspace) {
-                status = counts(imported: imported, skipped: skipped, failed: errors.count)
+                let failed = results.reduce(0) { $0 + $1.failed }
+                status = counts(imported: imported, skipped: skipped, failed: failed)
                 if imported > 0 {
                     status += "\n" + String(localized: "本次读到 PDF \(summary.pdfPages) 页、可编辑笔迹 \(summary.strokes) 笔。录音、文字和其他附件是否完整，请对照原件核实。", table: "Documents")
                 }
-                if !errors.isEmpty {
-                    status += " · " + errors.prefix(3).joined(separator: "、") + " · " + String(localized: "请检查文件大小或尝试 PDF 备份", table: "Documents")
+                if failed > 0 {
+                    status += "\n" + String(localized: "展开下方结果查看全部失败项，检查对应备份后再重试。", table: "Documents")
                 }
-                if categoryMissing {
+                if results.contains(where: { $0.failures.contains(where: { $0.reason == .categoryChanged }) }) {
                     status += "\n" + String(localized: "有文件因所选分类已变更而未导入，请重新选择。", table: "Documents")
                 }
                 if Task.isCancelled {
                     status += "\n" + String(localized: "导入已取消，已完成的文件仍保留。", table: "Documents")
                 }
-                if plan.needsReview { receipts = results }
+                if plan.shouldShowReceipts(results) { receipts = results }
             }
         }
         for (index, location) in plan.files.enumerated() {
@@ -179,8 +205,7 @@ struct NotabilityButton: View {
             }
             let file = location.file, category = mapping[location.folderID]
             guard let version = file.sha256Checksum ?? file.modifiedTime else {
-                results[slot].failed += 1
-                errors.append(file.name)
+                results[slot].recordFailure(file, reason: .missingVersion)
                 continue
             }
             let source = file.id + ":" + version
@@ -199,9 +224,7 @@ struct NotabilityButton: View {
                     continue
                 }
                 if let category, !library.categories.contains(category) {
-                    categoryMissing = true
-                    results[slot].failed += 1
-                    errors.append(file.name)
+                    results[slot].recordFailure(file, reason: .categoryChanged)
                     continue
                 }
                 try library.importNote(board, title: file.name, source: source, category: category)
@@ -210,8 +233,7 @@ struct NotabilityButton: View {
             } catch is CancellationError { throw CancellationError() }
             catch CloudFailure.identity { throw CloudFailure.identity }
             catch {
-                results[slot].failed += 1
-                errors.append(file.name)
+                results[slot].recordFailure(file, reason: .init(error: error))
             }
         }
     }

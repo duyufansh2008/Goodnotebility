@@ -228,6 +228,7 @@ extension SettingsNavigationTests {
             let input = prompt.textFields.firstMatch
             tap(input)
             input.typeText(name)
+            app.dismissSoftwareKeyboard()
             XCTAssertEqual(input.value as? String, name)
             tap(prompt.buttons[action].firstMatch)
             XCTAssertTrue(prompt.disappearsAfterInteraction(within: 8))

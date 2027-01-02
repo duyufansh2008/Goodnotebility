@@ -6,7 +6,9 @@ struct TutorModelSettings: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scope = ""
     @State private var openedGeneration: UInt64?
-    @State private var provider = TutorModelChoice.custom
+    @State private var providerDraft: TutorProviderDraft?
+    private var provider: TutorModelChoice { providerDraft?.selected ?? .custom }
+    private var pendingCustom: Bool { providerDraft?.pendingCustom == true }
     @State private var loadedCustom = false
     @State private var endpoint = ""
     @State private var secret = ""
@@ -129,7 +131,7 @@ struct TutorModelSettings: View {
     }
 
     private var savedProfileChanged: Bool { openedProfileID != savedProfileID }
-    private var showsDraftSearch: Bool { edited || savedProfileChanged }
+    private var showsDraftSearch: Bool { edited || savedProfileChanged || pendingCustom }
 
     private var edited: Bool {
         endpoint != originalAddress || !secret.isEmpty || selectedAssistant != initialAssistant ||
@@ -137,7 +139,7 @@ struct TutorModelSettings: View {
     }
 
     private var canSave: Bool {
-        provider == .custom && !admin && discovery == nil && webCheck == nil && contextCurrent && !savedProfileChanged &&
+        provider == .custom && !admin && discovery == nil && webCheck == nil && contextCurrent && choiceCurrent && !savedProfileChanged &&
         (models.contains(assistantModel) || (manualAssistant && textIsVerified)) &&
         TutorProvider.validModel(assistantModel) &&
         (namingModel == assistantModel || models.contains(namingModel))
@@ -156,6 +158,16 @@ struct TutorModelSettings: View {
     private var contextCurrent: Bool {
         !account.workspaceLocked && scope == currentScope && openedGeneration == account.generation
     }
+    private var choiceCurrent: Bool {
+        providerDraft?.isCurrent(in: scope) == true
+    }
+    private var canEnableWeb: Bool {
+        providerDraft?.mayEnableWeb(in: scope) == true
+    }
+    private var canActivateSavedCustom: Bool {
+        pendingCustom && contextCurrent && choiceCurrent && discovery == nil && webCheck == nil &&
+            (admin || (saved && openedProfileID != nil && !edited && !savedProfileChanged))
+    }
 
     var body: some View {
         NavigationStack {
@@ -171,20 +183,24 @@ struct TutorModelSettings: View {
                 }
                 Section {
                     Picker("助教提供方", selection: Binding(get: { provider }, set: { next in
-                        guard contextCurrent else { return }
+                        guard contextCurrent, var draft = providerDraft, draft.isCurrent(in: scope) else { return }
                         discovery?.cancel()
                         stopWebCheck()
                         invalidateTextVerification()
-                        provider = next
-                        next.save(scope)
+                        guard draft.choose(next, in: scope) else { return }
+                        providerDraft = draft
                         if next == .custom { loadCustomProfile() }
                         refreshWebConsent()
                     })) {
                         Text("Apple 本机模型").tag(TutorModelChoice.apple)
                         Text("自定义模型").tag(TutorModelChoice.custom)
-                    }.disabled(discovery != nil || !contextCurrent)
+                    }.disabled(discovery != nil || !contextCurrent || !choiceCurrent)
                         .accessibilityIdentifier("tutor-provider")
                 } footer: {
+                    if pendingCustom {
+                        Text("当前仍使用 Apple 本机模型。保存或启用自定义模型后才会切换；选择取消不会切换。", tableName: "Assistant")
+                            .accessibilityIdentifier("tutor-provider-pending")
+                    }
                     if provider == .apple {
                         Text("仅处理本次输入的文字，不读取画布、附件或历史。模型就绪后可离线使用，不会改用云端。")
                         if let reason = OnDeviceTutor.status().errorDescription { Text(verbatim: reason) }
@@ -219,9 +235,15 @@ struct TutorModelSettings: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if provider == .custom && edited && !admin {
-                    ToolbarItem(placement: .cancellationAction) { Button("取消", role: .cancel) { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("取消", role: .cancel) { dismiss() }.accessibilityIdentifier("models-cancel") }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") { save() }.disabled(!canSave).accessibilityIdentifier("models-save")
+                    }
+                } else if pendingCustom {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消", role: .cancel) { dismiss() }.accessibilityIdentifier("models-cancel") }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "启用自定义模型", table: "Assistant")) { activateSavedCustom() }
+                            .disabled(!canActivateSavedCustom).accessibilityIdentifier("models-activate")
                     }
                 } else {
                     ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
@@ -251,10 +273,23 @@ struct TutorModelSettings: View {
             guard !account.workspaceLocked else { return }
             scope = currentScope
             openedGeneration = account.generation
-            provider = TutorModelChoice.read(scope)
+            providerDraft = TutorProviderDraft(scope: scope)
             refreshWebConsent()
             loadCustomProfile()
             refreshWebConsent()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TutorModelChoice.changed)) { change in
+            guard (change.object as? String) == scope else { return }
+            // A local picker/save notifies synchronously. Recheck after it has
+            // installed its new ticket; a different window's change is stale.
+            Task { @MainActor in
+                guard contextCurrent, !choiceCurrent else { return }
+                discovery?.cancel()
+                stopWebCheck()
+                invalidateTextVerification()
+                secret = ""
+                dismiss()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: TutorPermissions.revoked)) { change in
             guard (change.object as? String) == scope, scope == currentScope else { return }
@@ -274,7 +309,7 @@ struct TutorModelSettings: View {
                 invalidateTextVerification()
             }
         }
-        .onDisappear { discovery?.cancel(); stopWebCheck(); invalidateTextVerification(); secret = "" }
+        .onDisappear { discovery?.cancel(); stopWebCheck(); invalidateTextVerification(); secret = ""; openedGeneration = nil }
         .onChange(of: account.workspaceLocked) { _, locked in if locked { discovery?.cancel(); stopWebCheck(); dismiss() } }
         .onChange(of: account.generation) { _, _ in discovery?.cancel(); stopWebCheck(); secret = ""; dismiss() }
         .onChange(of: currentScope) { _, _ in discovery?.cancel(); stopWebCheck(); secret = ""; dismiss() }
@@ -430,7 +465,7 @@ struct TutorModelSettings: View {
         let renderedScope = scope
         let renderedGeneration = account.generation
         return Toggle("允许搜索服务使用本次问题原文", isOn: Binding(get: { shareOriginal }, set: { allowed in
-            guard contextCurrent, let receiver = settingsReceiver,
+            guard contextCurrent, (!allowed || canEnableWeb), let receiver = settingsReceiver,
                   TutorPermissions.shared.confirmedWeb(scope: scope, receiver: receiver) != nil else { return }
             if let renderedRelay {
                 // Never apply the original-question choice to a newer profile at the same address.
@@ -521,7 +556,7 @@ struct TutorModelSettings: View {
     }
 
     private func key() throws -> String {
-        guard contextCurrent, !admin else { throw CloudFailure.identity }
+        guard contextCurrent, choiceCurrent, !admin else { throw CloudFailure.identity }
         if !secret.isEmpty { return try TutorProvider.credential(secret) }
         guard saved, let profile = try TutorVault.read(scope), profile.id == openedProfileID,
               profile.base.absoluteString == endpoint else { throw TutorError("请输入有效的 API 密钥。", table: "Assistant") }
@@ -529,7 +564,7 @@ struct TutorModelSettings: View {
     }
 
     private func discover() {
-        guard discovery == nil, webCheck == nil, canReadModels, contextCurrent, !savedProfileChanged,
+        guard discovery == nil, webCheck == nil, canReadModels, contextCurrent, choiceCurrent, !savedProfileChanged,
               provider == .custom, !admin else { return }
         let address = endpoint
         let workspace = scope, generation = account.generation
@@ -540,12 +575,12 @@ struct TutorModelSettings: View {
             defer { loadingModelList = false; discovery = nil }
             do {
                 try Task.checkCancellation()
-                guard contextCurrent, account.generation == generation, scope == workspace,
+                guard contextCurrent, choiceCurrent, account.generation == generation, scope == workspace,
                       provider == .custom, TutorPermissions.shared.epoch(workspace) == epoch,
                       endpoint == address else { return }
                 let token = try key()
                 let fetched = try await TutorProvider.discover(endpoint: address, key: token)
-                guard !Task.isCancelled, contextCurrent, scope == workspace, account.generation == generation,
+                guard !Task.isCancelled, contextCurrent, choiceCurrent, scope == workspace, account.generation == generation,
                       provider == .custom, TutorPermissions.shared.epoch(workspace) == epoch,
                       endpoint == address, (try? key()) == token else { return }
                 models = fetched
@@ -555,7 +590,7 @@ struct TutorModelSettings: View {
                 if !models.contains(selectedNaming) { selectedNaming = "" }
                 if !models.contains(brief) { brief = "" }
             } catch {
-                guard !Task.isCancelled, contextCurrent, scope == workspace, account.generation == generation,
+                guard !Task.isCancelled, contextCurrent, choiceCurrent, scope == workspace, account.generation == generation,
                       provider == .custom, TutorPermissions.shared.epoch(workspace) == epoch,
                       endpoint == address else { return }
                 modelListUnavailable = true
@@ -594,16 +629,17 @@ struct TutorModelSettings: View {
     private func verifyText() {
         let model = assistantModel, address = endpoint
         guard discovery == nil, webCheck == nil, canReadModels, TutorProvider.validModel(model),
-              contextCurrent, !savedProfileChanged, provider == .custom, !admin else { return }
+              contextCurrent, choiceCurrent, !savedProfileChanged, provider == .custom, !admin else { return }
         let workspace = scope, generation = account.generation
         let permissions = TutorPermissions.shared
+        let activeChoice = TutorModelChoice.read(workspace)
         let epoch = permissions.epoch(workspace), revision = TutorModelChoice.revision(workspace)
         let draft = textDraftRevision
         let validate: @MainActor () throws -> Void = {
             try Task.checkCancellation()
             guard scope == workspace, currentScope == workspace, account.generation == generation,
-                  !account.workspaceLocked, provider == .custom, !admin,
-                  TutorModelChoice.read(workspace) == .custom, TutorModelChoice.revision(workspace) == revision,
+                  !account.workspaceLocked, provider == .custom, !admin, choiceCurrent,
+                  TutorModelChoice.read(workspace) == activeChoice, TutorModelChoice.revision(workspace) == revision,
                   permissions.epoch(workspace) == epoch, textDraftRevision == draft,
                   endpoint == address, assistantModel == model
             else { throw CloudFailure.identity }
@@ -635,7 +671,8 @@ struct TutorModelSettings: View {
     }
 
     private func probe() {
-        guard discovery == nil, webCheck == nil, TutorProvider.validModel(assistantModel) else { return }
+        guard discovery == nil, webCheck == nil, contextCurrent, choiceCurrent,
+              provider == .custom, !admin, TutorProvider.validModel(assistantModel) else { return }
         errorText = ""
         diagnostics = ""
         let model = assistantModel
@@ -662,7 +699,7 @@ struct TutorModelSettings: View {
                 let labels = [String(localized: "流式回答", table: "Assistant"), String(localized: "看图", table: "Assistant"), String(localized: "工具调用", table: "Assistant")]
                 for (index, sample) in examples.enumerated() {
                     try Task.checkCancellation()
-                    guard scope == currentScope, model == assistantModel, !admin,
+                    guard contextCurrent, choiceCurrent, provider == .custom, model == assistantModel, !admin,
                           try key() == token, try TutorProvider.endpoint(endpoint) == url else { return }
                     var payload = sample
                     payload["model"] = model
@@ -680,7 +717,7 @@ struct TutorModelSettings: View {
                         default: ok = call?["name"] as? String == "ping"
                         }
                     } catch { try Task.checkCancellation() }
-                    guard scope == currentScope, model == assistantModel else { return }
+                    guard contextCurrent, choiceCurrent, provider == .custom, model == assistantModel else { return }
                     diagnostics += (diagnostics.isEmpty ? "" : "   ") + labels[index] + (ok ? " ✓" : " —")
                 }
             } catch is CancellationError {} catch { errorText = error.localizedDescription }
@@ -735,6 +772,10 @@ struct TutorModelSettings: View {
 
     private func setWeb(_ enabled: Bool) {
         guard contextCurrent else { return }
+        if enabled && !canEnableWeb {
+            webMessage = String(localized: "先启用自定义模型，再开启网页搜索。", table: "Assistant")
+            return
+        }
         let personal = provider == .custom && !admin
         if personal && !enabled {
             if let savedRelaySearch { disableRelaySearch(savedRelaySearch) }
@@ -811,9 +852,26 @@ struct TutorModelSettings: View {
         }
     }
 
+    private func activateSavedCustom() {
+        do {
+            guard canActivateSavedCustom, var draft = providerDraft else { return }
+            try draft.activateCustom(in: scope) {
+                if !admin {
+                    guard let profile = try TutorVault.read(scope), profile.id == openedProfileID,
+                          profile.base.absoluteString == originalAddress, profile.assistant == assistantModel else {
+                        throw CloudFailure.identity
+                    }
+                }
+            }
+            providerDraft = draft
+            refreshWebConsent()
+            dismiss()
+        } catch { errorText = error.localizedDescription }
+    }
+
     private func save() {
         do {
-            guard canSave else { return }
+            guard canSave, var draft = providerDraft else { return }
             let token = try key()
             let previous = try TutorVault.read(scope)
             guard previous?.id == openedProfileID else {
@@ -838,7 +896,8 @@ struct TutorModelSettings: View {
             // Changing origin, model or key invalidates prior proof, even for the same URL.
             let canSearch = id != nil && previous.map(TutorRelayWeb.ready) == true && webPermit(base) != nil
             profile.searchAccess = .init(enabled: canSearch, verification: cached, revision: id != nil ? previous?.searchAccess?.revision : UUID())
-            try TutorVault.save(profile, scope: scope)
+            try draft.activateCustom(in: scope) { try TutorVault.save(profile, scope: scope) }
+            providerDraft = draft
             openedProfileID = profile.id
             // The normalized endpoint is the same saved origin and does not invalidate its own probe.
             endpoint = base.absoluteString
