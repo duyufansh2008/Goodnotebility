@@ -64,9 +64,53 @@ extension WritingTests {
         math.tap()
         verify(b, strokes: "0")
 
-        // The large library has a native searchable chooser for older books;
-        // the recently used pair still follows the original two-tap menu path.
+        // The empty chooser intentionally shows older books. Typing searches
+        // the whole shelf, including the third quick-access notebook.
         let others = button("notebook-switch-others")
+        let recent = app.buttons.matching(NSPredicate(format: "label == %@", "自习 12")).firstMatch
+        picker.tap()
+        XCTAssertTrue(recent.becomesHittable(within: 6))
+        XCTAssertTrue(others.becomesHittable(within: 6))
+        others.tap()
+        let recentSearch = app.searchFields.firstMatch
+        XCTAssertTrue(recentSearch.becomesHittable(within: 8))
+        XCTAssertTrue(recent.waitForNonExistence(timeout: 8))
+        recentSearch.tap()
+        recentSearch.typeText("12")
+        XCTAssertTrue(recent.becomesHittable(within: 8))
+        XCTAssertTrue(recent.isEnabled)
+        recent.tap()
+        XCTAssertTrue(recentSearch.disappearsAfterInteraction(within: 8))
+        XCTAssertTrue(picker.hasValue("自习 12", within: 10))
+        XCTAssertTrue(surface.hasValue("0", within: 10))
+        let recentBook = home.value as? String
+        XCTAssertNotNil(recentBook)
+        XCTAssertNotEqual(recentBook, a)
+        XCTAssertNotEqual(recentBook, b)
+
+        // The current notebook is findable and marked in the search, but
+        // tapping a result cannot reopen it or disrupt the current editor.
+        picker.tap()
+        XCTAssertTrue(others.becomesHittable(within: 6))
+        others.tap()
+        XCTAssertTrue(recentSearch.becomesHittable(within: 8))
+        recentSearch.tap()
+        recentSearch.typeText("12")
+        XCTAssertTrue(recent.waitForExistence(timeout: 8))
+        XCTAssertFalse(recent.isEnabled)
+        let stop = button("notebook-lookup-cancel")
+        XCTAssertTrue(stop.becomesHittable(within: 6))
+        stop.tap()
+        XCTAssertTrue(recentSearch.disappearsAfterInteraction(within: 8))
+        XCTAssertEqual(home.value as? String, recentBook)
+        XCTAssertTrue(picker.hasValue("自习 12", within: 8))
+        picker.tap()
+        XCTAssertTrue(math.becomesHittable(within: 6))
+        math.tap()
+        verify(b, strokes: "0")
+
+        // Older notebooks remain searchable. Cancellation retains the
+        // original editor, and the existing direct menu still works.
         picker.tap()
         XCTAssertTrue(others.becomesHittable(within: 6))
         others.tap()
