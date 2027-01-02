@@ -88,6 +88,17 @@ class InterleavedEvidence(unittest.TestCase):
         self.assertEqual(output.getvalue(), self.log.read_text())
         self.assertEqual(gate.validate(totals, output.getvalue().splitlines(), cases), [gate.WIDGET])
 
+    def test_pass_inside_pencilkit_stroke_identifier_requires_complete_diagnostic(self):
+        notice = ("2027-01-02 12:41:17.409557+0800 MilesWrite[123:456] [General] retrieving stroke identifier "
+                  "gave nil or invalid result. Encoded stroke identifier: {length = 587, bytes = "
+                  "0x62706c69 73743030 d4010203 04050607 ... 00000000 000001d1 }")
+        start, end = notice.split("length")
+        first = (start + "le" + line(UNIT) + "\n").encode()
+        second = ("ngth" + end + "\n").encode()
+        self.assertEqual(parallel.separate(first, second), (line(UNIT) + "\n" + notice + "\n").encode())
+        self.assertIsNone(parallel.separate(first, second.replace(b" }", b"")))
+        self.assertIsNone(parallel.separate(first.replace(b"passed", b"failed"), second))
+
     def test_single_recognizer_and_shape_diagnostics_preserve_method_and_raw_log(self):
         notice = ("2026-12-25 06:03:38.253818+0800 MilesWrite[123:456] "
                   "[RemoteRecognizer] Remote connection to handwritingd was invalidated")

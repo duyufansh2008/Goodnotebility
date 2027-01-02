@@ -128,7 +128,10 @@ final class LiveSession {
 
     var active = false
     var phase = LivePhase.idle
-    var caption = ""
+    var caption = "" {
+        didSet { captionScope = nil }
+    }
+    private var captionScope: TutorCanvasShortcutScope?
     var transcript = ""
     private(set) var samples = [Double]()
     var level: Double { samples.last ?? 0 }
@@ -305,6 +308,7 @@ final class LiveSession {
     var sheets: [UUID] = []
     var candidates: [UUID] = []
     var candidateIndex = 0
+    var choiceGroupIndex = 0
     var choices: [LiveBookChoice] = []
     var choosingBook = false
     var awaitingExam = false
@@ -319,9 +323,7 @@ final class LiveSession {
 
     func resetChoices() {
         requestedLesson = nil
-        choices = []
-        candidates = []
-        candidateIndex = 0
+        replaceBookChoices([])
         choosingBook = false
         awaitingExam = false
     }
@@ -352,6 +354,56 @@ final class LiveSession {
     var history: [String] = []
     var showingHistory = false
     var resumeAfterHistory = false
+    private(set) var captionReader: LiveCaptionReading?
+
+    var canDisplayCaptionReader: Bool {
+        active && scope != nil && permission == nil && proposals.isEmpty && !choosingBook && !showingHistory
+    }
+
+    var canOfferFullCaption: Bool {
+        canDisplayCaptionReader && captionScope == scope && transcript.isEmpty && LiveCaptionReading.isTruncated(caption)
+    }
+
+    func publishNarratedCaption(_ words: String) {
+        // Only the existing narration path publishes complete, readable
+        // captions. Progress messages and errors still write caption directly.
+        caption = words
+        captionScope = scope
+    }
+
+    func openCaptionReader(in expectedScope: TutorCanvasShortcutScope, words: String,
+                           ownedBy owner: @MainActor (TutorCanvasShortcutScope) -> Bool) {
+        // A planned book switch briefly retains the previous compact caption.
+        // Do not offer its complete contents from the new scope. Check the
+        // actual desk too, even before the session receives its onChange.
+        guard captionReader == nil, canOfferFullCaption, scope == expectedScope,
+              caption == words, owner(expectedScope) else { return }
+        captionReader = .init(scope: expectedScope, words: words)
+    }
+
+    func visibleCaption(in offered: LiveCaptionReading,
+                        ownedBy owner: @MainActor (TutorCanvasShortcutScope) -> Bool) -> String? {
+        guard canDisplayCaptionReader, scope == offered.scope, captionReader?.id == offered.id,
+              owner(offered.scope) else { return nil }
+        return offered.words
+    }
+
+    /// A native sheet binding may outlive its own presentation. Freeze that
+    /// ID in the binding, and never read or dismiss a replacement reader.
+    func presentedCaptionReader(id: UUID?) -> LiveCaptionReading? {
+        guard let id, captionReader?.id == id else { return nil }
+        return captionReader
+    }
+
+    func dismissPresentedCaptionReader(id: UUID?) {
+        guard let id else { return }
+        closeCaptionReader(id: id)
+    }
+
+    func closeCaptionReader(id: UUID? = nil) {
+        guard id == nil || captionReader?.id == id else { return }
+        captionReader = nil
+    }
 
     var canContinue: Bool { !checkpoints.isEmpty && turn == nil && permission == nil && !showingHistory }
     var displayedPhase: LivePhase { paused ? .paused : phase }
@@ -404,6 +456,7 @@ final class LiveSession {
             clearPaper()
             history = []
             showingHistory = false
+            closeCaptionReader()
             previous = []
             retry = nil
             accessKey = nil; pendingKey = nil
@@ -480,6 +533,7 @@ final class LiveSession {
         guard active else { return }
         continuation?.cancel()
         resumeAfterHistory = false
+        closeCaptionReader()
         transcript = ""
         audioID = UUID()
         stopMonitoring()
@@ -567,6 +621,7 @@ final class LiveSession {
         active = false
         history = []
         showingHistory = false
+        closeCaptionReader()
         previous = []
         resetChoices()
         readingLabel = nil
@@ -591,7 +646,7 @@ final class LiveSession {
     func narrate(_ value: String) {
         phase = spoken && !value.isEmpty ? .speaking : .answering
         if !value.isEmpty && value != history.last { history.append(value) }
-        caption = value
+        publishNarratedCaption(value)
         transcript = ""
         if spoken, !value.isEmpty {
             systemVoice = false
