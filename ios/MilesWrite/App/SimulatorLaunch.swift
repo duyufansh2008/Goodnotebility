@@ -54,6 +54,13 @@ private extension OpeningUITestFixture {
                 scene.blocks = [try Self.spreadPDF()]
             }
             try library.create(scene, title: "Opening fixture B", id: b)
+            if ProcessInfo.processInfo.environment["MW_UI_LIVE_READ_REPORT"] == b.uuidString {
+                guard !pagedExport, scene.pages == nil, scene.blocks.isEmpty else { throw CocoaError(.fileReadNoPermission) }
+                let page = LiveDraftPage(workspace:library.workspace,book:b,sheet:nil,document:nil,page:nil,root:root)
+                let entry = LiveDraftPage.Entry(id:UUID(),date:.now,text:"Recovered fixture 7",equation:"",table:nil)
+                try page.save(entry)
+                try Data([0xFF]).write(to:page.folder.appending(path:UUID().uuidString+".json"),options:.atomic)
+            }
             if courses {
                 try library.rename("课堂笔记")
                 try library.categorize(library.current, as: "高等数学")
