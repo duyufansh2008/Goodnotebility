@@ -25,7 +25,9 @@ extension DocsTests {
         window.makeKeyAndVisible()
         defer {
             board.cancelOpeningWindow()
+            print("Legacy import guidance: hiding editor window")
             window.isHidden = true
+            print("Legacy import guidance: editor window hidden")
             window.rootViewController = nil
             prior?.makeKey()
             print("Legacy import guidance: editor window released")
@@ -50,9 +52,25 @@ extension DocsTests {
             ("goodnotes", .goodnotesFormat), ("GOODNOTES", .goodnotesFormat),
             ("note", .notabilityFormat), ("NOTE", .notabilityFormat), ("unknown", .unsupported)
         ]
-        for (ext, expected) in cases {
-            let file = folder.appending(path: "old." + ext)
-            try bytes.write(to: file)
+        // Same-stem names that differ only by suffix case can alias on the host's
+        // case-insensitive filesystem. Make every fixture independent and check
+        // the real directory entry, not just the URL's requested spelling.
+        for (index, (ext, expected)) in cases.enumerated() {
+            let file = folder.appending(path: "old-\(index).\(ext)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+            print("Legacy import guidance: creating fixture \(index) with suffix \(ext)")
+            do {
+                try bytes.write(to: file, options: .withoutOverwriting)
+            } catch {
+                let reason = error as NSError
+                // Capture the original file-write error before UIKit teardown;
+                // XCTest may otherwise report a secondary lifecycle error.
+                XCTFail("Creating fixture \(ext): \(reason.domain) code \(reason.code)")
+                throw error
+            }
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path)
+                .contains(file.lastPathComponent), "Expected actual suffix spelling: " + ext)
+            print("Legacy import guidance: created fixture \(index) with suffix \(ext)")
             for pickerOwned in [true, false] {
                 var selection = DeskFileImportSelection(context: context, canvas: "lesson")
                 XCTAssertTrue(selection.receive(file, id: selection.id))
