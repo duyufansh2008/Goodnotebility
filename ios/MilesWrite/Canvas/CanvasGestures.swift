@@ -1,3 +1,4 @@
+import Combine
 import PencilKit
 import SwiftUI
 import PDFKit
@@ -189,9 +190,20 @@ extension CanvasController {
         return true
     }
 
+    var canToggleRuler: Bool {
+        ready && !inkBusy && !zoomingBoard && transformSource == nil
+    }
+
     @objc func toggleRuler() {
-        guard ready, !inkBusy, !zoomingBoard, transformSource == nil else { return }
-        canvas.isRulerActive.toggle()
+        setRuler(!canvas.isRulerActive)
+    }
+
+    func setRuler(_ enabled: Bool) {
+        guard canToggleRuler, canvas.isRulerActive != enabled else { return }
+        // Publish only this occasional UI state transition, never per stroke.
+        // The native ruler remains the sole state source for the gesture and palette.
+        objectWillChange.send()
+        canvas.isRulerActive = enabled
         if canvas.isRulerActive && (instrument == .move || instrument == .text || instrument == .lasso) {
             instrument = .pen
         }
