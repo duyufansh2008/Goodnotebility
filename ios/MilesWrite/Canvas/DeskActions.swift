@@ -31,6 +31,23 @@ struct RecordingNotebookLeaveIntent: Equatable {
     }
 }
 
+// Creating another notebook has the same recording boundary as any
+// unconfirmed departure, but it reports a typed reason to throwing callers.
+enum NotebookCreationAdmission: LocalizedError, Equatable {
+    case recordingActive
+
+    var errorDescription: String? {
+        String(localized: "请先在工具栏结束录音，再切换笔记。", table: "Recording")
+    }
+
+    @MainActor
+    static func require(current: Bool, workspaceLocked: Bool, capturing: Bool, save: () -> Bool) throws {
+        guard current, !workspaceLocked else { throw CocoaError(.fileWriteUnknown) }
+        guard !capturing else { throw Self.recordingActive }
+        guard save() else { throw CocoaError(.fileWriteUnknown) }
+    }
+}
+
 extension WritingDesk {
     func perform(_ action: () throws -> Void) {
         do { try action() } catch { board.issue = error.localizedDescription }
@@ -136,7 +153,7 @@ extension WritingDesk {
         // Backup imports and creating a whiteboard can also replace the desk.
         // Only an explicitly confirmed departure may stop a live microphone.
         guard !board.voice.capturing else {
-            board.issue = String(localized: "请先在工具栏结束录音，再切换笔记。", table: "Recording")
+            board.issue = NotebookCreationAdmission.recordingActive.localizedDescription
             return false
         }
         return saveCurrent(beforeFinishingRecording: { !board.voice.capturing })
@@ -182,7 +199,8 @@ extension WritingDesk {
     }
 
     func create(_ scene: Board, _ name: String = "", category: String? = nil) throws {
-        guard library.current.id == book.id, !account.workspaceLocked, saveCurrent() else { throw CocoaError(.fileWriteUnknown) }
+        try NotebookCreationAdmission.require(current: library.current.id == book.id,
+            workspaceLocked: account.workspaceLocked, capturing: board.voice.capturing, save: saveCurrent)
         try library.create(scene, title: name, category: category)
     }
     func editNew(_ kind: BlockKind) {
