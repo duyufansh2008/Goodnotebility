@@ -580,7 +580,15 @@ extension WritingDesk {
                 }
             } catch {
                 if canFinishFileImport(picker, context: context) {
-                    board.issue = error.localizedDescription
+                    // Advise only a currently authorized account that exposes the
+                    // existing Notability backup importer. No new grant or network request.
+                    let hasNotesConnection = account.notability && account.inAccountWorkspace &&
+                        !account.usesApple && account.subject != "admin"
+                    if let documentError = error as? DocumentError {
+                        board.issue = documentError.message(in: .main, notabilityDriveAvailable: hasNotesConnection)
+                    } else {
+                        board.issue = error.localizedDescription
+                    }
                 }
             }
         }
