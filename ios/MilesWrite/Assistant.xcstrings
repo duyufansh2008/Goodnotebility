@@ -7129,6 +7129,54 @@
           }
         }
       }
+    },
+    "当前仍使用 Apple 本机模型。保存或启用自定义模型后才会切换；选择取消不会切换。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple’s on-device model is still active. Save or enable the custom model to switch. Cancel leaves the active model unchanged."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前仍使用 Apple 本機模型。儲存或啟用自訂模型後才會切換；選擇取消不會切換。"
+          }
+        }
+      }
+    },
+    "启用自定义模型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Custom Model"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟用自訂模型"
+          }
+        }
+      }
+    },
+    "先启用自定义模型，再开启网页搜索。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable the custom model before turning on web search."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先啟用自訂模型，再開啟網頁搜尋。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
