@@ -76,21 +76,44 @@ extension WritingDesk {
         }
     }
 
+    private var deskWithLookupOwnership: some View {
+        deskWithOverlays
+            // Only a real lookup visit needs root ownership observation.
+            // Outside it, leave ordinary recording and canvas refresh local.
+            .onChange(of: notebookLookupVisit == nil ? nil : notebookLookupOwner(allowingLookupPanel: true)) { _, owner in
+                if let visit = notebookLookupVisit, visit.owner != owner {
+                    cancelNotebookLookup(visit.id)
+                }
+            }
+            .onChange(of: panel) { _, next in
+                // A different sheet can replace this one. Its dismissal is
+                // not authorization to consume an old lookup selection.
+                if let next, next != .notebookLookup, panel == next { notebookLookupVisit = nil }
+            }
+    }
+
     private var deskWithSheets: some View {
         let cover = questionUI.cover
-        return deskWithOverlays
+        return deskWithLookupOwnership
             .disabled(tutorPlacementUIKit.blocksDeskCommands)
             .accessibilityHidden(tutorPlacementUIKit.blocksDeskCommands)
             .background { tutorPlacementAnchor }
             .onChange(of: localTutorPlacementOwner) { _, _ in tutorPlacementUIKit.revoke() }
-            .sheet(item: $panel, onDismiss: panelDidDismiss) { sheet($0) }
+            .sheet(item: $panel, onDismiss: panelDidDismiss) { target in
+                sheet(target).onAppear {
+                    if target != .notebookLookup { otherDeskPanelPresented = true }
+                }
+            }
             .task(id: imports.pages?.selection.id) {
                 guard let nonce = imports.pages?.selection.id, let deadline = imports.pages?.expiresAt else { return }
                 do { try await ContinuousClock().sleep(until: deadline) } catch { return }
                 guard !Task.isCancelled else { return }
                 expirePDFPageInsertion(nonce)
             }
-            .onChange(of: account.generation) { _, _ in
+            .onChange(of: account.generation) { _, generation in
+                if let visit = notebookLookupVisit, visit.owner.generation != generation {
+                    cancelNotebookLookup(visit.id)
+                }
                 abandonQuestionPlayback()
                 cancelTransientWork()
                 board.cancelOpeningWindow()
@@ -100,13 +123,21 @@ extension WritingDesk {
                 discardPendingPDFPages()
                 closeUnownedReader()
             }
-            .onChange(of: library.canvasID) { _, _ in
+            .onChange(of: library.canvasID) { _, canvas in
+                if let visit = notebookLookupVisit, visit.owner.canvas != canvas {
+                    cancelNotebookLookup(visit.id)
+                }
                 abandonQuestionPlayback()
                 cancelTransientWork()
                 discardPendingPDFPages()
                 cancelNotebookPDFExport()
             }
-            .onReceive(library.$workspace) { workspace in cancelDeskFileImport(keepingWorkspace: workspace) }
+            .onReceive(library.$workspace) { workspace in
+                if let visit = notebookLookupVisit, workspace != visit.owner.workspace {
+                    cancelNotebookLookup(visit.id)
+                }
+                cancelDeskFileImport(keepingWorkspace: workspace)
+            }
             .onChange(of: library.workspace) { _, _ in
                 cancelLessonExport()
                 abandonQuestionPlayback()
@@ -124,11 +155,17 @@ extension WritingDesk {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)
                             .receive(on: RunLoop.main)) { _ in
+                if let visit = notebookLookupVisit { cancelNotebookLookup(visit.id) }
                 abandonQuestionPlayback()
                 cancelLessonExport()
                 cancelNotebookPDFExport()
             }
             .onReceive(library.$current) { current in
+                // Revoke even if an A→B→A sequence is coalesced into one
+                // SwiftUI update. The publisher supplies the incoming book.
+                if let visit = notebookLookupVisit, !visit.owner.owns(current) {
+                    cancelNotebookLookup(visit.id)
+                }
                 if current.id != book.id || current.directory != book.directory {
                     cancelTransientWork()
                     cancelDeskFileImport()
@@ -147,6 +184,7 @@ extension WritingDesk {
                 board.cancelOpeningWindow()
                 board.viewIfLoaded?.setNeedsLayout()
                 if locked {
+                    if let visit = notebookLookupVisit { cancelNotebookLookup(visit.id) }
                     cancelTransientWork()
                     liveNavigation = nil
                     recordingDraftDeparture = nil
