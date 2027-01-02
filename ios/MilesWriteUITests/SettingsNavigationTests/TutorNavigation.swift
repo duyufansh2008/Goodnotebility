@@ -1,6 +1,68 @@
 import XCTest
+import CryptoKit
 
 extension SettingsNavigationTests {
+    @MainActor
+    func testCustomModelTrialShowsPendingActivationAndCancelKeepsLocalProvider() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        // Fix the initial local choice in the argument domain without changing
+        // the persistent provider preference or any real model credentials.
+        let guestScope = SHA256.hash(data: Data("guest".utf8)).map { String(format: "%02x", $0) }.joined()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-nativeTutorial.firstOffer", "seen",
+                               "-nativePrivacyNoticeSeen", "YES", "-tutor.provider.v1." + guestScope, "apple"]
+        app.launch()
+        defer { app.terminate() }
+        func tap(_ element: XCUIElement) {
+            XCTAssertTrue(element.becomesHittable(within: 10))
+            XCTAssertTrue(element.isEnabled)
+            element.tap()
+        }
+        tap(app.buttons["library-create"].firstMatch)
+        tap(app.buttons["tool-settings"].firstMatch)
+        let board = app.buttons["settings-page-book.closed"].firstMatch
+        let strip = app.scrollViews.containing(.button, identifier: "settings-page-pencil.tip").firstMatch
+        for _ in 0..<4 where strip.exists && !board.isHittable { strip.swipeLeft() }
+        tap(board)
+        let row = app.buttons["settings-ai-models"].firstMatch
+        let local = NSPredicate(format: "label CONTAINS %@", "Apple 本机模型")
+        XCTAssertTrue(row.becomesHittable(within: 8))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: local, object: row)], timeout: 6), .completed)
+        tap(row)
+        let provider = app.descendants(matching: .any)["tutor-provider"].firstMatch
+        tap(provider)
+        let customButton = app.buttons.matching(NSPredicate(format: "label == %@", "自定义模型")).firstMatch
+        if customButton.becomesHittable(within: 5) {
+            tap(customButton)
+        } else {
+            tap(app.staticTexts["自定义模型"].firstMatch)
+        }
+        let pending = app.descendants(matching: .any)["tutor-provider-pending"].firstMatch
+        XCTAssertTrue(pending.appears(within: 8))
+        XCTAssertTrue(pending.label.contains("当前仍使用 Apple 本机模型"))
+        let address = app.textFields["model-endpoint"].firstMatch
+        tap(address)
+        address.typeText("x")
+        // A changed field is a draft until the profile actually saves.
+        XCTAssertTrue(app.buttons["models-save"].firstMatch.appears(within: 6))
+        XCTAssertFalse(app.buttons["models-save"].firstMatch.isEnabled)
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            let hide = keyboard.buttons["隐藏键盘"].firstMatch
+            tap(hide)
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        }
+        tap(app.buttons["models-cancel"].firstMatch)
+        XCTAssertTrue(row.becomesHittable(within: 8))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: local, object: row)], timeout: 6), .completed)
+        tap(row)
+        XCTAssertTrue(provider.becomesHittable(within: 8))
+        XCTAssertFalse(app.textFields["model-endpoint"].exists)
+        XCTAssertFalse(pending.exists)
+        tap(app.buttons["完成"].firstMatch)
+        XCTAssertTrue(row.becomesHittable(within: 8))
+    }
+
     /// A local, rejected-before-transport endpoint exercises the actual setup view without
     /// a keychain write, external provider, remote search, or sending any notebook content.
     @MainActor
