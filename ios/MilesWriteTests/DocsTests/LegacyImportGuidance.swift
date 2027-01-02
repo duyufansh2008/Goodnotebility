@@ -13,12 +13,30 @@ extension DocsTests {
         let store = BoardStore(url: folder.appending(path: "lesson.mwpk"))
         let original = BoardBlock(kind: .text, text: "unchanged")
         try store.save(Board(blocks: [original]))
+        // Exercise an actual mounted editor across the asynchronous picker callbacks.
+        // Use the same foreground-window arrangement as other canvas component tests
+        // and restore the prior key window when the synthetic editor finishes.
         let board = CanvasController(store: store)
-        board.view.frame = CGRect(x: 0, y: 0, width: 740, height: 560)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let prior = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = board
+        window.makeKeyAndVisible()
+        defer {
+            board.cancelOpeningWindow()
+            window.isHidden = true
+            window.rootViewController = nil
+            prior?.makeKey()
+            print("Legacy import guidance: editor window released")
+        }
+        window.layoutIfNeeded()
         board.view.layoutIfNeeded()
         if !board.ready { board.restore() }
         XCTAssertTrue(board.ready)
+        XCTAssertTrue(board.view.window === window)
         let originalFiles = try store.journalFiles()
+        print("Legacy import guidance: mounted editor ready")
         let context = NotebookBackupTicket(book: UUID(), workspace: "guest", generation: 1)
 
         // Synthetic .note with one supported ink curve (same sample as the migration
@@ -26,6 +44,7 @@ extension DocsTests {
         // routing for .goodnotes; no claim to parse/validate a Goodnotes package.
         let bytes = try XCTUnwrap(Data(base64Encoded: "UEsDBBQAAAAAACZejV08LxatpQAAAKUAAAAWAAAAR2VvbWV0cnkvU2Vzc2lvbi5wbGlzdGJwbGlzdDAw0QECWCRvYmplY3RzoQPUBAUGBwgJCgtcY3VydmVzY29sb3JzXxAPY3VydmVzbnVtcG9pbnRzXGN1cnZlc3BvaW50c1tjdXJ2ZXN3aWR0aEQyHhT/RAIAAABPEBAAAEBBAACIQQAA4EEAAAxCRAAAQEAICxQWHyw+S1dcYXQAAAAAAAABAQAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAeVBLAQIUAxQAAAAAACZejV08LxatpQAAAKUAAAAWAAAAAAAAAAAAAACAAQAAAABHZW9tZXRyeS9TZXNzaW9uLnBsaXN0UEsFBgAAAAABAAEARAAAANkAAAAAAA=="))
         XCTAssertEqual(try Notability.board(bytes, name: "Geometry.note").drawing.strokes.count, 1)
+        print("Legacy import guidance: migration parser assertion reached")
         let fixtureDigest = SHA256.hash(data: bytes)
         let cases: [(String, DocumentError)] = [
             ("goodnotes", .goodnotesFormat), ("GOODNOTES", .goodnotesFormat),
@@ -49,6 +68,8 @@ extension DocsTests {
                 XCTAssertEqual(board.blocks, [original])
                 XCTAssertEqual(try store.journalFiles(), originalFiles)
                 XCTAssertFalse(board.undoManager?.canUndo == true)
+                XCTAssertTrue(board.view.window === window)
+                print("Legacy import guidance: finished checks for \(ext), picker owned \(pickerOwned)")
             }
         }
         // The normal retry uses the loader and controller, not the third-party parser.
@@ -57,6 +78,7 @@ extension DocsTests {
             .pdfData { $0.beginPage(); $0.beginPage() }
         try pdfBytes.write(to: pdf)
         let item = try await Documents.loadForPlacement(pdf, ownedTemporaryCopy: true)
+        print("Legacy import guidance: converted PDF loaded")
         XCTAssertEqual(Documents.pageCount(item.block), 2)
         XCTAssertTrue(board.placeStagedBlock(item.block, centerNew: true))
         XCTAssertEqual(board.blocks.map(\.id), [original.id, item.block.id])
@@ -64,6 +86,7 @@ extension DocsTests {
         board.save()
         XCTAssertEqual(try store.load().blocks, [original])
         XCTAssertEqual(try Data(contentsOf: pdf), pdfBytes)
+        print("Legacy import guidance: placement, undo, save and reopen checks reached")
     }
 
     func testLegacyAdviceKeepsExistingValidationAndCancellationErrors() async throws {
