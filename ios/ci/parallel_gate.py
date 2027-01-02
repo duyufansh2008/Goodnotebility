@@ -21,6 +21,8 @@ APP_LOG = (
 RECOGNIZER_MESSAGE = rb"\[RemoteRecognizer\] Remote connection to handwritingd was invalidated"
 RECOGNIZER = re.compile(APP_LOG + RECOGNIZER_MESSAGE + rb"\r?\n")
 SINGLE_NOTICE = re.compile(APP_LOG + rb"(?:" + RECOGNIZER_MESSAGE +
+    rb"|\[General\] retrieving stroke identifier gave nil or invalid result\. Encoded stroke identifier: "
+    rb"\{length = [0-9]+, bytes = 0x(?:[0-9a-f]{8} ){4}\.\.\. [0-9a-f]{8} [0-9a-f]{8} \}"
     rb"|\[TextTransform\] Error: Unable to build an alphashape for point set with [0-9]+ points, alpha = [0-9]+\.[0-9]{2})\Z")
 PASS_END = re.compile(rb"\]' passed \([0-9]+(?:\.[0-9]+)? seconds?\)\.\Z")
 REFLOW = re.compile(APP_LOG +
