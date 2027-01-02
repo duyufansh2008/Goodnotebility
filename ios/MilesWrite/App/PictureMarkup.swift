@@ -63,18 +63,17 @@ struct PictureMarkup: View {
     private func tools(_ editor: PaperMarkupViewController) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 20) {
-                Button("选择", systemImage: "cursorarrow") { editor.directTouchMode = .selection }
-                Button("笔", systemImage: "pencil") {
-                    editor.directTouchMode = .drawing
-                    editor.drawingTool = PKInkingTool(.pen, color: .systemRed, width: 4)
-                }
-                Button("荧光笔", systemImage: "highlighter") {
-                    editor.directTouchMode = .drawing
-                    editor.drawingTool = PKInkingTool(.marker, color: .systemYellow, width: 22)
-                }
-                Button("橡皮", systemImage: "eraser") {
-                    editor.directTouchMode = .drawing
-                    editor.drawingTool = PKEraserTool(.bitmap)
+                ForEach(PictureMarkupTool.allCases, id: \.self) { tool in
+                    let selected = PictureMarkupTool.current(in: editor) == tool
+                    Button(tool.title, systemImage: tool.symbol) { tool.apply(to: editor) }
+                        .overlay {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 9)
+                                    .strokeBorder(Color.primary, lineWidth: 2)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                 }
                 Button("添加文字", systemImage: "textformat") { caption = ""; addingText = true }
                 Button("矩形", systemImage: "rectangle") { addShape(.rectangle) }
@@ -113,7 +112,7 @@ struct PictureMarkup: View {
         Self.install(page, in: controller)
     }
 
-    private static func install(_ page: PaperMarkup, in controller: PaperMarkupViewController) {
+    static func install(_ page: PaperMarkup, in controller: PaperMarkupViewController) {
         guard let previous = controller.markup else { return }
         controller.undoManager?.registerUndo(withTarget: controller) { editor in
             Self.install(previous, in: editor)
