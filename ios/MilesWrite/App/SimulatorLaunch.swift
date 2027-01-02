@@ -53,6 +53,25 @@ private extension OpeningUITestFixture {
                 guard !pagedExport, spread == b.uuidString else { throw CocoaError(.fileReadNoPermission) }
                 scene.blocks = [try Self.spreadPDF()]
             }
+            if let picture = ProcessInfo.processInfo.environment["MW_UI_PICTURE_B"] {
+                guard !pagedExport, !courses, picture == b.uuidString, scene.blocks.isEmpty else {
+                    throw CocoaError(.fileReadNoPermission)
+                }
+                let size = CGSize(width: 320, height: 240)
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let data = UIGraphicsImageRenderer(size: size, format: format).pngData { renderer in
+                    UIColor.white.setFill()
+                    renderer.fill(CGRect(origin: .zero, size: size))
+                    UIColor.systemBlue.setFill()
+                    renderer.fill(CGRect(x: 30, y: 40, width: 160, height: 24))
+                }
+                var image = BoardBlock(kind: .image, title: "课堂样图.png",
+                                       frame: CGRect(origin: .zero, size: size), data: data)
+                image.center(at: CGPoint(x: 4096, y: 4096))
+                guard image.valid else { throw CocoaError(.fileReadCorruptFile) }
+                scene.blocks = [image]
+            }
             try library.create(scene, title: "Opening fixture B", id: b)
             if courses {
                 try library.rename("课堂笔记")
