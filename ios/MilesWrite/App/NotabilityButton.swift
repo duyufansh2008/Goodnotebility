@@ -63,7 +63,7 @@ struct NotabilityButton: View {
                     else { return false }
                     browsing = false
                     Task {
-                        await account.perform {
+                        await account.perform(purpose: .notabilityImport) {
                             try await sync(drive: drive, plan: plan, mapping: mapping, workspace: target)
                         }
                     }

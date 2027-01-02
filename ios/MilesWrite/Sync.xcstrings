@@ -1319,6 +1319,70 @@
         }
       }
     },
+    "已请求停止导入。已完成的笔记保留在书架；再次选择同一备份文件夹可继续，已导入的版本会跳过。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop requested. Completed notebooks remain in your library. Choose the same backup folder next time to resume; already imported versions will be skipped."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已要求停止匯入。已完成的筆記會保留在書架；再次選擇同一個備份資料夾即可繼續，已匯入的版本會跳過。"
+          }
+        }
+      }
+    },
+    "停止导入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Import"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止匯入"
+          }
+        }
+      }
+    },
+    "停止导入并返回": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Import and Go Back"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止匯入並返回"
+          }
+        }
+      }
+    },
+    "已完成的笔记会保留在书架。下次选择同一备份文件夹可继续导入。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completed notebooks will stay in your library. Choose the same backup folder next time to continue importing."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成的筆記會保留在書架。下次選擇同一個備份資料夾即可繼續匯入。"
+          }
+        }
+      }
+    },
     "操作已取消。本机画板已保留，已上传的部分请在 Drive 中核对。": {
       "extractionState": "manual",
       "localizations": {
