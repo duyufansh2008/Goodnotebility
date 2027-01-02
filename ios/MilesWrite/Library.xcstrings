@@ -153,6 +153,38 @@
         }
       }
     },
+    "恢复并返回书架": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore and return to shelf"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原並返回書架"
+          }
+        }
+      }
+    },
+    "恢复并继续": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore and continue"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復原並繼續"
+          }
+        }
+      }
+    },
     "查看分类「%@」": {
       "localizations": {
         "en": {

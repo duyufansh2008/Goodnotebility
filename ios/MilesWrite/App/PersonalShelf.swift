@@ -471,26 +471,43 @@ struct PersonalShelf: View {
         } catch { failure = error.localizedDescription }
     }
 
-    private func removedNotebooks(_ route: RemovedShelfRoute) -> some View {
+    private func archivedForRecovery(_ route: RemovedShelfRoute) -> [Notebook] {
         // Never render a replacement workspace into a previously opened sheet.
-        let archived = removalContext == route.context
+        removalContext == route.context
             ? library.books.filter { $0.archived && $0.directory == route.context.directory } : []
+    }
+
+    private func removedNotebooks(_ route: RemovedShelfRoute) -> some View {
+        let archived = archivedForRecovery(route)
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
         return NavigationStack {
             List(archived) { item in
-                Button {
-                    restoreRemoved(item, in: route)
-                } label: {
-                    layout {
-                        Text(verbatim: item.name).frame(maxWidth: .infinity, alignment: .leading)
-                        Text("恢复").foregroundStyle(accent)
-                    }.frame(minHeight: 44).contentShape(Rectangle())
+                if archived.count > 1 {
+                    // Multiple restore actions are only useful when another
+                    // archived entry actually remains. No select/multiselect
+                    // mode or additional confirmation for the ordinary path.
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: item.name).fixedSize(horizontal: false, vertical: true)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 12) { recoveryActions(item, in: route) }.fixedSize()
+                            VStack(alignment: .leading, spacing: 4) { recoveryActions(item, in: route) }
+                        }
+                    }
+                } else {
+                    Button {
+                        restoreRemoved(item, in: route)
+                    } label: {
+                        layout {
+                            Text(verbatim: item.name).frame(maxWidth: .infinity, alignment: .leading)
+                            Text("恢复").foregroundStyle(accent)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("恢复")
+                    .accessibilityValue(Text(verbatim: item.name))
+                    .accessibilityIdentifier("library-restore-\(item.id)")
                 }
-                .accessibilityLabel("恢复")
-                .accessibilityValue(Text(verbatim: item.name))
-                .accessibilityIdentifier("library-restore-\(item.id)")
             }
             .navigationTitle(settingText("最近移除"))
             .navigationBarTitleDisplayMode(.inline)
@@ -506,14 +523,38 @@ struct PersonalShelf: View {
         }
     }
 
-    private func restoreRemoved(_ shown: Notebook, in route: RemovedShelfRoute) {
+    @ViewBuilder private func recoveryActions(_ item: Notebook, in route: RemovedShelfRoute) -> some View {
+        Button {
+            restoreRemoved(item, in: route)
+        } label: {
+            Text("恢复并返回书架", tableName: "Library")
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .accessibilityValue(Text(verbatim: item.name))
+        .accessibilityIdentifier("library-restore-\(item.id)")
+
+        Button {
+            restoreRemoved(item, in: route, continueRestoring: true)
+        } label: {
+            Text("恢复并继续", tableName: "Library")
+                .font(.subheadline)
+                .foregroundStyle(accent)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(Text(verbatim: item.name))
+        .accessibilityIdentifier("library-restore-continue-\(item.id)")
+    }
+
+    private func restoreRemoved(_ shown: Notebook, in route: RemovedShelfRoute, continueRestoring: Bool = false) {
         guard removedShelf?.id == route.id,
               let item = currentRemovalItem(shown, in: route.context, archived: true) else { return }
         do {
             // Restore the shelf entry in one transaction, without entering the
             // editor, changing the filter or granting any access.
             try library.restoreToShelf(item)
-            removedShelf = nil
+            if !continueRestoring || archivedForRecovery(route).isEmpty { removedShelf = nil }
             if UIAccessibility.isVoiceOverRunning {
                 UIAccessibility.post(notification: .announcement, argument: settingText("已恢复到画板列表"))
             }
