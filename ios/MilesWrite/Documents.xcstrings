@@ -714,6 +714,142 @@
         }
       }
     },
+    "无法确认备份的版本。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The backup’s version could not be verified."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認備份的版本。"
+          }
+        }
+      }
+    },
+    "所选分类已变更。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The selected category has changed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選分類已變更。"
+          }
+        }
+      }
+    },
+    "文件大小超限或无法确认。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file size exceeds the limit or could not be verified."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檔案大小超限或無法確認。"
+          }
+        }
+      }
+    },
+    "备份内容无法读取或不支持此格式。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The backup could not be read, or its format is unsupported."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "備份內容無法讀取或不支援此格式。"
+          }
+        }
+      }
+    },
+    "Google Drive 暂时不可用。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive is temporarily unavailable."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Google Drive 暫時無法使用。"
+          }
+        }
+      }
+    },
+    "未能确认失败原因。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The reason for the failure could not be confirmed."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能確認失敗原因。"
+          }
+        }
+      }
+    },
+    "按来源查看结果和全部失败项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View results and all failed files by source"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按來源檢視結果和全部失敗項目"
+          }
+        }
+      }
+    },
+    "展开下方结果查看全部失败项，检查对应备份后再重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand the results below to see every failed file. Check those backups before trying again."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展開下方結果查看全部失敗項目，檢查對應備份後再重試。"
+          }
+        }
+      }
+    },
     "从 Notability 备份导入": {
       "localizations": {
         "en": {
