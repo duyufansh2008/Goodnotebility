@@ -45,6 +45,114 @@ private struct FileLabelRow: View {
     }
 }
 
+/// Only simultaneously visible same-name items need another label. Match the
+/// real block IDs and recompute placement from the current notebook snapshot.
+struct FilePanelDuplicateContext: Equatable {
+    enum Location: Equatable {
+        case notebookPage(Int)
+        case inView, above, below, left, right
+    }
+
+    let ordinal: Int
+    let location: Location?
+    let leaf: Int?
+    let leafCount: Int?
+
+    var detail: String {
+        var parts = [String(format: fileLabel("同名文件 %lld"), ordinal)]
+        switch location {
+        case let .notebookPage(page): parts.append(String(format: fileLabel("笔记第 %lld 页"), page))
+        case .inView: parts.append(fileLabel("当前视野内"))
+        case .above: parts.append(fileLabel("视野上方"))
+        case .below: parts.append(fileLabel("视野下方"))
+        case .left: parts.append(fileLabel("视野左侧"))
+        case .right: parts.append(fileLabel("视野右侧"))
+        case nil: break
+        }
+        if let leaf, let leafCount {
+            parts.append(String(format: fileLabel("PDF 第 %lld/%lld 页"), leaf, leafCount))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // Put the disambiguating information first in native menus, where long
+    // filenames may be truncated. This is not a filename or a new identity.
+    func menuTitle(_ title: String) -> String { detail + " · " + title }
+
+    static func forItems(_ items: [BoardBlock], pages: NotePages?, viewport: CGRect) -> [String: Self] {
+        let groups = Dictionary(grouping: items, by: { $0.title.isEmpty ? fileLabel("文档") : $0.title })
+        var results: [String: Self] = [:]
+        for group in groups.values where group.count > 1 {
+            for (offset, item) in group.sorted(by: { $0.id < $1.id }).enumerated() {
+                let sizes = item.kind == .pdf ? item.pdfSizes : nil
+                let knownLeaf = sizes?.indices.contains(item.page) == true
+                results[item.id] = Self(ordinal: offset + 1, location: location(for: item, pages: pages, viewport: viewport),
+                                        leaf: knownLeaf ? item.page + 1 : nil, leafCount: knownLeaf ? sizes?.count : nil)
+            }
+        }
+        return results
+    }
+
+    private static func location(for item: BoardBlock, pages: NotePages?, viewport: CGRect) -> Location? {
+        let center = item.focusCenter
+        guard center.x.isFinite, center.y.isFinite else { return nil }
+        if let pages {
+            let index = pages.index(center.y)
+            return pages.frame(index).contains(center) ? .notebookPage(index + 1) : nil
+        }
+        guard !viewport.isEmpty, !viewport.isNull, !viewport.isInfinite,
+              viewport.minX.isFinite, viewport.minY.isFinite, viewport.maxX.isFinite, viewport.maxY.isFinite
+        else { return nil }
+        if viewport.intersects(item.focusFrame) { return .inView }
+        if center.y < viewport.minY { return .above }
+        if center.y > viewport.maxY { return .below }
+        if center.x < viewport.minX { return .left }
+        if center.x > viewport.maxX { return .right }
+        return nil
+    }
+}
+
+// One small local thumbnail for the currently selected duplicate PDF, not
+// every file row: opening the selector must not warm a whole new PDF cache.
+// Bind the leaf to the exact source bytes and ink, not the visible title.
+private struct FilePanelDuplicatePreview: View {
+    let block: BoardBlock
+    private struct Key: Equatable {
+        let id: String
+        let page: Int
+        let bytes: Data?
+        let ink: Data?
+    }
+    private struct Result {
+        let key: Key
+        let image: UIImage
+    }
+    @State private var result: Result?
+
+    var body: some View {
+        let key = Key(id: block.id, page: block.page, bytes: block.data, ink: block.pageInk?[block.page])
+        ZStack {
+            RoundedRectangle(cornerRadius: 4).fill(.background)
+            if let result, result.key == key {
+                Image(uiImage: result.image).resizable().scaledToFit()
+            } else {
+                Image(systemName: "doc.richtext").font(.system(size: 17)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 30, height: 38)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .accessibilityHidden(true)
+        .task(id: key) { [block, key] in
+            guard block.pdfSizes?.indices.contains(block.page) == true else { return }
+            var leaf = block
+            leaf.mode = "single"
+            let image = await DocumentRasterizer.shared.image(leaf, preferredEdge: 112)
+            guard !Task.isCancelled else { return }
+            result = image.map { Result(key: key, image: $0) }
+        }
+    }
+}
+
 enum FilePanelLayout {
     static func selected(_ items: [BoardBlock], preferred: String?) -> BoardBlock? {
         items.first { $0.id == preferred && $0.kind == .pdf } ?? items.last { $0.kind == .pdf }
@@ -77,11 +185,12 @@ extension WritingDesk {
         let items: [BoardBlock]
         let pdfs: [BoardBlock]
         let pdf: BoardBlock?
+        let duplicates: [String: FilePanelDuplicateContext]
         let maxRows: CGFloat
         let expanded: Bool
 
         var body: some View {
-            source.desk.fileSections(items, pdfs, pdf, maxRows, expanded: expanded)
+            source.desk.fileSections(items, pdfs, pdf, maxRows, duplicates: duplicates, expanded: expanded)
         }
     }
 
@@ -91,11 +200,12 @@ extension WritingDesk {
         let preferred = board.tools.selectedPDF ?? (board.activeBlock?.kind == .pdf ? board.selected : nil)
         let pdf = FilePanelLayout.selected(pdfs, preferred: preferred)
         let maxRows: CGFloat = min(176, CGFloat(items.count + items.filter { $0.kind == .sheet }.count) * 44)
+        let duplicates = FilePanelDuplicateContext.forItems(items, pages: board.pages, viewport: board.visible)
 
         return ViewThatFits(in: .vertical) {
-            FileSections(source: source, items: items, pdfs: pdfs, pdf: pdf, maxRows: maxRows, expanded: false)
+            FileSections(source: source, items: items, pdfs: pdfs, pdf: pdf, duplicates: duplicates, maxRows: maxRows, expanded: false)
             ScrollView {
-                FileSections(source: source, items: items, pdfs: pdfs, pdf: pdf, maxRows: maxRows, expanded: true)
+                FileSections(source: source, items: items, pdfs: pdfs, pdf: pdf, duplicates: duplicates, maxRows: maxRows, expanded: true)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -140,13 +250,14 @@ extension WritingDesk {
     }
 
     private func fileSections(_ items: [BoardBlock], _ pdfs: [BoardBlock],
-                              _ pdf: BoardBlock?, _ height: CGFloat, expanded: Bool) -> some View {
+                              _ pdf: BoardBlock?, _ height: CGFloat,
+                              duplicates: [String: FilePanelDuplicateContext], expanded: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if !items.isEmpty {
-                if expanded { fileRows(items) }
+                if expanded { fileRows(items, duplicates: duplicates) }
                 else {
                     ScrollView {
-                        fileRows(items)
+                        fileRows(items, duplicates: duplicates)
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(height: height)
@@ -206,20 +317,30 @@ extension WritingDesk {
                             Button {
                                 board.tools.selectedPDF = item.id
                             } label: {
-                                if item.id == pdf.id { Label(item.title, systemImage: "checkmark") }
-                                else { Text(item.title) }
+                                let title = duplicates[item.id]?.menuTitle(item.title) ?? item.title
+                                if item.id == pdf.id { Label(title, systemImage: "checkmark") }
+                                else { Text(title) }
                             }
                         }
                     } label: {
                         HStack {
-                            Text(pdf.title).lineLimit(1).truncationMode(.middle)
+                            if let context = duplicates[pdf.id] {
+                                FilePanelDuplicatePreview(block: pdf)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pdf.title).lineLimit(1).truncationMode(.middle)
+                                    Text(verbatim: context.detail).font(.caption).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            } else {
+                                Text(pdf.title).lineLimit(1).truncationMode(.middle)
+                            }
                             Image(systemName: "chevron.up.chevron.down").imageScale(.small)
                         }
                         .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 44)
                     }
                     .menuIndicator(.hidden)
                     .accessibilityLabel(fileLabel("选择原 PDF"))
-                    .accessibilityValue(pdf.title)
+                    .accessibilityValue(duplicates[pdf.id]?.menuTitle(pdf.title) ?? pdf.title)
                 } else {
                     Text(pdf.title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle).padding(.horizontal, 12).padding(.vertical, 7)
@@ -235,7 +356,8 @@ extension WritingDesk {
                 .padding(.horizontal, 5)
                 .accessibilityIdentifier("file-pdf-layout")
                 .disabled(busy)
-                fileAction(String(localized: "分享《\(pdf.title)》批注 PDF"), "square.and.arrow.up") {
+                fileAction(String(localized: "分享《\(pdf.title)》批注 PDF"), "square.and.arrow.up",
+                           context: duplicates[pdf.id]?.detail) {
                     filesOpen = false
                     shareAnnotatedPDF(pdf)
                 }
@@ -243,7 +365,7 @@ extension WritingDesk {
                 if let original = originalHandout(pdf) {
                     let label = fileLabel("分享或拖出原始 PDF（不含笔记批注）")
                     ShareLink(item: original, preview: SharePreview(original.filename, image: Image(systemName: "doc"))) {
-                        FileLabelRow(label, "doc")
+                        FileLabelRow(label, "doc", purpose: duplicates[pdf.id]?.detail)
                     }
                     .buttonStyle(FileRowStyle())
                     .draggable(original) { Label(original.filename, systemImage: "doc") }
@@ -317,9 +439,14 @@ extension WritingDesk {
                     sharePDF()
                 }
             } else if let selected = board.activeBlock, selected.supportsMarkup {
-                Button("分享《\(selected.title)》批注 PDF", systemImage: "doc.richtext") {
+                let duplicates = FilePanelDuplicateContext.forItems(board.blocks.filter { $0.kind != .text },
+                                                                    pages: board.pages, viewport: board.visible)
+                let title = String(localized: "分享《\(selected.title)》批注 PDF")
+                Button {
                     filesOpen = false
                     sharePDF()
+                } label: {
+                    Label(duplicates[selected.id]?.menuTitle(title) ?? title, systemImage: "doc.richtext")
                 }.accessibilityIdentifier("file-export-selected-markup-pdf")
             }
             Button("导入旧版 .mileswrite 备份", systemImage: "clock.arrow.circlepath") {
@@ -331,12 +458,14 @@ extension WritingDesk {
             .disabled(busy)
     }
 
-    private func fileRows(_ items: [BoardBlock]) -> some View {
+    private func fileRows(_ items: [BoardBlock], duplicates: [String: FilePanelDuplicateContext]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(items) { item in
+                let context = duplicates[item.id]
                 Button { visit(item) } label: {
                     FileLabelRow(item.title.isEmpty ? fileLabel("文档") : item.title,
-                                 item.kind == .recording ? "waveform" : item.kind == .image ? "photo" : "doc")
+                                 item.kind == .recording ? "waveform" : item.kind == .image ? "photo" : "doc",
+                                 purpose: context?.detail)
                 }
                 .buttonStyle(FileRowStyle())
                 .disabled(busy)
@@ -356,10 +485,10 @@ extension WritingDesk {
         }
     }
 
-    private func fileAction(_ title: String, _ icon: String, purpose: String? = nil,
+    private func fileAction(_ title: String, _ icon: String, purpose: String? = nil, context: String? = nil,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            FileLabelRow(fileLabel(title), icon, purpose: purpose.map(fileLabel))
+            FileLabelRow(fileLabel(title), icon, purpose: purpose.map(fileLabel) ?? context)
         }
         .buttonStyle(FileRowStyle())
         .disabled(busy)
