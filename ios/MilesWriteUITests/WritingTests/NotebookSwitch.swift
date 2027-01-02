@@ -2,6 +2,48 @@ import UIKit
 import XCTest
 
 extension WritingTests {
+    // A landscape AX frame can arrive before the visible shelf finishes
+    // rotating and reflowing. The first real tap must use the settled card,
+    // not the previous portrait hit point. As in the question-grid test,
+    // compare the displayed pixels near that card as well as its AX frame.
+    @MainActor
+    private func settledNotebookCard(_ card: XCUIElement, in window: XCUIElement, size: CGSize) -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(8)
+        var prior: (frame: CGRect, window: CGRect, pixels: Data, since: ContinuousClock.Instant)?
+        repeat {
+            if window.exists, card.exists, card.isHittable, card.isEnabled {
+                let frame = card.frame, windowFrame = window.frame
+                if windowFrame.size == size, size.width > size.height,
+                   windowFrame.contains(frame), frame.width >= 44, frame.height >= 44 {
+                    let bounds = CGRect(origin: .zero, size: size)
+                    let region = frame.offsetBy(dx: -windowFrame.minX, dy: -windowFrame.minY)
+                        .insetBy(dx: -8, dy: -8).intersection(bounds).integral
+                    let image = window.screenshot().image
+                    let format = UIGraphicsImageRendererFormat()
+                    format.scale = 1
+                    format.opaque = true
+                    let sample = UIGraphicsImageRenderer(size: region.size, format: format).image { _ in
+                        let destination = CGRect(origin: CGPoint(x: -region.minX, y: -region.minY), size: size)
+                        if image.size.width < image.size.height, let raw = image.cgImage, raw.width < raw.height {
+                            // XCTest can supply the native portrait bitmap for
+                            // a landscape-left interface.
+                            UIImage(cgImage: raw, scale: image.scale, orientation: .left).draw(in: destination)
+                        } else { image.draw(in: destination) }
+                    }
+                    if let bytes = sample.cgImage?.dataProvider?.data {
+                        let pixels = bytes as Data
+                        if let previous = prior, previous.frame == frame,
+                           previous.window == windowFrame, previous.pixels == pixels {
+                            if previous.since.duration(to: clock.now) >= .milliseconds(500) { return true }
+                        } else { prior = (frame, windowFrame, pixels, clock.now) }
+                    } else { prior = nil }
+                } else { prior = nil }
+            } else { prior = nil }
+        } while clock.now < deadline
+        return false
+    }
+
     @MainActor
     func testLandscapeSwitchesSameTitleCoursesWithoutLosingTheOriginalNotebook() throws {
         continueAfterFailure = false
@@ -29,9 +71,14 @@ extension WritingTests {
         app.launchEnvironment["MW_UI_OPENING_MODE"] = "reopen"
         app.launch()
         XCTAssertTrue(card.becomesHittable(within: 12))
-        device.orientation = .landscapeLeft
         let window = app.windows.firstMatch
+        let initial = window.frame.size
+        let wide = CGSize(width: max(initial.width, initial.height), height: min(initial.width, initial.height))
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(window.wait(for: \.frame.size, toEqual: wide, timeout: 8))
         XCTAssertTrue(card.becomesHittable(within: 8))
+        XCTAssertTrue(settledNotebookCard(card, in: window, size: wide),
+                      "The actual shelf card must settle before its single tap.")
         card.tap()
         let home = button("go-home"), picker = button("board-picker")
         let surface = app.scrollViews["writing-surface"].firstMatch
@@ -150,7 +197,13 @@ extension WritingTests {
         }
         let card = app.buttons["library-board-" + b].firstMatch
         XCTAssertTrue(card.becomesHittable(within: 12))
+        let window = app.windows.firstMatch
+        let initial = window.frame.size
+        let wide = CGSize(width: max(initial.width, initial.height), height: min(initial.width, initial.height))
         device.orientation = .landscapeLeft
+        XCTAssertTrue(window.wait(for: \.frame.size, toEqual: wide, timeout: 8))
+        XCTAssertTrue(settledNotebookCard(card, in: window, size: wide),
+                      "The actual shelf card must settle before its single tap.")
         tap(card)
         let home = app.buttons["go-home"].firstMatch
         let picker = app.buttons["board-picker"].firstMatch
