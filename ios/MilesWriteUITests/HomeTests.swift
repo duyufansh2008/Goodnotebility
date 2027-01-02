@@ -43,6 +43,8 @@ final class HomeTests: XCTestCase {
         let home = app.buttons["go-home"].firstMatch
         XCTAssertTrue(home.becomesHittable(within: 10))
         let whiteboard = try XCTUnwrap(UUID(uuidString: home.value as? String ?? ""))
+        let realCanvas = app.scrollViews["writing-surface"].firstMatch
+        XCTAssertTrue(realCanvas.hasValue("0", within: 8))
         home.tap()
         XCTAssertTrue(create.becomesHittable(within: 8))
         let intro = app.buttons["library-intro"].firstMatch
@@ -51,9 +53,14 @@ final class HomeTests: XCTestCase {
         let start = app.buttons["home-start"].firstMatch
         XCTAssertTrue(start.appears(within: 15))
         XCTAssertTrue(start.becomesHittable(within: 5))
+        XCTAssertEqual(start.label, "打开当前画板")
         XCTAssertTrue(app.buttons["home-google"].firstMatch.exists)
+        let notice = app.staticTexts["home-demo-notice"].firstMatch
+        XCTAssertTrue(notice.appears(within: 5))
+        XCTAssertEqual(notice.label, "临时试写画板（不会保存）")
         let demo = app.descendants(matching: .any)["home-demo"].firstMatch
         XCTAssertTrue(demo.appears(within: 5))
+        XCTAssertEqual(demo.label, "临时试写画板（不会保存）")
         XCTAssertGreaterThan(demo.frame.width, 250)
         XCTAssertGreaterThan(demo.frame.height, 300)
         attachPreview(app, "Home intro")
@@ -77,6 +84,7 @@ final class HomeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(microphone.frame.height, 44)
         XCTAssertEqual(pencil.frame.midX, microphone.frame.midX, accuracy: 2)
         XCTAssertTrue(home.hasValue(whiteboard.uuidString, within: 5))
+        XCTAssertTrue(realCanvas.hasValue("0", within: 8), "The temporary demo must not add ink to the real board")
         let zoom = app.buttons["view-zoom"].firstMatch
         let redo = app.buttons["redo-action"].firstMatch
         XCTAssertTrue(zoom.appears(within: 5))
@@ -84,6 +92,13 @@ final class HomeTests: XCTestCase {
         XCTAssertFalse(zoom.frame.intersects(redo.frame))
         attachPreview(app, "Home to local canvas")
         app.buttons["go-home"].firstMatch.tap()
+        XCTAssertTrue(create.becomesHittable(within: 8))
+        XCTAssertTrue(intro.becomesHittable(within: 5))
+        intro.tap()
+        XCTAssertTrue(demo.hasValue(String(seeded), within: 8), "Reopening the demo starts with its own sample")
+        let shelf = app.buttons["home-shelf"].firstMatch
+        XCTAssertTrue(shelf.becomesHittable(within: 5))
+        shelf.tap()
         XCTAssertTrue(create.becomesHittable(within: 8))
         create.tap()
         XCTAssertTrue(app.scrollViews["writing-surface"].firstMatch.hasValue("0", within: 8))

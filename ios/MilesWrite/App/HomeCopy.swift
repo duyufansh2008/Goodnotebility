@@ -2,7 +2,8 @@
 struct HomeCopy {
     let headline: String
     let intro: String
-    let tryWriting: String
+    // Native introduction resumes the current real board; the practice canvas is separate.
+    let openCurrentBoard: String
     let demo: String
     let paperTitle: String
     let paperNote: String
@@ -31,8 +32,8 @@ struct HomeCopy {
     static let simplified = HomeCopy(
         headline: "让想法跃然纸上。",
         intro: "Goodnotebility 是一款开源手写笔记应用。用 Apple Pencil、手指或鼠标写笔记、绘制示意图，或在 PDF、Word 和 PowerPoint 上批注。",
-        tryWriting: "试写一笔",
-        demo: "试写画板",
+        openCurrentBoard: "打开当前画板",
+        demo: "临时试写画板（不会保存）",
         paperTitle: "一笔，新的想法",
         paperNote: "沿着曲线写下你的批注",
         featureTitle: "从第一笔到下一步",
@@ -60,8 +61,8 @@ struct HomeCopy {
     static let traditional = HomeCopy(
         headline: "讓想法躍然紙上。",
         intro: "Goodnotebility 是一款開源手寫筆記應用程式。用 Apple Pencil、手指或滑鼠寫筆記、畫示意圖，或在 PDF、Word 和 PowerPoint 上批註。",
-        tryWriting: "試寫一筆",
-        demo: "試寫畫板",
+        openCurrentBoard: "開啟目前畫板",
+        demo: "臨時試寫畫板（不會儲存）",
         paperTitle: "一筆，新的想法",
         paperNote: "沿著曲線寫下你的批註",
         featureTitle: "從第一筆到下一步",
@@ -89,8 +90,8 @@ struct HomeCopy {
     static let english = HomeCopy(
         headline: "Let ideas take shape.",
         intro: "Goodnotebility is an open-source app for handwritten notes and document annotation. Use Apple Pencil, a finger or a mouse to take notes, draw diagrams and mark up PDF, Word and PowerPoint files.",
-        tryWriting: "Try a stroke",
-        demo: "Practice board",
+        openCurrentBoard: "Open current board",
+        demo: "Temporary practice board (not saved)",
         paperTitle: "An idea takes shape",
         paperNote: "Try adding a note to the curve",
         featureTitle: "From the first stroke",
