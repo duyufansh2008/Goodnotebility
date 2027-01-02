@@ -729,12 +729,30 @@ private struct DriveProgress: View {
     @ObservedObject var account: CloudAccount
 
     var body: some View {
-        HStack(spacing: 12) {
-            ProgressView()
-            Text(account.progress).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            if account.canCancel { Button("取消") { account.cancelOperation() }.buttonStyle(.borderless) }
-        }.frame(minHeight: 44)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                ProgressView()
+                Text(account.progress).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if account.canCancel {
+                    Button {
+                        account.cancelOperation()
+                    } label: {
+                        if account.canStopNotabilityImport {
+                            Text("停止导入", tableName: "Sync")
+                        } else {
+                            Text("取消")
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("cloud-cancel-operation")
+                }
+            }.frame(minHeight: 44)
+            if account.canStopNotabilityImport {
+                Text("已完成的笔记会保留在书架。下次选择同一备份文件夹可继续导入。", tableName: "Sync")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
